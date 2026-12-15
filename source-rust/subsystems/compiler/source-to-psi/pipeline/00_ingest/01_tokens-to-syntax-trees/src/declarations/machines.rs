@@ -180,35 +180,39 @@ struct MachinePath {
 fn parse_machine_path<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, MachinePath> {
-    let (first, mut rest) = input.take_path_head()?;
-    if !rest.at_path_member() {
+    let (qualifier, declaration) = input.take_optional_file_qualifier()?;
+    let (first, after_first) = declaration.take_identifier()?;
+    let mut owner_length = first.source_span().span.len();
+    let mut rest = after_first;
+    // The last separator splits the owner from the entry. Wait for a
+    // complete path before recording the qualifier or spelling the owner.
+    let entry = if rest.at_path_member() {
+        loop {
+            let (member, after_member) = rest.take_path_separator()?.take_identifier()?;
+            if !after_member.at_path_member() {
+                break Some((member, after_member));
+            }
+            owner_length += "::".len() + member.source_span().span.len();
+            rest = after_member;
+        }
+    } else {
+        None
+    };
+
+    let owner = match qualifier {
+        Some(alias) => input.file_qualified_name_until(rest, alias, owner_length),
+        None if rest.token_position() == after_first.token_position() => first,
+        None => input.path_name_until(rest, owner_length),
+    };
+    let Some((entry_name, after_entry)) = entry else {
         return Ok((
             MachinePath {
-                name: first,
+                name: owner,
                 attached_data: None,
                 entry_name: None,
             },
             rest,
         ));
-    }
-
-    // Only the final separator splits the attached data from the entry.
-    // Keep the owner in the token stream until that boundary is known.
-    let first_length = first.as_str(&input).len();
-    let mut owner_length = first_length;
-    let (entry_name, after_entry) = loop {
-        let (member, after_member) = rest.take_path_separator()?.take_identifier()?;
-        if !after_member.at_path_member() {
-            break (member, after_member);
-        }
-        owner_length += "::".len() + member.source_span().span.len();
-        rest = after_member;
-    };
-
-    let owner = if owner_length == first_length {
-        first
-    } else {
-        input.path_name_until(rest, owner_length)
     };
     let members = [owner, entry_name];
     let name = Identifier::from_path(&input, &members);

@@ -449,11 +449,38 @@ public machine test_machine_operator_refusals_keep_raw_token_boundaries()
     check_parse_error(@mutable text, "machine |lib|::() {}", 15, 16, "expected identifier, found punctuation `(`");
     check_parse_error(
         @mutable text,
-        "machine | a |::B::C() {}",
-        12,
-        13,
+        "machine | wire |::Frame::encode() {}",
+        15,
+        16,
         "expected one of `terminates`, `decreases`, `reaches`, `invokes <binding>`, `suspends`, `blocks`, `crashes <Cause>`, `boundary`, `requires`, `ensures`, `->`, `{`, found punctuation `|`"
     );
+}
+
+public machine test_machine_qualifiers_belong_only_to_complete_paths()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable text: |syntax|::ParsedText;
+    check_parse_error(@mutable text, "machine |wire|::Frame::Header::() {}", 31, 32, "expected identifier, found punctuation `(`");
+    check(text.roots.qualifiers.used == 0);
+    check(|syntax|::parse_text("machine |wire| /* file */ :: Frame :: Header :: encode() {} use wire.omg;", @mutable text) in |syntax|::ParseResult::Complete);
+    // The import follows the machine's three members on the same page.
+    check(text.roots.used == 4 && text.roots.imports[0].components.start.arena_index == 4);
+    check(text.roots.imports[0].qualifiers.count == 1);
+    check(text.roots.qualifiers.rows[0].offset == 8 && text.roots.qualifiers.rows[0].declaration.end == 54);
+    match text.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.path.start.arena_index == 1 && declaration.path.count == 3);
+            check(text.roots.members[0].source_span.span.start == 29 && text.roots.members[1].source_span.span.start == 38);
+            let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, @text.roots.members[..]);
+            check(entry.source_span.span.start == 48 && entry.source_span.span.end == 54);
+        },
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("machine |wire| /* file */ :: encode() {} use wire.omg;", @mutable text) in |syntax|::ParseResult::Complete);
+    check(text.roots.used == 2 && text.roots.imports[0].components.start.arena_index == 2);
+    check(text.roots.imports[0].qualifiers.count == 1);
+    check(text.roots.members[0].source_span.span.start == 29 && text.roots.members[0].source_span.span.end == 35);
 }
 
 public machine test_attached_machine_path_and_missing_member()
@@ -461,14 +488,14 @@ public machine test_attached_machine_path_and_missing_member()
     crashes? Trap
 {
     mutable text: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine Type::Domain::op() {}", @mutable text) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine Type::Domain::encode() {}", @mutable text) in |syntax|::ParseResult::Complete);
     match text.roots.items[0] {
         |parser|::Root::Machine { declaration } -> {
             check(!declaration.spelling.found && declaration.file_qualifier.kind == |ids|::IDENT_KIND_MISSING);
             check(declaration.path.count == 3 && declaration.path.start.arena_index == 1);
             check(text.roots.members[1].source_span.span.start == 14 && text.roots.members[1].source_span.span.end == 20);
             let entry: |ids|::Identifier = |declarations|::entry_name(declaration.path, @text.roots.members[..]);
-            check(entry.source_span.span.start == 22 && entry.source_span.span.end == 24);
+            check(entry.source_span.span.start == 22 && entry.source_span.span.end == 28);
         },
         _ -> {
             crash Trap;

@@ -641,6 +641,46 @@ fn old_remains_an_ordinary_parameter_and_local_identifier() {
 }
 
 #[test]
+fn machine_qualifiers_belong_only_to_complete_paths() {
+    use crate::declarations::machines::{BodyLanguage, parse_machine};
+    use crate::token_input::cursor::Input;
+
+    for (source, expected_name) in [
+        ("|wire|::Frame::Header::() {}", None),
+        (
+            "|wire| /* file */ :: Frame :: Header :: encode() {}",
+            Some("|wire|::Frame::Header::encode"),
+        ),
+        ("|wire| /* file */ :: encode() {}", Some("|wire|::encode")),
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let source_id = source_text::SourceId(17);
+        let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
+        let file = crate::FileContext::default();
+        let mut input = Input::new(source_id, &tokens, &mut syntax);
+        input.file = Some(&file);
+        let result = parse_machine(&mut syntax, input, BodyLanguage::Omega);
+        let span = Span::new(0, source.len());
+        file.qualifiers.close_declaration(span, span, None);
+        let uses = file
+            .qualifiers
+            .take_occurrences(&syntax, &Default::default());
+        if let Some(expected_name) = expected_name {
+            let (machine, rest) = result.unwrap();
+            assert!(rest.is_empty());
+            assert_eq!(machine.name.as_str(&syntax), expected_name);
+            let [("wire", usage)] = uses.as_slice() else {
+                panic!("expected one qualifier in {source}");
+            };
+            assert_eq!(usage.offset, 0);
+        } else {
+            assert!(result.is_err());
+            assert!(uses.is_empty());
+        }
+    }
+}
+
+#[test]
 fn attached_machine_keeps_owner_and_entry_spans_separate() {
     for (owner, separator, expected_owner) in [
         ("Box", "::", "Box"),

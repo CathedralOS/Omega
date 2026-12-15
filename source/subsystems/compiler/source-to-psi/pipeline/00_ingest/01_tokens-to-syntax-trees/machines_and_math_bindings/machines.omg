@@ -50,21 +50,25 @@ public machine parse_machine_prefix(
     crashes? Trap
 {
     let head: u8 = |input|::cursor_code(stream, cursor);
-    let pos: u64 = cursor.pos;
+    let position: u64 = cursor.pos;
     let end: u64 = cursor.end;
     let initial: |declarations|::Machine = |declarations|::Machine { is_public: is_public, boundary: boundary, .. };
     transition {
         !|tokens|::compact_is_punctuation(head) || head == |input|::PUNCT_SEMICOLON ->
             parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used, trait_name, assembly_body),
-        pos >= end || end > stream.token_len || end > |tokens|::COMPACT_MAX_TOKENS -> MachineResult::Incomplete,
+        position >= end || end > stream.token_len || end > |tokens|::COMPACT_MAX_TOKENS -> MachineResult::Incomplete,
         // The two bars in a file-qualified path are not an operator binding.
-        trait_name.kind == |ids|::IDENT_KIND_MISSING && head == |input|::PUNCT_PIPE && |tokens|::code_at(@stream.kinds[pos..end], 2) == head ->
+        trait_name.kind == |ids|::IDENT_KIND_MISSING && head == |input|::PUNCT_PIPE && |tokens|::code_at(@stream.kinds[position..end], 2) == head ->
             parse_machine_path(source, page, parameters, table, stream, cursor, cursor, initial, generation, members, used, trait_name, assembly_body),
         _ -> {
-            let scanned: |operators|::OperatorSliceResult = |operators|::scan_operator_spelling(source, @stream.kinds[pos..end], @stream.starts[pos..end + 1]);
+            let scanned: |operators|::OperatorSliceResult = |operators|::scan_operator_spelling(
+                source,
+                @stream.kinds[position..end],
+                @stream.starts[position..end + 1]
+            );
             let count: u64 = scanned.tokens_consumed;
             transition {
-                count == 0 || count > end - pos -> MachineResult::Incomplete,
+                count == 0 || count > end - position -> MachineResult::Incomplete,
                 scanned.classification != |operators|::OPERATOR_KIND_VALID ->
                     MachineResult::InvalidOperator {
                         site: cursor,
@@ -73,7 +77,7 @@ public machine parse_machine_prefix(
                     },
                 _ -> {
                     mutable name: |input|::ParserCursor = cursor;
-                    name.pos = |input|::skip_trivia_within(stream, pos + count, end);
+                    name.pos = |input|::skip_trivia_within(stream, position + count, end);
                     mutable bound: |declarations|::Machine = initial;
                     bound.spelling = |semantics|::OperatorSpellingResult { found: true, op: scanned.spelling };
                     parse_machine_path(source, page, parameters, table, stream, cursor, name, bound, generation, members, used, trait_name, assembly_body)
@@ -100,72 +104,81 @@ machine parse_machine_path(
 ) -> MachineResult
     crashes? Trap
 {
-    let head: |input|::FileQualifierResult = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
-        true -> |input|::take_optional_file_qualifier(stream, cursor, generation),
-        false -> |input|::FileQualifierResult::Taken { qualifier: |ids|::ident_missing(), offset: 0, rest: cursor }
+    let is_requirement: bool = trait_name.kind != |ids|::IDENT_KIND_MISSING;
+    let head: |input|::FileQualifierResult = match is_requirement {
+        false -> |input|::take_optional_file_qualifier(stream, cursor, generation),
+        true -> |input|::FileQualifierResult::Taken { qualifier: |ids|::ident_missing(), offset: 0, rest: cursor }
     };
     transition head {
         |input|::FileQualifierResult::Expected { site, code } -> MachineResult::Expected { site: site, code: code },
-        |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
-            mutable item: |declarations|::Machine = header;
-            item.file_qualifier = qualifier;
-            item.qualifier_offset = offset;
-            path_members(source, page, parameters, table, stream, start, rest, item, generation, members, first, first, trait_name, assembly_body)
+        |input|::FileQualifierResult::Taken { qualifier, offset, rest as declaration_start } -> {
+            transition path_members(stream, declaration_start, generation, members, first, first, is_requirement) {
+                MachinePath::Refused { refusal } -> MachineResult::Refused { refusal: refusal },
+                MachinePath::QualifiedRequirement { site } -> MachineResult::QualifiedRequirement { site: site },
+                MachinePath::Incomplete -> MachineResult::Incomplete,
+                MachinePath::Parsed { path, entry_span, rest } -> {
+                    mutable initial: |declarations|::Machine = header;
+                    initial.file_qualifier = qualifier;
+                    initial.qualifier_offset = offset;
+                    initial.path = path;
+                    let syntax: |generics|::Syntax = match is_requirement {
+                        false -> |generics|::Syntax::MachineDeclaration,
+                        true -> |generics|::Syntax::RequirementSignature
+                    };
+                    transition |generics|::parse_generic_parameters(source, stream, rest, generation, syntax, table) {
+                        |generics|::Result::Incomplete -> MachineResult::Incomplete,
+                        |generics|::Result::Refused { error, site } -> MachineResult::Generic { error: error, site: site },
+                        |generics|::Result::Parsed { binders, after_header } -> {
+                            initial.generics = binders;
+                            transition |callable|::parse_signature(source, stream, after_header, initial, generation, is_requirement, parameters, table) {
+                                |callable|::Result::Parsed { declaration, after_signature } ->
+                                    parse_contracts(source, page, table, stream, start, after_signature, declaration, trait_name, assembly_body, entry_span),
+                                |callable|::Result::Refused { error, site } -> MachineResult::Signature { error: error, site: site },
+                                |callable|::Result::Incomplete -> MachineResult::Incomplete
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
+data MachinePath [copy] {
+    case Parsed(path: |spans|::PageHandleSpan, entry_span: |spans|::SyntaxSpan, rest: |input|::ParserCursor);
+    case Refused(refusal: |input|::ParseRefusal);
+    case QualifiedRequirement(site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+// Stage members in the caller's unused slots. Only the final member
+// supplies the entry span for contract diagnostics.
 machine path_members(
-    source: @[u8],
-    page: @mutable |declarations|::ClausePage,
-    parameters: @mutable |declarations|::ParameterPage,
-    table: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
-    start: |input|::ParserCursor,
     cursor: |input|::ParserCursor,
-    header: |declarations|::Machine,
     generation: u32,
     members: @mutable [|ids|::Identifier],
     first: u32,
     index: u32,
-    trait_name: |ids|::Identifier,
-    assembly_body: bool
-) -> MachineResult
+    is_requirement: bool
+) -> MachinePath
     requires first <= index
     terminates by 4294967295u32 - index
-    crashes? Trap
 {
     transition |input|::take_identifier(stream, cursor, generation) {
-        |input|::IdentifierResult::Refused { refusal } -> MachineResult::Refused { refusal: refusal },
+        |input|::IdentifierResult::Refused { refusal } -> MachinePath::Refused { refusal: refusal },
         |input|::IdentifierResult::Taken { member, rest } -> {
             transition index < 4294967295u32 && (index as u64) < members.length {
-                false -> MachineResult::Incomplete,
+                false -> MachinePath::Incomplete,
                 true -> {
                     members[index as u64] = member;
-                    let code: u8 = |input|::cursor_code(stream, rest);
-                    transition code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON {
+                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
                         true -> {
                             let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                             transition {
-                                trait_name.kind != |ids|::IDENT_KIND_MISSING -> MachineResult::QualifiedRequirement { site: rest },
-                                |input|::cursor_code(stream, next) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS -> MachineResult::Incomplete,
-                                _ ->
-                                    path_members(
-                                        source,
-                                        page,
-                                        parameters,
-                                        table,
-                                        stream,
-                                        start,
-                                        next,
-                                        header,
-                                        generation,
-                                        members,
-                                        first,
-                                        index + 1u32,
-                                        trait_name,
-                                        assembly_body
-                                    )
+                                is_requirement -> MachinePath::QualifiedRequirement { site: rest },
+                                |input|::cursor_code(stream, next) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS -> MachinePath::Incomplete,
+                                _ -> path_members(stream, next, generation, members, first, index + 1u32, is_requirement)
                             }
                         },
                         false -> {
@@ -173,45 +186,7 @@ machine path_members(
                                 start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
                                 count: (index - first) + 1u32
                             };
-                            mutable initial: |declarations|::Machine = header;
-                            initial.path = path;
-                            let syntax: |generics|::Syntax = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
-                                true -> |generics|::Syntax::MachineDeclaration,
-                                false -> |generics|::Syntax::RequirementSignature
-                            };
-                            transition |generics|::parse_generic_parameters(source, stream, rest, generation, syntax, table) {
-                                |generics|::Result::Incomplete -> MachineResult::Incomplete,
-                                |generics|::Result::Refused { error, site } -> MachineResult::Generic { error: error, site: site },
-                                |generics|::Result::Parsed { binders, after_header } -> {
-                                    initial.generics = binders;
-                                    transition |callable|::parse_signature(
-                                            source,
-                                            stream,
-                                            after_header,
-                                            initial,
-                                            generation,
-                                            trait_name.kind != |ids|::IDENT_KIND_MISSING,
-                                            parameters,
-                                            table
-                                        ) {
-                                        |callable|::Result::Parsed { declaration, after_signature } ->
-                                            parse_contracts(
-                                                source,
-                                                page,
-                                                table,
-                                                stream,
-                                                start,
-                                                after_signature,
-                                                declaration,
-                                                trait_name,
-                                                assembly_body,
-                                                member.source_span.span
-                                            ),
-                                        |callable|::Result::Refused { error, site } -> MachineResult::Signature { error: error, site: site },
-                                        |callable|::Result::Incomplete -> MachineResult::Incomplete
-                                    }
-                                }
-                            }
+                            MachinePath::Parsed { path: path, entry_span: member.source_span.span, rest: rest }
                         }
                     }
                 }
