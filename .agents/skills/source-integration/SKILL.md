@@ -47,6 +47,11 @@ a final transition arm for recursion, keep its decreasing measure and all
 refusal branches, then rerun the same checks. A passing check still needs
 execution through both Psi and native.
 
+When two checks fail creating package review sessions, check disk space
+and inode availability at the temporary path. Concurrent builds copy
+dependency inputs into separate sessions. Archive obsolete temporary
+projections and serialize the checks if the disk cannot fit both.
+
 If compilation grows before the first test, measure cache writes and resident
 memory independently. Trace the root test imports through package names and
 package-relative paths, including imports in nested files. Compare this set

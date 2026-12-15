@@ -84,6 +84,10 @@ The root application owns the policy instance. Compare the ordered pair of
 IDs with the calling instance in Rust Psi, including the shared storage
 entry. Linux and Windows together have four references to three distinct
 ABIs. A matching service surface alone does not prove the calling keys.
+Check runtime parameter IDs separately from the declaring application.
+They use the complete requirement and the source parameter name. Resolve
+parameter and return type spans in the published name pool. A nonzero
+length alone cannot detect an offset into the wrong surface.
 Verify retention and saved emission, wrong fingerprints, truncated
 bytes and absent targets. Report fixture-backed results separately until
 the installed plan produces the policy. On an interrupted comparison, confirm
