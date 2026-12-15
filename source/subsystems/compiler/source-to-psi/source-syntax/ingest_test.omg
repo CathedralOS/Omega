@@ -750,7 +750,9 @@ machine parse_signature_at_cursor(
     source: @[u8],
     file: @mutable |syntax|::ParsedText,
     cursor: |input|::ParserCursor
-) -> |machines|::MachineResult {
+) -> |machines|::MachineResult
+    crashes? Trap
+{
     |machines|::parse_machine_prefix(
         source,
         @mutable file.roots.clauses,
