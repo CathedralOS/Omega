@@ -1,6 +1,7 @@
 // A whole array lends its elements to a call. The parameter names the
 // slice, while the temporary place holds the shared reference descriptor.
 use production/field_projection.omg as projection;
+use production/stored_views.omg as views;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
 use production/storage_types.omg as storage;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
@@ -61,11 +62,33 @@ public machine nominal_element(
     }
 }
 
-// Only whole shared slice parameters reach this operation. Keep its
-// argument row for the operation that consumes the measured length.
+// A field may borrow storage inside another array. Check the declaration
+// at the end of the path against the source type before choosing the unit.
+public machine length_tag(
+    pool: @|types|::TypePool,
+    ty: u32,
+    source: |projection|::Place,
+    input: @|codec|::CanonicalPublishInput
+) -> u8 {
+    let tag: u8 = |codec|::collection_length_tag(input, source.storage);
+    let valid: bool = match tag {
+        |operations|::OP_FIXED_ARRAY_LENGTH -> |types|::type_kind(pool, |types|::reference_carrier(pool, ty)) == |types|::TY_KIND_ARRAY,
+        |operations|::OP_BYTE_SEQUENCE_LENGTH -> |views|::shared_bytes(pool, ty),
+        |operations|::OP_ELEMENT_VIEW_LENGTH -> |views|::shared_byte_list(pool, ty),
+        _ -> false
+    };
+    transition {
+        !valid || source.id == 0 -> 0,
+        source.access == |tags|::ACCESS_OWNED || source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW -> tag,
+        _ -> 0
+    }
+}
+
+// Keep the selected path on the argument reused by a following operation.
 public machine measure(
     input: @mutable |codec|::CanonicalPublishInput,
-    place: u64,
+    source: |projection|::Place,
+    tag: u8,
     producer: u64,
     result: |scalar|::ScalarValue
 ) -> bool {
@@ -75,10 +98,15 @@ public machine measure(
     transition {
         argument >= input.struct_args.length || item >= input.struct_ops.length || target >= input.ops.length -> false,
         _ -> {
-            input.struct_args[argument] = |codec|::PublishedStructArg { place_id: place, access: |tags|::ACCESS_SHARED_BORROW, .. };
+            input.struct_args[argument] = |codec|::PublishedStructArg {
+                place_id: source.id,
+                access: |tags|::ACCESS_SHARED_BORROW,
+                first_seg: source.first_seg,
+                seg_count: source.seg_count
+            };
             input.struct_arg_count = argument + 1;
             input.struct_ops[item] = |codec|::PublishedStructOp {
-                op_tag: |operations|::OP_ELEMENT_VIEW_LENGTH,
+                op_tag: tag,
                 result_kind: |blocks|::TAG_OP_RESULT_SCALAR,
                 first_a: argument as u32,
                 count_a: 1,

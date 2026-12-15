@@ -3593,7 +3593,7 @@ public machine push_field_copy(
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[slot];
             let valid: bool = match access {
-                |decl_tags|::ACCESS_SHARED_BORROW -> count != 0 && shared_byte_view(row),
+                |decl_tags|::ACCESS_SHARED_BORROW -> count != 0 && (shared_byte_view(row) || shared_byte_list(input, row)),
                 |decl_tags|::ACCESS_OWNED ->
                     (row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM) && !row.owns_linear_claim && row.descriptor_cleanup,
                 _ -> false
@@ -3747,6 +3747,37 @@ machine shared_byte_view(
     spec: PublishedStructuralTypeSpec
 ) -> bool {
     spec.shape_tag == |stype|::TAG_BYTE_SEQUENCE && spec.has_target_access && spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
+}
+
+machine shared_byte_list(
+    input: @CanonicalPublishInput,
+    spec: PublishedStructuralTypeSpec
+) -> bool {
+    let element: u64 = spec.target_type;
+    spec.shape_tag == |stype|::TAG_ELEMENT_VIEW && spec.has_target_access && spec.target_access == |decl_tags|::ACCESS_SHARED_BORROW && element > 0
+        && element <= input.structural_type_count && element <= input.structural_types.length && input.structural_types[element - 1].id == element
+        && shared_byte_view(input.structural_types[element - 1])
+}
+
+// The declaration identifies the kind of measurement. A borrowed list
+// contains descriptors, so its length counts elements, never backing bytes.
+public machine collection_length_tag(
+    input: @CanonicalPublishInput,
+    storage: u64
+) -> u8 {
+    transition {
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            transition {
+                row.id != storage -> 0,
+                row.shape_tag == |stype|::TAG_FIXED_ARRAY -> |sop_enc|::OP_FIXED_ARRAY_LENGTH,
+                shared_byte_view(row) -> |sop_enc|::OP_BYTE_SEQUENCE_LENGTH,
+                shared_byte_list(input, row) -> |sop_enc|::OP_ELEMENT_VIEW_LENGTH,
+                _ -> 0
+            }
+        }
+    }
 }
 
 public data ArrayIndex [copy] {
