@@ -16,6 +16,7 @@ use {build_package_review}/declaration_and_contract_closure.omg as pkg_closure;
 use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as prov_closure;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
+use {compiler_project_build_driver}/driver.omg as project_build_driver;
 
 public const ROOT_BUILD_READY: u8 = 0u8;
 public const ROOT_BUILD_ERR_MEASUREMENT: u8 = 1u8;
@@ -148,4 +149,56 @@ public machine plan_manifest(
     out_plan: @mutable |manifest_planner|::ValidatedBuildPlan
 ) {
     |manifest_planner|::plan_build_manifest(manifest, manifest_relative_path, requested_target_name, request, out_plan);
+}
+
+public machine run_project_build_driver(
+    requested_target_name: @[u8],
+    setting_field_name: @[u8],
+    explicit_elf_interpreter_path: @[u8],
+    settings_request: @|project_build_driver|::SettingsPhaseRequest,
+    provider_declaration_path: @[u8],
+    provider_requirement_name: @[u8],
+    provider_request: @|project_build_driver|::ProviderPhaseRequest,
+    session_root_path: @[u8],
+    candidate_staging_path: @[u8],
+    tool_relative_path: @[u8],
+    evaluation_request: @|project_build_driver|::EvaluationPhaseRequest,
+    test_group_tag: @[u8],
+    wasi_private_relative_path: @[u8],
+    project_build_request: @|project_build_driver|::ProjectBuildPhaseRequest,
+    workspace_root_path: @[u8],
+    requested_output_rel_path: @[u8],
+    candidate_output_abs_path: @[u8],
+    target_dir_component: @[u8],
+    existing_owner_contents: @[u8],
+    output_filename: @[u8],
+    publication_text_pool: @[u8],
+    publication_request: @|project_build_driver|::PublicationPhaseRequest,
+    out_report: @mutable |project_build_driver|::ProjectBuildPipelineReport
+) {
+    |project_build_driver|::execute_project_build_pipeline(
+        requested_target_name,
+        setting_field_name,
+        explicit_elf_interpreter_path,
+        settings_request,
+        provider_declaration_path,
+        provider_requirement_name,
+        provider_request,
+        session_root_path,
+        candidate_staging_path,
+        tool_relative_path,
+        evaluation_request,
+        test_group_tag,
+        wasi_private_relative_path,
+        project_build_request,
+        workspace_root_path,
+        requested_output_rel_path,
+        candidate_output_abs_path,
+        target_dir_component,
+        existing_owner_contents,
+        output_filename,
+        publication_text_pool,
+        publication_request,
+        out_report
+    );
 }

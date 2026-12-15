@@ -1,0 +1,897 @@
+// Comprehensive positive and negative-twin tests for the canonical
+// `compiler_project_build_driver` pipeline across all 5 build phases:
+// settings resolution, provider admission & roster settlement, build-time
+// evaluation & capability/budget guards, project-build & test-group planning,
+// and output-directory preparation & product publication staging.
+
+use driver.omg as drv;
+use {backend_target}/target_profile.omg;
+use {compiler_build_settings}/normalized_settings.omg as settings_norm;
+use {compiler_build_settings}/settings_extract.omg;
+use {compiler_build_providers}/acceptance.omg as provider_acceptance;
+use {compiler_build_providers}/selections.omg as provider_selections;
+use {build_provider_schema_method_validation}/schema_method_validation.omg as schema_validation;
+use {build_providers_settled_roster}/settled_roster.omg;
+use {build_provider_closure_recovery}/closure_recovery.omg;
+use {build_time_evaluation}/demand.omg as build_demand;
+use {build_time_evaluation}/scalars.omg as build_scalars;
+use {compiler_build_model}/contracts.omg as model_contracts;
+use {build_evaluation_activation}/lifecycle_and_coordinator.omg as activation_lifecycle;
+use {build_evaluation_activation}/project_and_providers.omg as activation_project;
+use {build_evaluation_activation}/source_join.omg as activation_source_join;
+use {build_evaluation_admission}/provider_execution.omg as eval_provider_exec;
+use {build_evaluation_result}/compile_failure.omg as eval_failure;
+use {compiler_project_build}/project_build.omg;
+use {product_publication}/output.omg as pub_output;
+use {product_publication}/output_directory.omg as pub_output_dir;
+use {product_publication}/publication.omg as pub_files;
+use {build_registered_tests_observations}/plan_and_wasm.omg as test_plan;
+use {build_registered_tests_observations}/orchestration_contracts.omg as test_orchestration;
+use {build_planning_source}/build_recheck.omg;
+
+public trait ProjectBuildDriverTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_nonzero_digest(
+    seed_byte: u8
+) -> [u8; 32] {
+    [
+        seed_byte,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ]
+}
+
+machine make_valid_settings_request(
+) -> |drv|::SettingsPhaseRequest {
+    |drv|::SettingsPhaseRequest {
+        setting_field_shape_kind: |settings_extract|::SHAPE_PRIMITIVE_SCALAR,
+        setting_field_is_erased: false,
+        setting_array_has_literal_extent: true,
+        proof_expansion_terms_raw: 64u64,
+        build_opt_tags: [1u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        build_opt_count: 2u64,
+        rollback_opt_tags: [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        rollback_opt_count: 1u64,
+        disable_all_optimizations: false,
+        x86_deployment_claim: |settings_norm|::X86_CLAIM_AVX_FMA3,
+        has_explicit_elf_interpreter: true,
+        tests_disabled: false
+    }
+}
+
+machine make_valid_provider_request(
+) -> |drv|::ProviderPhaseRequest {
+    let pkg_digest: [u8; 32] = make_nonzero_digest(0x11u8);
+    let schema_digest: [u8; 32] = make_nonzero_digest(0x22u8);
+    let plan_digest: [u8; 32] = make_nonzero_digest(0x33u8);
+    let empty_method: |provider_selections|::SchemaMethodSummary = |provider_selections|::SchemaMethodSummary {
+        requirement_id: 0u64,
+        is_template: false,
+        has_calling_commitment: false
+    };
+    let empty_row: |provider_selections|::PlanRowSummary = |provider_selections|::PlanRowSummary {
+        requirement_id: 0u64,
+        declared_requirement_id: 0u64,
+        binding_kind: 0u8,
+        has_calling_signature: false,
+        numeric_arg: 0i64,
+        machine_id: 0u64,
+        machine_pkg_id: 0u64
+    };
+    let empty_selected: |provider_selections|::SelectedPlanSummary = |provider_selections|::SelectedPlanSummary {
+        report_fingerprint: 0u64,
+        slot_id: 0u64,
+        target_id: 0u64,
+        provider_id: 0u64,
+        receiver_mask: 0u64,
+        origin_pkg_id: 0u64
+    };
+    let empty_desc: |settled_roster|::PlanDescriptor = |settled_roster|::PlanDescriptor {
+        identity: 0u64,
+        boundary_slot: 0u64,
+        toolchain_settled: false
+    };
+    |drv|::ProviderPhaseRequest {
+        binding_role: |provider_acceptance|::ROLE_CONSOLE_IO,
+        package_digest: pkg_digest,
+        schema_digest: schema_digest,
+        selected_plan_digest: plan_digest,
+        permitted_authority_mask: |provider_acceptance|::AUTH_PROCESS_OUTPUT,
+        duplicate_permission_req: false,
+        plan_header: |schema_validation|::PlanHeaderCheck {
+            numeric_realization_count: 0u64,
+            row_count: 1u64,
+            has_provider_declaration: true,
+            provider_declaration_empty: false,
+            receiver_roster_valid: true,
+            selection_name_empty: false,
+            trait_name_empty: false
+        },
+        plan_id: 100u64,
+        slot_id: 10u64,
+        origin_package_id: 7u64,
+        has_provider_type: true,
+        schema_methods: [
+            |provider_selections|::SchemaMethodSummary {
+                requirement_id: 1001u64,
+                is_template: false,
+                has_calling_commitment: true
+            },
+            empty_method,
+            empty_method,
+            empty_method
+        ],
+        schema_method_count: 1u64,
+        plan_rows: [
+            |provider_selections|::PlanRowSummary {
+                requirement_id: 1001u64,
+                declared_requirement_id: 1001u64,
+                binding_kind: |provider_selections|::BINDING_IMPORT,
+                has_calling_signature: true,
+                numeric_arg: 0i64,
+                machine_id: 55u64,
+                machine_pkg_id: 7u64
+            },
+            empty_row,
+            empty_row,
+            empty_row
+        ],
+        plan_row_count: 1u64,
+        selected_plans: [
+            |provider_selections|::SelectedPlanSummary {
+                report_fingerprint: 7001u64,
+                slot_id: 10u64,
+                target_id: 2u64,
+                provider_id: 100u64,
+                receiver_mask: 1u64,
+                origin_pkg_id: 7u64
+            },
+            |provider_selections|::SelectedPlanSummary {
+                report_fingerprint: 7002u64,
+                slot_id: 20u64,
+                target_id: 2u64,
+                provider_id: 200u64,
+                receiver_mask: 2u64,
+                origin_pkg_id: 8u64
+            },
+            empty_selected,
+            empty_selected
+        ],
+        selected_plan_count: 2u64,
+        roster_descriptors: [
+            |settled_roster|::PlanDescriptor {
+                identity: 7001u64,
+                boundary_slot: 10u64,
+                toolchain_settled: true
+            },
+            |settled_roster|::PlanDescriptor {
+                identity: 7002u64,
+                boundary_slot: 20u64,
+                toolchain_settled: false
+            },
+            empty_desc,
+            empty_desc
+        ],
+        roster_descriptor_count: 2u64,
+        recovered_settled_ids: [7001u64, 0u64, 0u64, 0u64],
+        recovered_settled_count: 1u64,
+        recovery_comparison: |closure_recovery|::CandidateRecoveryComparison {
+            plans_preserved: true,
+            toolchain_identities_preserved: true,
+            all_recovered_identities_retained: true,
+            report_fingerprint_matches: true,
+            reach_resolutions_match: true,
+            specializations_match: true,
+            external_applications_match: true,
+            identity_table_matches: true
+        },
+        resolved_service_ids: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        resolved_service_count: 2u64,
+        upper_bound_service_ids: [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        upper_bound_service_count: 3u64
+    }
+}
+
+machine make_valid_evaluation_request(
+) -> |drv|::EvaluationPhaseRequest {
+    let empty_job: |build_demand|::Job = |build_demand|::Job {
+        deps_start: 0u64,
+        deps_len: 0u64,
+        application_id: 0u64,
+        is_entry: false,
+        already_observed: false,
+        additional_results: false
+    };
+    let empty_binding: |eval_provider_exec|::BoundaryHostBinding = |eval_provider_exec|::BoundaryHostBinding { boundary_identity: 0u64, binding_kind: 0u8 };
+    |drv|::EvaluationPhaseRequest {
+        usage_schema_version: |model_contracts|::CURRENT_USAGE_SCHEMA_VERSION,
+        work_schedule_marker: |model_contracts|::CURRENT_WORK_SCHEDULE_MARKER,
+        sponsor_work_budget: 1000u64,
+        sponsor_log_bytes_limit: 4096u64,
+        sponsor_fs_attempts_limit: 16u64,
+        invocation_work_budget: 500u64,
+        work_units_to_charge: 120u64,
+        log_bytes_to_charge: 256u64,
+        fs_attempts_to_charge: 2u64,
+        has_deployment: true,
+        deployment_target_hash: 0xAABBCCDDu64,
+        address_model: |build_scalars|::AddressModelSpec {
+            target_hash: 0xAABBCCDDu64,
+            semantics_version: 1u32,
+            present: true,
+            is_address_carrier: true
+        },
+        has_import_realizations: true,
+        missing_provider_count: 0u64,
+        unrealized_import_count: 0u64,
+        external_completion_count: 0u64,
+        demand_jobs: [
+            |build_demand|::Job {
+                deps_start: 0u64,
+                deps_len: 0u64,
+                application_id: 1u64,
+                is_entry: false,
+                already_observed: false,
+                additional_results: false
+            },
+            |build_demand|::Job {
+                deps_start: 0u64,
+                deps_len: 1u64,
+                application_id: 2u64,
+                is_entry: true,
+                already_observed: false,
+                additional_results: false
+            },
+            empty_job,
+            empty_job,
+            empty_job,
+            empty_job,
+            empty_job,
+            empty_job
+        ],
+        demand_job_count: 2u64,
+        demand_deps: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        demand_dep_count: 1u64,
+        has_packages_custody: true,
+        packages_root_id: 42u64,
+        has_anonymous_source: false,
+        entry_span_source_id: 9u32,
+        selected_source_id: 9u32,
+        selections_admitted: true,
+        artifact_only: false,
+        required_output_count: 1u64,
+        has_executable_roots_or_providers: true,
+        host_bindings: [
+            |eval_provider_exec|::BoundaryHostBinding {
+                boundary_identity: 10u64,
+                binding_kind: |eval_provider_exec|::HOST_BINDING_FILESYSTEM
+            },
+            |eval_provider_exec|::BoundaryHostBinding {
+                boundary_identity: 10u64,
+                binding_kind: |eval_provider_exec|::HOST_BINDING_FILESYSTEM
+            },
+            |eval_provider_exec|::BoundaryHostBinding {
+                boundary_identity: 20u64,
+                binding_kind: |eval_provider_exec|::HOST_BINDING_REQUEST
+            },
+            empty_binding
+        ],
+        host_binding_count: 3u64,
+        demands_live_datagram: false,
+        network_grant_kind: |eval_provider_exec|::NETWORK_GRANT_OFFLINE,
+        network_peer_v4: [127u8, 0u8, 0u8, 1u8],
+        network_peer_port: 8080u16,
+        network_peer_max_bytes: 512u16,
+        off_machine_consent_granted: false,
+        demands_sandbox_write: true,
+        has_diagnostic_output_limit: true,
+        filesystem_action: |eval_provider_exec|::FILESYSTEM_ACTION_MUTATE,
+        has_captured_files: true,
+        has_private_staging: true,
+        staging_add_entries: 4u64,
+        staging_add_bytes: 2048u64,
+        staging_object_extent: 1024u64,
+        is_evaluate_entry: true
+    }
+}
+
+machine make_valid_project_build_request(
+) -> |drv|::ProjectBuildPhaseRequest {
+    let stage_one_prep: |project_build|::PreparedPlanningStage = |project_build|::PreparedPlanningStage {
+        preparations: |project_build|::empty_preparations(),
+        evaluation: |project_build|::empty_prepared_evaluation(),
+        source: |project_build|::empty_planning_source()
+    };
+    let returned_template: |project_build|::ReturnedBuildSummary = |project_build|::ReturnedBuildSummary {
+        declaration_kind: |project_build|::BUILD_DECLARATION_APPLICATION,
+        has_successor_source: false,
+        successor_entry_path_hash: 0u64,
+        successor_capture: |project_build|::empty_captured_source(),
+        has_successor_directory: false,
+        successor_directories_digest: 0u64,
+        has_dependency_validation: false,
+        product_selection_composition: |project_build|::COMPOSITION_MODE_NONE,
+        join_preacquired_ok: true,
+        complete_with_sources_ok: true,
+        complete_successor_ok: true,
+        source_result_ok: true,
+        observe_declaration_ok: true,
+        settle_workspace_ok: true,
+        validation_request_count: 0u64,
+        validation_resolution_ok: true,
+        record_return_ok: true
+    };
+    let empty_finish: |project_build|::FinishSuccessorInput = |project_build|::FinishSuccessorInput {
+        libraries_digest: 0u64,
+        freeze_ok: true,
+        frozen_capture: |project_build|::empty_captured_source(),
+        computed_path_hash: 0u64,
+        computed_providers_digest: 0u64,
+        has_source_owner: false,
+        source_owner_digest: 0u64,
+        stage_dependency_validation_count: 0u64,
+        stage_has_independent_composition_request: false,
+        stage_validation_start: 0u64,
+        stage_validation_count: 0u64,
+        stage_restricted_start: 0u64,
+        stage_restricted_count: 0u64,
+        retained_build_file_count: 0u64
+    };
+    let stage_descriptor: |project_build|::RecursiveStageDescriptor = |project_build|::RecursiveStageDescriptor {
+        stage: stage_one_prep,
+        returned_template: returned_template,
+        expected_issuer: |project_build|::empty_captured_source(),
+        check_issuer: false,
+        is_successor_stage: false,
+        finish_input: empty_finish,
+        step_start: 0u64,
+        step_count: 1u64
+    };
+    let return_step: |project_build|::ActivationStepEvent = |project_build|::ActivationStepEvent {
+        step_kind: |project_build|::TERMINAL_BUILD_STEP_RETURNED,
+        step_elapsed_us: 10u64,
+        action_elapsed_us: 0u64,
+        query_answer_ok: true,
+        provide_install_ok: true,
+        prepare_service_ok: true,
+        prepare_record_ok: true,
+        prepare_purpose: |project_build|::DEPENDENCY_PURPOSE_PRODUCT,
+        prepare_request_ordinal: 0u64,
+        prepared_dependency: |project_build|::PreparedDependencyAnswer {
+            inputs: |project_build|::empty_package_inputs(),
+            alias_hash: 0u64,
+            has_child_build_source: false,
+            child_build_source_digest: 0u64,
+            has_generated_handoff: false,
+            generated_handoff_digest: 0u64
+        }
+    };
+    let empty_issued: |project_build|::IssuedBuildRequestSummary = |project_build|::IssuedBuildRequestSummary {
+        is_dependency_request: false,
+        purpose: |project_build|::DEPENDENCY_PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_hash: 0u64
+    };
+    |drv|::ProjectBuildPhaseRequest {
+        planning_services: |project_build|::PlanningServiceGrants {
+            has_query_service: true,
+            has_dependency_service: true,
+            has_validation_service: true,
+            has_declared_source_service: true,
+            has_provider_service: true
+        },
+        stage_descriptors: [stage_descriptor, stage_descriptor],
+        stage_count: 1u64,
+        step_events: [return_step, return_step, return_step, return_step],
+        step_event_count: 1u64,
+        issued_requests: [empty_issued, empty_issued],
+        issued_request_count: 0u64,
+        activation_state: |activation_lifecycle|::ACTIVATION_STATE_RUNNING,
+        interpreter_status: |activation_lifecycle|::INTERPRETER_STATUS_COMPLETE_UNIT,
+        product_variant: |activation_project|::PRODUCT_VARIANT_APPLICATION,
+        artifact_only_request_count: 0u64,
+        provider_decl_matches: true,
+        provider_req_matches: true,
+        provider_app_matches: true,
+        provider_has_code: true,
+        provider_demanded_boundaries: 1u64,
+        declaration_kind: |activation_source_join|::BUILD_DECLARATION_APPLICATION,
+        has_dependency_requests: true,
+        supplied_library_count: 1u64,
+        has_source_join: true,
+        joined_source_digest: 0x55667788u64,
+        has_completion_inputs: true,
+        completion_source_digest: 0x55667788u64,
+        completion_package_count: 2u64,
+        subject_validation: |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK,
+        folded_under_providers: false,
+        owed_product_token: 901u64,
+        checked_product_token: 901u64,
+        checked_succeeded: true,
+        query_operation_tag: 0u8,
+        query_description_role: 0u8,
+        test_target_code: 2u64,
+        test_target_known: true,
+        test_engine_code: 1u64,
+        test_policy_code: 1u64,
+        requested_test_selectors: |test_plan|::TestSelectorMasks { groups: 1u32, tags: 2u32, excluded_tags: 0u32 },
+        registered_test_selectors: |test_plan|::TestSelectorMasks { groups: 3u32, tags: 6u32, excluded_tags: 0u32 },
+        test_target_profile: |test_plan|::TARGET_PROFILE_LINUX_X64,
+        host_profile: |test_plan|::TARGET_PROFILE_LINUX_X64,
+        is_windows_host: false,
+        test_private_filesystem: false,
+        test_execution_mode: |test_plan|::EXECUTION_MODE_COMPARE,
+        has_retained_wasm_test: false,
+        has_retained_native_test: true,
+        test_can_exit: true,
+        test_temp_dir_ok: true,
+        test_publish_ok: true,
+        test_has_checked_executable: true
+    }
+}
+
+machine make_valid_publication_request(
+) -> |drv|::PublicationPhaseRequest {
+    // Pool layout: "svc::write"(0..10), "libcomp.so"(10..20), "omega_write"(20..31), "notes.txt"(31..40)
+    let export_row: |pub_files|::ComponentExportRow = |pub_files|::ComponentExportRow {
+        target_tag: |target_profile|::PROFILE_LINUX_X64,
+        locator_hash: 101u64,
+        description_hash: 202u64,
+        requirement: |pub_files|::TextSpan { start: 0u64, len: 10u64 },
+        image_filename: |pub_files|::TextSpan { start: 10u64, len: 10u64 },
+        export_symbol: |pub_files|::TextSpan { start: 20u64, len: 11u64 }
+    };
+    let companion_row: |pub_files|::CompanionFileRow = |pub_files|::CompanionFileRow {
+        filename: |pub_files|::TextSpan { start: 31u64, len: 9u64 },
+        contents_hash: 999u64
+    };
+    |drv|::PublicationPhaseRequest {
+        is_native_product: true,
+        requested_native_kind: |pub_output|::NATIVE_ID_DIRECT,
+        target_object_format: |pub_output|::OBJ_FMT_ELF,
+        has_runtime_provisions: true,
+        component_count: 1u64,
+        native_identity_hash: 0xCAFEu64,
+        has_psi_publication_metadata: true,
+        psi_manifest_hash: 0x1111u64,
+        psi_semantic_hash: 0x2222u64,
+        psi_byte_len: 4096u64,
+        windows_host: false,
+        admitted_dir_identity: |pub_output_dir|::ObjectIdentity::Known { dev: 7u64, ino: 42u64 },
+        observed_dir_identity: |pub_output_dir|::ObjectIdentity::Known { dev: 7u64, ino: 42u64 },
+        check_existing_owner_record: false,
+        expected_export_target_tag: |target_profile|::PROFILE_LINUX_X64,
+        export_rows: [export_row, export_row],
+        export_row_count: 1u64,
+        component_filename_spans: [
+            |pub_files|::TextSpan { start: 10u64, len: 10u64 },
+            |pub_files|::TextSpan { start: 10u64, len: 10u64 }
+        ],
+        component_filename_count: 1u64,
+        companion_rows: [companion_row, companion_row],
+        companion_row_count: 1u64
+    }
+}
+
+public machine test_positive_end_to_end_project_build_and_publication()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
+    let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    let project_req: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    let pub_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    let text_pool: [u8; 40] = "svc::writelibcomp.soomega_writenotes.txt";
+
+    mutable report: |drv|::ProjectBuildPipelineReport;
+    |drv|::execute_project_build_pipeline(
+        "linux_x86_64",
+        "proof",
+        "/lib64/ld-linux-x86-64.so.2",
+        @settings_req,
+        "core/console/ConsoleIo",
+        "write_stdout",
+        @provider_req,
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        @evaluation_req,
+        "unit_suite",
+        "fixtures/data.bin",
+        @project_req,
+        "/workspace",
+        "build/out",
+        "/workspace/build/out",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @text_pool[..],
+        @pub_req,
+        @mutable report
+    );
+
+    require_true(report.status == |drv|::DRIVER_OK);
+    require_true(report.failed_phase == |drv|::PHASE_NONE);
+    require_true(report.settings.target_profile == |target_profile|::PROFILE_LINUX_X64);
+    require_true(report.settings.rollback_applied);
+    require_true(report.settings.has_effective_elf_interpreter);
+    require_true(report.settings.x86_feature_bits != 0u32);
+    require_true(report.providers.admitted_plan_count == 2u64);
+    require_true(report.providers.settled_roster_count == 1u64);
+    require_true(report.evaluation.scheduled_jobs == 2u64);
+    require_true(report.evaluation.executed_entries == 1u64);
+    require_true(report.evaluation.charged_work_units == 120u64);
+    require_true(report.evaluation.unique_host_bindings == 2u64);
+    require_true(report.evaluation.scope_capture_required);
+    require_true(report.project_build.stages_completed == 1u64);
+    require_true(report.project_build.settled_subject_validation == |build_recheck|::SUBJECT_VALIDATION_CHECKED);
+    require_true(report.project_build.psi_tests_scheduled && report.project_build.native_tests_scheduled);
+    require_true(report.project_build.staged_test_kind == |test_orchestration|::STAGED_KIND_NATIVE);
+    require_true(report.publication.output_kind == |pub_output|::OUTPUT_RETAINED_NATIVE_ARTIFACT);
+    require_true(report.publication.can_retain_psi);
+    require_true(report.publication.build_dir_path_len > 0u64);
+    require_true(report.publication.owner_record_len > 0u64);
+    require_true(report.publication.export_index_len > 27u64);
+
+    // Positive Wasm publication twin: companion `.wit` file is derived for Wasm artifacts.
+    mutable wasm_pub_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    wasm_pub_req.requested_native_kind = |pub_output|::NATIVE_ID_WASM;
+    wasm_pub_req.target_object_format = |pub_output|::OBJ_FMT_WASM;
+    let wasm_pub_res: |drv|::PublicationPhaseResult = |drv|::stage_and_publish_product(
+        "/workspace",
+        "build/wasm",
+        "/workspace/build/wasm",
+        "wasm32_wasi_p2",
+        "",
+        "demo_app.wasm",
+        @text_pool[..],
+        @wasm_pub_req
+    );
+    require_true(wasm_pub_res.status == |drv|::DRIVER_OK);
+    require_true(wasm_pub_res.companion_wit_len == 12u64);
+}
+
+public machine test_negative_settings_and_provider_refusal_twins()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    let base_settings: |drv|::SettingsPhaseRequest = make_valid_settings_request();
+
+    // Negative twin 1: unknown target fails closed at settings phase.
+    let bad_target: |drv|::SettingsPhaseResult = |drv|::resolve_and_validate_settings("mips_unknown", "proof", "/lib64/ld-linux-x86-64.so.2", @base_settings);
+    require_true(bad_target.status == |drv|::DRIVER_ERR_UNKNOWN_TARGET);
+
+    // Negative twin 2: duplicate optimization tags fail closed.
+    mutable dup_opt_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
+    dup_opt_req.build_opt_tags = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let dup_opt_res: |drv|::SettingsPhaseResult = |drv|::resolve_and_validate_settings("linux_x86_64", "proof", "/lib64/ld-linux-x86-64.so.2", @dup_opt_req);
+    require_true(dup_opt_res.status == |drv|::DRIVER_ERR_OPTIMIZATION_CONFLICT);
+
+    // Negative twin 3: relative ELF interpreter path fails closed.
+    let rel_elf_res: |drv|::SettingsPhaseResult = |drv|::resolve_and_validate_settings("linux_x86_64", "proof", "relative/ld.so", @base_settings);
+    require_true(rel_elf_res.status == |drv|::DRIVER_ERR_ELF_INTERPRETER_INVALID);
+
+    // Negative twin 4: unauthorized console authority (FILESYSTEM bit on ROLE_CONSOLE_IO) fails closed.
+    mutable bad_perm_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    bad_perm_req.permitted_authority_mask = |provider_acceptance|::AUTH_FILESYSTEM;
+    let bad_perm_res: |drv|::ProviderPhaseResult = |drv|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @bad_perm_req);
+    require_true(bad_perm_res.status == |drv|::DRIVER_ERR_PROVIDER_PERMISSIONS);
+
+    // Negative twin 5: duplicate provider slot across selected plans fails closed.
+    mutable dup_slot_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    dup_slot_req.selected_plans[1].slot_id = 10u64;
+    let dup_slot_res: |drv|::ProviderPhaseResult = |drv|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @dup_slot_req);
+    require_true(dup_slot_res.status == |drv|::DRIVER_ERR_PROVIDER_DUPLICATE_OR_CONFLICT);
+
+    // Negative twin 6: resolved service reach escaping declared upper bound fails closed.
+    mutable bad_reach_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    bad_reach_req.resolved_service_ids = [10u64, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let bad_reach_res: |drv|::ProviderPhaseResult = |drv|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @bad_reach_req);
+    require_true(bad_reach_res.status == |drv|::DRIVER_ERR_PROVIDER_REACH_BOUND);
+}
+
+public machine test_negative_evaluation_capability_budget_and_cycle_twins()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    // Negative twin 1: work units exceeding sponsor/invocation budget fails closed.
+    mutable over_budget_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    over_budget_req.work_units_to_charge = 600u64;
+    let over_budget_res: |drv|::EvaluationPhaseResult = |drv|::admit_build_time_evaluation(
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        @over_budget_req
+    );
+    require_true(over_budget_res.status == |drv|::DRIVER_ERR_BUDGET_EXHAUSTED);
+
+    // Negative twin 2: cyclic build-time demand graph (job 1 <-> job 2) fails closed.
+    mutable cyclic_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    cyclic_req.demand_jobs[0].deps_start = 1u64;
+    cyclic_req.demand_jobs[0].deps_len = 1u64;
+    cyclic_req.demand_deps = [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    cyclic_req.demand_dep_count = 2u64;
+    let cyclic_res: |drv|::EvaluationPhaseResult = |drv|::admit_build_time_evaluation(
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        @cyclic_req
+    );
+    require_true(cyclic_res.status == |drv|::DRIVER_ERR_DEMAND_CYCLE_OR_ORDER);
+
+    // Negative twin 3: off-machine UDP peer without explicit consent fails closed with consent-required summary.
+    mutable net_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    net_req.demands_live_datagram = true;
+    net_req.network_grant_kind = |eval_provider_exec|::NETWORK_GRANT_WITH_PEER;
+    net_req.network_peer_v4 = [198u8, 51u8, 100u8, 10u8];
+    net_req.off_machine_consent_granted = false;
+    let net_res: |drv|::EvaluationPhaseResult = |drv|::admit_build_time_evaluation(
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        @net_req
+    );
+    require_true(net_res.status == |drv|::DRIVER_ERR_CAPABILITY_NETWORK);
+    require_true(net_res.compile_failure.kind == |eval_failure|::FAILURE_CONSENT_REQUIRED);
+
+    // Negative twin 4: conflicting host bindings on same boundary identity fail closed.
+    mutable conflict_binding_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    conflict_binding_req.host_bindings[1].binding_kind = |eval_provider_exec|::HOST_BINDING_BINDING;
+    let conflict_binding_res: |drv|::EvaluationPhaseResult = |drv|::admit_build_time_evaluation(
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        @conflict_binding_req
+    );
+    require_true(conflict_binding_res.status == |drv|::DRIVER_ERR_HOST_BINDING_CONFLICT);
+
+    // Negative twin 5: staging path escaping session root via `..` fails closed.
+    let base_eval_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    let escape_res: |drv|::EvaluationPhaseResult = |drv|::admit_build_time_evaluation(
+        "/workspace/staging",
+        "/workspace/staging/../../etc/passwd",
+        "tools/codegen",
+        @base_eval_req
+    );
+    require_true(escape_res.status == |drv|::DRIVER_ERR_STAGING_PATH_ESCAPE);
+
+    // Negative twin 6: unsafe relative tool path with `..` fails closed.
+    let unsafe_tool_res: |drv|::EvaluationPhaseResult = |drv|::admit_build_time_evaluation(
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "../outside/tool",
+        @base_eval_req
+    );
+    require_true(unsafe_tool_res.status == |drv|::DRIVER_ERR_PROGRAM_PATH_UNSAFE);
+}
+
+public machine test_negative_project_build_and_publication_twins()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    // Negative twin 1: source-join completion digest mismatch fails closed.
+    mutable bad_join_req: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    bad_join_req.completion_source_digest = 0xDEADBEEFu64;
+    let bad_join_res: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("unit_suite", "fixtures/data.bin", @bad_join_req);
+    require_true(bad_join_res.status == |drv|::DRIVER_ERR_SOURCE_JOIN);
+
+    // Negative twin 2: unknown test selector bit fails closed.
+    mutable bad_selector_req: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    bad_selector_req.requested_test_selectors.groups = 8u32;
+    let bad_selector_res: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("unit_suite", "fixtures/data.bin", @bad_selector_req);
+    require_true(bad_selector_res.status == |drv|::DRIVER_ERR_TEST_SELECTOR_UNKNOWN);
+
+    // Negative twin 3: escaping WASI private test path fails closed.
+    let valid_proj_req: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    let bad_wasi_res: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("unit_suite", "../secret.txt", @valid_proj_req);
+    require_true(bad_wasi_res.status == |drv|::DRIVER_ERR_TEST_STAGING_FAILED);
+
+    // Negative twin 4: escaping publication output directory fails closed.
+    let text_pool: [u8; 40] = "svc::writelibcomp.soomega_writenotes.txt";
+    let valid_pub_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    let escape_pub_res: |drv|::PublicationPhaseResult = |drv|::stage_and_publish_product(
+        "/workspace",
+        "../outside",
+        "/workspace/../outside",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @text_pool[..],
+        @valid_pub_req
+    );
+    require_true(escape_pub_res.status == |drv|::DRIVER_ERR_OUTPUT_DIR_UNSAFE);
+
+    // Negative twin 5: aliased `.omega-owner` record fails closed.
+    mutable aliased_owner_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    aliased_owner_req.check_existing_owner_record = true;
+    let aliased_owner_res: |drv|::PublicationPhaseResult = |drv|::stage_and_publish_product(
+        "/workspace",
+        "build/out",
+        "/workspace/build/out",
+        "linux_x86_64",
+        "omega-build-directory-owner 1\nroot /other_project\n",
+        "demo_app",
+        @text_pool[..],
+        @aliased_owner_req
+    );
+    require_true(aliased_owner_res.status == |drv|::DRIVER_ERR_OUTPUT_DIR_OWNER_CONFLICT);
+
+    // Negative twin 6: companion filename colliding with primary output fails closed.
+    let collide_pool: [u8; 39] = "svc::writelibcomp.soomega_writedemo_app";
+    mutable collide_pub_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    collide_pub_req.companion_rows[0].filename = |pub_files|::TextSpan { start: 31u64, len: 8u64 };
+    let collide_res: |drv|::PublicationPhaseResult = |drv|::stage_and_publish_product(
+        "/workspace",
+        "build/out",
+        "/workspace/build/out",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @collide_pool[..],
+        @collide_pub_req
+    );
+    require_true(collide_res.status == |drv|::DRIVER_ERR_COMPANION_COLLISION);
+
+    // Negative twin 7: end-to-end pipeline stops immediately at Publication phase on unsafe path.
+    let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
+    let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    mutable failed_report: |drv|::ProjectBuildPipelineReport;
+    |drv|::execute_project_build_pipeline(
+        "linux_x86_64",
+        "proof",
+        "/lib64/ld-linux-x86-64.so.2",
+        @settings_req,
+        "core/console/ConsoleIo",
+        "write_stdout",
+        @provider_req,
+        "/workspace/staging",
+        "/workspace/staging/pkg/out.psi",
+        "tools/codegen",
+        @evaluation_req,
+        "unit_suite",
+        "fixtures/data.bin",
+        @valid_proj_req,
+        "/workspace",
+        "build/out",
+        "/outside/build/out",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @text_pool[..],
+        @valid_pub_req,
+        @mutable failed_report
+    );
+    require_true(failed_report.status == |drv|::DRIVER_ERR_OUTPUT_DIR_UNSAFE);
+    require_true(failed_report.failed_phase == |drv|::PHASE_PUBLICATION);
+}
+
+public machine test_multistage_successor_and_additional_refusal_twins()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    // Positive twin: 2-stage recursive project-build chain (stage 0 InterpretedBuild -> successor -> stage 1 Application).
+    let issuer_capture: |project_build|::CapturedLocalSourceSummary = |project_build|::CapturedLocalSourceSummary {
+        canonical_live_root_hash: 111u64,
+        content_identity: 222u64,
+        selection_identity: 333u64
+    };
+    mutable two_stage_req: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    two_stage_req.stage_count = 2u64;
+    two_stage_req.step_event_count = 2u64;
+    two_stage_req.stage_descriptors[0].is_successor_stage = true;
+    two_stage_req.stage_descriptors[0].returned_template.has_successor_source = true;
+    two_stage_req.stage_descriptors[0].returned_template.successor_entry_path_hash = 444u64;
+    two_stage_req.stage_descriptors[0].returned_template.successor_capture = issuer_capture;
+    two_stage_req.stage_descriptors[0].finish_input.computed_path_hash = 555u64;
+    two_stage_req.stage_descriptors[0].finish_input.frozen_capture = issuer_capture;
+    two_stage_req.stage_descriptors[1].step_start = 1u64;
+    two_stage_req.stage_descriptors[1].step_count = 1u64;
+    two_stage_req.stage_descriptors[1].check_issuer = true;
+    two_stage_req.stage_descriptors[1].expected_issuer = issuer_capture;
+    let two_stage_ok: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("multistage_suite", "fixtures/data.bin", @two_stage_req);
+    require_true(two_stage_ok.status == |drv|::DRIVER_OK);
+    require_true(two_stage_ok.stages_completed == 2u64);
+
+    // Negative twin 1: mismatched successor issuer between stages fails closed.
+    mutable bad_issuer_req: |drv|::ProjectBuildPhaseRequest = two_stage_req;
+    bad_issuer_req.stage_descriptors[1].expected_issuer.content_identity = 999u64;
+    let bad_issuer_res: |drv|::ProjectBuildPhaseResult = |drv|::plan_project_build_and_tests("multistage_suite", "fixtures/data.bin", @bad_issuer_req);
+    require_true(bad_issuer_res.status == |drv|::DRIVER_ERR_PROJECT_BUILD_STAGE);
+    require_true(bad_issuer_res.detail_code == |project_build|::BUILD_ERR_SUCCESSOR_WRONG_ISSUER);
+
+    // Negative twin 2: erased plain setting field fails closed.
+    mutable erased_setting_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
+    erased_setting_req.setting_field_is_erased = true;
+    let erased_setting_res: |drv|::SettingsPhaseResult = |drv|::resolve_and_validate_settings(
+        "linux_x86_64",
+        "proof",
+        "/lib64/ld-linux-x86-64.so.2",
+        @erased_setting_req
+    );
+    require_true(erased_setting_res.status == |drv|::DRIVER_ERR_SETTING_FIELD_INVALID);
+
+    // Negative twin 3: provider roster identity collision fails closed.
+    mutable roster_collision_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    roster_collision_req.roster_descriptors[1].identity = 7001u64;
+    let roster_collision_res: |drv|::ProviderPhaseResult = |drv|::admit_and_settle_providers("core/console/ConsoleIo", "write_stdout", @roster_collision_req);
+    require_true(roster_collision_res.status == |drv|::DRIVER_ERR_PROVIDER_ROSTER_REFUSED);
+
+    // Negative twin 4: unverified Psi publication metadata fails closed.
+    let text_pool: [u8; 40] = "svc::writelibcomp.soomega_writenotes.txt";
+    mutable unverified_psi_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    unverified_psi_req.is_native_product = false;
+    unverified_psi_req.has_psi_publication_metadata = false;
+    let unverified_psi_res: |drv|::PublicationPhaseResult = |drv|::stage_and_publish_product(
+        "/workspace",
+        "build/out",
+        "/workspace/build/out",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @text_pool[..],
+        @unverified_psi_req
+    );
+    require_true(unverified_psi_res.status == |drv|::DRIVER_ERR_PUBLICATION_STATE);
+
+    // Negative twin 5: mismatched output directory object identity fails closed.
+    mutable mismatched_dir_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
+    mismatched_dir_req.observed_dir_identity = |pub_output_dir|::ObjectIdentity::Known { dev: 7u64, ino: 99u64 };
+    let mismatched_dir_res: |drv|::PublicationPhaseResult = |drv|::stage_and_publish_product(
+        "/workspace",
+        "build/out",
+        "/workspace/build/out",
+        "linux_x86_64",
+        "",
+        "demo_app",
+        @text_pool[..],
+        @mismatched_dir_req
+    );
+    require_true(mismatched_dir_res.status == |drv|::DRIVER_ERR_OUTPUT_DIR_IDENTITY_MISMATCH);
+}
