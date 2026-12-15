@@ -194,8 +194,14 @@ machine walk_fx_ops(
                             walk_fx_ops(op_idx + 1u64, op_end, ops, FxState { control: st.control, arbitrary_op: st.arbitrary_op, canonical_images: cleared })
                         }
                     },
+                0u8 -> walk_fx_ops(op_idx + 1u64, op_end, ops, st),
                 5u8 -> FxOpsResult { state: st, halted: true, error_code: 0u8, site_id: 0u32 },
-                _ -> walk_fx_ops(op_idx + 1u64, op_end, ops, st)
+                _ -> FxOpsResult {
+                        state: st,
+                        halted: false,
+                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                        site_id: op.op_id
+                    }
             }
         }
     }
@@ -390,7 +396,7 @@ machine fx_worklist_loop(
                                                                         }
                                                                     }
                                                                 },
-                                                                _ ->
+                                                                1u8 ->
                                                                     fx_worklist_loop(
                                                                         budget - 1u64,
                                                                         rem_len,
@@ -400,7 +406,13 @@ machine fx_worklist_loop(
                                                                         succs,
                                                                         entry_states,
                                                                         worklist
-                                                                    )
+                                                                    ),
+                                                                _ ->
+                                                                    FxCheckResult {
+                                                                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                                                                        site_id: blk.edge_id,
+                                                                        source_fxrstor_op: wr.state.arbitrary_op
+                                                                    }
                                                             }
                                                     }
                                             }

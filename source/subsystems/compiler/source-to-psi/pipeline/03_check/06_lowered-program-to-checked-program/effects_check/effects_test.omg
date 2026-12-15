@@ -692,4 +692,79 @@ public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
         @mutable must_wl[..]
     );
     require_true(bad_leftover != 0u64);
+
+    // 6. Unrecognized op.kind and term_kind in validate_gs_regime and validate_fx_control fail closed.
+    let bad_gs_ops: [|gs|::GsOp; 2] = [
+        |gs|::GsOp { kind: |gs|::GS_OP_SWAPGS, op_id: 1u32 },
+        |gs|::GsOp { kind: 99u8, op_id: 2u32 }
+    ];
+    let bad_gs_blocks: [|gs|::GsBlock; 1] = [|gs|::GsBlock { op_start: 0u32, op_end: 2u32, term_kind: |gs|::GS_TERM_CRASH, edge_id: 7u32, succ_start: 0u32, succ_end: 0u32 }];
+    mutable gs_st: [u8; 1] = [0u8];
+    mutable gs_wl: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let bad_gs_op_res: |gs|::GsCheckResult = |gs|::validate_gs_regime(
+        1u64,
+        0u64,
+        false,
+        @bad_gs_blocks[..],
+        @bad_gs_ops[..],
+        @gs_succs[..],
+        @mutable gs_st[..],
+        @mutable gs_wl[..]
+    );
+    require_true(bad_gs_op_res.error_code == |gs|::GS_ERR_ANALYSIS_INCOMPLETE && bad_gs_op_res.site_id == 2u32);
+
+    let bad_gs_term_blocks: [|gs|::GsBlock; 1] = [|gs|::GsBlock { op_start: 0u32, op_end: 1u32, term_kind: 99u8, edge_id: 8u32, succ_start: 0u32, succ_end: 0u32 }];
+    let bad_gs_term_res: |gs|::GsCheckResult = |gs|::validate_gs_regime(
+        1u64,
+        0u64,
+        false,
+        @bad_gs_term_blocks[..],
+        @bad_gs_ops[..],
+        @gs_succs[..],
+        @mutable gs_st[..],
+        @mutable gs_wl[..]
+    );
+    require_true(bad_gs_term_res.error_code == |gs|::GS_ERR_ANALYSIS_INCOMPLETE && bad_gs_term_res.site_id == 8u32);
+
+    let bad_fx_ops: [|fx|::FxOp; 2] = [
+        |fx|::FxOp {
+            kind: |fx|::FX_OP_FXRSTOR,
+            op_id: 10u32,
+            image_slot: 0u32,
+            root_mask: 0u64,
+            is_exclusive_static: false
+        },
+        |fx|::FxOp {
+            kind: 99u8,
+            op_id: 11u32,
+            image_slot: 0u32,
+            root_mask: 0u64,
+            is_exclusive_static: false
+        }
+    ];
+    let bad_fx_blocks: [|fx|::FxBlock; 1] = [|fx|::FxBlock { op_start: 0u32, op_end: 2u32, term_kind: |fx|::FX_TERM_NON_RETURN, edge_id: 12u32, succ_start: 0u32, succ_end: 0u32 }];
+    let ef0: |fx|::FxState = |fx|::empty_fx_state();
+    mutable fx_st: [|fx|::FxState; 1] = [ef0];
+    let bad_fx_op_res: |fx|::FxCheckResult = |fx|::validate_fx_control(
+        1u64,
+        0u64,
+        @bad_fx_blocks[..],
+        @bad_fx_ops[..],
+        @gs_succs[..],
+        @mutable fx_st[..],
+        @mutable gs_wl[..]
+    );
+    require_true(bad_fx_op_res.error_code == |fx|::FX_ERR_ANALYSIS_INCOMPLETE && bad_fx_op_res.site_id == 11u32);
+
+    let bad_fx_term_blocks: [|fx|::FxBlock; 1] = [|fx|::FxBlock { op_start: 0u32, op_end: 1u32, term_kind: 99u8, edge_id: 13u32, succ_start: 0u32, succ_end: 0u32 }];
+    let bad_fx_term_res: |fx|::FxCheckResult = |fx|::validate_fx_control(
+        1u64,
+        0u64,
+        @bad_fx_term_blocks[..],
+        @bad_fx_ops[..],
+        @gs_succs[..],
+        @mutable fx_st[..],
+        @mutable gs_wl[..]
+    );
+    require_true(bad_fx_term_res.error_code == |fx|::FX_ERR_ANALYSIS_INCOMPLETE && bad_fx_term_res.site_id == 13u32);
 }

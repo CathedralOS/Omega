@@ -84,15 +84,15 @@ public machine empty_formation_scope(
 public machine map_binding_error_to_refusal(
     err_kind: u64
 ) -> u64 {
-    match err_kind == ERR_MALFORMED {
-        true -> REFUSAL_FOREIGN_IDENTITY,
+    match err_kind == ERR_OK {
+        true -> REFUSAL_NONE,
         false ->
-            match err_kind == ERR_VIOLATION {
-                true -> REFUSAL_VIOLATION,
+            match err_kind == ERR_MALFORMED {
+                true -> REFUSAL_FOREIGN_IDENTITY,
                 false ->
-                    match err_kind == ERR_UNSUPPORTED {
-                        true -> REFUSAL_UNSUPPORTED,
-                        false -> REFUSAL_NONE
+                    match err_kind == ERR_VIOLATION {
+                        true -> REFUSAL_VIOLATION,
+                        false -> REFUSAL_UNSUPPORTED
                     }
             }
     }
@@ -103,12 +103,16 @@ public machine check_alignment_access(
     root_access: u64,
     has_case_segment: bool
 ) -> u64 {
-    match root_access == ACCESS_WRITE_ONLY_BORROW {
-        true -> ERR_VIOLATION,
+    match root_access > ACCESS_WRITE_ONLY_BORROW {
+        true -> ERR_MALFORMED,
         false ->
-            match has_case_segment {
-                true -> ERR_UNSUPPORTED,
-                false -> ERR_OK
+            match root_access == ACCESS_WRITE_ONLY_BORROW {
+                true -> ERR_VIOLATION,
+                false ->
+                    match has_case_segment {
+                        true -> ERR_UNSUPPORTED,
+                        false -> ERR_OK
+                    }
             }
     }
 }
@@ -337,42 +341,33 @@ machine classify_dfs_step(
 ) -> bool
     terminates by remaining_steps
 {
-    match remaining_steps > 0u64 && pending_len > 0u64 && pending_len - 1u64 < pending.length {
-        false -> false,
-        true -> {
-            let pop_len: u64 = pending_len - 1u64;
-            let cur_id: u64 = pending[pop_len];
-            let has_slot: bool = cur_id > 0u64 && cur_id - 1u64 < outcomes.length && cur_id - 1u64 < visited_stamp.length;
-            let known: u64 = match has_slot {
-                true -> outcomes[cur_id - 1u64],
-                false -> EXTENT_UNKNOWN
-            };
-            match known == EXTENT_HAS_PARAM {
-                true -> true,
-                false ->
-                    match known == EXTENT_CLEAN {
-                        true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len, remaining_steps - 1u64),
-                        false -> {
-                            let already_seen: bool = match has_slot {
-                                true -> visited_stamp[cur_id - 1u64] == stamp,
-                                false -> false
-                            };
-                            match already_seen {
+    match pending_len == 0u64 {
+        true -> false,
+        false ->
+            match remaining_steps > 0u64 && pending_len - 1u64 < pending.length {
+                false -> true,
+                true -> {
+                    let pop_len: u64 = pending_len - 1u64;
+                    let cur_id: u64 = pending[pop_len];
+                    let has_slot: bool = cur_id > 0u64 && cur_id - 1u64 < outcomes.length && cur_id - 1u64 < visited_stamp.length;
+                    let known: u64 = match has_slot {
+                        true -> outcomes[cur_id - 1u64],
+                        false -> EXTENT_UNKNOWN
+                    };
+                    match known == EXTENT_HAS_PARAM {
+                        true -> true,
+                        false ->
+                            match known == EXTENT_CLEAN {
                                 true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len, remaining_steps - 1u64),
-                                false -> {
-                                    match has_slot {
-                                        true -> {
-                                            visited_stamp[cur_id - 1u64] = stamp;
-                                        },
-                                        false -> {}
-                                    };
-                                    let n_idx: u64 = match cur_id > 0u64 && cur_id - 1u64 < nodes.length && nodes[cur_id - 1u64].type_id == cur_id {
-                                        true -> cur_id - 1u64,
-                                        false -> find_type_node_step(nodes, cur_id, 0u64)
-                                    };
-                                    match n_idx < nodes.length {
-                                        false ->
-                                            match is_abstract_opaque_step(referents, cur_id, 0u64) {
+                                false ->
+                                    match known != EXTENT_UNKNOWN {
+                                        true -> true,
+                                        false -> {
+                                            let already_seen: bool = match has_slot {
+                                                true -> visited_stamp[cur_id - 1u64] == stamp,
+                                                false -> false
+                                            };
+                                            match already_seen {
                                                 true ->
                                                     classify_dfs_step(
                                                         nodes,
@@ -384,40 +379,115 @@ machine classify_dfs_step(
                                                         pop_len,
                                                         remaining_steps - 1u64
                                                     ),
-                                                false -> true
-                                            },
-                                        true -> {
-                                            let decl: StructuralTypeNode = nodes[n_idx];
-                                            match decl.shape_kind == SHAPE_FIXED_PARAM {
-                                                true -> true,
                                                 false -> {
-                                                    let p1: u64 = match decl.has_quotient_carrier && pop_len < pending.length {
+                                                    match has_slot {
                                                         true -> {
-                                                            pending[pop_len] = decl.quotient_carrier;
-                                                            pop_len + 1u64
+                                                            visited_stamp[cur_id - 1u64] = stamp;
                                                         },
-                                                        false -> pop_len
+                                                        false -> {}
                                                     };
-                                                    let has_child: bool = (decl.shape_kind == SHAPE_FIXED_LITERAL || decl.shape_kind == SHAPE_REFERENCE)
-                                                        && decl.child_type_id > 0u64;
-                                                    let p2: u64 = match has_child && p1 < pending.length {
+                                                    let n_idx: u64 = match cur_id > 0u64 && cur_id - 1u64 < nodes.length && nodes[cur_id - 1u64].type_id == cur_id {
+                                                        true -> cur_id - 1u64,
+                                                        false -> find_type_node_step(nodes, cur_id, 0u64)
+                                                    };
+                                                    match n_idx < nodes.length {
+                                                        false ->
+                                                            match is_abstract_opaque_step(referents, cur_id, 0u64) {
+                                                                true ->
+                                                                    classify_dfs_step(
+                                                                        nodes,
+                                                                        referents,
+                                                                        outcomes,
+                                                                        visited_stamp,
+                                                                        stamp,
+                                                                        pending,
+                                                                        pop_len,
+                                                                        remaining_steps - 1u64
+                                                                    ),
+                                                                false -> true
+                                                            },
                                                         true -> {
-                                                            pending[p1] = decl.child_type_id;
-                                                            p1 + 1u64
-                                                        },
-                                                        false -> p1
-                                                    };
-                                                    classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, p2, remaining_steps - 1u64)
+                                                            let decl: StructuralTypeNode = nodes[n_idx];
+                                                            match decl.shape_kind == SHAPE_FIXED_PARAM || decl.shape_kind > SHAPE_REFERENCE {
+                                                                true -> true,
+                                                                false -> {
+                                                                    let has_child: bool = (decl.shape_kind == SHAPE_FIXED_LITERAL || decl.shape_kind == SHAPE_REFERENCE)
+                                                                        && decl.child_type_id > 0u64;
+                                                                    match decl.has_quotient_carrier {
+                                                                        true -> {
+                                                                            pending[pop_len] = decl.quotient_carrier;
+                                                                            let p1: u64 = pop_len + 1u64;
+                                                                            match has_child {
+                                                                                false ->
+                                                                                    classify_dfs_step(
+                                                                                        nodes,
+                                                                                        referents,
+                                                                                        outcomes,
+                                                                                        visited_stamp,
+                                                                                        stamp,
+                                                                                        pending,
+                                                                                        p1,
+                                                                                        remaining_steps - 1u64
+                                                                                    ),
+                                                                                true ->
+                                                                                    match p1 < pending.length {
+                                                                                        false -> true,
+                                                                                        true -> {
+                                                                                            pending[p1] = decl.child_type_id;
+                                                                                            classify_dfs_step(
+                                                                                                nodes,
+                                                                                                referents,
+                                                                                                outcomes,
+                                                                                                visited_stamp,
+                                                                                                stamp,
+                                                                                                pending,
+                                                                                                p1 + 1u64,
+                                                                                                remaining_steps - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            match has_child {
+                                                                                false ->
+                                                                                    classify_dfs_step(
+                                                                                        nodes,
+                                                                                        referents,
+                                                                                        outcomes,
+                                                                                        visited_stamp,
+                                                                                        stamp,
+                                                                                        pending,
+                                                                                        pop_len,
+                                                                                        remaining_steps - 1u64
+                                                                                    ),
+                                                                                true -> {
+                                                                                    pending[pop_len] = decl.child_type_id;
+                                                                                    classify_dfs_step(
+                                                                                        nodes,
+                                                                                        referents,
+                                                                                        outcomes,
+                                                                                        visited_stamp,
+                                                                                        stamp,
+                                                                                        pending,
+                                                                                        pop_len + 1u64,
+                                                                                        remaining_steps - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -438,7 +508,7 @@ public machine classify_parameter_extent(
     };
     match existing != EXTENT_UNKNOWN {
         true -> ExtentClassifyResult {
-                has_parameter_extent: existing == EXTENT_HAS_PARAM,
+                has_parameter_extent: existing != EXTENT_CLEAN,
                 next_stamp: stamp,
                 reused_outcome: true
             },
