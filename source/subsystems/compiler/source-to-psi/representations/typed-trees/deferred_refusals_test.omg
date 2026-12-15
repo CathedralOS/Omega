@@ -1,0 +1,244 @@
+use {omega_source_text}/source_text.omg;
+use {symbol_table}/storage.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved;
+use deferred_refusals.omg as refusals;
+
+public trait DeferredRefusalTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine symbol(
+    index: u32
+) -> |storage|::SymbolHandle {
+    |storage|::SymbolHandle { arena_index: index, generation: 1u32 }
+}
+
+machine location(
+    source: u64
+) -> |source_text|::SourceSpan {
+    |source_text|::source_span_new(|source_text|::source_id_new(source), |source_text|::span_new(10u64, 20u64))
+}
+
+machine count_violation_kinds(
+    kind: u8,
+    count: u64
+) -> u64
+    requires kind <= |refusals|::REQ_KIND_COUNT, count <= 23u64
+    terminates by |refusals|::REQ_KIND_COUNT - kind
+{
+    transition kind < |refusals|::REQ_KIND_COUNT && count < 23u64 {
+        false -> count,
+        true -> {
+            let increment: u64 = match |refusals|::deferred_request_is_violation(kind) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_violation_kinds(kind + 1u8, count + increment)
+        }
+    }
+}
+
+public machine test_deferred_refusals_violation_priority()
+    satisfies DeferredRefusalTests::run
+    crashes? Trap
+{
+    require_true(count_violation_kinds(0u8, 0u64) == 7u64);
+    let machine_owner: |storage|::SymbolHandle = symbol(1u32);
+    let state: |storage|::SymbolHandle = symbol(2u32);
+    let requirement: |storage|::SymbolHandle = symbol(4u32);
+    let symbols: [|storage|::SymbolNode; 4] = [
+        |storage|::SymbolNode { kind: |resolved|::KIND_MACHINE, .. },
+        |storage|::SymbolNode { kind: |resolved|::KIND_STATE, parent: machine_owner, .. },
+        |storage|::SymbolNode { kind: |resolved|::KIND_TRAIT, .. },
+        |storage|::SymbolNode { kind: |resolved|::KIND_STATE, parent: symbol(3u32), .. }
+    ];
+    mutable rows: [|refusals|::DeferredRefusal; 3];
+    mutable order: [u64; 3];
+    mutable count: u64 = 0u64;
+    let original: |source_text|::SourceSpan = location(1u64);
+    let repeated: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(2u64), |source_text|::span_new(99u64, 120u64));
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, machine_owner) == 0u64);
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        state,
+        |refusals|::REQ_RECEIVER_CALL_SELECTION,
+        original,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        machine_owner,
+        |refusals|::REQ_RECEIVER_CALL_SELECTION,
+        repeated,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(count == 1u64 && |source_text|::source_span_eq(rows[0].source_span, original));
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, machine_owner) == 1u64);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, state) == 0u64);
+    require_true(!|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        state,
+        |refusals|::REQ_KIND_COUNT,
+        original,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        requirement,
+        |refusals|::REQ_STATIC_APPLICATION,
+        original,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        state,
+        |refusals|::REQ_UNDECLARED_CALL_NAME,
+        repeated,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(count == 3u64);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, machine_owner) == 3u64);
+    require_true(rows[2].request == |refusals|::REQ_UNDECLARED_CALL_NAME && |source_text|::source_span_eq(rows[2].source_span, repeated));
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, requirement) == 2u64);
+    require_true(rows[1].request == |refusals|::REQ_STATIC_APPLICATION);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, symbol(3u32)) == 0u64);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, symbol(9u32)) == 0u64);
+}
+
+machine record_reverse(
+    symbols: @mutable [|storage|::SymbolNode; 70],
+    rows: @mutable [|refusals|::DeferredRefusal],
+    order: @mutable [u64],
+    count: @mutable u64,
+    remaining: u64
+) -> bool
+    requires remaining <= 70u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> true,
+        true -> {
+            symbols[remaining - 1u64] = |storage|::SymbolNode { kind: |resolved|::KIND_MACHINE, .. };
+            let declaration: |storage|::SymbolHandle = symbol(remaining as u32);
+            match |refusals|::record_deferred_refusal(@symbols[..], 1u32, declaration, |refusals|::REQ_STATIC_APPLICATION, location(1u64), rows, order, count) {
+                false -> false,
+                true -> record_reverse(symbols, rows, order, count, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine test_refusals_keep_the_first_source_and_request_order_across_many_declarations()
+    satisfies DeferredRefusalTests::run
+    crashes? Trap
+{
+    mutable symbols: [|storage|::SymbolNode; 70];
+    mutable rows: [|refusals|::DeferredRefusal; 73];
+    mutable order: [u64; 73];
+    mutable count: u64 = 0u64;
+    require_true(record_reverse(@mutable symbols, @mutable rows[..], @mutable order[..], @mutable count, 70u64));
+    let selected: |storage|::SymbolHandle = symbol(66u32);
+    let repeated: |source_text|::SourceSpan = location(2u64);
+    require_true(count == 70u64);
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        selected,
+        |refusals|::REQ_STATIC_APPLICATION,
+        repeated,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        selected,
+        |refusals|::REQ_RECEIVER_CALL_SELECTION,
+        repeated,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, selected) == 71u64);
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        selected,
+        |refusals|::REQ_UNDECLARED_TYPE_NAME,
+        repeated,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        selected,
+        |refusals|::REQ_UNDECLARED_CALL_NAME,
+        repeated,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(count == 73u64);
+    require_true(|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        selected,
+        |refusals|::REQ_STATIC_APPLICATION,
+        repeated,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(!|refusals|::record_deferred_refusal(
+        @symbols[..],
+        1u32,
+        selected,
+        |refusals|::REQ_UNRESOLVED_CALL_TARGET,
+        repeated,
+        @mutable rows[..],
+        @mutable order[..],
+        @mutable count
+    ));
+    require_true(count == 73u64 && |source_text|::source_span_eq(rows[4].source_span, location(1u64)));
+    require_true(order[65] == 71u64 && order[66] == 5u64 && order[67] == 73u64 && order[68] == 72u64);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, selected) == 73u64);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, symbol(1u32)) == 70u64);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, symbol(65u32)) == 6u64);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, symbol(67u32)) == 4u64);
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, symbol(70u32)) == 1u64);
+    let reused: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 66u32, generation: 2u32 };
+    require_true(|refusals|::deferred_refusal(@rows[..], @order[..], count, reused) == 0u64);
+}
