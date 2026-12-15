@@ -1747,13 +1747,7 @@ impl<'a> Storage<'a> {
                 _ => None,
             }
         } else if leading_referent_only
-            && !self.log.iter().any(|row| {
-                row.block == at.0
-                    && row.destination.root == place.root
-                    && row.destination.segments.is_empty()
-                    && !matches!(row.stored, Stored::Vacated)
-                    && row.position > at.1 as usize
-            })
+            && !self.root_replaced_after(at.0, place.root, at.1 as usize)
         {
             Some(at.0)
         } else {
@@ -1761,6 +1755,40 @@ impl<'a> Storage<'a> {
         };
         self.captured_backing(place, suffix, addresses, owner, concerns)
             .map(Some)
+    }
+
+    /// A captured reference keeps its owner unless a later write replaces
+    /// its logical binding. Writes through the reference only affect its target.
+    pub(in crate::storage::places) fn root_replaced_after(
+        &self,
+        block: BlockId,
+        root: PlaceId,
+        after: usize,
+    ) -> bool {
+        let replaces = |row: &Logged| {
+            row.destination.segments.is_empty() && !matches!(row.stored, Stored::Vacated)
+        };
+        let Some(index) = &self.last_root_writes else {
+            // Backing resolution also runs while the log is still being formed.
+            return self.log.iter().any(|row| {
+                row.block == block
+                    && row.destination.root == root
+                    && row.position > after
+                    && replaces(row)
+            });
+        };
+        let last = index.get_or_init(|| {
+            let mut positions = std::collections::BTreeMap::new();
+            // The completed log is ordered by block and position.
+            for row in &self.log {
+                if replaces(row) {
+                    positions.insert((row.block, row.destination.root), row.position);
+                }
+            }
+            positions
+        });
+        last.get(&(block, root))
+            .is_some_and(|&position| position > after)
     }
 
     /// Expands any `RuntimeIndex` into a fixed array of literal length (`<= 64`)

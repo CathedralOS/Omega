@@ -1834,6 +1834,7 @@ impl Storage<'_> {
     pub(super) fn index_reaching_writes(&mut self) {
         let block_count = self.graph.block_count();
         let plan = self.forming();
+        plan.last_root_writes = Some(std::sync::OnceLock::new());
         plan.block_log_ranges.clear();
         plan.block_log_ranges.resize(block_count, 0..0);
         let mut raw_entries: Vec<(usize, PlaceId, usize)> = Vec::with_capacity(plan.log.len());
