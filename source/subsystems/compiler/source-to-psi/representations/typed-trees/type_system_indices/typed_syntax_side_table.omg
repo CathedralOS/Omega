@@ -211,7 +211,15 @@ public data BoundaryApplication [copy] {
     signature: u32;
 }
 
+// Waiting behavior belongs to the exact callable declaration. Two members
+// with identical parameter and result types can have different contracts.
+public data WaitingContract [copy] {
+    suspend_modality: u8;
+    block_modality: u8;
+}
+
 public data TypedSyntaxSideTable {
+    waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
     projection: ProjectionSymbols;
     policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
     boundary_applications: [BoundaryApplication; MAX_TYPES];
@@ -973,6 +981,7 @@ public machine init_typed_side_table(
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.boundary_count = 0;
+    typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();

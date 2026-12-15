@@ -1694,6 +1694,36 @@ machine extract_call_static_type_args(
 
 // Prepares and binds a direct or generic call site using `call_sites`,
 // `specialization_applications`, `specialization_index`, and `template_copy_validation`.
+// Check acknowledgements at each call site, before uses of the same
+// boundary application share a lowered target. A conservative marker does
+// not itself introduce a waiting effect into the enclosing machine.
+machine permits_boundary_wait(
+    typed: @|tside|::TypedSyntaxSideTable,
+    caller: u32,
+    callee: u32,
+    acknowledgement: |semantics|::CallOperationalAcknowledgement
+) -> bool {
+    let owner: u64 = caller as u64;
+    let member: u64 = callee as u64;
+    transition {
+        member == 0 || member > typed.waiting.length -> false,
+        _ -> {
+            let contract: |tside|::WaitingContract = typed.waiting[member - 1];
+            transition {
+                |semantics|::ack_require_modalities(acknowledgement, contract.suspend_modality, contract.block_modality) != |semantics|::ACK_CHECK_OK -> false,
+                contract.suspend_modality == |semantics|::MODALITY_NEVER && contract.block_modality == |semantics|::MODALITY_NEVER -> true,
+                owner == 0 || owner > typed.waiting.length -> false,
+                _ -> {
+                    let ceiling: |tside|::WaitingContract = typed.waiting[owner - 1];
+                    // A Must guarantee requires proof on every normal path.
+                    (contract.suspend_modality == |semantics|::MODALITY_NEVER || ceiling.suspend_modality == |semantics|::MODALITY_MAY) && (contract.block_modality == |semantics|::MODALITY_NEVER
+                        || ceiling.block_modality == |semantics|::MODALITY_MAY)
+                }
+            }
+        }
+    }
+}
+
 machine prepare_call_expression(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
@@ -1738,6 +1768,8 @@ machine prepare_call_expression(
             transition {
                 boundary == |tside|::TYPE_NONE || !call_value.target_is_static || call_value.machine_arguments.count != 0 || call_value.evidence_arguments.count != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
+                !permits_boundary_wait(typed, caller, callee_sym, call_value.operational_acknowledgement) ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym),
                 call_value.arguments.count != |tside|::type_data_b(@typed.pool, boundary) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 _ -> {
