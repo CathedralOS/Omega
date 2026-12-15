@@ -84,11 +84,12 @@ machine schema_join_and_services_test()
     };
 
     require_true(ok_coalesce.ok && ok_coalesce.len == 2u64 && ok_coalesce.rows[0u64].declaration == 10u32 && ok_coalesce.rows[1u64].declaration == 30u32
-        && !bad_dup_existing.ok && !bad_conflict.ok && !bad_absent.ok && |svc|::service_has_unique_declaration(@svcs[..], 3u64, 1u64) && !|svc|::service_has_unique_declaration(
+        && !bad_dup_existing.ok && !bad_conflict.ok && !bad_absent.ok && |svc|::find_service(@svcs[..], 3u64, 1u64) == 0u64 && |svc|::find_service(
         @svcs[..],
         3u64,
         2u64
-    ) && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 99u64));
+    ) == |svc|::NOT_FOUND && |svc|::service_has_unique_declaration(@svcs[..], 3u64, 1u64) && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 2u64)
+        && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 99u64));
 }
 
 machine non_observation_walk_test()
@@ -271,6 +272,32 @@ machine non_observation_walk_test()
         @cases[..],
         @fields[..]
     ));
+
+    // Malformed inputs (unknown access, unknown shape, OOB field range, duplicate type ID) fail closed to true.
+    mutable p_bad_access: [|nonobs|::BoundaryParam; 1];
+    p_bad_access[0u64] = |nonobs|::BoundaryParam { structural_type: 1u64, access: 9u8 };
+    require_true(|nonobs|::requires_checked_non_observation(@p_bad_access[..], 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+
+    mutable bad_types: [|nonobs|::TypeSummary; 4];
+    bad_types[0u64] = types[0u64];
+    bad_types[0u64].id = 10u64;
+    bad_types[0u64].shape = 99u8;
+    bad_types[1u64] = types[1u64];
+    bad_types[1u64].id = 11u64;
+    bad_types[1u64].fields_start = 10u64;
+    bad_types[2u64] = types[0u64];
+    bad_types[2u64].id = 12u64;
+    bad_types[3u64] = types[0u64];
+    bad_types[3u64].id = 12u64;
+    mutable p_bad_shape: [|nonobs|::BoundaryParam; 1];
+    p_bad_shape[0u64] = |nonobs|::BoundaryParam { structural_type: 10u64, access: |nonobs|::ACCESS_SHARED };
+    mutable p_bad_range: [|nonobs|::BoundaryParam; 1];
+    p_bad_range[0u64] = |nonobs|::BoundaryParam { structural_type: 11u64, access: |nonobs|::ACCESS_SHARED };
+    mutable p_dup_type: [|nonobs|::BoundaryParam; 1];
+    p_dup_type[0u64] = |nonobs|::BoundaryParam { structural_type: 12u64, access: |nonobs|::ACCESS_SHARED };
+    require_true(|nonobs|::requires_checked_non_observation(@p_bad_shape[..], 1u64, @bad_types[..], 4u64, @cases[..], @fields[..]));
+    require_true(|nonobs|::requires_checked_non_observation(@p_bad_range[..], 1u64, @bad_types[..], 4u64, @cases[..], @fields[..]));
+    require_true(|nonobs|::requires_checked_non_observation(@p_dup_type[..], 1u64, @bad_types[..], 4u64, @cases[..], @fields[..]));
 }
 
 machine reach_parameter_slot_test()
@@ -321,9 +348,17 @@ machine reach_argument_identity_test()
         contract_lo: 0u64,
         contract_hi: 0u64
     };
+    let bad_kind: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
+        kind: 99u8,
+        identity: 8u32,
+        value_identity: 9u32,
+        contract_lo: 0u64,
+        contract_hi: 0u64
+    };
 
     require_true(|reach|::reach_arg_same_identity(machine_argument, machine_argument));
     require_true(!|reach|::reach_arg_same_identity(machine_argument, different_contract));
     require_true(|reach|::reach_arg_same_identity(conformance, conformance));
     require_true(!|reach|::reach_arg_same_identity(machine_argument, conformance));
+    require_true(!|reach|::reach_arg_same_identity(bad_kind, bad_kind));
 }

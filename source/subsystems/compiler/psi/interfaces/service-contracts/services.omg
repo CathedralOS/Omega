@@ -50,7 +50,17 @@ public machine find_service(
 ) -> u64
     requires len <= services.length
 {
-    find_service_step(services, 0u64, len, id)
+    let first: u64 = find_service_step(services, 0u64, len, id);
+    transition first < len {
+        false -> NOT_FOUND,
+        true -> {
+            let second: u64 = find_service_step(services, first + 1u64, len, id);
+            transition second < len {
+                true -> NOT_FOUND,
+                false -> first
+            }
+        }
+    }
 }
 
 public machine service_has_unique_declaration(
