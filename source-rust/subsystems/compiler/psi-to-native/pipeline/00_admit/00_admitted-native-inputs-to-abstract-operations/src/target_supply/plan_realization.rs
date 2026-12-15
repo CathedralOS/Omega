@@ -108,7 +108,9 @@ impl<'a> CallingApplicationIndex<'a> {
             .enumerate()
             .map(|(position, row)| (row.requirement_identity.as_str(), position))
             .collect::<Vec<_>>();
-        by_requirement.sort_unstable_by_key(|(requirement, _)| *requirement);
+        if !by_requirement.is_sorted_by_key(|(requirement, _)| *requirement) {
+            by_requirement.sort_unstable_by_key(|(requirement, _)| *requirement);
+        }
         Self {
             applications,
             by_requirement,
@@ -345,7 +347,9 @@ fn direct_leaves(
             })
         })
         .collect::<Vec<_>>();
-    declarations.sort_by_key(|(key, _)| *key);
+    if !declarations.is_sorted_by_key(|(key, _)| *key) {
+        declarations.sort_by_key(|(key, _)| *key);
+    }
     let mut requirements = module
         .interfaces
         .boundary_machines
@@ -359,14 +363,20 @@ fn direct_leaves(
             })
         })
         .collect::<Vec<_>>();
-    requirements.sort_by_key(|(key, _)| *key);
+    if !requirements.is_sorted_by_key(|(key, _)| *key) {
+        requirements.sort_by_key(|(key, _)| *key);
+    }
     let mut schemas = module.interfaces.service_schemas.iter().collect::<Vec<_>>();
-    schemas.sort_by_key(|schema| schema.declaration);
+    if !schemas.is_sorted_by_key(|schema| schema.declaration) {
+        schemas.sort_by_key(|schema| schema.declaration);
+    }
     let mut foreign_bindings = external
         .iter()
         .filter(|row| row.target_name == target)
         .collect::<Vec<_>>();
-    foreign_bindings.sort_by_key(|row| row.requirement_identity.as_str());
+    if !foreign_bindings.is_sorted_by_key(|row| row.requirement_identity.as_str()) {
+        foreign_bindings.sort_by_key(|row| row.requirement_identity.as_str());
+    }
     for row in &module.interfaces.external_providers {
         if row
             .target
@@ -641,7 +651,9 @@ pub(crate) fn assess_target_supply_with_analyses(
         .enumerate()
         .map(|(ordinal, boundary)| (*boundary, ordinal))
         .collect::<Vec<_>>();
-    reached_order.sort_unstable();
+    if !reached_order.is_sorted() {
+        reached_order.sort_unstable();
+    }
     let calling_index = CallingApplicationIndex::new(&inputs.calling_applications);
     let mut covered = vec![false; reached.len()];
     for selected in logical {
