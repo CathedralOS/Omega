@@ -2158,6 +2158,17 @@ machine write_word_field(
     identity: u32,
     child_type: u64
 ) {
+    write_record_field(writer, buffer, id, identity, child_type, scalar_u32_type());
+}
+
+machine write_record_field(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    id: u64,
+    identity: u32,
+    child_type: u64,
+    scalar: |places|::ScalarTypeWire
+) {
     let field: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
         header: |sfield|::StructuralFieldHeader {
             field_id: id,
@@ -2169,7 +2180,7 @@ machine write_word_field(
         },
         field_type: match child_type != 0u64 {
             true -> |sfield|::FieldType::Structural { type_id: child_type },
-            false -> |sfield|::FieldType::Scalar { value: scalar_u32_type() }
+            false -> |sfield|::FieldType::Scalar { value: scalar }
         },
         end: 0u64
     };
@@ -3297,6 +3308,66 @@ public machine test_mutable_record_call_checks_borrow_and_type(
     check_record_call(bufs, writable, 34, 0, writable, false);
     check_record_call(bufs, writable, 31, 1, writable, false);
     check_record_call(bufs, shared, 31, 0, shared, true);
+}
+
+// Rust lowers a default record local followed by a read of its Boolean
+// field to EstablishZeroedStructural and a projected PrimitiveScalarRead.
+// Comparing the low bits alone cannot distinguish false from integer zero.
+machine run_zeroed_projection(
+    bufs: @mutable EngineTestBufs,
+    scalar: |places|::ScalarTypeWire,
+    segment: u8
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.structural_types[0].header.type_id = 2;
+    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_record_field(@mutable writer, @mutable bufs.semantic[..], 1, 4, 0, scalar_u64_type());
+    write_record_field(@mutable writer, @mutable bufs.semantic[..], 2, 5, 0, scalar);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 2);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 1, 1, 2);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 2, 1, scalar);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 89);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |places|::encode_path_segment(
+        @mutable writer,
+        @mutable bufs.semantic[..],
+        |places|::StructuralPathSeg { tag: segment, field_index: 5, u64_a: 7, u64_b: 1, .. }
+    );
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    run_module_with_types(bufs, writer.offset, 0, 0, 1)
+}
+
+public machine test_zeroed_primitive_projection_retains_scalar_type(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    // A runtime index without a bound value must fail before the zero fallback.
+    require_ok(is_malformed(run_zeroed_projection(bufs, scalar_bool_type(), |places|::SEG_RUNTIME_INDEX)));
+    require_ok(is_complete_unit(run_zeroed_projection(bufs, scalar_u32_type(), |places|::SEG_FIELD)));
+    let integer: |vals|::ScalarVal = bufs.vm.scalar_vals[0];
+    require_ok(integer.tag == |vals|::VAL_INT && integer.width_bits == 32 && integer.lo == 0);
+    require_ok(is_complete_unit(run_zeroed_projection(bufs, scalar_f32_type(), |places|::SEG_FIELD)));
+    require_ok(bufs.vm.scalar_vals[0].tag == |vals|::VAL_FLOAT32 && bufs.vm.scalar_vals[0].lo == 0);
+    let callable: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 1, .. };
+    require_ok(is_malformed(run_zeroed_projection(bufs, callable, |places|::SEG_FIELD)));
+    require_ok(is_complete_unit(run_zeroed_projection(bufs, scalar_bool_type(), |places|::SEG_FIELD)));
+    let flag: |vals|::ScalarVal = bufs.vm.scalar_vals[0];
+    require_ok(flag.tag == |vals|::VAL_BOOL && flag.lo == 0);
 }
 
 // An ordinary sum defaults to its first case ID, independent of declaration
