@@ -1871,18 +1871,21 @@ machine finish_prep_expr(
                                         }
                                     },
                                 |exprs|::UnaryOperator::BitwiseNot ->
-                                    match operand.kind == |pside|::CONST_UINT {
+                                    match is_integer(operand) {
                                         true -> {
-                                            // A complement flips only the carrier's bits. Check the
-                                            // operand before masking so an oversized literal cannot fit.
                                             let limits: IntegerRange = integer_range(typed, typed.expr_types[expr_slot]);
+                                            let literal: |numbers|::IntegerLiteral = as_literal(operand);
+                                            // Check before masking. Signed complement is -x - 1,
+                                            // including at the minimum of a two's-complement carrier.
                                             match {
-                                                limits.negative != 0 -> |pside|::const_uint(~operand.u64_val),
-                                                operand.u64_val > limits.positive -> {
+                                                !admits(limits, literal) -> {
                                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
                                                     |pside|::const_none()
                                                 },
-                                                _ -> |pside|::const_uint(limits.positive ^ operand.u64_val)
+                                                literal.negative && literal.magnitude > 0 -> |pside|::const_uint(literal.magnitude - 1),
+                                                limits.negative != 0 && !limits.anonymous && literal.magnitude < MIN_I64_MAGNITUDE ->
+                                                    integer_result(true, literal.magnitude + 1, limits, |numeric|::ARITH_EXACT, span_start, span_end, prepared),
+                                                _ -> |pside|::const_uint(limits.positive ^ literal.magnitude)
                                             }
                                         },
                                         false -> {
