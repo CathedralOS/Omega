@@ -20,149 +20,6 @@ machine assert_true(
     }
 }
 
-public machine test_ranking_view_selection_and_carriers()
-    satisfies Stage05RankingsAndTheoremsTests::run
-    crashes? Trap
-{
-    let u32_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
-        kind: |rk|::CARRIER_SCALAR_INT,
-        is_unsigned: true,
-        width_kind: |rk|::WIDTH_BITS,
-        bits: 32u64,
-        is_address: false,
-        record_id: 0u64,
-        qual_id: 0u64
-    };
-    let i32_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
-        kind: |rk|::CARRIER_SCALAR_INT,
-        is_unsigned: false,
-        width_kind: |rk|::WIDTH_BITS,
-        bits: 32u64,
-        is_address: false,
-        record_id: 0u64,
-        qual_id: 0u64
-    };
-    let u128_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
-        kind: |rk|::CARRIER_SCALAR_INT,
-        is_unsigned: true,
-        width_kind: |rk|::WIDTH_BITS,
-        bits: 128u64,
-        is_address: false,
-        record_id: 0u64,
-        qual_id: 0u64
-    };
-    let bool_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
-        kind: |rk|::CARRIER_SCALAR_OTHER,
-        is_unsigned: false,
-        width_kind: |rk|::WIDTH_BITS,
-        bits: 1u64,
-        is_address: false,
-        record_id: 0u64,
-        qual_id: 0u64
-    };
-    let unbounded_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
-        kind: |rk|::CARRIER_SCALAR_INT,
-        is_unsigned: false,
-        width_kind: |rk|::WIDTH_UNBOUNDED,
-        bits: 0u64,
-        is_address: false,
-        record_id: 0u64,
-        qual_id: 0u64
-    };
-
-    // Embeddable unsigned succeeds; signed, bool, and wide u128 reject (non-default).
-    assert_true(|rk|::check_natural_subject(u32_c, false) == |rk|::RANK_OK);
-    assert_true(|rk|::check_natural_subject(i32_c, false) == |rk|::RANK_REJECT);
-    assert_true(|rk|::check_natural_subject(bool_c, false) == |rk|::RANK_REJECT);
-    assert_true(|rk|::check_natural_subject(u128_c, false) == |rk|::RANK_REJECT);
-    assert_true(|rk|::check_natural_subject(u128_c, true) == |rk|::RANK_OK);
-
-    // BoundedRange carrier classification: bool -> Reject, unbounded Int -> Unserved.
-    assert_true(|rk|::classify_rank_carrier(u32_c) == |rk|::RANK_OK);
-    assert_true(|rk|::classify_rank_carrier(bool_c) == |rk|::RANK_REJECT);
-    assert_true(|rk|::classify_rank_carrier(unbounded_c) == |rk|::RANK_UNSERVED);
-
-    let measures: [|rk|::MeasureDecl; 1] = [|rk|::MeasureDecl { symbol: 50u64, package_id: 7u64, lexicographic: false, body_len: 1u64 }];
-    let catalog: [|rk|::CatalogRankingMachine; 2] = [
-        |rk|::CatalogRankingMachine {
-            symbol: 60u64,
-            is_sealed_natural_ranking: true,
-            catalog_view: |rk|::VIEW_NAT_DESCENDING,
-            catalog_subject_count: 1u64,
-            is_compiler_provided: true,
-            body_is_present: false,
-            has_extra_header_items: false,
-            has_published_plain_terminates: true,
-            entry_count: 1u64,
-            param_count: 1u64,
-            all_params_plain_u64: true,
-            return_is_plain_u64: true,
-            entry_is_empty: true
-        },
-        |rk|::CatalogRankingMachine {
-            symbol: 61u64,
-            is_sealed_natural_ranking: true,
-            catalog_view: |rk|::VIEW_NAT_DESCENDING,
-            catalog_subject_count: 1u64,
-            is_compiler_provided: false,
-            body_is_present: true,
-            has_extra_header_items: false,
-            has_published_plain_terminates: true,
-            entry_count: 1u64,
-            param_count: 1u64,
-            all_params_plain_u64: true,
-            return_is_plain_u64: true,
-            entry_is_empty: true
-        }
-    ];
-
-    // Unresolved -> Reject; witness tag mismatch -> ForeignIdentity.
-    let unres: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(|rk|::SEL_UNRESOLVED, 0u64, 7u64, false, false, 0u64, @measures[..], @catalog[..]);
-    assert_true(unres.status == |rk|::RANK_REJECT);
-
-    let tag_mismatch: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(
-        |rk|::SEL_BUILTIN,
-        |rk|::VIEW_SLICE_LENGTH,
-        7u64,
-        true,
-        false,
-        0u64,
-        @measures[..],
-        @catalog[..]
-    );
-    assert_true(tag_mismatch.status == |rk|::RANK_FOREIGN);
-
-    // Same-package measure succeeds; foreign-package measure rejects.
-    let meas_ok: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(|rk|::SEL_DECLARATION, 50u64, 7u64, true, false, 0u64, @measures[..], @catalog[..]);
-    assert_true(meas_ok.status == |rk|::RANK_OK && meas_ok.kind == |rk|::RESOLVED_MEASURE);
-
-    let meas_priv: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(|rk|::SEL_DECLARATION, 50u64, 9u64, true, false, 0u64, @measures[..], @catalog[..]);
-    assert_true(meas_priv.status == |rk|::RANK_REJECT);
-
-    // Valid vs forged catalog ranking machine.
-    let cat_ok: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(
-        |rk|::SEL_DECLARATION,
-        60u64,
-        7u64,
-        true,
-        true,
-        |rk|::VIEW_NAT_DESCENDING,
-        @measures[..],
-        @catalog[..]
-    );
-    assert_true(cat_ok.status == |rk|::RANK_OK && cat_ok.view == |rk|::VIEW_NAT_DESCENDING);
-
-    let cat_forged: |rk|::ResolvedViewResult = |rk|::resolve_selected_view(|rk|::SEL_DECLARATION, 61u64, 7u64, false, false, 0u64, @measures[..], @catalog[..]);
-    assert_true(cat_forged.status == |rk|::RANK_FOREIGN);
-
-    // Custody arg-count mismatch & builtin arity checks.
-    assert_true(|rk|::check_custody_and_arity(1u64, 0u64, |rk|::RESOLVED_BUILTIN, |rk|::VIEW_NAT_DESCENDING, 1u64) == |rk|::RANK_FOREIGN);
-    assert_true(|rk|::check_custody_and_arity(0u64, 0u64, |rk|::RESOLVED_BUILTIN, |rk|::VIEW_NAT_BOUNDED_DISTANCE, 2u64) == |rk|::RANK_OK);
-    assert_true(|rk|::check_custody_and_arity(0u64, 0u64, |rk|::RESOLVED_BUILTIN, |rk|::VIEW_NAT_BOUNDED_DISTANCE, 1u64) == |rk|::RANK_REJECT);
-    assert_true(|rk|::check_custody_and_arity(1u64, 1u64, |rk|::RESOLVED_BUILTIN, |rk|::VIEW_NAT_INCREASING_TO, 1u64) == |rk|::RANK_OK);
-    assert_true(|rk|::check_custody_and_arity(0u64, 0u64, |rk|::RESOLVED_BUILTIN, 99u64, 1u64) == |rk|::RANK_FOREIGN);
-}
-
 public machine test_ranking_substitution_and_lexicographic()
     satisfies Stage05RankingsAndTheoremsTests::run
     crashes? Trap
@@ -177,17 +34,12 @@ public machine test_ranking_substitution_and_lexicographic()
     let plan3: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(true, true);
     assert_true(!plan3.eval_upper_first && plan3.lower_context == |rk|::CTX_CATALOG_U64 && plan3.upper_context == |rk|::CTX_FROM_LOWER);
 
-    // Zero-alloc lexicographic owner prefix and Slice::Length path matching.
+    // Match the owner of a lexicographic measure.
     let measure_path: [u64; 3] = [10u64, 20u64, 30u64];
     let owner_ok: [u64; 2] = [10u64, 20u64];
     let owner_bad: [u64; 2] = [10u64, 99u64];
     assert_true(|rk|::measure_owner_prefix_matches(@measure_path[..], @owner_ok[..]));
     assert_true(!|rk|::measure_owner_prefix_matches(@measure_path[..], @owner_bad[..]));
-
-    let slice_len: [u64; 2] = [1u64, 2u64];
-    let other_path: [u64; 2] = [1u64, 3u64];
-    assert_true(|rk|::is_slice_length_path(@slice_len[..], 1u64, 2u64));
-    assert_true(!|rk|::is_slice_length_path(@other_path[..], 1u64, 2u64));
 
     // O(N) iterative measure slot substitution:
     // Node 0: Slot(0)

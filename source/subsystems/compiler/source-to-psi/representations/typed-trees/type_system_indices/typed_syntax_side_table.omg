@@ -328,6 +328,28 @@ public machine zero_typed_metrics(
     }
 }
 
+// Membership, member lookup and ranking all inspect the same underlying
+// type. A corrupt reference cycle stays a reference when the walk stops.
+public machine reference_carrier(
+    pool: @TypePool,
+    subject: u32
+) -> u32 {
+    peel(pool, subject, MAX_TYPES)
+
+    machine peel(
+        pool: @TypePool,
+        subject: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel
+    {
+        transition fuel > 0 && type_kind(pool, subject) == TY_KIND_REFERENCE {
+            true -> peel(pool, type_data_a(pool, subject), fuel - 1),
+            false -> subject
+        }
+    }
+}
+
 public machine type_kind(
     pool: @TypePool,
     type_id: u32

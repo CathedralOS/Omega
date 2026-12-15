@@ -3,6 +3,7 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use source-syntax/lower_source_batch.omg as lower;
+use source-syntax/source_syntax.omg as syntax;
 use source-syntax/type_source_batch.omg as type_batch;
 use source-syntax/prepare_source_batch.omg as prepare;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -269,7 +270,7 @@ public machine test_lower_calls_across_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "const A: u64 = 3u64; machine f() -> u64 { g() }const B: u64 = 7u64; machine g() -> u64 { h() } machine h() -> u64 { 9u64 }";
+    let bytes: @[u8] = "const A: u64 = 3u64; machine f() -> u64 { g() }const B: u64 = 7u64; machine g() -> u64 { h() } machine h() -> u64 terminates by 1u64 { 9u64 }";
     let split: u64 = 47;
     check(split <= bytes.length);
     mutable pair: PreparedPair;
@@ -329,6 +330,104 @@ public machine test_decoded_bytes_from_distinct_pages()
     pair.pages[1].parsed.tokens.decoded_byte_len = 1;
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
     check(program.literal_count == 0 && program.inst_count == 0 && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_lower_selected_rankings()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    expect(
+        "machine amount(n: @u64) terminates by n {} machine cursor(a: address) terminates by a {} machine bounded(n: i32) terminates by n in n..=n {}",
+        3,
+        false
+    );
+    expect(
+        "machine count(xs: @@[u8]) terminates by xs -> Slice::Length {} machine fixed(xs: [u8; 4]) terminates by xs {} machine length(xs: @[u8]) terminates by xs.length {}",
+        3,
+        false
+    );
+    expect("machine count(xs: @[u8]) terminates by xs in 0..=xs.length {}", 1, false);
+    expect("machine low(n: i32) terminates by n in false..=true {}", 0, true);
+    expect("machine low(n: i32) terminates by n in n..=1u64 {}", 0, true);
+    expect("machine count(xs: @[u8]) terminates by xs in 0u32..=4u32 {}", 0, true);
+    expect("machine low(n: u8) terminates by n in 0..=256 {}", 0, true);
+    expect("machine low(n: @u64) terminates by n in n..=n {}", 0, true);
+    expect("machine missing(n: u64) terminates by n -> Unknown in 0..=n {}", 0, true);
+    expect("machine signed(n: i32) terminates by n {}", 0, true);
+    expect("machine bounded(n: bool) terminates by n in 0..=1 {}", 0, true);
+    expect("machine pair(n: u64, m: u64) terminates by (n, m) in n..=m {}", 0, true);
+    expect("machine scalar(n: u64) terminates by n -> Slice::Length {}", 0, true);
+    expect("machine pair(xs: @[u8], ys: @[u8]) terminates by (xs, ys) -> Slice::Length {}", 0, true);
+    expect("machine arg(xs: @[u8]) terminates by xs -> Slice::Length(2u64) {}", 0, true);
+    expect("machine bogus(n: u64) terminates by n -> Order {} machine Order(n: u64) -> u64 { n }", 0, true);
+    expect("machine caller() { machine helper(n: i32) terminates by n {} }", 1, true);
+
+    machine expect(
+        source: @[u8],
+        emitted: u32,
+        refused: bool
+    )
+        crashes? Trap
+    {
+        mutable file: |syntax|::ParsedText;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        mutable prepared: |prep|::PreparedSyntaxSideTable;
+        mutable program: |ir|::LoweredProgram;
+        check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+        check(|side|::is_ok(@symbols));
+        |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+        check(|types|::is_ok(@typed));
+        |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+        check(|prep|::is_ok(@prepared));
+        |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
+        check(program.machine_count == emitted);
+        match refused {
+            false -> check(|ir|::is_ok(@program)),
+            true -> {
+                check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol != 0);
+                check(program.refusal.span_end > program.refusal.span_start);
+                match emitted == 0 {
+                    true -> check(program.block_count == 0 && program.local_count == 0 && program.inst_count == 0),
+                    false -> {}
+                };
+            }
+        }
+    }
+}
+
+public machine test_lower_refuses_foreign_ranking_handles()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine walk(n: u64) terminates by n {}";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    let walk: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
+    let owner: u64 = walk as u64;
+    check(owner > 0 && owner <= typed.ranking_expression_custody.length);
+    let rank: |types|::RankingExpressionCustody = typed.ranking_expression_custody[owner - 1];
+    check(rank.subjects.count == 1 && rank.subjects.start.generation != 0);
+    typed.ranking_expression_custody[owner - 1].subjects.start.generation = 0;
+    |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
+    check(program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE && program.refusal.related_symbol == walk);
+    check(program.machine_count == 0 && program.block_count == 0);
+    typed.ranking_expression_custody[owner - 1] = rank;
+    typed.ranking_expression_custody[owner - 1].view = |side|::RankingViewSelection::Unresolved;
+    |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
+    check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == walk);
+    check(program.machine_count == 0 && program.block_count == 0);
 }
 
 public machine test_forwarded_call_uses_the_current_specialization()
