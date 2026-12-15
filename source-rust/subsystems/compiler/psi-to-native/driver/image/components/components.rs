@@ -170,6 +170,16 @@ pub(crate) fn emit<'a>(
                         .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
                 ]
             })?;
+        // Check this supplier before either a cache hit or fresh lowering.
+        let execution =
+            provider_realization::bind(provider_realization::ProgramExecutionPreparation {
+                proposal,
+                authorization: retained.authorization(),
+            })?;
+        crate::driver::synchronization::admit(
+            artifact.semantic_module(),
+            execution.scope().reach().machines(),
+        )?;
         // A diamond can reach the same receiving slot and provider export more than once.
         // Rejoin its checked occurrence only when the existing receipt also covers
         // this proposal's exclusion set; otherwise verify under the stricter policy.
@@ -198,15 +208,6 @@ pub(crate) fn emit<'a>(
             )?);
             continue;
         }
-        let execution =
-            provider_realization::bind(provider_realization::ProgramExecutionPreparation {
-                proposal,
-                authorization: retained.authorization(),
-            })?;
-        crate::driver::synchronization::admit(
-            artifact.semantic_module(),
-            execution.scope().reach().machines(),
-        )?;
         let scalars = crate::driver::inputs::scalars::complete(
             artifact,
             proposal,

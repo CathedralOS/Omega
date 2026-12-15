@@ -8,19 +8,9 @@ collects observations. Adding more work budget resumes the same instance.
 
 ## Serial admission
 
-Explicit strict-serial invocations (`execute_strict_serial`,
-`execute_sliced_strict_serial`, `embedding::execute_installed_strict_serial`)
-and modules carrying malformed structure (`255`: missing/unknown entry, empty
-body, illegal atomic ordering) or closed-worker synchronization tags
-(`170..=176`) require a closed serial installation. Ordinary hosted invocations
-still check exact artifact identity and record the `psisync-v6.2` dispatch
-report whenever the module and installed adapters fit the closed serial
-profile; when an ordinary hosted program uses ordinary Omega features outside
-the `PSISYNC-V6.2` closed-serial fragment (such as atomic fences, suspension,
-bounded activation claims, native borrows, checked assembly, callbacks,
-interrupts, components, or platform GUI/stdio/filesystem/sponsored native
-adapters), it runs without strict serial admission and leaves
-`synchronization_dispatch` empty. After installing the final provider,
+Every hosted invocation requires a closed serial installation, including
+streaming, retained images, profiling and sponsor resumes. The explicit
+strict entry names are compatibility aliases. After the final binding,
 [the gate](src/execution/serial.rs) checks the interpreter's module
 against the exact canonical semantic bytes and consumes the instance. A
 later quantum can use only that instance. Files written by
@@ -45,9 +35,8 @@ An uninstalled import is permitted only in a body outside a closed set
 containing the installed entry. A shared test image may retain a host
 selection for a different test. The slot must have no current demand
 or binding, including a completion binding. Every other unknown row causes refusal,
-including in dormant bodies. Atomic access, indirect dispatch and
-component installations need further proof before they can use this
-profile. Existing authorization and progress checks still apply.
+including in dormant bodies. Only checked guest atomic accesses and closed local indirect
+dispatch are eligible. The serial profile rejects component installations. Existing authorization and progress checks still apply.
 
 The [companion proof](https://github.com/CathedralOS/omega-proofs/pull/184)
 checks the Rust decision table and the abstract installation rule. The

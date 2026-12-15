@@ -303,6 +303,9 @@ fn prepare(
     };
     let module =
         terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
+    // Both portable artifacts and invocation-only code consume this exact
+    // closed image. Screen it before either route can issue executable code.
+    terminal_codec::admit_psi_publication(module.module()).map_err(PublicationError::Semantic)?;
     let seals = terminal_codec::EvidenceSeals {
         module: module.identity(),
         seals,

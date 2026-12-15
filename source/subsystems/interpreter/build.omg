@@ -8,6 +8,7 @@ machine build(
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/structural_field_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/artifact/wire/structural_type_wire" }));

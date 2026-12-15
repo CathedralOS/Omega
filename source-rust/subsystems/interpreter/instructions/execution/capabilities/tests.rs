@@ -741,6 +741,63 @@ fn boundary_declaration(
 }
 
 #[test]
+fn raw_start_requires_a_bound_import_and_rejects_synchronous_reentry() {
+    use crate::engine::calls::frames::tests::{empty_program, publish_fixture};
+    use crate::{TerminalArtifactInterpretError, TerminalInterpretError};
+
+    let entry = MachineId::new(1).unwrap();
+    let slot = BoundaryMachineId::new(1).unwrap();
+    let mut fixture = empty_program();
+    let fixture = std::sync::Arc::get_mut(&mut fixture).unwrap();
+    let call = OperationKind::BoundaryCall {
+        boundary: slot,
+        arguments: vec![],
+        structural_arguments: vec![],
+        completion_receipts: vec![],
+        requirement_obligations: vec![],
+    };
+    set_machine(fixture, entry, machine(0, vec![call]));
+    let module = fixture.fixture_module_mut();
+    let declaration = boundary_declaration(module, slot);
+    module.interfaces.boundary_machines.push(declaration);
+    assert_eq!(
+        terminal_codec::first_unreviewed_row(module, module.entry),
+        None
+    );
+    let program = publish_fixture(fixture);
+    assert_eq!(
+        program.execution_requirements(None).unwrap().imports,
+        vec![slot]
+    );
+    assert!(matches!(
+        program.start_execution(&[], Default::default(), None),
+        Err(TerminalArtifactInterpretError::Execution(
+            TerminalInterpretError::UnsupportedSemanticVariant(
+                "executable Psi with external effects requires a bound instance"
+            )
+        ))
+    ));
+
+    let module = fixture.fixture_module_mut();
+    module.interfaces.boundary_machines[0]
+        .published_synchronous_entries
+        .push(semantic_vocabulary::ServiceId::new(1).unwrap());
+    assert_eq!(
+        terminal_codec::first_unreviewed_row(module, module.entry),
+        Some((entry.get(), 38))
+    );
+    let program = publish_fixture(fixture);
+    assert!(matches!(
+        program.start_execution(&[], Default::default(), None),
+        Err(TerminalArtifactInterpretError::Execution(
+            TerminalInterpretError::UnsupportedSemanticVariant(
+                "unreviewed synchronization in executable Psi"
+            )
+        ))
+    ));
+}
+
+#[test]
 fn component_bindings_own_their_independently_supplied_allocations() {
     use crate::{
         TerminalComponentBinding, TerminalProgram, TerminalProviderBacking,

@@ -75,10 +75,23 @@ impl RetainedPsiProgram {
         self.execution_provisions.as_ref()
     }
 
+    // A cohort can be supplied independently of the source compiler.
+    // Check the root and every component before authorizing or spilling any.
+    fn admit_publication(&self) -> Result<(), String> {
+        terminal_codec::admit_psi_publication(self.artifact.semantic_module())?;
+        if let Some(execution) = &self.execution_provisions {
+            for component in execution.components()? {
+                terminal_codec::admit_psi_publication(component.artifact().semantic_module())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Authorize this in-process Psi program directly without spilling to disk
     /// and re-decoding bytes. Used for an active in-memory cohort so `O(1 cohort)`
     /// execution avoids redundant wire decoding and sealing.
     pub fn into_loaded(self) -> Result<LoadedPsiProgram, String> {
+        self.admit_publication()?;
         let producer = psi_authorization::HostProducerTrust::accept(
             "registered test compilation in this build",
         );
@@ -95,6 +108,7 @@ impl RetainedPsiProgram {
     /// temporary directory and drop all in-memory `CanonicalTerminalArtifact` /
     /// `TerminalModule` tables until one execution reloads them.
     pub fn spill(self) -> Result<SpilledPsiProgram, String> {
+        self.admit_publication()?;
         let directory =
             platform_custody::temporary_directory::TemporaryDirectory::create("test-psi", false)
                 .map_err(|error| format!("cannot create temporary Psi directory: {error}"))?;
@@ -215,6 +229,7 @@ fn reload_authorized_psi_artifact(
             "temporary Psi artifact manifest differs from the host-compiled test program".into(),
         );
     }
+    terminal_codec::admit_psi_publication(decoded.semantic_module())?;
     let producer =
         psi_authorization::HostProducerTrust::accept("registered test compilation in this build");
     psi_authorization::authorize_terminal_artifact(std::sync::Arc::new(decoded), Some(&producer))
@@ -808,6 +823,8 @@ impl CompletedProduct {
             .split_first()
             .ok_or("saving requires a portable program")?;
         let artifact = first.unpublished_psi()?;
+        // Every other target must produce these same canonical bytes below.
+        terminal_codec::admit_psi_publication(artifact.semantic_module())?;
         if !path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
@@ -861,6 +878,7 @@ impl CompletedProduct {
                     "internal compiler error: final build output requires exactly one compiled artifact"
                         .to_owned()
                 })?;
+                terminal_codec::admit_psi_publication(artifact.semantic_module())?;
                 crate::publish_psi(root, artifact, build_dir)?;
                 self.record_terminal_publication()
             }
@@ -873,6 +891,13 @@ impl CompletedProduct {
             .runtime_provisions()
             .map(|runtime| runtime.component_products())
             .unwrap_or_default();
+        let root = self
+            .retained_native_program()
+            .ok_or("native publication requires a retained Psi program")?;
+        terminal_codec::admit_psi_publication(root.psi_artifact().semantic_module())?;
+        for component in components {
+            terminal_codec::admit_psi_publication(component.artifact().semantic_module())?;
+        }
         if let Some(artifact) = self.retained_wasm_artifact() {
             let (receipt, companions) = crate::publish_wasm(artifact, components, build_dir)?;
             if !companions.is_empty() {

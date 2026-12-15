@@ -329,6 +329,39 @@ mod tests {
     }
 
     #[test]
+    fn unreviewed_cohort_is_decodable_but_cannot_be_authorized_or_spilled() {
+        let bytes = include_bytes!(
+            "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let decoded = terminal_codec::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let mut module = decoded.semantic_module().clone();
+        module.machines.last_mut().unwrap().declared_must_block = true;
+        let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+        let identity = closed.identity();
+        let optimization = terminal_codec::PsiOptimizationExecutionRecord::new(
+            Default::default(),
+            identity,
+            identity,
+        )
+        .unwrap();
+        let artifact = terminal_codec::CanonicalTerminalArtifact::from_closed_parts(
+            closed,
+            optimization,
+            None,
+        )
+        .unwrap();
+        let decoded = std::sync::Arc::new(
+            terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact.to_bytes()).unwrap(),
+        );
+        let retained =
+            || super::RetainedPsiProgram::from_cohort_parts(std::sync::Arc::clone(&decoded), None);
+        let refusal = retained().into_loaded().unwrap_err();
+        assert!(refusal.contains("tag 121"), "{refusal}");
+        let refusal = retained().spill().err().expect("unreviewed cohort spilled");
+        assert!(refusal.contains("tag 121"), "{refusal}");
+    }
+
+    #[test]
     fn spilled_psi_program_reloads_exact_identity_and_cleans_up_temp_dir() {
         let bytes = include_bytes!(
             "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"

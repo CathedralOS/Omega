@@ -13,4 +13,5 @@ pub mod memory64;
 pub mod simd;
 pub mod validate;
 
-pub use emit::{WasmEmitRequest, WasmEmittedOutput, emit_wasm_module};
+pub(crate) use emit::emit_wasm_module;
+pub use emit::{WasmEmitRequest, WasmEmittedOutput};

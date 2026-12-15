@@ -46,7 +46,9 @@ pub struct WasmEmittedOutput {
 }
 
 /// Emits and structurally validates a complete `.wasm` module for `wasm32` / `wasm64` targets.
-pub fn emit_wasm_module(
+/// Only the driver can assemble executable input from a screened artifact
+/// and its admitted realization. A caller-supplied plan is not evidence.
+pub(crate) fn emit_wasm_module(
     request: WasmEmitRequest<'_>,
 ) -> Result<WasmEmittedOutput, Vec<Diagnostic>> {
     let target = &request.native_target;

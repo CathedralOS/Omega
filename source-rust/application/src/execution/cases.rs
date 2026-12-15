@@ -114,9 +114,6 @@ pub fn run_project_cases(
         present_test,
     )?
     .expect("case execution requests a program without selecting tests");
-    if request.keep_artifacts {
-        retained_artifacts::retain(&report, &build_dir)?;
-    }
     std::fs::create_dir(directory).map_err(RunError::ReferenceOutput)?;
     let (cases, table) = psi_cases(
         &inputs,
@@ -127,6 +124,17 @@ pub fn run_project_cases(
         &request.program_launch,
         &request.guest_arguments,
     )?;
+    if request.keep_artifacts
+        && !cases.is_empty()
+        && cases.iter().all(|case| {
+            !matches!(
+                case.termination,
+                PsiTermination::Unavailable(_) | PsiTermination::Failed(_)
+            )
+        })
+    {
+        retained_artifacts::retain(&report, &build_dir)?;
+    }
     std::fs::write(directory.join("results.tsv"), table).map_err(RunError::ReferenceOutput)?;
     Ok(CaseRunOutcome { build_dir, cases })
 }

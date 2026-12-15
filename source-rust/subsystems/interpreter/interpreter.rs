@@ -155,7 +155,9 @@ pub use storage::structural_storage::contents::{
 };
 
 impl TerminalExecution<'_> {
-    /// Start the entry of an artifact the receiving host has authorized.
+    /// Start an authorized entry with no external import or completion demand.
+    /// Use a bound [`TerminalInstance`] for external effects. Raw resume
+    /// accepts a fresh handler each time and cannot pin such a binding.
     /// Bytes alone do not execute; decode them and obtain the host's
     /// [`psi_authorization::AuthorizedTerminalArtifact`] first.
     pub fn start_artifact(

@@ -20,6 +20,14 @@ live `psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-obse
 artifact validation, observation profile derivation/verification, and reporting,
 and live `run [--max-psi-input-bytes <bytes>] [--psi-work-budget <positive-u64>] [--trusted-artifact <manifest-id>] <program.psi>`
 saved-Psi execution via `omega_interpreter`. Each argument has 4096 bytes of storage.
+
+Saved execution currently supports the synchronization-free profile. The
+engine decodes the immutable input, checks the whole synchronization
+projection (including dormant machines) and indexes only supported
+instructions before entering the first frame. A nonzero obligation, such
+as a boundary call, an atomic access, or suspension metadata, refuses
+execution. The optional trusted manifest also has to match and cannot
+override these checks. Inspection remains available for rejected images.
 [commands/source.omg](commands/source.omg) reads through EOF and validates
 UTF-8. The [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg)
 then lexes the input into the compact stream and passes it to Stage 01.
