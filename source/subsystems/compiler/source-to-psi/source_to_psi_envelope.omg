@@ -20,6 +20,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -1121,13 +1122,14 @@ public machine compile_source_to_canonical_psiart_v4(
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
     roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
     index: u64
 ) -> bool
     requires index <= roots.count
     terminates by roots.count - index
 {
     transition {
-        index == roots.count -> supported_statements(roots, 0),
+        index == roots.count -> supported_statements(roots, typed, 0),
         index >= roots.items.length -> false,
         _ -> {
             let root: |parser|::Root = roots.items[index];
@@ -1139,7 +1141,7 @@ machine direct_application(
                 _ -> false
             };
             transition supported {
-                true -> direct_application(roots, index + 1),
+                true -> direct_application(roots, typed, index + 1),
                 false -> false
             }
         }
@@ -1148,13 +1150,14 @@ machine direct_application(
 
 machine supported_statements(
     roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
     index: u64
 ) -> bool
     requires index <= roots.tables.statements.statements.length
     terminates by roots.tables.statements.statements.length - index
 {
     transition {
-        index == roots.tables.statements.count as u64 -> supported_expressions(roots, 0),
+        index == roots.tables.statements.count as u64 -> supported_expressions(roots, typed, 0),
         index >= roots.tables.statements.statements.length -> false,
         _ -> {
             let statement: |flow|::StatementNode = roots.tables.statements.statements[index];
@@ -1165,7 +1168,7 @@ machine supported_statements(
                 // A bare tail value is stored as an unconditional transition.
                 |flow|::StatementNode::Transition { value } -> {
                     let target: u64 = value.target.arena_index as u64;
-                    transition target > 0 && target <= roots.tables.statements.targets.length && target <= roots.tables.statements.target_count as u64 {
+                    match target > 0 && target <= roots.tables.statements.targets.length && target <= roots.tables.statements.target_count as u64 {
                         true ->
                             value.exit in |flow|::TransitionExit::Ordinary && value.guard in |flow|::TransitionGuardNode::Always && value.patterns.count == 0
                                 && value.continuation.arena_index == 0 && value.proof_selectors.count == 0 && roots.tables.statements.targets[target -1] in |flow|::TransitionTargetNode::Value,
@@ -1175,7 +1178,7 @@ machine supported_statements(
                 _ -> false
             };
             transition supported {
-                true -> supported_statements(roots, index + 1),
+                true -> supported_statements(roots, typed, index + 1),
                 false -> false
             }
         }
@@ -1184,6 +1187,7 @@ machine supported_statements(
 
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
     index: u64
 ) -> bool
     requires index <= roots.tables.expressions.nodes.length
@@ -1193,8 +1197,12 @@ machine supported_expressions(
         index == roots.tables.expressions.count -> true,
         index >= roots.tables.expressions.nodes.length -> false,
         _ -> {
-            let expression: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
-            let supported: bool = match expression {
+            let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
+            let supported: bool = match node {
+                |values|::ExpressionNode::Binary { expression } ->
+                    index < typed.expr_types.length && typed.expr_types[index] == |tside|::TYPE_U64 && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT
+                        || expression.policy == |numeric|::ARITH_WRAPPING) && (expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
+                        || expression.operator in |values|::BinaryOperator::Multiply),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
@@ -1202,8 +1210,32 @@ machine supported_expressions(
                 _ -> false
             };
             transition supported {
-                true -> supported_expressions(roots, index + 1),
+                true -> supported_expressions(roots, typed, index + 1),
                 false -> false
+            }
+        }
+    }
+}
+
+// Canonical scalar publication emits wrapping operations. An exact operation
+// has the same result only if Stage 06 established its result bounds.
+machine publishable_arithmetic(
+    workspace: @Stage06Workspace,
+    slot: u64
+) -> bool
+    requires slot <= |lpir|::MAX_LOWERED_INSTS
+    terminates by |lpir|::MAX_LOWERED_INSTS - slot
+{
+    transition {
+        slot == workspace.lowered.inst_count as u64 -> true,
+        slot >= |lpir|::MAX_LOWERED_INSTS -> false,
+        _ -> {
+            let inst: |lpir|::LoweredInst = workspace.lowered.insts[slot];
+            let arithmetic: bool = inst.op == |lpir|::OP_ADD || inst.op == |lpir|::OP_SUB || inst.op == |lpir|::OP_MUL;
+            transition {
+                arithmetic && inst.imm_u64 != 1 && (inst.imm_u64 != 0 || slot >= workspace.verdict.value_has_bounds.length || !workspace.verdict.value_has_bounds[slot]) ->
+                    false,
+                _ -> publishable_arithmetic(workspace, slot + 1)
             }
         }
     }
@@ -1247,7 +1279,7 @@ public machine publish_checked_application(
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = target as u32;
     custody.selection_target_id = target as u32;
-    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, 0) {
+    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, @workspace.typed, 0) && publishable_arithmetic(workspace, 0) {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
                 @workspace.resolved,
