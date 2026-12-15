@@ -6095,28 +6095,11 @@ machine apply_top_op_ok(
         },
         _ -> {}
     };
-    match k == OPK_AND {
+    // A short-circuit branch keeps the left Boolean in register zero.
+    // Fallthrough replaces it with the right Boolean in the same register.
+    match k == OPK_AND || k == OPK_OR {
         true -> {
-            let p2: u64 = emit_jcc(st, OP_JZ, 0, 0);
-            emit_imm(st, 0, 1);
-            let pend: u64 = emit_jmp(st, 0);
             patch_here(st, a);
-            patch_here(st, p2);
-            emit_imm(st, 0, 0);
-            patch_here(st, pend);
-            st.last_expr_kind = SCALAR_BOOL;
-        },
-        _ -> {}
-    };
-    match k == OPK_OR {
-        true -> {
-            let p2: u64 = emit_jcc(st, OP_JNZ, 0, 0);
-            emit_imm(st, 0, 0);
-            let pend: u64 = emit_jmp(st, 0);
-            patch_here(st, a);
-            patch_here(st, p2);
-            emit_imm(st, 0, 1);
-            patch_here(st, pend);
             st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}

@@ -2131,6 +2131,49 @@ def verify_entry_units(native: Path, rebuilt: Path) -> None:
         check_resolution(native, rebuilt, packet, status, value, f"entry={entry} first={first!r}")
 
 
+def verify_short_circuit_calls(native: Path, rebuilt: Path) -> None:
+    # Check both the Boolean result and the number of calls. Neither
+    # operand may be evaluated twice, even when a chain is nested.
+    helpers = """
+data Cell { count:u8; }
+machine bump(cell:@mutable Cell, answer:bool)->bool {
+    match cell.count == 0 {
+        true -> { cell.count=1; },
+        _ -> {
+            match cell.count == 1 {
+                true -> { cell.count=2; },
+                _ -> { cell.count=99; }
+            };
+        }
+    };
+    answer
+}
+"""
+    for operator in ("&&", "||"):
+        for mask in range(8):
+            left, middle, right = (bool(mask & bit) for bit in (4, 2, 1))
+            if operator == "&&":
+                calls = int(left) + int(left and middle)
+                result = left and middle and right
+            else:
+                calls = int(not left) + int(not (left or middle))
+                result = left or middle or right
+            expression = (
+                f"{str(left).lower()} {operator} bump(@mutable cell,{str(middle).lower()}) "
+                f"{operator} bump(@mutable cell,{str(right).lower()})"
+            )
+            source = helpers + f"""
+machine main()->u8 {{
+    mutable cell:Cell;
+    cell.count=0;
+    let answer:bool={expression};
+    transition answer == {str(result).lower()} {{ true -> cell.count, _ -> 99 }}
+}}
+"""
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, 0, calls, expression)
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2647,6 +2690,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_default_locals(binary, g2_exe)
         verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
+        verify_short_circuit_calls(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)
