@@ -78,6 +78,7 @@ public const DC_ERR_CLAIM_EFFECT_OR_BINDER: u8 = 18u8;
 public const DC_ERR_CRASH_GUARD_MISMATCH: u8 = 19u8;
 public const DC_ERR_CAPACITY: u8 = 20u8;
 public const DC_ERR_MISSING_SERVICE_DECL: u8 = 21u8;
+public const DC_ERR_INVALID_INPUT: u8 = 22u8;
 
 // ---------------------------------------------------------------------------
 // 1. Toolchain source lookup & declaration dependency custody (`declarations.rs`)
@@ -93,47 +94,72 @@ public data ToolchainLookupResult [copy] {
     slot: u64;
 }
 
+machine toolchain_sources_strictly_sorted(
+    sources: @[ToolchainSourceRow],
+    idx: u64
+) -> bool
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    match idx < sources.length {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> toolchain_sources_strictly_sorted(sources, 1u64),
+                false ->
+                    match sources[idx - 1u64].source_id < sources[idx].source_id {
+                        false -> false,
+                        true -> toolchain_sources_strictly_sorted(sources, idx + 1u64)
+                    }
+            }
+    }
+}
+
 // Mirrors `declarations.rs::nominal_identity` binary search over `toolchain_sources`.
 public machine lookup_toolchain_source(
     sources: @[ToolchainSourceRow],
     source_id: u32
 ) -> ToolchainLookupResult {
-    match sources.length == 0u64 {
-        true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 0u64 },
-        false -> {
-            let first_id: u32 = sources[0u64].source_id;
-            match first_id == source_id {
-                true -> ToolchainLookupResult { status: DC_OK, slot: 0u64 },
-                false ->
-                    match source_id < first_id {
-                        true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 0u64 },
-                        false -> {
-                            let last_index: u64 = sources.length - 1u64;
-                            match last_index == 0u64 {
-                                true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 1u64 },
+    match !toolchain_sources_strictly_sorted(sources, 0u64) {
+        true -> ToolchainLookupResult { status: DC_ERR_INVALID_INPUT, slot: 0u64 },
+        false ->
+            match sources.length == 0u64 {
+                true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 0u64 },
+                false -> {
+                    let first_id: u32 = sources[0u64].source_id;
+                    match first_id == source_id {
+                        true -> ToolchainLookupResult { status: DC_OK, slot: 0u64 },
+                        false ->
+                            match source_id < first_id {
+                                true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 0u64 },
                                 false -> {
-                                    let last_id: u32 = sources[last_index].source_id;
-                                    match last_id == source_id {
-                                        true -> ToolchainLookupResult { status: DC_OK, slot: last_index },
-                                        false ->
-                                            match last_id < source_id {
-                                                true -> ToolchainLookupResult {
-                                                        status: DC_ERR_MISSING_TOOLCHAIN_SOURCE,
-                                                        slot: sources.length
-                                                    },
+                                    let last_index: u64 = sources.length - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 1u64 },
+                                        false -> {
+                                            let last_id: u32 = sources[last_index].source_id;
+                                            match last_id == source_id {
+                                                true -> ToolchainLookupResult { status: DC_OK, slot: last_index },
                                                 false ->
-                                                    match last_index > 1u64 {
-                                                        true -> search(sources, source_id, 1u64, last_index - 1u64),
-                                                        false -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 1u64 }
+                                                    match last_id < source_id {
+                                                        true -> ToolchainLookupResult {
+                                                                status: DC_ERR_MISSING_TOOLCHAIN_SOURCE,
+                                                                slot: sources.length
+                                                            },
+                                                        false ->
+                                                            match last_index > 1u64 {
+                                                                true -> search(sources, source_id, 1u64, last_index - 1u64),
+                                                                false -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: 1u64 }
+                                                            }
                                                     }
                                             }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 
     machine search(
@@ -196,67 +222,77 @@ public machine evaluate_dependency_custody(
     dep_is_public: bool,
     dep_in_product_scope: bool
 ) -> DependencyCustodyVerdict {
-    match !owner_in_product && !owner_in_build {
-        true -> DependencyCustodyVerdict {
-                status: DC_OK,
-                action: DEP_ACTION_SKIP_UNOWNED,
-                effective_exposure: requested_exposure
+    match symbol_kind > SYM_KIND_CONFORMANCE_PARAMETER || requested_exposure > |dr|::EXPOSURE_PUBLIC_INTERFACE {
+        true ->
+            DependencyCustodyVerdict {
+                status: DC_ERR_INVALID_INPUT,
+                action: DEP_ACTION_SKIP_NON_NOMINAL,
+                effective_exposure: |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
             },
-        _ -> {
-            let eff_exp: u8 = match requested_exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE && !owner_exposes_contract {
-                true -> |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION,
-                _ -> requested_exposure
-            };
-            match !symbol_is_valid {
+        false ->
+            match !owner_in_product && !owner_in_build {
                 true -> DependencyCustodyVerdict {
-                        status: DC_ERR_STALE_SYMBOL,
-                        action: DEP_ACTION_SKIP_NON_NOMINAL,
-                        effective_exposure: eff_exp
+                        status: DC_OK,
+                        action: DEP_ACTION_SKIP_UNOWNED,
+                        effective_exposure: requested_exposure
                     },
                 _ -> {
-                    let skip_kind: bool = symbol_kind == SYM_KIND_BUILTIN_TYPE || symbol_kind == SYM_KIND_PARAMETER || symbol_kind == SYM_KIND_TYPE_PARAMETER
-                        || symbol_kind == SYM_KIND_CONFORMANCE_PARAMETER || is_fixed_core_decl;
-                    match skip_kind {
+                    let eff_exp: u8 = match requested_exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE && !owner_exposes_contract {
+                        true -> |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION,
+                        _ -> requested_exposure
+                    };
+                    match !symbol_is_valid {
                         true -> DependencyCustodyVerdict {
-                                status: DC_OK,
+                                status: DC_ERR_STALE_SYMBOL,
                                 action: DEP_ACTION_SKIP_NON_NOMINAL,
                                 effective_exposure: eff_exp
                             },
-                        _ ->
-                            match dep_has_package_owner && eff_exp == |dr|::EXPOSURE_PUBLIC_INTERFACE && !dep_is_public {
-                                true ->
-                                    DependencyCustodyVerdict {
-                                        status: DC_ERR_NON_PUBLIC_DEPENDENCY,
+                        _ -> {
+                            let skip_kind: bool = symbol_kind == SYM_KIND_BUILTIN_TYPE || symbol_kind == SYM_KIND_PARAMETER || symbol_kind == SYM_KIND_TYPE_PARAMETER
+                                || symbol_kind == SYM_KIND_CONFORMANCE_PARAMETER || is_fixed_core_decl;
+                            match skip_kind {
+                                true -> DependencyCustodyVerdict {
+                                        status: DC_OK,
                                         action: DEP_ACTION_SKIP_NON_NOMINAL,
                                         effective_exposure: eff_exp
                                     },
                                 _ ->
-                                    match dep_has_package_owner && !|ar|::bytes_eq(@dep_owner_package[..], @reviewed_package[..]) {
+                                    match dep_has_package_owner && eff_exp == |dr|::EXPOSURE_PUBLIC_INTERFACE && !dep_is_public {
                                         true ->
-                                            match !owner_in_product || !dep_in_product_scope {
+                                            DependencyCustodyVerdict {
+                                                status: DC_ERR_NON_PUBLIC_DEPENDENCY,
+                                                action: DEP_ACTION_SKIP_NON_NOMINAL,
+                                                effective_exposure: eff_exp
+                                            },
+                                        _ ->
+                                            match dep_has_package_owner && !|ar|::bytes_eq(@dep_owner_package[..], @reviewed_package[..]) {
                                                 true ->
-                                                    DependencyCustodyVerdict {
-                                                        status: DC_ERR_BUILD_CARRIED_SUPPLIER,
-                                                        action: DEP_ACTION_SKIP_NON_NOMINAL,
-                                                        effective_exposure: eff_exp
+                                                    match !owner_in_product || !dep_in_product_scope {
+                                                        true ->
+                                                            DependencyCustodyVerdict {
+                                                                status: DC_ERR_BUILD_CARRIED_SUPPLIER,
+                                                                action: DEP_ACTION_SKIP_NON_NOMINAL,
+                                                                effective_exposure: eff_exp
+                                                            },
+                                                        _ ->
+                                                            DependencyCustodyVerdict {
+                                                                status: DC_OK,
+                                                                action: DEP_ACTION_RETAIN_CARRIED,
+                                                                effective_exposure: eff_exp
+                                                            }
                                                     },
                                                 _ -> DependencyCustodyVerdict {
                                                         status: DC_OK,
-                                                        action: DEP_ACTION_RETAIN_CARRIED,
+                                                        action: DEP_ACTION_LOCAL_OK,
                                                         effective_exposure: eff_exp
                                                     }
-                                            },
-                                        _ -> DependencyCustodyVerdict {
-                                                status: DC_OK,
-                                                action: DEP_ACTION_LOCAL_OK,
-                                                effective_exposure: eff_exp
                                             }
                                     }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -570,8 +606,7 @@ machine sort_crash_keys(
             insert_row(rows, i);
             sort_crash_keys(rows, n, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine insert_row(
@@ -591,12 +626,10 @@ machine sort_crash_keys(
                         rs[j] = tmp;
                         insert_row(rs, prev)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -634,6 +667,23 @@ machine dedup_crash_keys(
     }
 }
 
+machine crash_causes_valid(
+    rs: @[CrashRouteSummary],
+    idx: u64
+) -> bool
+    requires idx <= rs.length
+    terminates by rs.length - idx
+{
+    transition idx < rs.length {
+        true ->
+            match rs[idx].cause == REVIEW_CRASH_TRAP || rs[idx].cause == REVIEW_CRASH_ABORT {
+                true -> crash_causes_valid(rs, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
 // Mirrors `callables.rs::published_source_crash_routes`:
 // Fast path when all checked buckets are unconditional `[Truth]`; otherwise
 // sorts & deduplicates checked `(cause, contains_truth)` and requires exact
@@ -643,44 +693,52 @@ public machine reconcile_published_crash_routes(
     source_reviewed: @[CrashRouteSummary],
     scratch: @mutable [CrashRouteSummary]
 ) -> CrashReconcileOutcome {
-    match all_truth_only(checked, 0u64) {
+    match !crash_causes_valid(checked, 0u64) || !crash_causes_valid(source_reviewed, 0u64) {
         true -> CrashReconcileOutcome {
-                status: DC_OK,
-                route_count: checked.length,
-                used_fast_all_truth: true
+                status: DC_ERR_INVALID_INPUT,
+                route_count: 0u64,
+                used_fast_all_truth: false
             },
-        _ ->
-            match checked.length > scratch.length {
+        false ->
+            match all_truth_only(checked, 0u64) {
                 true -> CrashReconcileOutcome {
-                        status: DC_ERR_CAPACITY,
-                        route_count: 0u64,
-                        used_fast_all_truth: false
+                        status: DC_OK,
+                        route_count: checked.length,
+                        used_fast_all_truth: true
                     },
-                _ -> {
-                    copy_checked(checked, scratch, 0u64);
-                    sort_crash_keys(scratch, checked.length, 0u64);
-                    let unique: u64 = dedup_crash_keys(scratch, checked.length, 0u64, 0u64);
-                    match unique == source_reviewed.length && unique <= scratch.length {
-                        true ->
-                            match matches_source(@scratch[..], source_reviewed, unique, 0u64) {
-                                true -> CrashReconcileOutcome {
-                                        status: DC_OK,
-                                        route_count: unique,
-                                        used_fast_all_truth: false
+                _ ->
+                    match checked.length > scratch.length {
+                        true -> CrashReconcileOutcome {
+                                status: DC_ERR_CAPACITY,
+                                route_count: 0u64,
+                                used_fast_all_truth: false
+                            },
+                        _ -> {
+                            copy_checked(checked, scratch, 0u64);
+                            sort_crash_keys(scratch, checked.length, 0u64);
+                            let unique: u64 = dedup_crash_keys(scratch, checked.length, 0u64, 0u64);
+                            match unique == source_reviewed.length && unique <= scratch.length {
+                                true ->
+                                    match matches_source(@scratch[..], source_reviewed, unique, 0u64) {
+                                        true -> CrashReconcileOutcome {
+                                                status: DC_OK,
+                                                route_count: unique,
+                                                used_fast_all_truth: false
+                                            },
+                                        _ -> CrashReconcileOutcome {
+                                                status: DC_ERR_CRASH_GUARD_MISMATCH,
+                                                route_count: 0u64,
+                                                used_fast_all_truth: false
+                                            }
                                     },
                                 _ -> CrashReconcileOutcome {
                                         status: DC_ERR_CRASH_GUARD_MISMATCH,
                                         route_count: 0u64,
                                         used_fast_all_truth: false
                                     }
-                            },
-                        _ -> CrashReconcileOutcome {
-                                status: DC_ERR_CRASH_GUARD_MISMATCH,
-                                route_count: 0u64,
-                                used_fast_all_truth: false
                             }
+                        }
                     }
-                }
             }
     }
 
@@ -714,8 +772,7 @@ public machine reconcile_published_crash_routes(
                 dst[idx] = src[idx];
                 copy_checked(src, dst, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -855,8 +912,7 @@ machine shift_u32_right(
             values[cursor] = values[prev];
             shift_u32_right(values, insert_at, prev)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -880,8 +936,7 @@ machine copy_u32_slice(
             dst[dst_start + copied] = src[src_start + copied];
             copy_u32_slice(src, src_start, dst, dst_start, count, copied + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -971,8 +1026,24 @@ public machine expand_instruction_service_reach(
     match pending_scratch.length <= 512u64 && out_reach.length <= 256u64 && direct_services.length <= pending_scratch.length {
         false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
         true -> {
+            // Stage into a local buffer so errors never leave caller's out_reach partially mutated.
+            mutable staged: [u32; 256];
             copy_u32_slice(direct_services, 0u64, pending_scratch, 0u64, direct_services.length, 0u64);
-            expand_service_reach_dfs(services, parent_pool, pending_scratch, direct_services.length, out_reach, 0u64)
+            let res: ServiceReachOutcome = expand_service_reach_dfs(
+                services,
+                parent_pool,
+                pending_scratch,
+                direct_services.length,
+                @mutable staged[0u64..out_reach.length],
+                0u64
+            );
+            match res.status == DC_OK && res.reach_count <= out_reach.length {
+                false -> ServiceReachOutcome { status: res.status, reach_count: 0u64 },
+                true -> {
+                    copy_u32_slice(@staged[0u64..out_reach.length], 0u64, out_reach, 0u64, res.reach_count, 0u64);
+                    res
+                }
+            }
         }
     }
 }
