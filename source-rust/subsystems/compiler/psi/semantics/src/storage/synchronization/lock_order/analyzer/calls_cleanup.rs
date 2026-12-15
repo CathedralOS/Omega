@@ -1,6 +1,6 @@
 use super::*;
 
-impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, B> {
+impl<'m, 'b> Analyzer<'m, 'b> {
     #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn step_declared_call(
         &mut self,

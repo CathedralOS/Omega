@@ -21,7 +21,7 @@ mod successor;
 mod wait;
 
 use super::progress::{PrivateWaitFailure, ProgressFailure, ProgressScope, ScalarFact};
-use super::selected::{SelectedCall, Summaries};
+use super::selected::{BoundaryResolver, SelectedCall, Summaries};
 use super::spin::{
     AtomicCycleStatus, atomic_dependent_cycle_status, may_any_machine_spin, may_spin,
     spin_observation,
@@ -33,10 +33,7 @@ use std::rc::Rc;
 use storage::{Location, Storage};
 use terminal_psi::{StructuralAccess, TerminalAffineCleanupAction, TerminalModule, Terminator};
 
-fn may_wait_locally(
-    module: &TerminalModule,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
-) -> bool {
+fn may_wait_locally(module: &TerminalModule, boundary: BoundaryResolver<'_>) -> bool {
     let has_atomic_storage = module.types.structural_types.iter().any(|ty| {
         matches!(ty.shape, terminal_psi::StructuralTypeShape::AtomicCell(_))
             || ty
@@ -67,7 +64,17 @@ pub fn private_wait_failure<'a>(
     {
         return None;
     }
-    let (entry, paused) = match start.into() {
+    check_private_wait(module, start.into(), scope, &boundary, imported_obligations)
+}
+
+fn check_private_wait(
+    module: &TerminalModule,
+    start: ProgressStart<'_>,
+    scope: ProgressScope,
+    boundary: BoundaryResolver<'_>,
+    imported_obligations: bool,
+) -> Option<PrivateWaitFailure> {
+    let (entry, paused) = match start {
         ProgressStart::Entry(entry) => (entry, None),
         ProgressStart::Readiness {
             entry,
@@ -133,7 +140,7 @@ pub fn private_wait_failure<'a>(
             return super::lock_order::check_execution_order(
                 module,
                 entry,
-                &boundary,
+                boundary,
                 false,
                 false,
                 scope == ProgressScope::OpenInterface,
@@ -191,7 +198,7 @@ pub fn private_wait_failure<'a>(
             if may_spin(module, frame.machine) && spin_observation(module, frame.machine).is_none()
             {
                 let unproved_spin =
-                    match atomic_dependent_cycle_status(module, frame.machine, &boundary) {
+                    match atomic_dependent_cycle_status(module, frame.machine, boundary) {
                         AtomicCycleStatus::None => false,
                         AtomicCycleStatus::PrivateOrUnresolved => true,
                         AtomicCycleStatus::SharedParameters(params) => !params.iter().all(|&idx| {
@@ -228,7 +235,7 @@ pub fn private_wait_failure<'a>(
     while let Some(mut path) = paths.next() {
         let outcome = advance(
             module,
-            &boundary,
+            boundary,
             &mut summaries,
             &computed,
             &mut path,
@@ -253,7 +260,7 @@ pub fn private_wait_failure<'a>(
             if let Some(failure) = continuation::unproved(
                 module,
                 &path.stack,
-                &boundary,
+                boundary,
                 &computed,
                 &mut summaries,
                 imported_obligations,
@@ -288,7 +295,7 @@ pub fn private_wait_failure<'a>(
         if let Some(failure) = super::lock_order::check_execution_order(
             module,
             entry,
-            &boundary,
+            boundary,
             bailed_out || paused.is_some(),
             bailed_out && paused.is_none(),
             scope == ProgressScope::OpenInterface,
@@ -336,7 +343,7 @@ fn entry_wait(
 fn machine_reaches_async_registrar(
     module: &TerminalModule,
     entry: semantic_vocabulary::MachineId,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
 ) -> bool {
     if module.interfaces.callback_applications.is_empty() {
         return false;
@@ -385,7 +392,7 @@ fn machine_reaches_async_registrar(
 pub(super) fn definite_async_callback_params(
     module: &TerminalModule,
     entry: semantic_vocabulary::MachineId,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
     summaries: &mut Summaries,
     scope: ProgressScope,
 ) -> Vec<usize> {
@@ -494,7 +501,7 @@ enum Advance {
 
 fn advance<'m>(
     module: &'m TerminalModule,
-    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+    boundary: BoundaryResolver<'_>,
     summaries: &mut Summaries,
     computed: &computed::Invocations,
     path: &mut Execution<'m>,

@@ -6,6 +6,11 @@ use super::spin::{ForwardedWait, SpinWait, forwarded_wait, spin_wait};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_psi::{TargetMachineCallable, TerminalModule};
 
+/// Only the provider lookup varies between callers. Borrow it for the analysis
+/// so each caller uses the same compiled synchronization walks and keeps its
+/// own selections. A missing selection still reaches the caller as None.
+pub(super) type BoundaryResolver<'a> = &'a dyn Fn(BoundaryMachineId) -> Option<SelectedCall>;
+
 /// Body reached by a concrete invocation after its provider choices are bound.
 pub enum SelectedCall {
     Local(MachineId),
@@ -38,7 +43,7 @@ impl SelectedCall {
 
     pub(super) fn resolve(
         callee: TargetMachineCallable,
-        boundary: &impl Fn(BoundaryMachineId) -> Option<Self>,
+        boundary: BoundaryResolver<'_>,
     ) -> Option<Self> {
         match callee {
             TargetMachineCallable::Machine(id) => Some(Self::Local(id)),
@@ -68,7 +73,7 @@ impl Summaries {
         &mut self,
         module: &TerminalModule,
         entry: MachineId,
-        boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+        boundary: BoundaryResolver<'_>,
     ) -> Option<SpinWait> {
         if let Some(known) = self.complete.get(&entry) {
             return known.clone();

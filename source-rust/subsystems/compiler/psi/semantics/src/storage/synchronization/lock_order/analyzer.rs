@@ -246,18 +246,18 @@ pub(super) struct GuardBinding {
     pub(super) cleanup_stores: Vec<(LockTargets, Scalar)>,
 }
 
-pub(super) struct Analyzer<'m, 'b, B> {
+pub(super) struct Analyzer<'m, 'b> {
     module: &'m TerminalModule,
     type_index: crate::descriptor_lifetimes::StructuralTypeIndex<'m>,
-    boundary: &'b B,
+    boundary: BoundaryResolver<'b>,
     spins: Summaries,
     completed: Facts<(MachineId, MaskState), Option<BodyAnalysis>>,
     visiting: Facts<(MachineId, MaskState), ()>,
     prepared_by_boundary: Facts<BoundaryMachineId, MachineId>,
 }
 
-impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, B> {
-    pub(super) fn new(module: &'m TerminalModule, boundary: &'b B) -> Self {
+impl<'m, 'b> Analyzer<'m, 'b> {
+    pub(super) fn new(module: &'m TerminalModule, boundary: BoundaryResolver<'b>) -> Self {
         let mut prepared_by_boundary = Facts::default();
         for demand in &module.execution.task_activation_demands {
             if let TerminalActivationOrigin::Caller(prepared) = demand.origin {

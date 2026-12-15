@@ -4,7 +4,7 @@ use super::super::activation::{Bindings, Destination, Frame};
 use super::super::storage::{Location, Storage, Stored};
 use super::super::successor;
 use super::{Acquisition, AtomicWrite, CellUpdate, Operand, ScalarFact, Subject};
-use crate::synchronization::selected::{SelectedCall, Summaries};
+use crate::synchronization::selected::{BoundaryResolver, SelectedCall, Summaries};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_psi::{
     AtomicAccessEvent, OperationKind, StructuralAccess, TerminalAffineCleanupAction,
@@ -22,9 +22,9 @@ pub(in crate::storage::synchronization) struct OwnedGuardLocks {
     pub(in crate::storage::synchronization) cleanup_writes: Vec<AtomicWrite>,
 }
 
-struct Analysis<'m, 'b, B> {
+struct Analysis<'m, 'b> {
     module: &'m TerminalModule,
-    boundary: &'b B,
+    boundary: BoundaryResolver<'b>,
     spins: Summaries,
     storage: Storage,
     roots: Vec<Location>,
@@ -32,7 +32,7 @@ struct Analysis<'m, 'b, B> {
     writes: Vec<AtomicWrite>,
 }
 
-impl<'m, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analysis<'m, '_, B> {
+impl<'m> Analysis<'m, '_> {
     fn subject(&self, location: &Location) -> Option<Subject> {
         self.roots.iter().enumerate().find_map(|(parameter, root)| {
             let path = root.suffix(location)?;

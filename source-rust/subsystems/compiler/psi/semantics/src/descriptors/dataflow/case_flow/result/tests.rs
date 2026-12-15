@@ -659,7 +659,7 @@ fn nested_return_cases_require_evidence_on_every_active_path() {
     let absent = StructuralCaseId::new(2).unwrap();
     let field =
         DescriptorPathSegment::Field(semantic_vocabulary::StructuralFieldId::new(8).unwrap());
-    let payload = vec![DescriptorPathSegment::Case(selected), field.clone()];
+    let payload = vec![DescriptorPathSegment::Case(selected), field];
     let borrowed = [
         DescriptorPathSegment::Case(selected),
         field,
