@@ -62,6 +62,23 @@ class ConstructionInputTests(unittest.TestCase):
             prefix = b'abcdef' + b' ' * (distance - 6)
             self.assertEqual(pack_space_runs(prefix + b'abcdef'), pack_space_runs(prefix) + tail)
 
+    def test_deployment_references_reuse_longer_and_interior_matches(self):
+        from whole_request import pack_space_runs
+
+        # Both previous spans begin with abcdef. The first matches X too.
+        self.assertEqual(pack_space_runs(b'abcdefXabcdefYabcdefX'), b'abcdefX~!#)#Y~!#0$')
+        # The second bcdefx begins inside a copy. Only that occurrence
+        # extends through the following q, which was emitted as a literal.
+        self.assertEqual(pack_space_runs(b'abcdefxyZabcdefxqbcdefxq'), b'abcdefxyZ~!#+$q~!#)$')
+
+    def test_deployment_references_expire_older_matches(self):
+        from whole_request import pack_space_runs
+
+        # The longer match starts one byte outside the window. Its newer
+        # sibling still supplies six bytes, followed by a literal X.
+        prefix = b'abcdefX' + b' ' * (8282 - 14) + b'abcdefY'
+        self.assertEqual(pack_space_runs(prefix + b'abcdefX'), pack_space_runs(prefix) + b'~!#)#X')
+
     def test_space_runs_encode_only_the_approved_packet(self):
         import whole_request
         from independent.process_domain import epsilon_literal

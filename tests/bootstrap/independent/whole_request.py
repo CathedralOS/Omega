@@ -32,6 +32,7 @@ def pack_space_runs(packet):
     # Each distance digit has 91 printable values, '#' through '}'.
     window = 91 * 91
     latest = {}
+    prior = [-1] * window
     expire = window
     start = 0
     while start < len(packet):
@@ -48,26 +49,40 @@ def pack_space_runs(packet):
             start = pos
             continue
 
-        # A five-byte back-reference must replace at least six bytes. A
-        # repeated pattern may continue past the start of this occurrence.
-        prefix = packet[start:start + 6]
-        previous = latest.get(prefix)
-        latest[prefix] = start
-        if previous is not None and start - previous <= window:
-            count = 6
-            limit = min(96, len(packet) - start)
-            while count < limit and packet[previous + count] == packet[start + count]:
+        # Inspect a bounded chain of earlier occurrences of this prefix.
+        # The newest wins ties. A copy may overlap its own source.
+        candidate = latest.get(packet[start:start + 6], -1)
+        # A reference must save at least one byte over its five-byte code.
+        count = 5
+        limit = min(96, len(packet) - start)
+        for _ in range(32):
+            if candidate < 0 or start - candidate > window or count >= limit:
+                break
+            if packet.startswith(packet[start:start + count + 1], candidate):
+                previous = candidate
                 count += 1
+                while count < limit and packet[previous + count] == packet[start + count]:
+                    count += 1
+            candidate = prior[candidate % window]
+
+        if count >= 6:
             high, low = divmod(start - previous - 1, 91)
             packed.extend(b'~!')
             packed.extend((high + 35, low + 35, count + 29))
-            start += count
         else:
             octet = packet[start]
             packed.append(octet)
             if octet == 126:
                 packed.append(octet)
-            start += 1
+            count = 1
+
+        # Record interior positions too. Do this after searching so a
+        # match exactly one window back still owns its link slot.
+        for pos in range(start, start + count):
+            prefix = packet[pos:pos + 6]
+            prior[pos % window] = latest.get(prefix, -1)
+            latest[prefix] = pos
+        start += count
     return bytes(packed)
 
 
