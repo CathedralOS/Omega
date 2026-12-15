@@ -4,7 +4,7 @@
 mod source;
 use super::{
     Plan,
-    bindings::Input,
+    bindings::{Definition, Input},
     sealed,
     visits::{ScalarInput, ScalarOrigin, field, list},
 };
@@ -273,12 +273,19 @@ impl Audit {
                     .unwrap();
                 let (producer, origin) = ScalarOrigin::read(origin, value);
                 assert_eq!(origin, ScalarOrigin::Matching);
-                input.check_scalar_inputs(&[ScalarInput {
+                let scalar = ScalarInput {
                     register,
                     producer,
                     origin,
                     call: position,
-                }]);
+                };
+                input.check_scalar_inputs(std::slice::from_ref(&scalar));
+                let (source, _) = input.call_source(&scalar, &registers);
+                assert!(
+                    !matches!(source.definition, Definition::Literal(_)),
+                    "unproved foreign literal"
+                );
+                assert_eq!(source.actual, value, "wrong foreign scalar source");
                 arguments.push((index, value, kind.to_owned()));
             }
             self.foreign.push(Foreign {
@@ -305,6 +312,7 @@ impl Audit {
         plans: &[Plan],
         sealed: &sealed::Audit,
         passes: &[(usize, super::Visit)],
+        outputs: &super::outputs::Audit,
     ) {
         assert!(self.final_sites.is_empty(), "missing selected ABI");
         self.formals.sort_unstable_by_key(|item| item.0);
@@ -318,6 +326,12 @@ impl Audit {
             "duplicate retained call"
         );
         let (module, fingerprint) = self.source.decode();
+        for (caller, root) in outputs.sources() {
+            let machine = module
+                .machine(semantic_vocabulary::MachineId::new(caller).unwrap())
+                .expect("unknown scalar caller");
+            source::check_root(machine, root);
+        }
         let mut checked = 0;
         let mut installed = 0;
         let mut observed = 0;
@@ -586,6 +600,8 @@ mod tests {
             audit.check_foreign(&audit.calls[0], 4, 7, true);
         };
         check(row);
+        let redirected = row.replace("!CopyI64~0,", "2~0~u32~EntryParameter{source_value:ValueId(9),parameter_index:1}~None~None~;!CopyI64~2,");
+        assert!(std::panic::catch_unwind(|| check(&redirected)).is_err());
         for changed in [
             row.replace("MachineId(2)", "MachineId(3)"),
             row.replace("ValueId(8)", "ValueId(9)"),

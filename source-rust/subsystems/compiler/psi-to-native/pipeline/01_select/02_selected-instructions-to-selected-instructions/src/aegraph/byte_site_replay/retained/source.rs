@@ -149,6 +149,56 @@ fn definition(machine: &TerminalMachine, value: ValueId) -> Option<&OperationKin
         .map(|operation| &operation.kind)
 }
 
+// Comparing two snapshots alone would accept the same wrong copy in both.
+pub(super) fn check_root(machine: &TerminalMachine, root: &super::super::bindings::CallSource) {
+    use super::super::bindings::Definition;
+    use semantic_vocabulary::IntegerValue;
+    let expected = ValueId::new(root.expected).unwrap();
+    let actual = ValueId::new(root.actual).unwrap();
+    let mut input = expected;
+    // A widening of an already normalized integer leaves its word intact.
+    // Follow only the operand named by Psi, never another same-width value.
+    for _ in 0..machine.scalar_values().count() {
+        if input == actual {
+            break;
+        }
+        match definition(machine, input) {
+            Some(
+                OperationKind::IntegerWiden { operand }
+                | OperationKind::ScalarRepresentationView {
+                    operand,
+                    landing_obligation: None,
+                },
+            ) => input = *operand,
+            _ => break,
+        }
+    }
+    if let Definition::Literal(word) = root.definition {
+        // Selection can share the same word across distinct typed constants.
+        let original = match definition(machine, input) {
+            Some(OperationKind::IntegerConstant {
+                value: IntegerValue::Signed(value),
+            }) => i64::try_from(*value).unwrap() as u64,
+            Some(OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(value),
+            }) => u64::try_from(*value).unwrap(),
+            Some(OperationKind::BooleanConstant { value }) => u64::from(*value),
+            _ => panic!(
+                "unproved scalar materialization {}",
+                explain(machine, input)
+            ),
+        };
+        assert_eq!(word, original, "wrong materialized Psi scalar");
+    } else {
+        assert!(
+            input == actual || equivalent(machine, expected, actual, &root.kind),
+            "unproved scalar copy from {} to {}",
+            explain(machine, actual),
+            explain(machine, expected)
+        );
+    }
+}
+
 // Walk backwards from the authored value. A block parameter may be
 // replaced only if every incoming edge supplies the same representative.
 // A self transfer preserves the incoming value. Require an independent

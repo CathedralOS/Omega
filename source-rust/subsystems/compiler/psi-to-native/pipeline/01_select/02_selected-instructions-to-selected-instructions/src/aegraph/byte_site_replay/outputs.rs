@@ -3,7 +3,7 @@
 //! Preserve changed labels even when both writers produce the same word.
 use super::{
     FinalGaps, Plan, TARGETS,
-    bindings::Input,
+    bindings::{CallSource, Definition, Input},
     visits::{ScalarInput, ScalarOrigin, Visits},
 };
 
@@ -31,17 +31,36 @@ struct Observation {
 }
 
 struct Value {
+    source: Option<CallSource>,
     origin: ScalarOrigin,
     literal: Option<u64>,
     crossed: bool,
 }
 
-fn values(input: &Input, scalars: &[ScalarInput]) -> Vec<Value> {
+fn values(input: &Input, scalars: &[ScalarInput], stream: &str, strict: bool) -> Vec<Value> {
+    let declarations = (strict && !scalars.is_empty()).then(|| {
+        stream
+            .split_once('!')
+            .unwrap()
+            .0
+            .split_terminator(';')
+            .collect::<Vec<_>>()
+    });
     scalars
         .iter()
         .map(|scalar| {
-            let literal = input.call_literal(scalar);
+            let (source, literal) = if let Some(rows) = &declarations {
+                let (source, crossed) = input.call_source(scalar, rows);
+                let literal = match source.definition {
+                    Definition::Literal(word) => Some((word, crossed)),
+                    Definition::Parameter { .. } | Definition::Result { .. } => None,
+                };
+                (Some(source), literal)
+            } else {
+                (None, input.call_literal(scalar))
+            };
             Value {
+                source,
                 origin: scalar.origin,
                 literal: literal.map(|(word, _)| word),
                 crossed: literal.is_some_and(|(_, crossed)| crossed),
@@ -59,6 +78,17 @@ fn plan(plans: &[Plan], serial: usize) -> &Plan {
 }
 
 impl Audit {
+    pub(super) fn sources(&self) -> impl Iterator<Item = (u64, &CallSource)> {
+        self.visits.iter().chain(&self.outputs).flat_map(|row| {
+            row.values.iter().map(|value| {
+                (
+                    row.machine,
+                    value.source.as_ref().expect("missing scalar definition"),
+                )
+            })
+        })
+    }
+
     pub(super) fn start(&mut self, serial: usize, machine: u64, sites: &str, plans: &[Plan]) {
         if plan(plans, serial).owner != serial {
             let mut calls = Visits::output();
@@ -123,7 +153,7 @@ impl Audit {
                     serial,
                     machine,
                     target: stage.target,
-                    values: values(&input, &scalars),
+                    values: values(&input, &scalars, &operands, self.strict),
                 });
             }
             _ => panic!("unsupported final record"),
@@ -139,10 +169,10 @@ impl Audit {
         });
     }
 
-    pub(super) fn inputs(&mut self, input: &Input, scalars: &[ScalarInput]) {
+    pub(super) fn inputs(&mut self, input: &Input, scalars: &[ScalarInput], stream: &str) {
         let visit = self.visits.last_mut().unwrap();
         assert_eq!(visit.serial, input.serial);
-        visit.values = values(input, scalars);
+        visit.values = values(input, scalars, stream, self.strict);
     }
 
     pub(super) fn finish(mut self, plans: &[Plan]) -> FinalGaps {
@@ -242,6 +272,11 @@ struct Totals {
 
 impl Totals {
     fn compare(&mut self, original: &Value, retained: &Value) {
+        assert_eq!(
+            original.source.as_ref().map(|source| &source.definition),
+            retained.source.as_ref().map(|source| &source.definition),
+            "changed scalar reaching definition"
+        );
         self.checked += 1;
         let changed = retained.origin != ScalarOrigin::Matching;
         self.changed += usize::from(changed);
@@ -299,12 +334,48 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_label_cannot_hide_a_different_call_argument() {
+        let stream = concat!(
+            "0~0~i32~InstructionResult{instruction:SelectedInstructionId(0),source_value:ValueId(1)}~Some(Node0)~None~;",
+            "1~0~i32~InstructionResult{instruction:SelectedInstructionId(1),source_value:ValueId(4)}~Some(Node1)~None~;",
+            "2~0~i32~InstructionResult{instruction:SelectedInstructionId(2),source_value:ValueId(4)}~Some(Node1)~None~;",
+            "3~0~i32~InstructionResult{instruction:SelectedInstructionId(3),source_value:ValueId(4)}~Some(Node1)~None~;!",
+            "MaterializeI64{value:Unsigned(64)}~~0,~v1,;CallScalar{target:Machine(MachineId(84))}~0,~1,~v1,v4,;",
+            "CopyI64~1,~2,~v4,;CopyI64~2,~3,~v4,;CallUnit~3,~~v4,;~~~;!"
+        );
+        let observe = |stream: &str| {
+            let input = Input::new(1, 0, "i0.1,i1.2,i2,i3,i4.3,t5,", stream);
+            let scalars = [ScalarInput {
+                register: 3,
+                producer: 3,
+                origin: ScalarOrigin::Matching,
+                call: 4,
+            }];
+            input.check_scalar_inputs(&scalars);
+            values(&input, &scalars, stream, true).pop().unwrap()
+        };
+        let original = observe(stream);
+        let compare = |changed: &str| Totals::default().compare(&original, &observe(changed));
+        compare(&stream.replace("CopyI64~2,", "CopyI64~1,"));
+        for changed in [
+            stream.replace("CopyI64~1,", "CopyI64~0,"),
+            stream.replace("CopyI64~2,", "CopyI64~0,"),
+            stream.replace("CopyI64~1,", "CopyI64~3,"),
+            stream.replace("MachineId(84)", "MachineId(85)"),
+            format!("{stream}d1,"),
+        ] {
+            assert!(std::panic::catch_unwind(|| compare(&changed)).is_err());
+        }
+    }
+
+    #[test]
     fn known_constants_require_word_and_origin_checks() {
         let check = |word, origin| {
             let plans = [stage(0, 0, 1), stage(2, 0, 1)];
             let mut audit = Audit::default();
             audit.visit(1, 7, 1);
             audit.visits[0].values.push(Value {
+                source: None,
                 origin: ScalarOrigin::Matching,
                 literal: Some(3),
                 crossed: false,
@@ -314,6 +385,7 @@ mod tests {
                 machine: 7,
                 target: 1,
                 values: vec![Value {
+                    source: None,
                     origin,
                     literal: word,
                     crossed: false,
@@ -395,6 +467,7 @@ mod tests {
             let target = "Machine(MachineId(23))";
             audit.visit(1, 7, 1);
             audit.visits[0].values.push(Value {
+                source: None,
                 origin: ScalarOrigin::Matching,
                 literal: Some(3),
                 crossed: false,

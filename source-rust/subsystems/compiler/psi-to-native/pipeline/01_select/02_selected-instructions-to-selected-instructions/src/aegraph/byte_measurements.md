@@ -396,6 +396,16 @@ A normalized foreign call needs a `DAGFOREIGN1` contract and the corresponding
 opcode, operation and scalar register producers. The retained line counts
 each site once, including boundary resolutions of opaque execution edges.
 
+For each scalar argument, follow the actual single-input copies to their
+first non-copy definition. Check unique writers, instruction order and
+dominance across blocks. Count incoming transfers separately for block
+parameters. A direct call must retain the same parameter or instruction
+source as its last visit, or the same literal word. Check the source
+against captured Psi even when both snapshots agree. A normalized
+foreign argument must reach its declared scalar value. The check stops at
+the first non-copy writer. It does not establish the semantics of a load
+address or an opcode omitted by the capture.
+
 The Omega bridge checks typed site, target, provider and ordered value
 rows with positive and mutated inputs. Raw trace decoding, substitution
 proofs and the full snapshot comparison here run in Rust.

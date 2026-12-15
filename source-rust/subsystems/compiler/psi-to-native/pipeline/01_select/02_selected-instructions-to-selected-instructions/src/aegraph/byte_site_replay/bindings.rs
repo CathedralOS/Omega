@@ -7,10 +7,38 @@ mod shifts;
 use super::Span;
 use std::fmt::Write;
 
+// Register and instruction numbers are local to a snapshot. Keep only
+// stable evidence from the first non-copy definition.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct CallSource {
+    pub(super) expected: u64,
+    pub(super) actual: u64,
+    pub(super) kind: String,
+    pub(super) definition: Definition,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Definition {
+    Literal(u64),
+    Parameter {
+        value: u64,
+        identity: String,
+        incoming: usize,
+    },
+    Result {
+        value: u64,
+        site: String,
+        opcode: String,
+        arity: usize,
+        operations: Vec<u64>,
+    },
+}
+
 struct Register {
     integer: bool,
     class: u16,
     unsigned_vector: bool,
+    edge_writes: usize,
     definitions: usize,
     uses: usize,
     literal: Option<u64>,
@@ -170,6 +198,7 @@ impl Input {
                             .iter()
                             .any(|prefix| fields[3].starts_with(prefix)),
                 ),
+                edge_writes: 0,
                 uses: 0,
                 literal: None,
                 copy: None,
@@ -244,7 +273,10 @@ impl Input {
             let register = &mut registers[edge[1..].parse::<usize>().unwrap()];
             match edge.as_bytes()[0] {
                 b'u' => register.uses += 1,
-                b'd' => register.definitions += 1,
+                b'd' => {
+                    register.edge_writes += 1;
+                    register.definitions += 1;
+                }
                 _ => panic!("invalid edge role"),
             }
         }
@@ -291,26 +323,30 @@ impl Input {
         }
     }
 
-    // This is word evidence only. A copy of an equal literal is not a
-    // substitute for the source identity or for an accepted proof.
-    pub(super) fn call_literal(&self, input: &super::visits::ScalarInput) -> Option<(u64, bool)> {
+    // Walk the actual reads, including intermediate copies with their
+    // own labels. A unique write in another block must dominate the use.
+    fn call_root(&self, input: &super::visits::ScalarInput) -> Option<(usize, bool)> {
         let mut before = input.call;
         let block_of = |position| self.blocks.partition_point(|&start| start <= position) - 1;
         let mut block = block_of(before);
         let mut crossed = false;
         let mut current = input.register;
-        for _ in 0..64 {
+        for _ in 0..self.registers.len() {
             let register = &self.registers[current];
-            let writer = register.producer?;
-            if register.class != 0 || register.definitions != 1 {
+            if register.class != 0 {
+                return None;
+            }
+            let Some(writer) = register.producer else {
+                // A block parameter has one declaration plus one edge
+                // write for each transfer. Never allow an instruction
+                // writer to compete with an incoming transfer.
+                return (register.definitions == register.edge_writes + 1)
+                    .then_some((current, crossed));
+            };
+            if register.definitions != 1 {
                 return None;
             }
             let row = &self.rows[writer];
-            if !((row.reads.is_empty() && register.literal.is_some())
-                || (row.kind == "CopyI64" && row.reads.len() == 1))
-            {
-                return None;
-            }
             let defining = block_of(writer);
             if defining == block {
                 if writer >= before {
@@ -325,13 +361,123 @@ impl Input {
                 block = defining;
                 crossed = true;
             }
-            if row.reads.is_empty() {
-                return register.literal.map(|word| (word, crossed));
+            if row.kind != "CopyI64" {
+                return Some((current, crossed));
             }
-            current = row.reads[0];
+            let [source] = row.reads.as_slice() else {
+                return None;
+            };
+            current = *source;
             before = writer;
         }
         None
+    }
+
+    pub(super) fn call_literal(&self, input: &super::visits::ScalarInput) -> Option<(u64, bool)> {
+        let (root, crossed) = self.call_root(input)?;
+        let register = &self.registers[root];
+        self.rows[register.producer?]
+            .reads
+            .is_empty()
+            .then_some((register.literal?, crossed))
+    }
+
+    pub(super) fn call_source(
+        &self,
+        input: &super::visits::ScalarInput,
+        declarations: &[&str],
+    ) -> (CallSource, bool) {
+        let (root, crossed) = self.call_root(input).expect("unproved scalar copy chain");
+        let mut fields = declarations[input.register].split('~').skip(2);
+        let kind = fields.next().unwrap().to_owned();
+        let expected = fields
+            .next()
+            .unwrap()
+            .split_once(",source_value:ValueId(")
+            .unwrap()
+            .1
+            .strip_suffix(")}")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let (actual, definition) = self.definition(root, declarations);
+        (
+            CallSource {
+                expected,
+                actual,
+                kind,
+                definition,
+            },
+            crossed,
+        )
+    }
+
+    fn definition(&self, root: usize, declarations: &[&str]) -> (u64, Definition) {
+        let mut fields = declarations[root].split('~').skip(2);
+        let kind = fields.next().unwrap();
+        let origin = fields.next().unwrap();
+        let site = fields.next().unwrap();
+        let register = &self.registers[root];
+        let Some(position) = register.producer else {
+            assert!(
+                origin.starts_with("EntryParameter{") || origin.starts_with("BlockParameter{"),
+                "unknown scalar parameter"
+            );
+            assert_eq!(
+                origin.starts_with("BlockParameter{"),
+                register.edge_writes > 0,
+                "invalid parameter transfers"
+            );
+            let (_, value) = origin.split_once("source_value:ValueId(").unwrap();
+            let value = value.split_once(')').unwrap().0.parse().unwrap();
+            return (
+                value,
+                Definition::Parameter {
+                    value,
+                    incoming: register.edge_writes,
+                    identity: format!("{kind}~{origin}~{site}"),
+                },
+            );
+        };
+        let writer = &self.rows[position];
+        let result = origin
+            .strip_prefix("InstructionResult{instruction:SelectedInstructionId(")
+            .expect("unproved scalar source");
+        let (instruction, value) = result.split_once("),source_value:ValueId(").unwrap();
+        assert_eq!(
+            instruction.parse::<u32>().unwrap(),
+            writer.id,
+            "wrong scalar source writer"
+        );
+        let value = value.strip_suffix(")}").unwrap().parse().unwrap();
+        if let Some(word) = register.literal {
+            assert!(writer.reads.is_empty(), "literal has inputs");
+            return (value, Definition::Literal(word));
+        }
+        // Excluded arithmetic opcodes can be absent in the final census.
+        // Preserve the Psi operation and arity. Loads and calls always
+        // carry their full opcode in call captures.
+        let opcode = if writer.kind.contains("Call") || writer.kind.starts_with("Load") {
+            writer.kind.as_str()
+        } else {
+            ""
+        };
+        let operations = writer
+            .operations
+            .split_terminator(',')
+            .take_while(|item| item.bytes().all(|byte| byte.is_ascii_digit()))
+            .map(|item| item.parse().unwrap())
+            .collect();
+        (
+            value,
+            Definition::Result {
+                value,
+                site: format!("{kind}~{site}"),
+                opcode: opcode.to_owned(),
+                arity: writer.reads.len(),
+                operations,
+            },
+        )
     }
 
     // Prove zero through a single chain, never by following both sides of
