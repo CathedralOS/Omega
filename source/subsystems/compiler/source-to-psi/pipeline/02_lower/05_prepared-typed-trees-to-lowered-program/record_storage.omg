@@ -8,6 +8,88 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {syntax_trees_text}/types.omg as references;
+
+// Record the domain decision while the declaration's type handles
+// still select this page. A scalar carrier alone erases qualifications.
+public machine retain_default(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    definition: |decl|::DataDefinition,
+    owner: u32,
+    program: @mutable |ir|::LoweredProgram
+) {
+    let id: u64 = owner as u64;
+    let first: u64 = definition.members.start.arena_index as u64;
+    let count: u64 = definition.members.count as u64;
+    let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && definition.requires_facts.count == 0 && definition.generics.type_parameters.count == 0
+        && definition.generics.lifetime_parameters.count == 0;
+    transition plain && |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && first > 0 && count > 0 && |ir|::record_for(program, owner) in |ir|::SourceRecord::Fields {
+        false -> {},
+        true -> {
+            let base: u64 = first - 1;
+            program.zeroable_records[id - 1] = base <= tables.data_members.length && count <= tables.data_members.length - base && eligible(
+                tables,
+                resolved,
+                typed,
+                base,
+                base + count
+            );
+        }
+    }
+
+    machine eligible(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        slot: u64,
+        end: u64
+    ) -> bool
+        requires slot <= end && end <= tables.data_members.length
+        terminates by end - slot
+    {
+        transition slot < end {
+            false -> true,
+            true -> {
+                let member: |decl|::DataMember = tables.data_members[slot];
+                let scalar: bool = match member {
+                    |decl|::DataMember::Field { value } -> direct_scalar(tables, resolved, typed, value),
+                    _ -> false
+                };
+                transition scalar {
+                    false -> false,
+                    true -> eligible(tables, resolved, typed, slot + 1, end)
+                }
+            }
+        }
+    }
+}
+
+machine direct_scalar(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    field: |decl|::DataField
+) -> bool {
+    let ref: u64 = field.type_reference.arena_index as u64;
+    transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count
+            && ref <= tables.type_references.nodes.length && ref <= resolved.type_syms.length && ref <= typed.type_ref_types.length && tables.type_references.nodes[ref - 1] in |references|::TypeReferenceNode::Named {
+        false -> false,
+        true -> {
+            let ty: u32 = typed.type_ref_types[ref - 1];
+            let symbol: u64 = resolved.type_syms[ref - 1] as u64;
+            transition symbol > 0 {
+                false -> false,
+                true -> {
+                    let slot: u64 = symbol - 1;
+                    slot < resolved.symbol_kind.length && slot < resolved.symbol_count && resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE
+                        && (ty == |types|::TYPE_BOOL || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT)
+                }
+            }
+        }
+    }
+}
 
 public machine lower(
     tables: @|trees|::SyntaxTreeTables,

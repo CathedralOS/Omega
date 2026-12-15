@@ -729,7 +729,7 @@ machine builtin_zero(
 
 // A store establishes the slot on this path and makes later assignment
 // to an immutable binding a second write, just like an explicit initializer.
-machine initialize_scalar(
+machine initialize_local(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -745,7 +745,17 @@ machine initialize_scalar(
             && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |references|::TypeReferenceNode::Named {
         false -> {},
         true -> {
-            let zero: u32 = builtin_zero(resolved, typed, local.type_reference, ty, block, program);
+            let zero: u32 = match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA && index <= resolved.type_syms.length && resolved.type_syms[index - 1] == |tside|::type_data_a(
+                    @typed.pool,
+                    ty
+                ) {
+                true ->
+                    match |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)) {
+                        true -> |lpir|::append_inst(program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
+                        false -> |lpir|::VALUE_NONE
+                    },
+                false -> builtin_zero(resolved, typed, local.type_reference, ty, block, program)
+            };
             match zero != |lpir|::VALUE_NONE {
                 true -> {
                     _ = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, ty, id, zero, 0);
@@ -2220,17 +2230,7 @@ machine drain_lower_worklist(
                                                             push_work(stack, WORK_EXPR_EXPAND, value.initial_value, 0u32, program);
                                                         },
                                                         false ->
-                                                            initialize_scalar(
-                                                                tables,
-                                                                resolved,
-                                                                typed,
-                                                                work.handle,
-                                                                value,
-                                                                block_id,
-                                                                local_id,
-                                                                local_ty,
-                                                                program
-                                                            )
+                                                            initialize_local(tables, resolved, typed, work.handle, value, block_id, local_id, local_ty, program)
                                                     };
                                                 },
                                                 |flow|::StatementNode::Assignment { value } -> {
