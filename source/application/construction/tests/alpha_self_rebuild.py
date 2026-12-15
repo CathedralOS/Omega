@@ -919,6 +919,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
         verify_service_imports(binary, gen2_exe)
         verify_file_calls(binary, gen2_exe)
         verify_pattern_constants(binary, gen2_exe)
+        verify_linear_layouts(binary, gen2_exe)
         verify_file_records(binary, gen2_exe)
         verify_file_constants(binary, gen2_exe)
         verify_byte_guarantees(binary, gen2_exe)
@@ -1363,6 +1364,49 @@ def verify_file_constants(native: Path, rebuilt: Path) -> None:
             (0, "main.omg", source.encode()), (1, "api.omg", provider)
         ], 0, "main")
         check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
+
+
+def verify_linear_layouts(native: Path, rebuilt: Path) -> None:
+    """Check borrowed uses separately from owned values and whole-child copies."""
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
+    selected = {
+        "data_multiplicity": {"linear-record-declaration"},
+        "extent_fields": {"borrow-only"},
+        "linear_loans": {
+            "read", "view", "exclusive", "forward", "call", "nested",
+            "zero", "wrap", "empty", "bad", "unsafe", "shadow",
+        },
+        "nested_linear_loans": {"same", "lifetime", "wrapped", "copied", "returned", "zero"},
+    }
+    for suite, names in selected.items():
+        seen = set()
+        for name, packet, outcome, value in fixture_rows(directory / suite):
+            if name in names:
+                seen.add(name)
+                status = 0 if outcome == "exit" else 248 if name in ("bad", "shadow") else 246
+                check_resolution(native, rebuilt, packet, status, value if not status else None, name)
+        assert seen == names, (suite, names - seen)
+
+    # The entry cannot construct a linear value. Compare the generated
+    # load and store against an equivalent flat layout to check offsets.
+    child = "data Child [linear] { first: u8; second: u64; }"
+    flat = "data Parent [linear] { tag: u8; first: u8; second: u64; last: u64; }"
+    nested = "data Parent [linear] { tag: u8; value: Child; last: u64; }"
+    for operation in ("value.last", "value.last = 42; value.last"):
+        tail = (
+            "machine read(value: @mutable Parent) -> u64 { " + operation + " } "
+            "machine main() -> u8 { 42 }"
+        )
+        outputs = []
+        for layout in (flat, child + nested, nested + child):
+            source = (layout + tail).encode()
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+            for compiler in (native, rebuilt):
+                result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+                assert result.returncode == 0 and result.stdout and not result.stderr, (compiler, source)
+                outputs.append(result.stdout)
+        assert all(output == outputs[0] for output in outputs), operation
+        assert run_alpha_native(outputs[0]) == (42, b"")
 
 
 def verify_file_records(native: Path, rebuilt: Path) -> None:
@@ -1952,6 +1996,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_service_imports(binary, g2_exe)
         verify_file_calls(binary, g2_exe)
         verify_pattern_constants(binary, g2_exe)
+        verify_linear_layouts(binary, g2_exe)
         verify_file_records(binary, g2_exe)
         verify_file_constants(binary, g2_exe)
         verify_byte_guarantees(binary, g2_exe)

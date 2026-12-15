@@ -1055,6 +1055,7 @@ machine expr_field_ok(
     requires fi < |acor|::MAX_FIELDS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 7
 {
+    |acor|::require_scalar_field(st, fi);
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
     transition indexed_scalar(fkind) != 0 {
@@ -2012,6 +2013,7 @@ machine compile_let(
     |acor|::expect(st, |acor|::TK_COLON);
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let kind: u64 = encoded / |acor|::TYPE_STRIDE;
+    |acor|::require_owned_layout(st, kind);
     let size: u64 = encoded % |acor|::TYPE_STRIDE;
     let exclusive: bool = st.last_access == |acor|::EXCLUSIVE;
     let record: u64 = st.last_dtype;
@@ -2507,6 +2509,7 @@ machine compile_field_assign_ok(
 )
     requires fi < |acor|::MAX_FIELDS
 {
+    |acor|::require_scalar_field(st, fi);
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
     match indexed_scalar(fkind) == 0 {
@@ -2598,6 +2601,10 @@ machine compile_unit(
     let entry_patch: u64 = |acor|::emit_call(st, 0);
     |acor|::emit_r1(st, |acor|::OP_HALT, 0);
     compile_decls_units(st, 0);
+    match st.any_loan && st.err == 0 {
+        true -> |acor|::loan_layouts(st),
+        _ -> {}
+    };
     let elen: u64 = ((st.entry_end as + |numeric_policy|::Wrapping) - st.entry_start) as - |numeric_policy|::Wrapping;
     st.entry_idx = |acor|::find_machine_in(st, st.entry_scope, st.entry_start, elen);
     compile_code_units(st, 0);
@@ -2990,21 +2997,37 @@ machine parse_data_decl(
         _ -> {}
     };
     |acor|::expect(st, |acor|::TK_IDENT);
+    mutable linear: bool = false;
     match st.tok_kind == |acor|::TK_LBRACK {
         true -> {
             |acor|::next_tok(st);
+            linear = |acor|::tok_is6(st, 108, 105, 110, 101, 97, 114);
+            match linear || |acor|::tok_is4(st, 99, 111, 112, 121) {
+                true -> {},
+                _ -> |acor|::set_err(st, |acor|::ERR_PARSING)
+            };
             |acor|::next_tok(st);
             |acor|::expect(st, |acor|::TK_RBRACK);
         },
         _ -> {}
     };
     let di: u64 = |acor|::add_data(st, s, l, exported);
+    match linear && di < |acor|::MAX_DATAS {
+        true -> {
+            st.d_loan[di] = 1;
+            st.any_loan = true;
+        },
+        _ -> {}
+    };
     st.cur_data = di;
     st.data_size = 0;
     |acor|::expect(st, |acor|::TK_LBRACE);
     parse_data_fields(st, EXPR_FUEL);
     |acor|::expect(st, |acor|::TK_RBRACE);
-    let dsz: u64 = st.data_size;
+    let dsz: u64 = match linear {
+        true -> 0,
+        _ -> st.data_size
+    };
     |acor|::set_data_size(st, di, dsz);
 }
 
@@ -3042,6 +3065,15 @@ machine parse_data_field_one(
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
+    let field: u64 = st.f_count;
+    let start: u64 = st.tok_start;
+    let len: u64 = st.tok_len;
+    match field < |acor|::MAX_FIELDS && start < |acor|::PKT_CAP && len < |acor|::PKT_CAP {
+        true -> {
+            st.f_child[field] = start * |acor|::PKT_CAP + len;
+        },
+        _ -> |acor|::set_err(st, |acor|::ERR_CAPACITY)
+    };
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let tkind: u64 = encoded / |acor|::TYPE_STRIDE;
     let size: u64 = encoded % |acor|::TYPE_STRIDE;
@@ -3118,6 +3150,7 @@ machine parse_signature(
             |acor|::next_tok(st);
             st.cur_has_ret = 1;
             let kind: u64 = |acor|::parse_type_and_size(st) / |acor|::TYPE_STRIDE;
+            |acor|::require_owned_layout(st, kind);
             st.cur_result_slot = kind;
             let result: u8 = |acor|::slot_result(kind);
             |acor|::constrain_result(st, index, result);
