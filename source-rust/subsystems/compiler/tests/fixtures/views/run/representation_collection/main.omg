@@ -19,10 +19,25 @@ machine inspect(bytes: @[u8]) crashes? Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
+data Halves [copy] {
+    low: u16;
+    high: u16;
+}
+machine inspect_copy(words: @[u32]) crashes? Trap
+requires words.length == 1u64
+{
+    let pairs: @[Halves] = words as @[Halves];
+    let pair: Halves = pairs[0u64];
+    match pair.low == 0x0708u16 && pair.high == 0x0506u16 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
 machine main() crashes? Trap {
     let words: [u32; 2] = [0x01020304u32, 0x05060708u32];
     let bytes: @[u8] = as_bytes(@words[..]);
     inspect(bytes);
+    inspect_copy(@words[1..2]);
     let tail: @[u32] = @words[1..2];
     let tail_bytes: @[u8] = as_bytes(tail);
     inspect_tail(tail_bytes);

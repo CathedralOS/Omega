@@ -2327,13 +2327,19 @@ public machine test_projected_representation(
     require_ok(is_malformed(run_scalar_representation(bufs, absent, scalar_u32_type(), 1u64, scalar_u32_type())));
     require_ok(is_malformed(run_scalar_representation(bufs, past_end, scalar_u32_type(), 0u64, scalar_u32_type())));
     let copied: WordSource = WordSource::Projected { array: false, member: 2u32, copy_element: true };
-    let event: |eng|::RunEvent = run_scalar_representation(bufs, copied, scalar_u32_type(), 1u64, scalar_u32_type());
-    require_ok(
-        match event {
-            |eng|::RunEvent::Unavailable -> true,
-            _ -> false
-        }
-    );
+    require_ok(is_complete_unit(run_scalar_representation(bufs, copied, scalar_u32_type(), 1u64, scalar_u32_type())));
+    let record: |st|::PlaceBinding = bufs.vm.place_bindings[4u64];
+    require_ok(record.root_id != bufs.vm.place_bindings[3u64].root_id);
+    let low: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, record.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9u64));
+    let high: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, record.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2u64));
+    require_ok(low.found && low.val.lo == 0x01234567u64 && high.found && high.val.lo == 0x89abcdefu64);
+    let pair: WordSource = WordSource::Projected { array: true, member: 1u32, copy_element: true };
+    require_ok(is_complete_unit(run_scalar_representation(bufs, pair, scalar_u32_type(), 0u64, scalar_u32_type())));
+    let array: |st|::PlaceBinding = bufs.vm.place_bindings[4u64];
+    let second: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, array.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 1u64));
+    require_ok(array.len == 2u64 && second.found && second.val.lo == 0x01234567u64);
+    require_ok(is_malformed(run_scalar_representation(bufs, copied, scalar_u32_type(), 2u64, scalar_u32_type())));
+    require_ok(!|st|::frame_get_place(@bufs.vm, 7u64).found);
 }
 
 public machine test_nested_field_representation(
