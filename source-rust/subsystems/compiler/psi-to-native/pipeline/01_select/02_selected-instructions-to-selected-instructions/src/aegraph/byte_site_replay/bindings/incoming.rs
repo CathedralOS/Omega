@@ -1,4 +1,4 @@
-//! Reconcile stack scalar formals with call contracts and both selected streams.
+//! Reconcile stack formals with call contracts and both selected streams.
 use super::super::visits::{field, list};
 use super::Input;
 
@@ -6,6 +6,10 @@ use super::Input;
 struct Formal {
     index: usize,
     placement: String,
+    scalar: Option<Scalar>,
+}
+#[derive(Debug, PartialEq)]
+struct Scalar {
     kind: String,
     value: u64,
 }
@@ -46,22 +50,32 @@ fn formals(tail: &str) -> Vec<Formal> {
             .unwrap();
         assert!(
             value > 0
-                && result
-                    .iter()
-                    .all(|prior: &Formal| prior.index != index && prior.value != value),
+                && result.iter().all(|prior: &Formal| prior.index != index
+                    && prior.scalar.as_ref().unwrap().value != value),
             "repeated stack formal"
         );
         result.push(Formal {
             index,
             placement: placement.into(),
-            kind: field(parameter, "scalar_type: ").into(),
-            value,
+            scalar: Some(Scalar {
+                kind: field(parameter, "scalar_type: ").into(),
+                value,
+            }),
         });
     }
     let direct = list(present(placements))
         .filter(|placement| placement.contains("locations: [Stack { "))
         .count();
     assert_eq!(direct, result.len(), "unaccounted direct stack placement");
+    for (index, placement) in list(present(placements)).enumerate() {
+        if placement.contains("pointer: Stack { ") {
+            result.push(Formal {
+                index,
+                placement: placement.into(),
+                scalar: None,
+            });
+        }
+    }
     result
 }
 
@@ -69,7 +83,7 @@ struct Function {
     owner: usize,
     machine: u64,
     parameters: Vec<Formal>,
-    visited: bool,
+    places: Option<Vec<u64>>,
     published: bool,
 }
 
@@ -77,6 +91,7 @@ struct Function {
 pub(in crate::aegraph::byte_site_replay) struct Incoming {
     functions: Vec<Function>,
     matched: usize,
+    matched_pointers: usize,
 }
 
 impl Incoming {
@@ -112,7 +127,7 @@ impl Incoming {
                 owner,
                 machine,
                 parameters,
-                visited: false,
+                places: None,
                 published: false,
             });
         }
@@ -124,6 +139,7 @@ impl Incoming {
         target: &str,
         arguments: &str,
         expected: usize,
+        pointers: usize,
     ) {
         let machine = target
             .strip_prefix("Machine(MachineId(")
@@ -135,12 +151,21 @@ impl Incoming {
         let function = self.function(owner, machine).expect("missing stack callee");
         assert_eq!(
             function.parameters.len(),
-            expected,
-            "different stack scalar count"
+            expected + pointers,
+            "different stack argument count"
         );
         let arguments = list(arguments).collect::<Vec<_>>();
         for parameter in &function.parameters {
             let argument = arguments[parameter.index];
+            let Some(scalar) = &parameter.scalar else {
+                assert!(argument.starts_with("Structural { "));
+                assert_eq!(
+                    field(field(argument, "target: "), "destination: "),
+                    parameter.placement,
+                    "stack pointer placement mismatch"
+                );
+                continue;
+            };
             assert!(argument.starts_with("Scalar { "));
             assert_eq!(
                 field(argument, "placement: "),
@@ -149,11 +174,21 @@ impl Incoming {
             );
             assert_eq!(
                 field(field(argument, "source: "), "scalar_type: "),
-                parameter.kind,
+                scalar.kind,
                 "stack type mismatch"
             );
         }
+        assert_eq!(
+            function
+                .parameters
+                .iter()
+                .filter(|formal| formal.scalar.is_some())
+                .count(),
+            expected,
+            "different stack scalar count"
+        );
         self.matched += expected;
+        self.matched_pointers += pointers;
     }
 
     pub(in crate::aegraph::byte_site_replay) fn check(
@@ -176,8 +211,6 @@ impl Incoming {
             assert_eq!(function.parameters, parameters, "changed stack formals");
             assert!(!function.published);
             function.published = true;
-        } else {
-            function.visited = true;
         }
         let declarations = stream
             .split_once('!')
@@ -185,57 +218,90 @@ impl Incoming {
             .0
             .split_terminator(';')
             .collect::<Vec<_>>();
-        for parameter in &function.parameters {
-            parameter.check(input, &declarations);
+        let places = function
+            .parameters
+            .iter()
+            .filter_map(|parameter| parameter.check(input, &declarations))
+            .collect::<Vec<_>>();
+        if let Some(prior) = &function.places {
+            assert_eq!(prior, &places, "changed incoming pointer places");
+        } else {
+            assert!(output.is_none(), "missing stack visit");
+            function.places = Some(places);
         }
     }
 
     pub(in crate::aegraph::byte_site_replay) fn finish(self) {
         let mut loads = 0;
+        let mut pointers = 0;
         for function in self.functions {
             assert!(
-                function.visited && function.published,
+                function.places.is_some() && function.published,
                 "missing incoming stack evidence"
             );
-            loads += function.parameters.len();
+            let count = function.places.unwrap().len();
+            pointers += count;
+            loads += function.parameters.len() - count;
         }
-        if loads > 0 {
+        if loads + pointers > 0 {
             eprintln!(
-                "DAG x86 incoming stack formals={loads} matched_call_arguments={}",
-                self.matched
+                "DAG x86 incoming stack formals={loads} matched_call_arguments={} pointer_formals={pointers} matched_pointers={}",
+                self.matched, self.matched_pointers
             );
         }
     }
 }
 
 impl Formal {
-    fn check(&self, input: &Input, declarations: &[&str]) {
+    fn check(&self, input: &Input, declarations: &[&str]) -> Option<u64> {
         let mut locations = list(field(&self.placement, "locations: "));
         let location = locations.next().unwrap();
-        assert!(locations.next().is_none() && location.starts_with("Stack { "));
-        assert_eq!(field(location, "value_byte_offset: "), "0");
-        let offset = field(location, "stack_byte_offset: ")
-            .parse::<usize>()
-            .unwrap();
-        let bytes = field(location, "byte_size: ").parse::<usize>().unwrap();
-        assert!(matches!(bytes, 1 | 2 | 4 | 8));
+        assert!(locations.next().is_none());
         let shape = field(&self.placement, "shape: ");
-        assert_eq!(field(shape, "class: "), "Integer");
-        for key in ["byte_size: ", "alignment: "] {
-            assert_eq!(field(shape, key), bytes.to_string());
-            assert_eq!(field(location, key), bytes.to_string());
-        }
-        assert_eq!(offset % 8, 0);
-        let width = bytes * 8;
-        let kind = self.kind.replace(' ', "");
-        let signed =
-            kind == format!("Integer(IntegerType{{kind:Fixed(Bits({width})),sign:Signed}})");
-        assert!(
-            signed
-                || kind
-                    == format!("Integer(IntegerType{{kind:Fixed(Bits({width})),sign:Unsigned}})"),
-            "invalid incoming integer"
-        );
+        let (offset, width, kind, signed) = if let Some(scalar) = &self.scalar {
+            assert!(location.starts_with("Stack { "));
+            assert_eq!(field(location, "value_byte_offset: "), "0");
+            let offset = field(location, "stack_byte_offset: ")
+                .parse::<usize>()
+                .unwrap();
+            let bytes = field(location, "byte_size: ").parse::<usize>().unwrap();
+            assert!(matches!(bytes, 1 | 2 | 4 | 8));
+
+            assert_eq!(field(shape, "class: "), "Integer");
+            for key in ["byte_size: ", "alignment: "] {
+                assert_eq!(field(shape, key), bytes.to_string());
+                assert_eq!(field(location, key), bytes.to_string());
+            }
+            assert_eq!(offset % 8, 0);
+            let width = bytes * 8;
+            let kind = scalar.kind.replace(' ', "");
+            let signed =
+                kind == format!("Integer(IntegerType{{kind:Fixed(Bits({width})),sign:Signed}})");
+            assert!(
+                signed
+                    || kind
+                        == format!(
+                            "Integer(IntegerType{{kind:Fixed(Bits({width})),sign:Unsigned}})"
+                        ),
+                "invalid incoming integer"
+            );
+            (offset, width, kind, signed)
+        } else {
+            assert!(location.starts_with("Indirect { "));
+            assert_eq!(field(shape, "class: "), "BorrowedReference");
+            assert_eq!(field(location, "copy_stack_byte_offset: "), "None");
+            for key in ["byte_size: ", "alignment: "] {
+                assert_eq!(field(location, key), field(shape, key));
+            }
+            let pointer = field(location, "pointer: ");
+            assert!(pointer.starts_with("Stack { "));
+            assert_eq!(field(pointer, "alignment: "), "8");
+            let offset = field(pointer, "stack_byte_offset: ")
+                .parse::<usize>()
+                .unwrap();
+            assert_eq!(offset % 8, 0);
+            (offset, 64, String::new(), false)
+        };
         let index = self.index;
         let slot = format!("Incoming{{parameter_index:{index},");
         let mut candidates = input
@@ -260,11 +326,7 @@ impl Formal {
                 "incoming writer outside entry"
             );
             let site = &input.rows[position];
-            assert_eq!(
-                site.operations,
-                format!("v{},", self.value),
-                "incoming provenance"
-            );
+
             let [destination] = site.writes.as_slice() else {
                 panic!("wrong incoming result count")
             };
@@ -276,17 +338,36 @@ impl Formal {
                     .all(|row| !row.reads.contains(destination)),
                 "incoming use before definition"
             );
+            let Some(scalar) = &self.scalar else {
+                assert!(
+                    site.operations.is_empty(),
+                    "unexpected incoming pointer provenance"
+                );
+                return (
+                    *destination,
+                    Some(super::stack::transport_place(
+                        declarations[*destination],
+                        *destination,
+                        site.id,
+                    )),
+                );
+            };
+            assert_eq!(
+                site.operations,
+                format!("v{},", scalar.value),
+                "incoming provenance"
+            );
             let expected = format!(
                 "{destination}~0~{kind}~InstructionResult{{instruction:SelectedInstructionId({}),source_value:ValueId({})}}~Some(FunctionParameter({index}))~None~",
-                site.id, self.value
+                site.id, scalar.value
             );
             assert!(
                 declarations[*destination].starts_with(&expected),
                 "wrong incoming declaration"
             );
-            *destination
+            (*destination, None)
         };
-        let raw = writer(position);
+        let (raw, place) = writer(position);
         if signed && width < 64 {
             let extension = &input.rows[position + 1];
             assert_eq!(
@@ -301,6 +382,7 @@ impl Formal {
             );
             writer(position + 1);
         }
+        place
     }
 }
 
@@ -327,7 +409,7 @@ mod tests {
         let check = |visit: &str, output: &str, arguments: &str, final_abi: &str| {
             let mut incoming = Incoming::default();
             incoming.declare(1, 2, &abi);
-            incoming.call(1, "Machine(MachineId(2))", arguments, 1);
+            incoming.call(1, "Machine(MachineId(2))", arguments, 1, 0);
             for (stream, publication) in [(visit, None), (output, Some(final_abi))] {
                 let input = Input::new(2, 0, "i10,i11,t12,", stream);
                 incoming.check(1, 2, &input, stream, publication);
@@ -370,6 +452,66 @@ mod tests {
                 &abi.replace("ValueId(7)", "ValueId(8)")
             ))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn match_pointer_slots_even_without_a_scalar_store() {
+        let shape = "ValueShape { class: BorrowedReference, byte_size: 24, alignment: 8 }";
+        let placement = format!(
+            "ValuePlacement {{ shape: {shape}, locations: [Indirect {{ pointer: Stack {{ stack_byte_offset: 0, alignment: 8 }}, copy_stack_byte_offset: None, byte_size: 24, alignment: 8 }}] }}"
+        );
+        let abi = format!("0 0\tSome([])\tSome([{placement}])");
+        let arguments = format!(
+            "[Structural {{ target: TargetStructuralArgument {{ destination: {placement} }} }}]"
+        );
+        let site = "Operation(OperationId(9))";
+        let word = "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})";
+        let pointer = format!(
+            "0~0~{word}~AbiTransport{{instruction:SelectedInstructionId(1),place:PlaceId(5),byte_offset:0}}~None~None~;"
+        );
+        let caller = format!(
+            "{pointer}1~0~{word}~InstructionScratch{{instruction:SelectedInstructionId(2),operand:1}}~None~None~;!~~0,~;Store64{{slot:Outgoing(OutgoingArgumentSlotId{{invocation_site:{site},argument_index:0,role:Argument}}),byte_offset:0}}#0:8:8~0,~1,~;CallUnit~~~;~~~;!"
+        );
+        let callee = format!(
+            "{pointer}!Load64Frame{{slot:Incoming{{parameter_index:0,abi_stack_byte_offset:0}},byte_offset:0}}~~0,~;~0,~~;!!flow2~0;2~stop~~1~[]~[]~[]~[]~[]~[];"
+        );
+        let check = |outgoing: &str, incoming: &str, contract: &str| {
+            let input = Input::new(1, 0, "i1,i2.9,i3.9,t4,", outgoing);
+            let mut places = Vec::new();
+            assert_eq!(
+                input.check_stack(outgoing, 2, site, contract, &mut places),
+                0
+            );
+            assert_eq!(places, [5]);
+            let mut audit = Incoming::default();
+            audit.declare(1, 2, &abi);
+            audit.call(1, "Machine(MachineId(2))", contract, 0, 1);
+            for (stream, publication) in [(callee.as_str(), None), (incoming, Some(abi.as_str()))] {
+                let input = Input::new(2, 0, "i1,t2,", stream);
+                audit.check(1, 2, &input, stream, publication);
+            }
+            audit.finish();
+        };
+        check(&caller, &callee, &arguments);
+        for mutation in [
+            caller.replace("#0:8:8", "#8:8:8"),
+            caller.replace("~0,~1,", "~1,~1,"),
+            caller.replace("Store64", "Store32Frame"),
+            caller.replace("SelectedInstructionId(1)", "SelectedInstructionId(0)"),
+        ] {
+            assert!(std::panic::catch_unwind(|| check(&mutation, &callee, &arguments)).is_err());
+        }
+        for mutation in [
+            callee.replace("PlaceId(5)", "PlaceId(6)"),
+            callee.replace("Load64Frame", "Load32Frame"),
+            callee.replace("parameter_index:0", "parameter_index:1"),
+        ] {
+            assert!(std::panic::catch_unwind(|| check(&caller, &mutation, &arguments)).is_err());
+        }
+        assert!(
+            std::panic::catch_unwind(|| check(&caller, &callee, &arguments.replace("24", "32")))
+                .is_err()
         );
     }
 }

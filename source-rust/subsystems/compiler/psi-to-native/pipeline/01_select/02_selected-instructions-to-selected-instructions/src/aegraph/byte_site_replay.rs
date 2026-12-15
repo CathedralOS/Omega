@@ -630,16 +630,18 @@ impl Coverage {
                     input.record_entries(operands);
                 }
                 input.check_scalar_inputs(&scalars);
-                if let Some(calls) = &mut self.calls {
-                    calls.verify_stack(&input, operands);
-                }
+                let pointers = self
+                    .calls
+                    .as_mut()
+                    .map(|calls| calls.verify_stack(&input, operands))
+                    .unwrap_or_default();
                 if let Some(outputs) = &mut self.outputs {
                     if let Some(owner) = incoming_owner {
                         outputs
                             .incoming
                             .check(owner, machine, &input, operands, None);
                     }
-                    outputs.inputs(&input, &scalars, operands);
+                    outputs.inputs(&input, &scalars, operands, pointers);
                 }
                 if let Some((_, arguments)) = arguments {
                     arguments.observe(machine, &input, operands);

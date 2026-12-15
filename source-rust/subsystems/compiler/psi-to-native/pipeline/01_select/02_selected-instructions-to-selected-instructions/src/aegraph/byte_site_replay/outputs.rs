@@ -29,6 +29,7 @@ struct Observation {
     machine: u64,
     target: usize,
     values: Vec<Value>,
+    pointers: Vec<u64>,
 }
 
 struct Value {
@@ -159,11 +160,12 @@ impl Audit {
                         .check(stage.owner, machine, &input, &operands, Some(tail));
                     frame.calls.match_incoming(stage.owner, &mut self.incoming);
                 }
-                frame.calls.verify_stack(&input, &operands);
+                let pointers = frame.calls.verify_stack(&input, &operands);
                 self.outputs.push(Observation {
                     serial,
                     machine,
                     target: stage.target,
+                    pointers,
                     values: values(&input, &scalars, &operands, self.strict),
                 });
             }
@@ -176,13 +178,21 @@ impl Audit {
             serial,
             machine,
             target,
+            pointers: Vec::new(),
             values: Vec::new(),
         });
     }
 
-    pub(super) fn inputs(&mut self, input: &Input, scalars: &[ScalarInput], stream: &str) {
+    pub(super) fn inputs(
+        &mut self,
+        input: &Input,
+        scalars: &[ScalarInput],
+        stream: &str,
+        pointers: Vec<u64>,
+    ) {
         let visit = self.visits.last_mut().unwrap();
         assert_eq!(visit.serial, input.serial);
+        visit.pointers = pointers;
         visit.values = values(input, scalars, stream, self.strict);
     }
 
@@ -221,6 +231,11 @@ impl Audit {
                 let prior = visits[..end]
                     .last()
                     .filter(|visit| visit.machine == row.machine);
+                assert_eq!(
+                    prior.map_or(&[][..], |visit| visit.pointers.as_slice()),
+                    row.pointers,
+                    "changed outgoing pointer places"
+                );
                 let before = prior.map_or(&[][..], |visit| visit.values.as_slice());
                 assert_eq!(before.len(), row.values.len(), "changed scalar input count");
                 for (slot, (original, retained)) in before.iter().zip(&row.values).enumerate() {
@@ -396,6 +411,7 @@ mod tests {
                 serial: 2,
                 machine: 7,
                 target: 1,
+                pointers: Vec::new(),
                 values: vec![Value {
                     source: None,
                     origin,

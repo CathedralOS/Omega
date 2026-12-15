@@ -10,6 +10,7 @@ impl Input {
         position: usize,
         site: &str,
         arguments: &str,
+        pointers: &mut Vec<u64>,
     ) -> usize {
         let declarations = stream
             .split_once('!')
@@ -85,7 +86,32 @@ impl Input {
             let [source] = store.reads.as_slice() else {
                 panic!("wrong outgoing store reads")
             };
+            assert_eq!(store.writes.len(), 1, "missing store scratch register");
+            let scratch = store.writes[0];
+            assert_eq!(
+                self.registers[scratch].definitions, 1,
+                "reused stack scratch"
+            );
+            assert_eq!(
+                declarations[scratch].split('~').nth(3).unwrap(),
+                format!(
+                    "InstructionScratch{{instruction:SelectedInstructionId({}),operand:1}}",
+                    store.id
+                )
+            );
             if !scalar {
+                assert_eq!(alignment, "8");
+                assert_eq!(
+                    store.operations,
+                    format!("{operation},"),
+                    "wrong pointer store operation"
+                );
+                let writer = self.stack_writer(*source, block, cursor);
+                pointers.push(transport_place(
+                    declarations[*source],
+                    *source,
+                    self.rows[writer].id,
+                ));
                 continue;
             }
             let expected = field(argument, "source: ");
@@ -109,19 +135,6 @@ impl Input {
             assert_eq!(field(shape, "alignment: "), alignment);
             let references = format!("{operation},v{value},");
             assert_eq!(store.operations, references, "wrong stack value provenance");
-            assert_eq!(store.writes.len(), 1, "missing store scratch register");
-            let scratch = store.writes[0];
-            assert_eq!(
-                self.registers[scratch].definitions, 1,
-                "reused stack scratch"
-            );
-            assert_eq!(
-                declarations[scratch].split('~').nth(3).unwrap(),
-                format!(
-                    "InstructionScratch{{instruction:SelectedInstructionId({}),operand:1}}",
-                    store.id
-                )
-            );
             self.check_stack_source(&declarations, *source, block, cursor, &kind, value);
             if cursor > self.blocks[block]
                 && self.rows[cursor - 1].kind.starts_with("FrameAddress{")
@@ -157,6 +170,20 @@ impl Input {
         kind: &str,
         value: &str,
     ) {
+        let writer = self.stack_writer(source, block, position);
+        let mut declaration = declarations[source].split('~').skip(2);
+        assert_eq!(declaration.next().unwrap(), kind, "wrong stack input type");
+        assert_eq!(
+            declaration.next().unwrap(),
+            format!(
+                "InstructionResult{{instruction:SelectedInstructionId({}),source_value:ValueId({value})}}",
+                self.rows[writer].id
+            ),
+            "wrong stack input identity"
+        );
+    }
+
+    fn stack_writer(&self, source: usize, block: usize, position: usize) -> usize {
         let register = &self.registers[source];
         assert!(
             register.integer && register.class == 0 && register.definitions == 1,
@@ -172,17 +199,24 @@ impl Input {
             },
             "stack input does not dominate store"
         );
-        let mut declaration = declarations[source].split('~').skip(2);
-        assert_eq!(declaration.next().unwrap(), kind, "wrong stack input type");
-        assert_eq!(
-            declaration.next().unwrap(),
-            format!(
-                "InstructionResult{{instruction:SelectedInstructionId({}),source_value:ValueId({value})}}",
-                self.rows[writer].id
-            ),
-            "wrong stack input identity"
-        );
+        writer
     }
+}
+
+pub(super) fn transport_place(declaration: &str, register: usize, instruction: u32) -> u64 {
+    let prefix = format!(
+        "{register}~0~Integer(IntegerType{{kind:Fixed(Bits(64)),sign:Unsigned}})~AbiTransport{{instruction:SelectedInstructionId({instruction}),place:PlaceId("
+    );
+    let (place, _) = declaration
+        .strip_prefix(&prefix)
+        .and_then(|rest| rest.split_once("),byte_offset:0}~None~None~"))
+        .expect("invalid stack pointer transport");
+    let identity = place.parse::<u64>().unwrap();
+    assert!(
+        identity > 0 && identity.to_string() == place,
+        "invalid transport place"
+    );
+    identity
 }
 
 #[test]
@@ -197,7 +231,7 @@ fn scalar_stack_writes_bind_each_slot_to_its_source() {
     );
     let check = |record: &str| {
         let input = Input::new(1, 0, "p0,p1,b2.9,b3.9,t4,", record);
-        input.check_stack(record, 3, site, &contract)
+        input.check_stack(record, 3, site, &contract, &mut Vec::new())
     };
     assert_eq!(check(&stream), 1);
     for mutation in [
