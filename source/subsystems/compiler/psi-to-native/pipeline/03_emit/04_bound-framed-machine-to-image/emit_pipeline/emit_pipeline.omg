@@ -1729,50 +1729,68 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let after_copy: u64 = match dst != lhs {
-                        true -> {
-                            let cp: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(lhs, dst, @mutable workspace.instruction_scratch[..]);
-                            match cp.ok && cp.next_len <= 64u64 {
-                                true -> append_text_slice(@workspace.instruction_scratch[..], cp.next_len, cursor.text_len, @mutable workspace.text_bytes),
-                                false -> MAX_TEXT_BYTES + 1u64
-                            }
+                    let use_lea_double: bool = op == |selected_ir|::SEL_OP_SHL_RI && inst.shift_amount == 1u8 && dst != lhs && (lhs & 7u8) != 4u8
+                        && (lhs & 7u8) != 5u8;
+                    let next_len: u64 = match {
+                        inst.shift_amount == 0u8 -> append_x86_copy_i64(dst, lhs, cursor.text_len, workspace),
+                        use_lea_double -> {
+                            let rex: u8 = 72u8 | (
+                                match dst >= 8u8 {
+                                    true -> 4u8,
+                                    false -> 0u8
+                                }
+                            ) | (
+                                match lhs >= 8u8 {
+                                    true -> 3u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let modrm: u8 = 4u8 | ((dst & 7u8) << 3u8);
+                            let sib: u8 = ((lhs & 7u8) << 3u8) | (lhs & 7u8);
+                            let seq: [u8; 4] = [rex, 141u8, modrm, sib];
+                            append_text_slice(@seq[..], 4u64, cursor.text_len, @mutable workspace.text_bytes)
                         },
-                        false -> cursor.text_len
+                        _ -> {
+                            let after_copy: u64 = append_x86_copy_i64(dst, lhs, cursor.text_len, workspace);
+                            match after_copy > MAX_TEXT_BYTES {
+                                true -> after_copy,
+                                false -> {
+                                    let rex: u8 = match dst >= 8u8 {
+                                        true -> 73u8, // 0x49 (REX.W | REX.B)
+                                        false -> 72u8 // 0x48 (REX.W)
+                                    };
+                                    let modrm_base: u8 = match op == |selected_ir|::SEL_OP_SHL_RI {
+                                        true -> 224u8, // 0xE0 (/4)
+                                        false -> 232u8 // 0xE8 (/5)
+                                    };
+                                    let modrm: u8 = modrm_base | (dst & 7u8);
+                                    match inst.shift_amount == 1u8 {
+                                        true -> {
+                                            let seq: [u8; 3] = [rex, 209u8, modrm];
+                                            append_text_slice(@seq[..], 3u64, after_copy, @mutable workspace.text_bytes)
+                                        },
+                                        false -> {
+                                            let seq: [u8; 4] = [rex, 193u8, modrm, inst.shift_amount];
+                                            append_text_slice(@seq[..], 4u64, after_copy, @mutable workspace.text_bytes)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     };
-                    transition after_copy > MAX_TEXT_BYTES {
+                    match next_len > MAX_TEXT_BYTES {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                 site: site,
                                 text_len: 0u64,
                                 encoded_count: cursor.encoded_count
                             },
-                        false -> {
-                            let rex: u8 = match dst >= 8u8 {
-                                true -> 73u8, // 0x49 (REX.W | REX.B)
-                                false -> 72u8 // 0x48 (REX.W)
-                            };
-                            let modrm_base: u8 = match op == |selected_ir|::SEL_OP_SHL_RI {
-                                true -> 224u8, // 0xE0 (/4)
-                                false -> 232u8 // 0xE8 (/5)
-                            };
-                            let modrm: u8 = modrm_base | (dst & 7u8);
-                            let seq: [u8; 4] = [rex, 193u8, modrm, inst.shift_amount];
-                            let next_len: u64 = append_text_slice(@seq[..], 4u64, after_copy, @mutable workspace.text_bytes);
-                            match next_len > MAX_TEXT_BYTES {
-                                true -> EncodeCursor {
-                                        status: EMIT_REFUSAL_CODE_ENCODING,
-                                        site: site,
-                                        text_len: 0u64,
-                                        encoded_count: cursor.encoded_count
-                                    },
-                                false -> EncodeCursor {
-                                        status: EMIT_OK,
-                                        site: 0u64,
-                                        text_len: next_len,
-                                        encoded_count: cursor.encoded_count +% 1u64
-                                    }
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
                             }
-                        }
                     }
                 }
             }
@@ -2045,9 +2063,11 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let after_copy: u64 = append_x86_copy_i64(dst, lhs, cursor.text_len, workspace);
-                    let next_len: u64 = match after_copy > MAX_TEXT_BYTES {
-                        true -> after_copy,
-                        false -> {
+                    let shift_imm: u8 = inst.shift_amount & 63u8;
+                    let next_len: u64 = match {
+                        after_copy > MAX_TEXT_BYTES -> after_copy,
+                        shift_imm == 0u8 -> after_copy,
+                        _ -> {
                             let rex: u8 = 72u8 | (
                                 match dst >= 8u8 {
                                     true -> 1u8,
@@ -2055,9 +2075,16 @@ machine encode_x86_64_instruction(
                                 }
                             );
                             let modrm: u8 = 248u8 | (dst & 7u8);
-                            let shift_imm: u8 = inst.shift_amount & 63u8;
-                            let seq: [u8; 4] = [rex, 193u8, modrm, shift_imm];
-                            append_text_slice(@seq[..], 4u64, after_copy, @mutable workspace.text_bytes)
+                            match shift_imm == 1u8 {
+                                true -> {
+                                    let seq: [u8; 3] = [rex, 209u8, modrm];
+                                    append_text_slice(@seq[..], 3u64, after_copy, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let seq: [u8; 4] = [rex, 193u8, modrm, shift_imm];
+                                    append_text_slice(@seq[..], 4u64, after_copy, @mutable workspace.text_bytes)
+                                }
+                            }
                         }
                     };
                     match next_len > MAX_TEXT_BYTES {
