@@ -287,13 +287,13 @@ public machine find_realization_for_target(
     requires target_start <= pool.length
     requires target_len <= pool.length - target_start
 {
-    match realizations.length == 0u64 {
+    match realizations.length == 0u64 || !realizations_valid_and_sorted(realizations, pool) {
         true -> OptU64 { found: false, value: 0u64 },
         false -> {
             let first_start: u64 = realizations[0u64].target_start;
             let first_len: u64 = realizations[0u64].target_len;
             match first_start <= pool.length && first_len <= pool.length - first_start {
-                false -> binary_search(realizations, target_start, target_len, pool, 0u64, realizations.length),
+                false -> OptU64 { found: false, value: 0u64 },
                 true -> {
                     let first_ord: u8 = bytes_span_cmp(pool, first_start, first_len, target_start, target_len);
                     match first_ord == CMP_EQUAL {
@@ -309,7 +309,7 @@ public machine find_realization_for_target(
                                             let last_start: u64 = realizations[last_index].target_start;
                                             let last_len: u64 = realizations[last_index].target_len;
                                             match last_start <= pool.length && last_len <= pool.length - last_start {
-                                                false -> binary_search(realizations, target_start, target_len, pool, 1u64, last_index),
+                                                false -> OptU64 { found: false, value: 0u64 },
                                                 true -> {
                                                     let last_ord: u8 = bytes_span_cmp(pool, last_start, last_len, target_start, target_len);
                                                     match last_ord == CMP_EQUAL {
@@ -327,6 +327,51 @@ public machine find_realization_for_target(
                                 }
                             }
                     }
+                }
+            }
+        }
+    }
+
+    machine realizations_valid_and_sorted_step(
+        realizations: @[RealizationFacts],
+        pool: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= realizations.length
+        terminates by realizations.length - idx
+    {
+        transition idx == realizations.length {
+            true -> true,
+            false -> {
+                let prev_start: u64 = realizations[idx - 1u64].target_start;
+                let prev_len: u64 = realizations[idx - 1u64].target_len;
+                let cur_start: u64 = realizations[idx].target_start;
+                let cur_len: u64 = realizations[idx].target_len;
+                match prev_start <= pool.length && prev_len <= pool.length - prev_start && cur_start <= pool.length && cur_len <= pool.length - cur_start {
+                    false -> false,
+                    true ->
+                        match bytes_span_cmp(pool, prev_start, prev_len, cur_start, cur_len) == CMP_LESS {
+                            false -> false,
+                            true -> realizations_valid_and_sorted_step(realizations, pool, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine realizations_valid_and_sorted(
+        realizations: @[RealizationFacts],
+        pool: @[u8]
+    ) -> bool {
+        transition realizations.length == 0u64 {
+            true -> true,
+            false -> {
+                let s0: u64 = realizations[0u64].target_start;
+                let l0: u64 = realizations[0u64].target_len;
+                match s0 <= pool.length && l0 <= pool.length - s0 {
+                    false -> false,
+                    true -> realizations_valid_and_sorted_step(realizations, pool, 1u64)
                 }
             }
         }
@@ -387,7 +432,7 @@ public machine find_resolved_record(
     record_ids: @[u32],
     id: u32
 ) -> OptU64 {
-    match record_ids.length == 0u64 {
+    match record_ids.length == 0u64 || !ids_strictly_ascending(record_ids) {
         true -> OptU64 { found: false, value: 0u64 },
         _ -> {
             let dense_hit: bool = match id > 0u32 {
@@ -429,6 +474,34 @@ public machine find_resolved_record(
                     }
                 }
             }
+        }
+    }
+
+    machine ids_strictly_ascending_step(
+        record_ids: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= record_ids.length
+        terminates by record_ids.length - idx
+    {
+        transition idx == record_ids.length {
+            true -> true,
+            false -> {
+                transition record_ids[idx - 1u64] < record_ids[idx] {
+                    false -> false,
+                    true -> ids_strictly_ascending_step(record_ids, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine ids_strictly_ascending(
+        record_ids: @[u32]
+    ) -> bool {
+        transition record_ids.length <= 1u64 {
+            true -> true,
+            false -> ids_strictly_ascending_step(record_ids, 1u64)
         }
     }
 
@@ -482,16 +555,127 @@ public machine admit_lifecycle_plans(
     requires target.profile_len <= pool.length - target.profile_start
     requires plans.length <= out_boundaries.length
 {
-    loop_plans(plans, target, pool, out_boundaries, 0u64, 0u64)
+    let validation: LifecycleAdmissionResult = validate_plans(plans, target, pool, 0u64, 0u64);
+    match validation.status != LAYOUT_ADMIT_OK {
+        true -> validation,
+        false -> {
+            let written: u64 = write_admitted_plans(plans, target, pool, out_boundaries, 0u64, 0u64);
+            LifecycleAdmissionResult {
+                status: LAYOUT_ADMIT_OK,
+                admitted_count: written,
+                failed_boundary: 0u32,
+                lifecycle_reason: LIFECYCLE_MATCH,
+                duplicate_boundary: false
+            }
+        }
+    }
 
-    machine loop_plans(
+    machine plan_match_status(
+        plan: @LifecyclePlanView,
+        target: @LayoutTargetFacts,
+        pool: @[u8]
+    ) -> u8
+        requires target.profile_start <= pool.length
+        requires target.profile_len <= pool.length - target.profile_start
+    {
+        match plan.has_target {
+            false -> LIFECYCLE_MATCH,
+            true ->
+                match plan.target.target_start <= pool.length && plan.target.target_len <= pool.length - plan.target.target_start {
+                    true -> lifecycle_target_matches(@plan.target, target, pool),
+                    false -> LIFECYCLE_ERR_POINTER_GEOMETRY
+                }
+        }
+    }
+
+    machine prior_matching_has_boundary(
+        plans: @[LifecyclePlanView],
+        target: @LayoutTargetFacts,
+        pool: @[u8],
+        boundary: u32,
+        idx: u64,
+        limit: u64
+    ) -> bool
+        requires target.profile_start <= pool.length
+        requires target.profile_len <= pool.length - target.profile_start
+        requires idx <= limit
+        requires limit <= plans.length
+        terminates by limit - idx
+    {
+        transition idx == limit {
+            true -> false,
+            false -> {
+                match plans[idx].boundary == boundary && plan_match_status(@plans[idx], target, pool) == LIFECYCLE_MATCH {
+                    true -> true,
+                    false -> prior_matching_has_boundary(plans, target, pool, boundary, idx + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine validate_plans(
+        plans: @[LifecyclePlanView],
+        target: @LayoutTargetFacts,
+        pool: @[u8],
+        plan_index: u64,
+        matched_count: u64
+    ) -> LifecycleAdmissionResult
+        requires target.profile_start <= pool.length
+        requires target.profile_len <= pool.length - target.profile_start
+        requires plan_index <= plans.length
+        requires matched_count <= plan_index
+        terminates by plans.length - plan_index
+    {
+        transition plan_index < plans.length {
+            true -> {
+                let boundary: u32 = plans[plan_index].boundary;
+                let status: u8 = plan_match_status(@plans[plan_index], target, pool);
+                match status == LIFECYCLE_NO_MATCH {
+                    true -> validate_plans(plans, target, pool, plan_index + 1u64, matched_count),
+                    _ ->
+                        match status != LIFECYCLE_MATCH {
+                            true ->
+                                LifecycleAdmissionResult {
+                                    status: LAYOUT_ERR_INVALID_LIFECYCLE,
+                                    admitted_count: 0u64,
+                                    failed_boundary: boundary,
+                                    lifecycle_reason: status,
+                                    duplicate_boundary: false
+                                },
+                            _ ->
+                                match prior_matching_has_boundary(plans, target, pool, boundary, 0u64, plan_index) {
+                                    true ->
+                                        LifecycleAdmissionResult {
+                                            status: LAYOUT_ERR_INVALID_LIFECYCLE,
+                                            admitted_count: 0u64,
+                                            failed_boundary: boundary,
+                                            lifecycle_reason: LIFECYCLE_MATCH,
+                                            duplicate_boundary: true
+                                        },
+                                    false -> validate_plans(plans, target, pool, plan_index + 1u64, matched_count + 1u64)
+                                }
+                        }
+                }
+            },
+            _ ->
+                LifecycleAdmissionResult {
+                    status: LAYOUT_ADMIT_OK,
+                    admitted_count: matched_count,
+                    failed_boundary: 0u32,
+                    lifecycle_reason: LIFECYCLE_MATCH,
+                    duplicate_boundary: false
+                }
+        }
+    }
+
+    machine write_admitted_plans(
         plans: @[LifecyclePlanView],
         target: @LayoutTargetFacts,
         pool: @[u8],
         out_boundaries: @mutable [u32],
         plan_index: u64,
         written_count: u64
-    ) -> LifecycleAdmissionResult
+    ) -> u64
         requires target.profile_start <= pool.length
         requires target.profile_len <= pool.length - target.profile_start
         requires plans.length <= out_boundaries.length
@@ -501,61 +685,16 @@ public machine admit_lifecycle_plans(
     {
         transition plan_index < plans.length {
             true -> {
-                let boundary: u32 = plans[plan_index].boundary;
-                let has_target: bool = plans[plan_index].has_target;
-                let status: u8 = match has_target {
-                    false -> LIFECYCLE_MATCH,
-                    true ->
-                        match plans[plan_index].target.target_start <= pool.length && plans[plan_index].target.target_len <= pool.length - plans[plan_index].target.target_start {
-                            true -> lifecycle_target_matches(@plans[plan_index].target, target, pool),
-                            false -> LIFECYCLE_ERR_POINTER_GEOMETRY
-                        }
-                };
-                match status == LIFECYCLE_NO_MATCH {
-                    true -> loop_plans(plans, target, pool, out_boundaries, plan_index + 1u64, written_count),
-                    _ ->
-                        match status != LIFECYCLE_MATCH {
-                            true ->
-                                LifecycleAdmissionResult {
-                                    status: LAYOUT_ERR_INVALID_LIFECYCLE,
-                                    admitted_count: written_count,
-                                    failed_boundary: boundary,
-                                    lifecycle_reason: status,
-                                    duplicate_boundary: false
-                                },
-                            _ -> {
-                                let duplicate: bool = match written_count > 0u64 {
-                                    true -> {
-                                        out_boundaries[written_count - 1u64] == boundary
-                                    },
-                                    _ -> false
-                                };
-                                match duplicate {
-                                    true ->
-                                        LifecycleAdmissionResult {
-                                            status: LAYOUT_ERR_INVALID_LIFECYCLE,
-                                            admitted_count: written_count,
-                                            failed_boundary: boundary,
-                                            lifecycle_reason: LIFECYCLE_MATCH,
-                                            duplicate_boundary: true
-                                        },
-                                    _ -> {
-                                        out_boundaries[written_count] = boundary;
-                                        loop_plans(plans, target, pool, out_boundaries, plan_index + 1u64, written_count + 1u64)
-                                    }
-                                }
-                            }
-                        }
+                let status: u8 = plan_match_status(@plans[plan_index], target, pool);
+                match status == LIFECYCLE_MATCH {
+                    true -> {
+                        out_boundaries[written_count] = plans[plan_index].boundary;
+                        write_admitted_plans(plans, target, pool, out_boundaries, plan_index + 1u64, written_count + 1u64)
+                    },
+                    false -> write_admitted_plans(plans, target, pool, out_boundaries, plan_index + 1u64, written_count)
                 }
             },
-            _ ->
-                LifecycleAdmissionResult {
-                    status: LAYOUT_ADMIT_OK,
-                    admitted_count: written_count,
-                    failed_boundary: 0u32,
-                    lifecycle_reason: LIFECYCLE_MATCH,
-                    duplicate_boundary: false
-                }
+            false -> written_count
         }
     }
 }

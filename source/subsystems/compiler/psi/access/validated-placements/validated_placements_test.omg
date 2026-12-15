@@ -689,4 +689,80 @@ machine test_access_plan_normalization_and_placement_admission()
         @regs[..],
         k_bad_fp
     ) == 2u64 && |af|::find_field_region_by_key(@regs[..], k_miss) == 2u64 && |af|::find_field_region_by_key(@regs[0u64..0u64], k0) == 0u64);
+
+    // Negative twins: unknown observation/exposure/external_read tags, mismatched permissions, zero-width fragment, unsorted/duplicate governed fields.
+    let bad_region_obs: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_REGION,
+        transfer_width_bits: 64u16,
+        observation: 9u8,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(true, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 8u64,
+        byte_alignment: 8u64
+    };
+    let bad_stable_atomic_mask: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_STABLE,
+        transfer_width_bits: 32u16,
+        observation: |af|::OBS_STABLE,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(true, false, false, false, 1u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let bad_ext_read_tag: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_EXTERNAL,
+        transfer_width_bits: 32u16,
+        observation: |af|::OBS_EXTERNAL,
+        external_read: 9u8,
+        external_write: false,
+        permissions: make_perms(false, false, false, false, 0u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let bad_atomic_non_atomic_perm: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_ATOMIC,
+        transfer_width_bits: 32u16,
+        observation: |af|::OBS_ATOMIC,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(true, false, false, false, 1u16),
+        exposure: |af|::EXPOSURE_EXPORTED,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let bad_exposure: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
+        kind: |af|::FIELD_ACCESS_STABLE,
+        transfer_width_bits: 32u16,
+        observation: |af|::OBS_STABLE,
+        external_read: |af|::EXTERNAL_READ_NONE,
+        external_write: false,
+        permissions: make_perms(true, false, false, false, 0u16),
+        exposure: 9u8,
+        byte_length: 0u64,
+        byte_alignment: 0u64
+    };
+    let zero_frag: [|af|::LogicalFieldFragment; 1] = [|af|::LogicalFieldFragment { layout_bit_offset: 32u64, source_bit_offset: 0u64, width_bits: 0u64 }];
+    let zero_fp: |af|::ByteFootprint = |af|::ByteFootprint { start: 4u64, length_bytes: 0u64 };
+
+    let dup_fields: [|pl|::GovernedFieldRef; 2] = [
+        |pl|::GovernedFieldRef { handle: 10u32, erased: false },
+        |pl|::GovernedFieldRef { handle: 10u32, erased: true }
+    ];
+    let unsorted_fields: [|pl|::GovernedFieldRef; 2] = [
+        |pl|::GovernedFieldRef { handle: 20u32, erased: true },
+        |pl|::GovernedFieldRef { handle: 10u32, erased: false }
+    ];
+    let obs_on_10: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 10u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
+    let empty_readers: [|pl|::CallerRuleRow; 0] = [];
+
+    require_true(|pp|::validate_region_access_spec(bad_region_obs, 0u64, 8u64) == |af|::ADM_INVALID_REGION_PERMISSIONS && |pp|::validate_entry_policy(bad_stable_atomic_mask).status == |af|::ADM_NO_OPERATION
+        && |pp|::validate_entry_policy(bad_ext_read_tag).status == |af|::ADM_NO_OPERATION && |pp|::validate_entry_policy(bad_atomic_non_atomic_perm).status == |af|::ADM_NO_OPERATION
+        && |pp|::validate_entry_policy(bad_exposure).status == |af|::ADM_NO_OPERATION && !|pp|::logical_extent_covers_effect(@zero_frag[..], zero_fp)
+        && |pl|::validate_access_plan_rules(plan_ok, @dup_fields[..], @callers_ok[..], @empty_readers[..], @writers_empty[..], @obs_on_10[..]) == |pl|::PLAN_ERR_MISSING_REGION
+        && |pl|::validate_access_plan_rules(plan_ok, @unsorted_fields[..], @callers_ok[..], @empty_readers[..], @writers_empty[..], @obs_on_10[..]) == |pl|::PLAN_ERR_MISSING_REGION);
 }
