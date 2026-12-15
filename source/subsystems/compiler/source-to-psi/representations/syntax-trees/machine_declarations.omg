@@ -45,7 +45,8 @@ public data SatisfiesClause [copy] {
 
 // All declarations in a file share these arenas. One clause can own
 // several facts, and each fact indexes its own source span.
-public const CONTRACT_ROW_CAPACITY: u64 = 512u64;
+// Core numeric policy uses 575 clauses and 555 facts in one file.
+public const CONTRACT_ROW_CAPACITY: u64 = 640u64;
 
 public data ClausePage {
     realizations: [SatisfiesClause; 128];

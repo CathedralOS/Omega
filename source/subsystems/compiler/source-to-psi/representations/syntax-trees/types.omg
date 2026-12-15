@@ -41,7 +41,8 @@ public data TypeReferenceNode [copy] {
 
 // Node handles index syntax, resolution and typing. Path components have
 // their own offsets. A qualified name can consume more than one component.
-public const TYPE_NODE_CAPACITY: u64 = 1536u64;
+// The core numeric policy operators publish 2,279 of each on one file page.
+public const TYPE_NODE_CAPACITY: u64 = 2304u64;
 public const TYPE_PATH_MEMBER_CAPACITY: u64 = TYPE_NODE_CAPACITY;
 
 public data TypeReferenceTable {
@@ -50,7 +51,9 @@ public data TypeReferenceTable {
     count: u64;
     names: [|ids|::Identifier; TYPE_PATH_MEMBER_CAPACITY];
     used: u64;
-    constraints: [DomainConstraint; 128];
+    // Retain completed chains across declarations. The parser's pending
+    // list only needs the constraints in one open chain at a time.
+    constraints: [DomainConstraint; 512];
     constraint_count: u64;
     // Arguments point to child nodes already allocated on this page.
     arguments: [|spans|::PageHandle; TYPE_NODE_CAPACITY];

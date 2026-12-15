@@ -7,6 +7,8 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/machine_declarations.omg as signatures;
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/owner.omg;
+use {stage01_machines_and_math_bindings}/machines.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
@@ -600,9 +602,11 @@ public machine test_parameters_fill_across_machine_bodies()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    mutable source: [u8; 12288];
+    mutable source: [u8; |types|::TYPE_NODE_CAPACITY * 8];
     let capacity: u64 = file.roots.parameters.items.length;
-    let pairs: u64 = capacity / 16;
+    // Twelve parameters per body keep the child count below the separate
+    // nested-machine limit, even when the full type page is in use.
+    let pairs: u64 = capacity / 24;
     let full: u64 = write_machines(@mutable source[..], 0, pairs);
     let extra: u64 = |src|::append_bytes(@mutable source[..], full, "machine extra(x:u8) {}");
     check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
@@ -612,7 +616,7 @@ public machine test_parameters_fill_across_machine_bodies()
     check(file.roots.count == pairs && (file.roots.tables.nested_machines.used as u64) == pairs);
     check((file.roots.parameters.used as u64) == capacity && (file.roots.parameters.items[capacity - 1].type_reference.arena_index as u64) == capacity);
     let child: |signatures|::Machine = file.roots.tables.nested_machines.items[pairs - 1];
-    check((child.parameters.start.arena_index as u64) == capacity - 7 && child.parameters.start.generation == 1 && child.parameters.count == 8);
+    check((child.parameters.start.arena_index as u64) == capacity - 11 && child.parameters.start.generation == 1 && child.parameters.count == 12);
 
     machine write_machines(
         output: @mutable [u8],
@@ -631,11 +635,75 @@ public machine test_parameters_fill_across_machine_bodies()
                 let next: u64 = |src|::append_bytes(
                     output,
                     name,
-                    "(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8) { machine child(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8) {} } "
+                    "(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8) { machine child(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8) {} } "
                 );
                 write_machines(output, next, remaining - 1)
             }
         }
+    }
+}
+
+public machine test_policy_signature_pages_across_declarations()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let constraints: u64 = file.roots.tables.type_references.constraints.length;
+    let parameters: u64 = file.roots.tables.generics.types.length;
+    let clauses: u64 = file.roots.clauses.items.length;
+    // Minimum file-wide counts required by core/numeric/numeric_policy.omg.
+    check(constraints >= 493 && parameters >= 258 && clauses >= 575 && file.roots.clauses.facts.length == clauses);
+    transition constraints >= 2 && parameters > 0 && clauses >= 2 {
+        false -> check(false),
+        true -> {
+            check(signature(@mutable file, constraints - 1, parameters - 1, clauses - 2, clauses - 2) in |machines|::MachineResult::Incomplete);
+            check(signature(@mutable file, constraints - 2, parameters, clauses - 2, clauses - 2) in |machines|::MachineResult::Incomplete);
+            check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 1, clauses - 2) in |machines|::MachineResult::Incomplete);
+            check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 2, clauses - 1) in |machines|::MachineResult::Incomplete);
+            check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 2, clauses - 2) in |machines|::MachineResult::Parsed);
+            check(file.roots.tables.type_references.constraint_count == constraints);
+            check(file.roots.tables.type_references.constraints[constraints - 1].name.path.start.generation == 1);
+            check((file.roots.tables.generics.type_count as u64) == parameters);
+            check(file.roots.tables.generics.types[parameters - 1].name.source_gen == 1);
+            check((file.roots.clauses.used as u64) == clauses && (file.roots.clauses.fact_count as u64) == clauses);
+            check((file.roots.clauses.items[clauses - 1].facts.start.arena_index as u64) == clauses);
+        }
+    }
+
+    // Position each append cursor at the final declaration. Replaying
+    // hundreds of unrelated declarations for each bound is unnecessary.
+    machine signature(
+        file: @mutable |syntax|::ParsedText,
+        constraints: u64,
+        parameters: u64,
+        clauses: u64,
+        facts: u64
+    ) -> |machines|::MachineResult
+        requires parameters <= 4294967295, clauses <= 4294967295, facts <= 4294967295
+        crashes? Trap
+    {
+        let source: @[u8] = "machine f<T>(x: T in D) -> T in D requires true ensures true;";
+        |parser|::clear(@mutable file.roots);
+        mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
+        cursor.source_owner = |owner|::owner_retain(@mutable file.roots.tables.text, 1u32, 0u32, file.tokens.source_len);
+        file.roots.tables.type_references.constraint_count = constraints;
+        file.roots.tables.generics.type_count = parameters as u32;
+        file.roots.clauses.used = clauses as u32;
+        file.roots.clauses.fact_count = facts as u32;
+        |machines|::parse_machine_prefix(
+            source,
+            @mutable file.roots.clauses,
+            @mutable file.roots.parameters,
+            @mutable file.roots.tables,
+            @file.tokens,
+            |input|::cursor_advance(@file.tokens, cursor),
+            false,
+            false,
+            |ids|::ident_missing(),
+            1u32,
+            @mutable file.roots.members[..],
+            0u32
+        )
     }
 }
 
