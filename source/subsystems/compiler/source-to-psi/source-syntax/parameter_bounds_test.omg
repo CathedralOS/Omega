@@ -1,0 +1,73 @@
+use source_to_psi_envelope.omg as pipeline;
+use {checked_program}/checked_program_verdict.omg as verdict;
+
+public trait ParameterBoundsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    source: @[u8],
+    refusal: u8,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+    let matches: bool = match result {
+        |pipeline|::ParseThroughCheckResult::Complete -> refusal == |verdict|::CHECK_REFUSAL_NONE,
+        |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> refusal != |verdict|::CHECK_REFUSAL_NONE && workspace.verdict.refusal.kind == refusal,
+        _ -> false
+    };
+    transition matches {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_copied_parameter_in_exact_arithmetic()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine gap(x: u64) -> u64 requires 9u64 < x && x <= 100u64 { let copy: u64 = x; let left: u64 = 100u64 - copy; let right: u64 = copy - 10u64; left + right }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine gap(x: u64) -> u64 requires 9u64 < x && x <= 101u64 { let copy: u64 = x; let left: u64 = 100u64 - copy; let right: u64 = copy - 10u64; left + right }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "machine gap(x: u64) -> u64 requires x >= 9u64 requires x < 101u64 { let copy: u64 = x; copy - 10u64 }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}
+
+public machine test_discharge_parameter_intervals_at_calls()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine f(a: u64, b: u64) -> u64 requires 10u64 >= b { 10u64 - b } machine g(x: u64) -> u64 requires x < 11u64 { f(25u64, x) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine f(a: u64, b: u64) -> u64 requires 10u64 >= b { 10u64 - b } machine g(x: u64) -> u64 requires x < 12u64 { f(1u64, x) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect("machine f(x: u64) -> u64 requires x == 4u64 { x } machine g() -> u64 { f(5u64) }", |verdict|::CHECK_REFUSAL_PRECONDITION, @mutable workspace);
+    expect(
+        "machine f(x: u64) -> u64 requires x < 5u64 || x > 10u64 { x } machine g() -> u64 { f(8u64) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
