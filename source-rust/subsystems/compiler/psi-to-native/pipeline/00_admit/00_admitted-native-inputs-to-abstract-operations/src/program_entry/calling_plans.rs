@@ -113,8 +113,7 @@ impl SelectedProgramEntryCallingPlans {
         )?;
         let owner = schema
             .root_application_identity()
-            .ok_or("entry schema has no exact root application identity")?
-            .to_owned();
+            .ok_or("entry schema has no exact root application identity")?;
         let mut semantic_count = 0usize;
         let mut physical_count = 0usize;
         let mut physical_method_index = None;
@@ -143,7 +142,7 @@ impl SelectedProgramEntryCallingPlans {
         if declaring_schema.is_empty() {
             return Err("entry schema has no canonical source declaration identity".into());
         }
-        let policy = entry_calling_policy(module, declaring_schema, &owner)?;
+        let policy = entry_calling_policy(module, declaring_schema, owner)?;
         let is_direct_physical = slot.schema == target::ProgramEntrySchema::UefiPhysicalImage;
         let semantic = signature(module, policy, semantic_requirement)?;
         let physical = if physical_requirement == semantic_requirement {
