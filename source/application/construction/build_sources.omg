@@ -106,7 +106,7 @@ public machine relative_path_valid(
 
 // --- Product table accessors and validation ---
 
-machine package_word(
+public machine package_word(
     input: @|input_packet|::ConstructionInput,
     pkg: u32,
     field: u32
@@ -116,7 +116,7 @@ machine package_word(
     |input_packet|::row_word(input, pkg as u64 * 3 + field as u64)
 }
 
-machine edge_word(
+public machine edge_word(
     input: @|input_packet|::ConstructionInput,
     edge: u32,
     field: u32
@@ -127,7 +127,7 @@ machine edge_word(
     |input_packet|::row_word(input, base + edge as u64 * 4 + field as u64)
 }
 
-machine unit_word(
+public machine unit_word(
     input: @|input_packet|::ConstructionInput,
     unit: u32,
     field: u32

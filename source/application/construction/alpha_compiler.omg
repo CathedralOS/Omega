@@ -569,7 +569,8 @@ machine expr_qualified(
     terminates by 24 * fuel + 14
 {
     |acor|::next_tok(st);
-    |acor|::next_tok(st);
+    let unit: u64 = |acor|::qualified_unit(st);
+    |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_PIPE);
     |acor|::expect(st, |acor|::TK_DCOLON);
     let s1: u64 = st.tok_start;
@@ -577,7 +578,7 @@ machine expr_qualified(
     |acor|::next_tok(st);
     transition st.tok_kind == |acor|::TK_DCOLON {
         true -> expr_qual_service(st, base, fuel),
-        _ -> expr_qual_member(st, base, s1, l1, fuel)
+        _ -> expr_qual_member(st, base, s1, l1, unit, fuel)
     }
 }
 
@@ -586,13 +587,14 @@ machine expr_qual_member(
     base: u64,
     s: u64,
     l: u64,
+    unit: u64,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 13
 {
     transition st.tok_kind == |acor|::TK_LPAREN {
-        true -> expr_start_call(st, base, s, l, 1, fuel),
+        true -> expr_start_call(st, base, s, l, unit, fuel),
         _ -> expr_const_access(st, base, s, l, fuel)
     }
 }
@@ -2518,7 +2520,7 @@ machine compile_unit(
     |acor|::emit_r1(st, |acor|::OP_HALT, 0);
     compile_decls_units(st, 0);
     let elen: u64 = ((st.entry_end as + |numeric_policy|::Wrapping) - st.entry_start) as - |numeric_policy|::Wrapping;
-    st.entry_idx = |acor|::find_machine_in_loop(st, |acor|::TOP_SCOPE, st.entry_start, elen, 0);
+    st.entry_idx = |acor|::find_machine_in_loop(st, st.entry_scope, st.entry_start, elen, 0);
     compile_code_units(st, 0);
     match st.err == 0 {
         true -> {
@@ -2548,6 +2550,8 @@ machine compile_decls_unit_one(
     requires ui < |acor|::MAX_SRC_UNITS
     terminates by 2 * (|acor|::MAX_SRC_UNITS - ui)
 {
+    st.file_scope = |acor|::TOP_SCOPE + ui + 1;
+    st.file_owner = st.u_owner[ui];
     st.src_start = st.u_start[ui];
     st.src_end = st.u_end[ui];
     st.pos = st.src_start;
@@ -2579,7 +2583,8 @@ machine compile_decl_item(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 2 * fuel
 {
-    match |acor|::tok_is6(st, 112, 117, 98, 108, 105, 99) {
+    let exported: bool = |acor|::tok_is6(st, 112, 117, 98, 108, 105, 99);
+    match exported {
         true -> {
             |acor|::next_tok(st);
         },
@@ -2587,7 +2592,10 @@ machine compile_decl_item(
     };
     match |acor|::tok_is3(st, 117, 115, 101) {
         true -> {
-            skip_to_semi(st, EXPR_FUEL);
+            match exported {
+                true -> |acor|::set_err(st, |acor|::ERR_PARSING),
+                _ -> |acor|::parse_import(st, true)
+            };
         },
         _ -> {
             match |acor|::tok_is5(st, 99, 111, 110, 115, 116) {
@@ -2602,7 +2610,8 @@ machine compile_decl_item(
                         _ -> {
                             match |acor|::tok_is7(st, 109, 97, 99, 104, 105, 110, 101) {
                                 true -> {
-                                    prescan_result(st, |acor|::TOP_SCOPE);
+                                    let scope: u64 = st.file_scope;
+                                    prescan_result(st, scope, exported);
                                     skip_braced_decl(st, EXPR_FUEL);
                                 },
                                 _ -> {
@@ -2640,7 +2649,8 @@ machine compile_code_unit_one(
     requires ui < |acor|::MAX_SRC_UNITS
     terminates by 2 * (|acor|::MAX_SRC_UNITS - ui)
 {
-    st.in_entry_unit = ui + 1 == st.entry_slot;
+    st.file_scope = |acor|::TOP_SCOPE + ui + 1;
+    st.file_owner = st.u_owner[ui];
     st.src_start = st.u_start[ui];
     st.src_end = st.u_end[ui];
     st.pos = st.src_start;
@@ -2680,7 +2690,7 @@ machine compile_top_item(
     };
     match |acor|::tok_is3(st, 117, 115, 101) {
         true -> {
-            skip_to_semi(st, EXPR_FUEL);
+            |acor|::parse_import(st, false);
         },
         _ -> {
             match |acor|::tok_is5(st, 99, 111, 110, 115, 116) {
@@ -2952,13 +2962,20 @@ machine parse_data_field_one(
 // pass still parses the full signature and checks the same result slot.
 machine prescan_result(
     st: @mutable |acor|::CompilerState,
-    parent: u64
+    parent: u64,
+    exported: bool
 ) {
     |acor|::next_tok(st);
     let s: u64 = st.tok_start;
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     let index: u64 = |acor|::intern_machine_in(st, parent, s, l);
+    match exported && index < |acor|::MAX_MACHINES {
+        true -> {
+            st.m_public[index] = 1;
+        },
+        _ -> {}
+    };
     skip_params(st, EXPR_FUEL);
     |acor|::expect(st, |acor|::TK_RPAREN);
     match st.tok_kind == |acor|::TK_ARROW {
@@ -3018,7 +3035,8 @@ machine parse_machine_decl(
     let s: u64 = st.tok_start;
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
-    let fn_idx: u64 = |acor|::intern_machine_in(st, |acor|::TOP_SCOPE, s, l);
+    let scope: u64 = st.file_scope;
+    let fn_idx: u64 = |acor|::intern_machine_in(st, scope, s, l);
     st.v_count = 0;
     st.frame_size = 0;
     st.has_local_struct = 0;
@@ -3040,8 +3058,7 @@ machine parse_machine_decl(
     st.tok_val = saved_val;
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
-    // A later unit can reuse this name. Keep the selected body separately.
-    match st.in_entry_unit && fn_idx == st.entry_idx {
+    match fn_idx == st.entry_idx && fn_idx < |acor|::MAX_MACHINES {
         true -> {
             match st.entry_addr == 0 {
                 true -> {
@@ -3098,7 +3115,7 @@ machine prescan_nested_step(
     mutable next_d: u64 = depth;
     match depth == 1 && |acor|::tok_is7(st, 109, 97, 99, 104, 105, 110, 101) {
         true -> {
-            prescan_result(st, parent_fn);
+            prescan_result(st, parent_fn, false);
         },
         _ -> {
             match st.tok_kind == |acor|::TK_LBRACE {
@@ -3205,14 +3222,11 @@ machine set_machine_defined_ok(
 {
     st.m_addr[idx] = addr;
     |acor|::check_arity(st, idx, nparams);
-    // A call to an entry name shared across units has no unique fixup target.
-    match idx != st.entry_idx || st.m_defined[idx] == 0 {
+    match st.m_defined[idx] == 0 {
         true -> {
             st.m_defined[idx] = 1;
         },
-        _ -> {
-            st.m_defined[idx] = 2;
-        }
+        _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
     };
 }
 
@@ -3707,6 +3721,8 @@ machine parse_packet_layout(
             st.entry_start = ((buf_off as + |numeric_policy|::Wrapping) + ename_s) as - |numeric_policy|::Wrapping;
             st.entry_end = ((buf_off as + |numeric_policy|::Wrapping) + ename_e) as - |numeric_policy|::Wrapping;
             let utable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + (((pw as + |numeric_policy|::Wrapping) + ew) * 4)) as - |numeric_policy|::Wrapping;
+            let edge_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((pw as + |numeric_policy|::Wrapping) * 4)) as - |numeric_policy|::Wrapping;
+            collect_pkt_edges(st, hdr_bytes, edge_off, pkgs, buf_off, buf_len, 0, edges);
             collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, entry_unit, 0, units);
             match st.has_build == 1 {
                 true -> {
@@ -3721,6 +3737,53 @@ machine parse_packet_layout(
             |acor|::set_err(st, |acor|::ERR_MALFORMED);
         }
     };
+}
+
+machine collect_pkt_edges(
+    st: @mutable |acor|::CompilerState,
+    hdr_bytes: u64,
+    table: u64,
+    pkgs: u64,
+    buf_off: u64,
+    buf_len: u64,
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count && st.err == 0 {
+        true -> {
+            let row: u64 = ((table as + |numeric_policy|::Wrapping) + ((idx as + |numeric_policy|::Wrapping) * 16)) as - |numeric_policy|::Wrapping;
+            let requester: u64 = |acor|::pkt_u32(st, row);
+            let target: u64 = |acor|::pkt_u32(st, ((row as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping);
+            let start: u64 = |acor|::pkt_u32(st, ((row as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
+            let end: u64 = |acor|::pkt_u32(st, ((row as + |numeric_policy|::Wrapping) + 12) as - |numeric_policy|::Wrapping);
+            transition requester < pkgs && target < pkgs && start < end && end <= buf_len {
+                true -> {
+                    let pkg: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((requester as + |numeric_policy|::Wrapping) * 12)) as - |numeric_policy|::Wrapping;
+                    let name: u64 = |acor|::pkt_u32(st, pkg);
+                    let limit: u64 = |acor|::pkt_u32(st, ((pkg as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping);
+                    match name < limit && limit <= buf_len {
+                        true ->
+                            |acor|::add_edge(
+                                st,
+                                requester,
+                                target,
+                                ((buf_off as + |numeric_policy|::Wrapping) + start) as - |numeric_policy|::Wrapping,
+                                ((buf_off as + |numeric_policy|::Wrapping) + end) as - |numeric_policy|::Wrapping,
+                                ((buf_off as + |numeric_policy|::Wrapping) + name) as - |numeric_policy|::Wrapping,
+                                ((buf_off as + |numeric_policy|::Wrapping) + limit) as - |numeric_policy|::Wrapping
+                            ),
+                        _ -> |acor|::set_err(st, |acor|::ERR_MALFORMED)
+                    };
+                    collect_pkt_edges(st, hdr_bytes, table, pkgs, buf_off, buf_len, idx + 1, count)
+                },
+                _ -> |acor|::set_err(st, |acor|::ERR_MALFORMED)
+            }
+        },
+        _ -> {}
+    }
 }
 
 machine collect_pkt_units(
@@ -3743,7 +3806,9 @@ machine collect_pkt_units(
             let owner: u64 = |acor|::pkt_u32(st, row_off);
             let us: u64 = |acor|::pkt_u32(st, ((row_off as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping);
             let ue: u64 = |acor|::pkt_u32(st, ((row_off as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
-            match owner < pkgs && us <= ue && ue <= buf_len {
+            let start: u64 = |acor|::pkt_u32(st, ((row_off as + |numeric_policy|::Wrapping) + 12) as - |numeric_policy|::Wrapping);
+            let end: u64 = |acor|::pkt_u32(st, ((row_off as + |numeric_policy|::Wrapping) + 16) as - |numeric_policy|::Wrapping);
+            match owner < pkgs && us <= ue && ue <= buf_len && start < end && end <= buf_len {
                 true -> {
                     let pkg_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((owner as + |numeric_policy|::Wrapping) * 12)) as - |numeric_policy|::Wrapping;
                     let role: u64 = |acor|::pkt_u32(st, ((pkg_off as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
@@ -3753,6 +3818,9 @@ machine collect_pkt_units(
                                 st,
                                 ((buf_off as + |numeric_policy|::Wrapping) + us) as - |numeric_policy|::Wrapping,
                                 ((buf_off as + |numeric_policy|::Wrapping) + ue) as - |numeric_policy|::Wrapping,
+                                owner,
+                                ((buf_off as + |numeric_policy|::Wrapping) + start) as - |numeric_policy|::Wrapping,
+                                ((buf_off as + |numeric_policy|::Wrapping) + end) as - |numeric_policy|::Wrapping,
                                 idx == entry_unit
                             );
                         },

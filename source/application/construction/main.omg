@@ -61,6 +61,30 @@ machine scan_v2_build(
     }
 }
 
+machine collect_edges(
+    packet: @|input_packet|::ConstructionInput,
+    st: @mutable |acor|::CompilerState,
+    edge: u32
+)
+    requires edge <= packet.edge_count
+    reaches |process_exit|::ProcessExit
+    terminates by packet.edge_count - edge
+{
+    transition edge < packet.edge_count {
+        true -> {
+            let requester: u32 = |build_sources|::edge_word(packet, edge, 0);
+            let target: u64 = |build_sources|::edge_word(packet, edge, 1) as u64;
+            let start: u64 = |build_sources|::edge_word(packet, edge, 2) as u64;
+            let end: u64 = |build_sources|::edge_word(packet, edge, 3) as u64;
+            let name: u64 = |build_sources|::package_word(packet, requester, 0) as u64;
+            let limit: u64 = |build_sources|::package_word(packet, requester, 1) as u64;
+            |acor|::add_edge(st, requester as u64, target, start, end, name, limit);
+            collect_edges(packet, st, edge + 1)
+        },
+        _ -> {}
+    }
+}
+
 machine collect_authored_units(
     packet: @|input_packet|::ConstructionInput,
     st: @mutable |acor|::CompilerState,
@@ -77,7 +101,10 @@ machine collect_authored_units(
                 true -> {
                     let us: u64 = |build_sources|::unit_source_start(packet, unit);
                     let ue: u64 = |build_sources|::unit_source_end(packet, unit);
-                    |acor|::add_src_unit(st, us, ue, unit == packet.entry_unit);
+                    let owner: u64 = |build_sources|::unit_word(packet, unit, 0) as u64;
+                    let start: u64 = |build_sources|::unit_word(packet, unit, 3) as u64;
+                    let end: u64 = |build_sources|::unit_word(packet, unit, 4) as u64;
+                    |acor|::add_src_unit(st, us, ue, owner, start, end, unit == packet.entry_unit);
                 },
                 _ -> {}
             };
@@ -98,6 +125,7 @@ machine entry_start()
     mutable st: |acor|::CompilerState;
     copy_buffer(@packet, @mutable st, 0);
     st.pkt_len = packet.buffer_length as u64;
+    collect_edges(@packet, @mutable st, 0);
     collect_authored_units(@packet, @mutable st, 0);
     st.entry_start = packet.entry_name_start as u64;
     st.entry_end = packet.entry_name_end as u64;
