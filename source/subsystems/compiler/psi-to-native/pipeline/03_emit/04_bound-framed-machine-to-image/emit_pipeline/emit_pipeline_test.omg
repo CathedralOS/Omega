@@ -1502,10 +1502,10 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     );
     require_ok(arm_saved.admitted && arm_saved.status == |emitter|::EMIT_OK);
     // `arm_base` folds SUB+STR / LDR+ADD into single pre/post-index `STR/LDR X30` (8B total),
-    // while `arm_saved` (LR + X19 + X20 = 3 regs) emits SUB+STP+STR / LDP+LDR+ADD (24B total, +16B).
-    require_ok(arm_saved.text_byte_length >= 16u64 && arm_saved.text_byte_length - 16u64 == arm_base.text_byte_length);
-    // Verify `STP X19, X30, [SP, #16]` (`0xA901_7BF3`) right after SUB SP (4B) at offset 4!
-    require_ok(bufs.workspace.text_bytes[4] == 243u8 && bufs.workspace.text_bytes[5] == 123u8 && bufs.workspace.text_bytes[6] == 1u8 && bufs.workspace.text_bytes[7] == 169u8);
+    // while `arm_saved` (LR + X19 + X20 = 3 regs) folds SUB+STP / LDP+ADD into `STP/LDP X19, X30, [SP, #-32]! / [SP], #32` + `STR/LDR X20` (16B total, +8B).
+    require_ok(arm_saved.text_byte_length >= 8u64 && arm_saved.text_byte_length - 8u64 == arm_base.text_byte_length);
+    // Verify `STP X19, X30, [SP, #-32]!` (`0xA9BE_7BF3`) at offset 0!
+    require_ok(bufs.workspace.text_bytes[0] == 243u8 && bufs.workspace.text_bytes[1] == 123u8 && bufs.workspace.text_bytes[2] == 190u8 && bufs.workspace.text_bytes[3] == 169u8);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8);
 
     // 3. AArch64 odd callee-saved count (x19 alone + has_calls): x19 pairs with LR (x30) in `STP X19, X30, [SP, #16]`,
@@ -3285,4 +3285,54 @@ public machine test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem(
     require_ok(bufs.workspace.text_bytes[11] == 136u8 && bufs.workspace.text_bytes[12] == 7u8);
     // MOV byte [RDI], DIL (3B: 40 88 3F) + RET (C3)
     require_ok(bufs.workspace.text_bytes[13] == 64u8 && bufs.workspace.text_bytes[14] == 136u8 && bufs.workspace.text_bytes[15] == 63u8 && bufs.workspace.text_bytes[16] == 195u8);
+}
+
+public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. AArch64 3 saved regs (LR + x19 + x20), frame_bytes=32, spill_slot_count=0:
+    //    Prologue: STP x19, x30, [SP, #-32]! (4B) + STR x20, [SP, #24] (4B) = 8B (saves 4B).
+    //    Epilogue: LDR x20, [SP, #24] (4B) + LDP x19, x30, [SP], #32 (4B) + RET (4B) = 12B (saves 4B).
+    //    Total = 20 bytes (down from 28 bytes).
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 0u64;
+    bufs.bound.blocks[0].instructions_len = 0u64;
+    bufs.bound.functions[0].frame_size_bytes = 32u64;
+    bufs.bound.functions[0].spill_slot_count = 0u64;
+    bufs.bound.functions[0].has_calls = true;
+    bufs.bound.functions[0].callee_saved_mask = (1u32 << 19u32) | (1u32 << 20u32);
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let img3: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img3.admitted && img3.text_byte_length == 20u64);
+    // First word: STP x19, x30, [SP, #-32]! = 0xA9BE7BF3 (F3 7B BE A9)
+    require_ok(bufs.workspace.text_bytes[0] == 243u8 && bufs.workspace.text_bytes[1] == 123u8 && bufs.workspace.text_bytes[2] == 190u8 && bufs.workspace.text_bytes[3] == 169u8,);
+    // Fourth word (offset 12): LDP x19, x30, [SP], #32 = 0xA8C27BF3 (F3 7B C2 A8)
+    require_ok(bufs.workspace.text_bytes[12] == 243u8 && bufs.workspace.text_bytes[13] == 123u8 && bufs.workspace.text_bytes[14] == 194u8 && bufs.workspace.text_bytes[15] == 168u8,);
+
+    // 2. AArch64 4 saved regs (LR + x19 + x20 + x21), frame_bytes=32, spill_slot_count=0:
+    //    Prologue: STP x19, x30, [SP, #-32]! (4B) + STP x21, x20, [SP, #16] (4B) = 8B.
+    //    Epilogue: LDP x21, x20, [SP, #16] (4B) + LDP x19, x30, [SP], #32 (4B) + RET (4B) = 12B.
+    //    Total = 20 bytes (down from 28 bytes).
+    bufs.bound.functions[0].callee_saved_mask = (1u32 << 19u32) | (1u32 << 20u32) | (1u32 << 21u32);
+    let img4: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img4.admitted && img4.text_byte_length == 20u64);
+    require_ok(bufs.workspace.text_bytes[0] == 243u8 && bufs.workspace.text_bytes[1] == 123u8 && bufs.workspace.text_bytes[2] == 190u8 && bufs.workspace.text_bytes[3] == 169u8,);
+    require_ok(bufs.workspace.text_bytes[12] == 243u8 && bufs.workspace.text_bytes[13] == 123u8 && bufs.workspace.text_bytes[14] == 194u8 && bufs.workspace.text_bytes[15] == 168u8,);
 }
