@@ -543,4 +543,143 @@ public machine test_fail_closed_sorted_indices_and_closing_home_table_bounds()
     fill_closing_homes_loop(@mutable dirty_inline, 0u64, 20u64);
     require_ok(dirty_inline.use_slots && dirty_inline.entry_count == 20u64);
     verify_closing_homes_loop(@dirty_inline, 0u64, 20u64);
+
+    // 4. Unsorted and duplicate ordered_indices must fail closed instead of splitting groups or fabricating shared exits.
+    let b_a0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 1u32,
+        source_segment: 0u32,
+        source_domain: 10u32,
+        from_view: 1u16,
+        dest_segment: 1u32,
+        dest_domain: 11u32,
+        block_id: 2u32,
+        to_view: 2u16,
+        has_incoming: true,
+        connector_source: 1u32,
+        connector_terminator: 50u32,
+        site_instruction: 20u32,
+        site_operand: 0u16
+    };
+    let b_b0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 2u32,
+        source_segment: 0u32,
+        source_domain: 20u32,
+        from_view: 3u16,
+        dest_segment: 3u32,
+        dest_domain: 21u32,
+        block_id: 4u32,
+        to_view: 4u16,
+        has_incoming: false,
+        connector_source: 0u32,
+        connector_terminator: 0u32,
+        site_instruction: 40u32,
+        site_operand: 0u16
+    };
+    let b_a1: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 1u32,
+        source_segment: 0u32,
+        source_domain: 10u32,
+        from_view: 1u16,
+        dest_segment: 2u32,
+        dest_domain: 12u32,
+        block_id: 3u32,
+        to_view: 2u16,
+        has_incoming: true,
+        connector_source: 1u32,
+        connector_terminator: 50u32,
+        site_instruction: 30u32,
+        site_operand: 0u16
+    };
+    let three_b: [|fvc|::AuthenticatedBoundary; 3] = [b_a0, b_b0, b_a1];
+    let unsorted_idx: [u64; 3] = [0u64, 1u64, 2u64];
+    let dup_idx: [u64; 2] = [0u64, 0u64];
+    mutable out_three: [|fvc|::CopyEmissionSummary; 3] = [zero_summary, zero_summary, zero_summary];
+    require_ok(|fvc|::plan_copy_emissions_from_sorted_indices(@three_b[..], @unsorted_idx[..], @mutable out_three[..]) == 0u64);
+    require_ok(|fvc|::plan_copy_emissions_from_sorted_indices(@three_b[..], @dup_idx[..], @mutable out_three[..]) == 0u64);
+
+    // 5. Undersized output buffer fails closed and clears partial summaries instead of silently truncating.
+    mutable tiny_out: [|fvc|::CopyEmissionSummary; 1] = [zero_summary];
+    let valid_sorted_idx: [u64; 3] = [0u64, 2u64, 1u64];
+    require_ok(|fvc|::plan_copy_emissions(@three_b[..], @mutable tiny_out[..]) == 0u64);
+    require_ok(tiny_out[0u64].member_count == 0u64);
+    require_ok(|fvc|::plan_copy_emissions_from_sorted_indices(@three_b[..], @valid_sorted_idx[..], @mutable tiny_out[..]) == 0u64);
+    require_ok(tiny_out[0u64].member_count == 0u64);
+
+    // 6. Malformed fragment boundaries (unclosed fragment, missing start after end, cross-block continuation) fail closed.
+    let seg_start_open: |fvc|::SegmentRow = |fvc|::SegmentRow {
+        block_id: 1u32,
+        is_fragment_start: true,
+        is_fragment_end: false,
+        opening_kind: |fvc|::OPENING_SOURCE_RANGE_START,
+        source_segment: 0u32,
+        allocation_domain: 10u32,
+        view: 1u16,
+        expected_dest_view: 0u16,
+        has_incoming: false,
+        connector_source: 0u32,
+        connector_target: 0u32,
+        connector_terminator: 0u32,
+        site_instruction: 0u32,
+        site_operand: 0u16
+    };
+    let unclosed_segs: [|fvc|::SegmentRow; 1] = [seg_start_open];
+    mutable b_out: [|fvc|::AuthenticatedBoundary; 2] = [b_a0, b_a0];
+    require_ok(|fvc|::derive_register_boundaries(7u32, @unclosed_segs[..], @mutable b_out[..]).status == |fvc|::EVIDENCE_MISMATCH);
+
+    let cross_block_cont: [|fvc|::SegmentRow; 2] = [
+        seg_start_open,
+        |fvc|::SegmentRow {
+            block_id: 2u32,
+            is_fragment_start: false,
+            is_fragment_end: true,
+            opening_kind: |fvc|::OPENING_INCOMPATIBLE_FIXED_USE,
+            source_segment: 1u32,
+            allocation_domain: 11u32,
+            view: 2u16,
+            expected_dest_view: 2u16,
+            has_incoming: false,
+            connector_source: 0u32,
+            connector_target: 0u32,
+            connector_terminator: 0u32,
+            site_instruction: 201u32,
+            site_operand: 0u16
+        }
+    ];
+    require_ok(|fvc|::derive_register_boundaries(7u32, @cross_block_cont[..], @mutable b_out[..]).status == |fvc|::EVIDENCE_MISMATCH);
+
+    let missing_restart: [|fvc|::SegmentRow; 2] = [
+        |fvc|::SegmentRow {
+            block_id: 1u32,
+            is_fragment_start: true,
+            is_fragment_end: true,
+            opening_kind: |fvc|::OPENING_SOURCE_RANGE_START,
+            source_segment: 0u32,
+            allocation_domain: 10u32,
+            view: 1u16,
+            expected_dest_view: 0u16,
+            has_incoming: false,
+            connector_source: 0u32,
+            connector_target: 0u32,
+            connector_terminator: 0u32,
+            site_instruction: 0u32,
+            site_operand: 0u16
+        },
+        |fvc|::SegmentRow {
+            block_id: 1u32,
+            is_fragment_start: false,
+            is_fragment_end: true,
+            opening_kind: |fvc|::OPENING_INCOMPATIBLE_FIXED_USE,
+            source_segment: 1u32,
+            allocation_domain: 11u32,
+            view: 2u16,
+            expected_dest_view: 2u16,
+            has_incoming: false,
+            connector_source: 0u32,
+            connector_target: 0u32,
+            connector_terminator: 0u32,
+            site_instruction: 201u32,
+            site_operand: 0u16
+        }
+    ];
+    require_ok(|fvc|::derive_register_boundaries(7u32, @missing_restart[..], @mutable b_out[..]).status == |fvc|::EVIDENCE_MISMATCH);
 }
