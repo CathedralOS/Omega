@@ -94,6 +94,11 @@ public machine unit_in_bitset128(
     }
 }
 
+public data PolicyViewsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine all_units_in_caller_saved(
     all_units: @[u16],
     start: u64,
@@ -106,11 +111,11 @@ machine all_units_in_caller_saved(
     requires offset <= len
     terminates by len - offset
 {
-    transition (offset >= len) {
-        true -> true,
+    transition (start > all_units.length || len > all_units.length - start || cs_len > sorted_caller_saved.length) {
+        true -> false,
         false -> {
-            transition (start > all_units.length || offset >= all_units.length - start) {
-                true -> false,
+            transition (offset >= len) {
+                true -> true,
                 false -> {
                     transition (!unit_in_bitset128(bits, sorted_caller_saved, cs_len, all_units[start + offset])) {
                         true -> false,
@@ -118,6 +123,23 @@ machine all_units_in_caller_saved(
                     }
                 }
             }
+        }
+    }
+}
+
+public machine try_select_frameless_leaf_caller_saved_views(
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    sorted_caller_saved: @[u16],
+    cs_len: u64,
+    out_views: @mutable [u16]
+) -> PolicyViewsResult {
+    transition (view_len > views.length || cs_len > sorted_caller_saved.length || !|avail|::is_non_decreasing_u16(sorted_caller_saved, cs_len)) {
+        true -> PolicyViewsResult { ok: false, count: 0u64 },
+        false -> {
+            let bits: UnitBitset128 = build_unit_bitset128(sorted_caller_saved, cs_len);
+            select_caller_saved_loop(views, view_len, 0u64, all_units, bits, sorted_caller_saved, cs_len, out_views, 0u64)
         }
     }
 }
@@ -130,8 +152,11 @@ public machine select_frameless_leaf_caller_saved_views(
     cs_len: u64,
     out_views: @mutable [u16]
 ) -> u64 {
-    let bits: UnitBitset128 = build_unit_bitset128(sorted_caller_saved, cs_len);
-    select_caller_saved_loop(views, view_len, 0u64, all_units, bits, sorted_caller_saved, cs_len, out_views, 0u64)
+    let res: PolicyViewsResult = try_select_frameless_leaf_caller_saved_views(views, view_len, all_units, sorted_caller_saved, cs_len, out_views);
+    transition (res.ok) {
+        true -> res.count,
+        false -> 0u64
+    }
 }
 
 machine select_caller_saved_loop(
@@ -144,20 +169,25 @@ machine select_caller_saved_loop(
     cs_len: u64,
     out_views: @mutable [u16],
     out_len: u64
-) -> u64
-    requires idx <= view_len
+) -> PolicyViewsResult
+    requires idx <= view_len && view_len <= views.length
     terminates by view_len - idx
 {
-    transition (idx >= view_len || idx >= views.length) {
-        true -> out_len,
+    transition (idx >= view_len) {
+        true -> PolicyViewsResult { ok: true, count: out_len },
         false -> {
             let v: |avail|::RegisterViewDesc = views[idx];
             let keep: bool = v.allocatable && all_units_in_caller_saved(all_units, v.units_start, v.units_len, 0u64, bits, sorted_caller_saved, cs_len)
                 && all_units_in_caller_saved(all_units, v.write_units_start, v.write_units_len, 0u64, bits, sorted_caller_saved, cs_len);
-            transition (keep && out_len < out_views.length) {
+            transition (keep) {
                 true -> {
-                    out_views[out_len] = v.id;
-                    select_caller_saved_loop(views, view_len, idx + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len + 1u64)
+                    transition (out_len >= out_views.length) {
+                        true -> PolicyViewsResult { ok: false, count: 0u64 },
+                        false -> {
+                            out_views[out_len] = v.id;
+                            select_caller_saved_loop(views, view_len, idx + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len + 1u64)
+                        }
+                    }
                 },
                 false -> select_caller_saved_loop(views, view_len, idx + 1u64, all_units, bits, sorted_caller_saved, cs_len, out_views, out_len)
             }
@@ -175,12 +205,17 @@ machine slice_contains_u16(
     requires offset <= len
     terminates by len - offset
 {
-    transition (offset >= len || start > buf.length || offset >= buf.length - start) {
-        true -> false,
+    transition (start > buf.length || len > buf.length - start) {
+        true -> true,
         false -> {
-            transition (buf[start + offset] == needle) {
-                true -> true,
-                false -> slice_contains_u16(buf, start, len, offset + 1u64, needle)
+            transition (offset >= len) {
+                true -> false,
+                false -> {
+                    transition (buf[start + offset] == needle) {
+                        true -> true,
+                        false -> slice_contains_u16(buf, start, len, offset + 1u64, needle)
+                    }
+                }
             }
         }
     }
@@ -200,11 +235,12 @@ machine units_disjoint_from_reserved_and_owner(
     requires offset <= len
     terminates by len - offset
 {
-    transition (offset >= len) {
-        true -> true,
+    transition (start > all_units.length || len > all_units.length - start || reserved_len > reserved.length || owner_u_start > owner_units.length
+            || owner_u_len > owner_units.length - owner_u_start) {
+        true -> false,
         false -> {
-            transition (start > all_units.length || offset >= all_units.length - start) {
-                true -> false,
+            transition (offset >= len) {
+                true -> true,
                 false -> {
                     let u: u16 = all_units[start + offset];
                     transition (|avail|::binary_search_u16(reserved, reserved_len, u) || slice_contains_u16(owner_units, owner_u_start, owner_u_len, 0u64, u)) {
@@ -228,6 +264,23 @@ machine units_disjoint_from_reserved_and_owner(
     }
 }
 
+public machine try_select_views_withholding_owner(
+    views: @[|avail|::RegisterViewDesc],
+    view_len: u64,
+    all_units: @[u16],
+    reserved: @[u16],
+    reserved_len: u64,
+    owner_u_start: u64,
+    owner_u_len: u64,
+    out_views: @mutable [u16]
+) -> PolicyViewsResult {
+    transition (view_len > views.length || reserved_len > reserved.length || !|avail|::is_non_decreasing_u16(reserved, reserved_len) || owner_u_start > all_units.length
+            || owner_u_len > all_units.length - owner_u_start) {
+        true -> PolicyViewsResult { ok: false, count: 0u64 },
+        false -> select_withholding_owner_loop(views, view_len, 0u64, all_units, reserved, reserved_len, owner_u_start, owner_u_len, out_views, 0u64)
+    }
+}
+
 public machine select_views_withholding_owner(
     views: @[|avail|::RegisterViewDesc],
     view_len: u64,
@@ -238,7 +291,11 @@ public machine select_views_withholding_owner(
     owner_u_len: u64,
     out_views: @mutable [u16]
 ) -> u64 {
-    select_withholding_owner_loop(views, view_len, 0u64, all_units, reserved, reserved_len, owner_u_start, owner_u_len, out_views, 0u64)
+    let res: PolicyViewsResult = try_select_views_withholding_owner(views, view_len, all_units, reserved, reserved_len, owner_u_start, owner_u_len, out_views);
+    transition (res.ok) {
+        true -> res.count,
+        false -> 0u64
+    }
 }
 
 machine select_withholding_owner_loop(
@@ -252,12 +309,12 @@ machine select_withholding_owner_loop(
     owner_u_len: u64,
     out_views: @mutable [u16],
     out_len: u64
-) -> u64
-    requires idx <= view_len
+) -> PolicyViewsResult
+    requires idx <= view_len && view_len <= views.length
     terminates by view_len - idx
 {
-    transition (idx >= view_len || idx >= views.length) {
-        true -> out_len,
+    transition (idx >= view_len) {
+        true -> PolicyViewsResult { ok: true, count: out_len },
         false -> {
             let v: |avail|::RegisterViewDesc = views[idx];
             let keep: bool = v.allocatable && units_disjoint_from_reserved_and_owner(
@@ -281,21 +338,26 @@ machine select_withholding_owner_loop(
                 owner_u_start,
                 owner_u_len
             );
-            transition (keep && out_len < out_views.length) {
+            transition (keep) {
                 true -> {
-                    out_views[out_len] = v.id;
-                    select_withholding_owner_loop(
-                        views,
-                        view_len,
-                        idx + 1u64,
-                        all_units,
-                        reserved,
-                        reserved_len,
-                        owner_u_start,
-                        owner_u_len,
-                        out_views,
-                        out_len + 1u64
-                    )
+                    transition (out_len >= out_views.length) {
+                        true -> PolicyViewsResult { ok: false, count: 0u64 },
+                        false -> {
+                            out_views[out_len] = v.id;
+                            select_withholding_owner_loop(
+                                views,
+                                view_len,
+                                idx + 1u64,
+                                all_units,
+                                reserved,
+                                reserved_len,
+                                owner_u_start,
+                                owner_u_len,
+                                out_views,
+                                out_len + 1u64
+                            )
+                        }
+                    }
                 },
                 false ->
                     select_withholding_owner_loop(

@@ -164,13 +164,21 @@ machine combine_fixed_view(
     }
 }
 
+public data EntryTransitionsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 public machine for_early_clobber(
     constraints: @[VirtualFixedConstraint],
     c_start: u64,
     c_len: u64,
     early: EarlyClobberDesc
 ) -> FixedViewResult {
-    for_early_clobber_loop(constraints, c_start, c_len, 0u64, early, FixedViewResult { status: FIXED_NONE, view: 0u16 })
+    transition (c_start > constraints.length || c_len > constraints.length - c_start) {
+        true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: 0u16 },
+        false -> for_early_clobber_loop(constraints, c_start, c_len, 0u64, early, FixedViewResult { status: FIXED_NONE, view: 0u16 })
+    }
 }
 
 machine for_early_clobber_loop(
@@ -188,14 +196,19 @@ machine for_early_clobber_loop(
         true -> acc,
         false -> {
             transition (c_start > constraints.length || offset >= constraints.length - c_start) {
-                true -> acc,
+                true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: 0u16 },
                 false -> {
                     let c: VirtualFixedConstraint = constraints[c_start + offset];
-                    let matches: bool = c.site_kind == SITE_OPERAND_DEF && c.position == early.position && c.instruction == early.instruction
-                        && c.operand == early.def_operand;
-                    transition (matches) {
-                        true -> for_early_clobber_loop(constraints, c_start, c_len, offset + 1u64, early, combine_fixed_view(acc, c.view)),
-                        false -> for_early_clobber_loop(constraints, c_start, c_len, offset + 1u64, early, acc)
+                    transition (c.site_kind > SITE_OPERAND_DEF) {
+                        true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: c.view },
+                        false -> {
+                            let matches: bool = c.site_kind == SITE_OPERAND_DEF && c.position == early.position && c.instruction == early.instruction
+                                && c.operand == early.def_operand;
+                            transition (matches) {
+                                true -> for_early_clobber_loop(constraints, c_start, c_len, offset + 1u64, early, combine_fixed_view(acc, c.view)),
+                                false -> for_early_clobber_loop(constraints, c_start, c_len, offset + 1u64, early, acc)
+                            }
+                        }
                     }
                 }
             }
@@ -213,21 +226,26 @@ public machine at_live_point(
     entry_block: u32,
     entry_point: u32
 ) -> FixedViewResult {
-    transition (c_len == 0u64) {
-        true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
-        false ->
-            at_live_point_loop(
-                constraints,
-                c_start,
-                c_len,
-                0u64,
-                block,
-                point,
-                has_entry,
-                entry_block,
-                entry_point,
-                FixedViewResult { status: FIXED_NONE, view: 0u16 }
-            )
+    transition (c_start > constraints.length || c_len > constraints.length - c_start) {
+        true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: 0u16 },
+        false -> {
+            transition (c_len == 0u64) {
+                true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
+                false ->
+                    at_live_point_loop(
+                        constraints,
+                        c_start,
+                        c_len,
+                        0u64,
+                        block,
+                        point,
+                        has_entry,
+                        entry_block,
+                        entry_point,
+                        FixedViewResult { status: FIXED_NONE, view: 0u16 }
+                    )
+            }
+        }
     }
 }
 
@@ -250,26 +268,31 @@ machine at_live_point_loop(
         true -> acc,
         false -> {
             transition (c_start > constraints.length || offset >= constraints.length - c_start) {
-                true -> acc,
+                true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: 0u16 },
                 false -> {
                     let c: VirtualFixedConstraint = constraints[c_start + offset];
-                    let applies: bool = (c.site_kind == SITE_ENTRY && has_entry && entry_block == block && entry_point == point) || (c.site_kind != SITE_ENTRY
-                        && c.point == point);
-                    transition (applies) {
-                        true ->
-                            at_live_point_loop(
-                                constraints,
-                                c_start,
-                                c_len,
-                                offset + 1u64,
-                                block,
-                                point,
-                                has_entry,
-                                entry_block,
-                                entry_point,
-                                combine_fixed_view(acc, c.view)
-                            ),
-                        false -> at_live_point_loop(constraints, c_start, c_len, offset + 1u64, block, point, has_entry, entry_block, entry_point, acc)
+                    transition (c.site_kind > SITE_OPERAND_DEF) {
+                        true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: c.view },
+                        false -> {
+                            let applies: bool = (c.site_kind == SITE_ENTRY && has_entry && entry_block == block && entry_point == point) || ((c.site_kind == SITE_OPERAND_USE
+                                || c.site_kind == SITE_OPERAND_DEF) && c.point == point);
+                            transition (applies) {
+                                true ->
+                                    at_live_point_loop(
+                                        constraints,
+                                        c_start,
+                                        c_len,
+                                        offset + 1u64,
+                                        block,
+                                        point,
+                                        has_entry,
+                                        entry_block,
+                                        entry_point,
+                                        combine_fixed_view(acc, c.view)
+                                    ),
+                                false -> at_live_point_loop(constraints, c_start, c_len, offset + 1u64, block, point, has_entry, entry_block, entry_point, acc)
+                            }
+                        }
                     }
                 }
             }
@@ -394,27 +417,37 @@ machine sort_dedup_u16(
     }
 }
 
+data CompactAppendResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine append_view_compacting(
     buf: @mutable [u16],
     len: u64,
     val: u16
-) -> u64
+) -> CompactAppendResult
     requires len <= buf.length
-    ensures result <= buf.length
+    ensures result.count <= buf.length
 {
     transition (len < buf.length) {
         true -> {
             buf[len] = val;
-            len + 1u64
+            CompactAppendResult { ok: true, count: len + 1u64 }
         },
         false -> {
             let compacted: u64 = sort_dedup_u16(buf, len);
-            transition (compacted < buf.length) {
-                true -> {
-                    buf[compacted] = val;
-                    compacted + 1u64
-                },
-                false -> compacted
+            transition (binary_search_u16_slice(buf, 0u64, compacted, val)) {
+                true -> CompactAppendResult { ok: true, count: compacted },
+                false -> {
+                    transition (compacted < buf.length) {
+                        true -> {
+                            buf[compacted] = val;
+                            CompactAppendResult { ok: true, count: compacted + 1u64 }
+                        },
+                        false -> CompactAppendResult { ok: false, count: 0u64 }
+                    }
+                }
             }
         }
     }
@@ -427,19 +460,28 @@ machine collect_distinct_views(
     offset: u64,
     scratch: @mutable [u16],
     count: u64
-) -> u64
+) -> CompactAppendResult
     requires offset <= c_len && count <= scratch.length
-    ensures result <= scratch.length
+    ensures result.count <= scratch.length
     terminates by c_len - offset
 {
     transition (offset >= c_len) {
-        true -> sort_dedup_u16(scratch, count),
+        true -> CompactAppendResult { ok: true, count: sort_dedup_u16(scratch, count) },
         false -> {
             transition (c_start > constraints.length || offset >= constraints.length - c_start) {
-                true -> sort_dedup_u16(scratch, count),
+                true -> CompactAppendResult { ok: false, count: 0u64 },
                 false -> {
-                    let next_count: u64 = append_view_compacting(scratch, count, constraints[c_start + offset].view);
-                    collect_distinct_views(constraints, c_start, c_len, offset + 1u64, scratch, next_count)
+                    let c: VirtualFixedConstraint = constraints[c_start + offset];
+                    transition (c.site_kind > SITE_OPERAND_DEF) {
+                        true -> CompactAppendResult { ok: false, count: 0u64 },
+                        false -> {
+                            let step: CompactAppendResult = append_view_compacting(scratch, count, c.view);
+                            transition (!step.ok) {
+                                true -> CompactAppendResult { ok: false, count: 0u64 },
+                                false -> collect_distinct_views(constraints, c_start, c_len, offset + 1u64, scratch, step.count)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -453,26 +495,36 @@ machine emit_transitions_for_constraint(
     c: VirtualFixedConstraint,
     out: @mutable [EntryFixedViewTransition],
     out_len: u64
-) -> u64
+) -> EntryTransitionsResult
     requires p_idx <= pinned_len
     terminates by pinned_len - p_idx
 {
-    transition (p_idx >= pinned_len || p_idx >= pinned.length) {
-        true -> out_len,
+    transition (p_idx >= pinned_len) {
+        true -> EntryTransitionsResult { ok: true, count: out_len },
         false -> {
-            let from_v: u16 = pinned[p_idx];
-            transition (from_v == c.view || out_len >= out.length) {
-                true -> emit_transitions_for_constraint(pinned, pinned_len, p_idx + 1u64, c, out, out_len),
+            transition (p_idx >= pinned.length) {
+                true -> EntryTransitionsResult { ok: false, count: 0u64 },
                 false -> {
-                    out[out_len] = EntryFixedViewTransition {
-                        from_view: from_v,
-                        to_position: c.position,
-                        to_instruction: c.instruction,
-                        to_operand: c.operand,
-                        to_point: c.point,
-                        to_view: c.view
-                    };
-                    emit_transitions_for_constraint(pinned, pinned_len, p_idx + 1u64, c, out, out_len + 1u64)
+                    let from_v: u16 = pinned[p_idx];
+                    transition (from_v == c.view) {
+                        true -> emit_transitions_for_constraint(pinned, pinned_len, p_idx + 1u64, c, out, out_len),
+                        false -> {
+                            transition (out_len >= out.length) {
+                                true -> EntryTransitionsResult { ok: false, count: 0u64 },
+                                false -> {
+                                    out[out_len] = EntryFixedViewTransition {
+                                        from_view: from_v,
+                                        to_position: c.position,
+                                        to_instruction: c.instruction,
+                                        to_operand: c.operand,
+                                        to_point: c.point,
+                                        to_view: c.view
+                                    };
+                                    emit_transitions_for_constraint(pinned, pinned_len, p_idx + 1u64, c, out, out_len + 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -488,21 +540,24 @@ machine emit_transitions_loop(
     pinned_len: u64,
     out: @mutable [EntryFixedViewTransition],
     out_len: u64
-) -> u64
+) -> EntryTransitionsResult
     requires offset <= c_len
     terminates by c_len - offset
 {
     transition (offset >= c_len) {
-        true -> out_len,
+        true -> EntryTransitionsResult { ok: true, count: out_len },
         false -> {
             transition (c_start > constraints.length || offset >= constraints.length - c_start) {
-                true -> out_len,
+                true -> EntryTransitionsResult { ok: false, count: 0u64 },
                 false -> {
                     let c: VirtualFixedConstraint = constraints[c_start + offset];
                     transition (c.site_kind == SITE_OPERAND_USE) {
                         true -> {
-                            let next_len: u64 = emit_transitions_for_constraint(pinned, pinned_len, 0u64, c, out, out_len);
-                            emit_transitions_loop(constraints, c_start, c_len, offset + 1u64, pinned, pinned_len, out, next_len)
+                            let step: EntryTransitionsResult = emit_transitions_for_constraint(pinned, pinned_len, 0u64, c, out, out_len);
+                            transition (!step.ok) {
+                                true -> EntryTransitionsResult { ok: false, count: 0u64 },
+                                false -> emit_transitions_loop(constraints, c_start, c_len, offset + 1u64, pinned, pinned_len, out, step.count)
+                            }
                         },
                         false -> emit_transitions_loop(constraints, c_start, c_len, offset + 1u64, pinned, pinned_len, out, out_len)
                     }
@@ -538,6 +593,66 @@ machine has_two_distinct_views(
     }
 }
 
+machine all_constraints_valid_site_kind(
+    constraints: @[VirtualFixedConstraint],
+    c_start: u64,
+    c_len: u64,
+    offset: u64
+) -> bool
+    requires c_start <= constraints.length && c_len <= constraints.length - c_start && offset <= c_len
+    terminates by c_len - offset
+{
+    transition (offset >= c_len) {
+        true -> true,
+        false -> {
+            transition (constraints[c_start + offset].site_kind > SITE_OPERAND_DEF) {
+                true -> false,
+                false -> all_constraints_valid_site_kind(constraints, c_start, c_len, offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine try_entry_transitions(
+    constraints: @[VirtualFixedConstraint],
+    c_start: u64,
+    c_len: u64,
+    pinned_scratch: @mutable [u16],
+    out: @mutable [EntryFixedViewTransition]
+) -> EntryTransitionsResult {
+    transition (c_start > constraints.length || c_len > constraints.length - c_start) {
+        true -> EntryTransitionsResult { ok: false, count: 0u64 },
+        false -> {
+            transition (!all_constraints_valid_site_kind(constraints, c_start, c_len, 0u64)) {
+                true -> EntryTransitionsResult { ok: false, count: 0u64 },
+                false -> {
+                    transition (c_len < 2u64 || c_start >= constraints.length) {
+                        true -> EntryTransitionsResult { ok: true, count: 0u64 },
+                        false -> {
+                            let first_view: u16 = constraints[c_start].view;
+                            transition (!has_two_distinct_views(constraints, c_start, c_len, 1u64, first_view)) {
+                                true -> EntryTransitionsResult { ok: true, count: 0u64 },
+                                false -> {
+                                    let pinned: CompactAppendResult = collect_distinct_views(constraints, c_start, c_len, 0u64, pinned_scratch, 0u64);
+                                    transition (!pinned.ok) {
+                                        true -> EntryTransitionsResult { ok: false, count: 0u64 },
+                                        false -> {
+                                            transition (pinned.count < 2u64) {
+                                                true -> EntryTransitionsResult { ok: true, count: 0u64 },
+                                                false -> emit_transitions_loop(constraints, c_start, c_len, 0u64, pinned_scratch, pinned.count, out, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine entry_transitions(
     constraints: @[VirtualFixedConstraint],
     c_start: u64,
@@ -545,20 +660,9 @@ public machine entry_transitions(
     pinned_scratch: @mutable [u16],
     out: @mutable [EntryFixedViewTransition]
 ) -> u64 {
-    transition (c_len < 2u64 || c_start >= constraints.length) {
-        true -> 0u64,
-        false -> {
-            let first_view: u16 = constraints[c_start].view;
-            transition (!has_two_distinct_views(constraints, c_start, c_len, 1u64, first_view)) {
-                true -> 0u64,
-                false -> {
-                    let pinned_len: u64 = collect_distinct_views(constraints, c_start, c_len, 0u64, pinned_scratch, 0u64);
-                    transition (pinned_len < 2u64) {
-                        true -> 0u64,
-                        false -> emit_transitions_loop(constraints, c_start, c_len, 0u64, pinned_scratch, pinned_len, out, 0u64)
-                    }
-                }
-            }
-        }
+    let res: EntryTransitionsResult = try_entry_transitions(constraints, c_start, c_len, pinned_scratch, out);
+    transition (res.ok) {
+        true -> res.count,
+        false -> 0u64
     }
 }

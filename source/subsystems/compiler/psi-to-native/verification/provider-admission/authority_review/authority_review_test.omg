@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -42,6 +41,10 @@ public machine test_isolated_execution_grants_and_leaf_checks()
     assert_true(|ar|::check_isolated_execution_leaf(basic, true, |ar|::CLASS_PROCESS_OUTPUT, false, 0u64, true) == |ar|::ISOLATED_OK);
     // Scoped filesystem leaf succeeds under private_fs grant.
     assert_true(|ar|::check_isolated_execution_leaf(with_fs, true, |ar|::CLASS_FS_CONTENT_READ, true, |ar|::CLASS_FS_CONTENT_READ, false) == |ar|::ISOLATED_OK);
+    // Negative: unknown high authority class bits fail closed as ISOLATED_UNCLASSIFIED.
+    let bad_bit: u64 = 512u64;
+    assert_true(|ar|::check_isolated_execution_leaf(basic | bad_bit, true, |ar|::CLASS_PROCESS_OUTPUT, true, |ar|::CLASS_PROCESS_OUTPUT, false) == |ar|::ISOLATED_UNCLASSIFIED);
+    assert_true(|ar|::check_isolated_execution_leaf(basic, true, bad_bit, true, |ar|::CLASS_PROCESS_OUTPUT, false) == |ar|::ISOLATED_UNCLASSIFIED);
 
     assert_true(|ar|::check_isolated_interrupt_scopes(0u64));
     assert_true(!|ar|::check_isolated_interrupt_scopes(1u64));
@@ -58,6 +61,11 @@ public machine test_register_targets_and_checked_site_dedup()
     assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_LINUX_X64, |ar|::ARCH_X86_64, |ar|::REGOP_PORTABLE_CPU_HINT, false, false) == |ar|::REG_VALID_OK);
     assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_MACOS_ARM64, |ar|::ARCH_AARCH64, |ar|::REGOP_PORTABLE_CPU_HINT, false, false) == |ar|::REG_VALID_OK);
     assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_WASM32_WASI, |ar|::ARCH_WASM32, |ar|::REGOP_PORTABLE_CPU_HINT, false, false) == |ar|::REG_ERR_WRONG_ARCH);
+
+    // Negative: unknown op_kind, target_profile, or arch must fail closed (never fall through to x86_64).
+    assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_LINUX_X64, |ar|::ARCH_X86_64, 99u64, false, false) == |ar|::REG_ERR_WRONG_ARCH);
+    assert_true(|ar|::validate_register_operation_target(99u64, |ar|::ARCH_X86_64, |ar|::REGOP_X86_ORDINARY, false, false) == |ar|::REG_ERR_WRONG_ARCH);
+    assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_LINUX_X64, 99u64, |ar|::REGOP_PORTABLE_CPU_HINT, false, false) == |ar|::REG_ERR_WRONG_ARCH);
 
     // Privileged control restricted to UEFI x64.
     assert_true(|ar|::validate_register_operation_target(|ar|::PROFILE_LINUX_X64, |ar|::ARCH_X86_64, |ar|::REGOP_X86_PRIVILEGED_CTRL, true, true) == |ar|::REG_ERR_REQUIRES_FIRMWARE);
@@ -89,7 +97,14 @@ public machine test_register_targets_and_checked_site_dedup()
     assert_true(ok_res.ok && ok_res.count == 2u64);
     assert_true(sites[0u64].machine_id == 1u64 && sites[1u64].machine_id == 2u64);
 
-    mutable conflict: [|ar|::CheckedSiteRecord; 2] = [
+    // Negative: conflicting checked sites fail closed without mutating caller buffer order.
+    mutable conflict: [|ar|::CheckedSiteRecord; 3] = [
+        |ar|::CheckedSiteRecord {
+            machine_id: 9u64,
+            site_id: 1u64,
+            service_id: 1u64,
+            mechanism_id: 5u64
+        },
         |ar|::CheckedSiteRecord {
             machine_id: 2u64,
             site_id: 5u64,
@@ -103,5 +118,7 @@ public machine test_register_targets_and_checked_site_dedup()
             mechanism_id: 99u64
         }
     ];
-    assert_true(!|ar|::dedup_and_verify_checked_sites(@mutable conflict[..], 2u64).ok);
+    let bad_res: |ar|::CheckedSitesResult = |ar|::dedup_and_verify_checked_sites(@mutable conflict[..], 3u64);
+    assert_true(!bad_res.ok && bad_res.count == 0u64);
+    assert_true(conflict[0u64].machine_id == 9u64 && conflict[1u64].mechanism_id == 10u64 && conflict[2u64].mechanism_id == 99u64);
 }
