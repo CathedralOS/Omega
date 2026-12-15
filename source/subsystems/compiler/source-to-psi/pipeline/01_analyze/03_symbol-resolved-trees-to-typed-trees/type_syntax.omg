@@ -351,11 +351,11 @@ machine expr_span_end(
 
 // Collection members need no declaration in the name pool. Read the
 // spelling from the same syntax occurrence as an ordinary field lookup.
-machine identifier_text(
-    source: @[u8],
-    arena: @|ids|::IdentifierTextArena,
+machine identifier_text<'a>(
+    source: @'a[u8],
+    arena: @'a |ids|::IdentifierTextArena,
     identifier: |ids|::Identifier
-) -> @[u8] {
+) -> @'a[u8] {
     let span: |rel|::SyntaxSpan = identifier.source_span.span;
     let start: u64 = identifier.owned_start;
     let length: u64 = identifier.owned_len;
