@@ -191,7 +191,7 @@ machine opcode_is_imm_def_trackable(
     ((opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI) && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING) || opcode == |selected_ir|::SEL_OP_AND_RI
         || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RI
         || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
-        || opcode == |selected_ir|::SEL_OP_ZEXT_U32
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32
 }
 
 machine try_reassociate_imm_chain(
@@ -459,8 +459,8 @@ machine try_reassociate_imm_chain(
                         shift: clamped_shift
                     }
                 },
-                // 4. Zero-extension idempotence and redundant widening.
-                op2 == |selected_ir|::SEL_OP_ZEXT_U8 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32) ->
+                // 4. Zero-extension and sign-extension idempotence, redundant widening, and narrow-after-wide collapse.
+                op2 == |selected_ir|::SEL_OP_ZEXT_U8 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32 || op1 == |selected_ir|::SEL_OP_SEXT_I8 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_SEXT_I32) ->
                     ImmReassocResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_ZEXT_U8,
@@ -476,11 +476,67 @@ machine try_reassociate_imm_chain(
                         imm: 0u64,
                         shift: 0u8
                     },
+                op2 == |selected_ir|::SEL_OP_ZEXT_U16 && (op1 == |selected_ir|::SEL_OP_ZEXT_U32 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_SEXT_I32) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_ZEXT_U16,
+                        src_vreg: base,
+                        imm: 65535u64,
+                        shift: 0u8
+                    },
                 op2 == |selected_ir|::SEL_OP_ZEXT_U32 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32) ->
                     ImmReassocResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
                         src_vreg: mid,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                op2 == |selected_ir|::SEL_OP_ZEXT_U32 && op1 == |selected_ir|::SEL_OP_SEXT_I32 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_ZEXT_U32,
+                        src_vreg: base,
+                        imm: 4294967295u64,
+                        shift: 0u8
+                    },
+                op2 == |selected_ir|::SEL_OP_SEXT_I8 && (op1 == |selected_ir|::SEL_OP_SEXT_I8 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_SEXT_I32 || op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SEXT_I8,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                op2 == |selected_ir|::SEL_OP_SEXT_I16 && (op1 == |selected_ir|::SEL_OP_SEXT_I8 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_ZEXT_U8) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        src_vreg: mid,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                op2 == |selected_ir|::SEL_OP_SEXT_I16 && (op1 == |selected_ir|::SEL_OP_SEXT_I32 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SEXT_I16,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                op2 == |selected_ir|::SEL_OP_SEXT_I32 && (op1 == |selected_ir|::SEL_OP_SEXT_I8 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_SEXT_I32 || op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        src_vreg: mid,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                op2 == |selected_ir|::SEL_OP_SEXT_I32 && op1 == |selected_ir|::SEL_OP_ZEXT_U32 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SEXT_I32,
+                        src_vreg: base,
                         imm: 0u64,
                         shift: 0u8
                     },
@@ -2271,8 +2327,8 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHL_RI
         || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8
-        || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8
-        || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_MAT_BOOL
 }
 
 machine opcode_reads_left_operand(
