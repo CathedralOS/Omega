@@ -806,6 +806,12 @@ The last digit encodes the length minus six. A match can therefore cover
 6 to 96 bytes at a distance of 1 to 8,281 bytes. Package roots, `product.bin`
 and the invocation format stay unchanged.
 
+The encoder checks up to 32 recent positions with the same six-byte prefix
+and chooses the longest match, preferring the closest on ties. It indexes
+positions inside copies so later matches can start partway through an earlier
+copy and continue into the bytes that follow. Space runs keep their separate
+two-byte encoding.
+
 The Epsilon constructor checks the literal against the independent input
 before reading the header. It compares each space in place and requires
 both streams to end together. For a back-reference it checks the distance
