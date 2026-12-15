@@ -295,6 +295,21 @@ public machine typed_parent_requirements(
     arm_policy(@storage.names.calling);
     verify_arm(storage);
     check_plan(storage, @surface.types, "linux_arm64_entry_plan");
+    // This sibling follows the plan in the same file. The physical
+    // helper needs its signature before typing the stack argument.
+    let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
+    let key: u32 = |symbols|::lookup_name_id(@table.names, "linux_arm64_entry_stack_word");
+    let word: u64 = |symbols|::lookup_lexical(table, |symbols|::ROOT_SYMBOL, key, |symbols|::NS_VALUE) as u64;
+    match word > 0 && word <= surface.types.sym_types.length {
+        true -> {
+            let signature: u32 = surface.types.sym_types[word - 1];
+            let placement: u32 = |typed|::type_data_c(@surface.types.pool, signature);
+            require_true(placement != |typed|::TYPE_NONE && parameter(@surface.types.pool, signature, placement) == |typed|::TYPE_U64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     check_surface(@storage.names.service, 4620, "dbe5acf768261c24af3c702a11a819dc0f2a0933c06afada57e0ac7ac14428a4");
     require_true(storage.names.methods.count == 2);
     method(
@@ -844,6 +859,20 @@ machine check_plan(
     // parameters. Re-resolving the outer header would bind it twice.
     let single: u32 = |symbols|::lookup_lexical(table, target, |symbols|::lookup_name_id(@table.names, "single"), |symbols|::NS_VALUE);
     require_true(named(table, single as u64, target, "single"));
+    // The local is typed only when the selected helper's nested body
+    // is checked. Both Linux targets construct the imported entry plan.
+    let cli: u32 = |symbols|::lookup_lexical(table, target, |symbols|::lookup_name_id(@table.names, "build_cli"), |symbols|::NS_VALUE);
+    require_true(named(table, cli as u64, target, "build_cli"));
+    let output: u64 = |symbols|::lookup_lexical(table, cli, |symbols|::lookup_name_id(@table.names, "output"), |symbols|::NS_VALUE) as u64;
+    match output > 0 && output <= typed.sym_types.length {
+        true -> {
+            let local: u32 = typed.sym_types[output - 1];
+            require_true(named(table, |typed|::type_data_a(@typed.pool, local) as u64, scope, "BoundaryEntryPlan"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     let signature: u32 = |symbols|::lookup_name_id(@table.names, "signature");
     let outer_param: u32 = |symbols|::lookup_lexical(table, target, signature, |symbols|::NS_VALUE);
     let inner_param: u32 = |symbols|::lookup_lexical(table, single, signature, |symbols|::NS_VALUE);
