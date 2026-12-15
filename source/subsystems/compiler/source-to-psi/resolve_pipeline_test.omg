@@ -2462,6 +2462,13 @@ public machine test_application_publishes_checked_terminal_branches()
     let flipped: @[u8] = "machine main() crashes? Abort { let x: u64 = 40; transition x == 41 { false -> {}, true -> { crash Abort; } } }";
     check(forward, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(flipped, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let safe: @[u8] = "machine main() crashes? Trap { let x: u64 = 2u64; let y: u64 = x <<! 1u64; transition y == 4u64 { true -> {}, false -> { crash Trap; } } }";
+    let trap: @[u8] = "machine main() crashes? Trap { let x: u8 = 2u8; let y: u8 = x >>! 8u64; transition y == 2u8 { true -> {}, false -> { crash Trap; } } }";
+    check(safe, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(trap, @mutable workspace, @mutable publication, @mutable bytes[..]);
+
+    let uncovered: @[u8] = "machine main() { let x: u8 = 2u8; let y: u8 = x >>! 8u64; }";
+    require_ok(|envelope|::parse_through_check_text(uncovered, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     let no_contract: @[u8] = "machine main() { let x: u64 = 40; transition x == 41 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(no_contract, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     let unsupported: @[u8] = "machine main() requires true {}";

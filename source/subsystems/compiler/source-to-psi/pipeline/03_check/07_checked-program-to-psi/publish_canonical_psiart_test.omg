@@ -2,6 +2,7 @@ use publish_canonical_psiart.omg as canonical_stage07;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/scalar_inspection.omg;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/structural_operation_encode.omg as structural;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
@@ -1037,4 +1038,78 @@ public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_
     );
     program.insts[4].type_id = |typed_table|::TYPE_U64;
     require_ok(!bad_ret.ok && bad_ret.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND && bad_ret.written == 0u64);
+}
+
+public machine test_publish_trapping_shift_sites(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    program.insts[1].type_id = |typed_table|::TYPE_U8;
+    program.insts[2].imm_u64 = 3;
+    program.insts[2].op = |lowered_ir|::OP_SHL;
+    roundtrip(@resolved, @typed, @program, @verdict, |structural|::TRAPPING_SHIFT_LEFT, bufs);
+    program.insts[2].op = |lowered_ir|::OP_SHR;
+    program.insts[1].imm_u64 = 64;
+    program.crash_routes[0] = |lowered_ir|::LoweredCrashRoute {
+        machine_id: 1,
+        cause: |lowered_ir|::CRASH_TRAP,
+        unconditional: true,
+        guaranteed: false
+    };
+    program.crash_route_count = 1;
+    roundtrip(@resolved, @typed, @program, @verdict, |structural|::TRAPPING_SHIFT_RIGHT, bufs);
+
+    program.insts[2].type_id = |typed_table|::TYPE_U8;
+    let wrong: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!wrong.ok && wrong.written == 0 && wrong.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+
+    machine roundtrip(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        primitive: u8,
+        bufs: @mutable CanonicalPsiartTestBufs
+    )
+        crashes? Trap
+    {
+        let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+            resolved,
+            typed,
+            program,
+            verdict,
+            @mutable bufs.workspace,
+            @mutable bufs.out_bytes[..]
+        );
+        require_ok(published.ok && published.written > 0 && published.written <= bufs.out_bytes.length);
+        require_ok(bufs.workspace.input.struct_op_count == 1);
+        // Scalar inspection decodes the operation but rejects its crash site
+        // before dispatch to drivers that can only execute scalar leaves.
+        let inspect: |scalar_inspection|::Inspection = |scalar_inspection|::read(
+            @bufs.out_bytes[..published.written],
+            |closed_module|::default_load_limits(),
+            @mutable bufs.decoded_params[..],
+            @mutable bufs.decoded_ops[..]
+        );
+        require_ok(inspect in |scalar_inspection|::Inspection::UnsupportedShape);
+        let decoded: |scalar_body|::ScalarOperation = bufs.decoded_ops[2];
+        require_ok(|scalar_body|::is_trapping_shift(@decoded) && decoded.constant == (primitive as u64));
+        require_ok(decoded.left == bufs.decoded_ops[0].result.id && decoded.right == bufs.decoded_ops[1].result.id);
+    }
 }

@@ -6224,6 +6224,65 @@ machine write_zero_u32s(
     }
 }
 
+// Rust's inferred_published_write_frames retains the conservative
+// ceiling for trapping integer bodies. The contract commitment and
+// its wire tail must agree on None versus an explicitly empty frame.
+machine publish_empty_frame(
+    input: @CanonicalPublishInput,
+    spec: PublishedMachineSpec
+) -> bool {
+    transition {
+        input.struct_op_count == 0 -> true,
+        spec.first_block > |scalar|::MAX_BLOCKS || spec.block_count > |scalar|::MAX_BLOCKS - spec.first_block -> false,
+        _ -> frame_blocks(input, spec.first_block, spec.block_count, 0)
+    }
+
+    machine frame_blocks(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires first <= |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - first
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[first + offset];
+                transition {
+                    !operations(input, row.first_op, row.op_count, 0) -> false,
+                    _ -> frame_blocks(input, first, count, offset + 1)
+                }
+            }
+        }
+    }
+
+    machine operations(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset
+    {
+        transition {
+            first > CANONICAL_MAX_OPS || count > CANONICAL_MAX_OPS - first -> false,
+            offset == count -> true,
+            _ -> {
+                let op: |scalar|::ScalarOperation = input.ops[first + offset];
+                transition {
+                    op.kind == OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= CANONICAL_MAX_STRUCT_OPS || input.struct_ops[op.constant].op_tag == |sop_enc|::OP_TRAPPING_INTEGER) ->
+                        false,
+                    _ -> operations(input, first, count, offset + 1)
+                }
+            }
+        }
+    }
+}
+
 // Match declaration_contract_commitment in the Rust declaration producer.
 // The scalar profile has relevant runtime formals, optional unconditional
 // Trap/Abort crash routes, and an empty proposition and service envelope.
@@ -6332,15 +6391,13 @@ machine compute_contract_digest(
                     |digest|::dde_len(@mutable enc, 2); // published operational bounds
                     |digest|::dde_bool(@mutable enc, spec.may_suspend);
                     |digest|::dde_bool(@mutable enc, spec.may_block);
-                    // Scalars have no borrowed or native-address inputs. As in
-                    // publish_write_frames the inferred frame is known and empty.
                     let base: [u8; 32] = |digest|::dde_finish(@enc);
                     let entries: [|frames|::PortableWriteEntry; 0] = [];
                     let steps: [|frames|::PortableFieldStep; 0] = [];
                     let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(
                         @mutable enc,
                         base,
-                        true,
+                        publish_empty_frame(input, spec),
                         @entries[..],
                         0,
                         @steps[..],
@@ -10251,7 +10308,7 @@ machine encode_semantic_module(
                     true -> |codec_bytes|::write_u32(out, pub_reach.next_pos, 0u32),
                     _ -> pub_reach
                 };
-                let writes: |codec_bytes|::WriteResult = empty_ceiling(out, published, true);
+                let writes: |codec_bytes|::WriteResult = empty_ceiling(out, published, publish_empty_frame(input, spec));
                 let term: u8 = match promises.termination {
                     true -> |contract|::TERMINATION_TERMINATES,
                     _ -> |contract|::TERMINATION_NO_GUARANTEE
