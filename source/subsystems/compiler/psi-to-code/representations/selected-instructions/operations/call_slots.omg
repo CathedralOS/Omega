@@ -70,12 +70,12 @@ public machine local_slot_structural_place(
     }
 }
 
-machine put_le_u32_24(
-    buf: @mutable [u8; 24],
+machine put_le_u32(
+    buf: @mutable [u8],
     off: u64,
     v: u32
 )
-    requires off <= 20u64
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
 {
     buf[off] = (v & 255u32) as u8;
     buf[off + 1u64] = ((v >> 8u32) & 255u32) as u8;
@@ -83,12 +83,12 @@ machine put_le_u32_24(
     buf[off + 3u64] = ((v >> 24u32) & 255u32) as u8;
 }
 
-machine put_le_u64_24(
-    buf: @mutable [u8; 24],
+machine put_le_u64(
+    buf: @mutable [u8],
     off: u64,
     v: u64
 )
-    requires off <= 16u64
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
 {
     buf[off] = (v & 255u64) as u8;
     buf[off + 1u64] = ((v >> 8u64) & 255u64) as u8;
@@ -107,62 +107,62 @@ public machine local_slot_encode_identity(
     out.bytes[0] = slot.tag;
     match slot.tag {
         8u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
             out.len = 9u64;
         },
         9u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
-            put_le_u32_24(@mutable out.bytes, 9u64, slot.aux_u32);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
+            put_le_u32(@mutable out.bytes[..], 9u64, slot.aux_u32);
             out.len = 13u64;
         },
         6u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
-            put_le_u32_24(@mutable out.bytes, 9u64, slot.aux_u32);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
+            put_le_u32(@mutable out.bytes[..], 9u64, slot.aux_u32);
             out.len = 13u64;
         },
         5u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
-            put_le_u32_24(@mutable out.bytes, 9u64, slot.aux_u32);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
+            put_le_u32(@mutable out.bytes[..], 9u64, slot.aux_u32);
             out.len = 13u64;
         },
         4u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
             out.len = 9u64;
         },
         3u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
-            put_le_u64_24(@mutable out.bytes, 9u64, slot.secondary_u64);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
+            put_le_u64(@mutable out.bytes[..], 9u64, slot.secondary_u64);
             out.len = 17u64;
         },
         2u8 -> {
-            put_le_u32_24(@mutable out.bytes, 1u64, slot.aux_u32);
+            put_le_u32(@mutable out.bytes[..], 1u64, slot.aux_u32);
             out.len = 5u64;
         },
         0u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
-            put_le_u64_24(@mutable out.bytes, 9u64, slot.secondary_u64);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
+            put_le_u64(@mutable out.bytes[..], 9u64, slot.secondary_u64);
             out.len = 17u64;
         },
         7u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
             out.len = 9u64;
         },
         1u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
             out.len = 9u64;
         },
         10u8 -> {
-            put_le_u32_24(@mutable out.bytes, 1u64, (slot.primary_u64 & 4294967295u64) as u32);
-            put_le_u32_24(@mutable out.bytes, 5u64, slot.aux_u32);
+            put_le_u32(@mutable out.bytes[..], 1u64, (slot.primary_u64 & 4294967295u64) as u32);
+            put_le_u32(@mutable out.bytes[..], 5u64, slot.aux_u32);
             out.len = 9u64;
         },
         11u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
             out.len = 9u64;
         },
         12u8 -> {
-            put_le_u64_24(@mutable out.bytes, 1u64, slot.primary_u64);
-            put_le_u32_24(@mutable out.bytes, 9u64, slot.aux_u32);
+            put_le_u64(@mutable out.bytes[..], 1u64, slot.primary_u64);
+            put_le_u32(@mutable out.bytes[..], 9u64, slot.aux_u32);
             out.len = 13u64;
         },
         _ -> {

@@ -140,12 +140,12 @@ public machine prov_site_eq(
 }
 
 machine contains_u32(
-    buf: @[u32; 64],
+    buf: @[u32],
     i: u64,
     n: u64,
     needle: u32
 ) -> bool
-    requires i <= n && n <= 64u64
+    requires i <= n && n <= buf.length
     terminates by n - i
 {
     transition i < n {
@@ -159,12 +159,12 @@ machine contains_u32(
 }
 
 machine has_duplicate_prior_site(
-    work: @[WorkSettlement; 64],
+    work: @[WorkSettlement],
     j: u64,
     limit: u64,
     target: PsiProvenanceSite
 ) -> bool
-    requires j <= limit && limit <= 64u64
+    requires j <= limit && limit <= work.length
     terminates by limit - j
 {
     transition j < limit {
@@ -185,11 +185,11 @@ machine prov_site_lt(
 }
 
 machine is_work_strictly_ascending(
-    work: @[WorkSettlement; 64],
+    work: @[WorkSettlement],
     work_index: u64,
     work_count: u64
 ) -> bool
-    requires work_count <= 64u64 && work_index >= 1u64 && work_index <= work_count
+    requires work_count <= work.length && work_index >= 1u64 && work_index <= work_count
     terminates by work_count - work_index
 {
     transition work_index < work_count {
@@ -220,10 +220,10 @@ machine check_work_entries(
                 true -> false,
                 _ -> {
                     let claimed: bool = match s.site.kind == SITE_KIND_OPERATION {
-                        true -> contains_u32(@p.operations, 0u64, oc, s.site.id),
+                        true -> contains_u32(@p.operations[..], 0u64, oc, s.site.id),
                         _ ->
                             match s.site.kind == SITE_KIND_EDGE {
-                                true -> contains_u32(@p.edges, 0u64, ec, s.site.id),
+                                true -> contains_u32(@p.edges[..], 0u64, ec, s.site.id),
                                 _ -> false
                             }
                     };
@@ -232,7 +232,7 @@ machine check_work_entries(
                             match unique_by_order {
                                 true -> check_work_entries(p, work_index + 1u64, wc, oc, ec, true),
                                 _ ->
-                                    match has_duplicate_prior_site(@p.work, 0u64, work_index, s.site) {
+                                    match has_duplicate_prior_site(@p.work[..], 0u64, work_index, s.site) {
                                         true -> false,
                                         _ -> check_work_entries(p, work_index + 1u64, wc, oc, ec, false)
                                     }
@@ -259,7 +259,7 @@ public machine prov_work_settles_only_claimed_sites(
                 true -> {
                     let unique_by_order: bool = match wc <= 1u64 {
                         true -> true,
-                        _ -> is_work_strictly_ascending(@p.work, 1u64, wc)
+                        _ -> is_work_strictly_ascending(@p.work[..], 1u64, wc)
                     };
                     check_work_entries(p, 0u64, wc, oc, ec, unique_by_order)
                 },
