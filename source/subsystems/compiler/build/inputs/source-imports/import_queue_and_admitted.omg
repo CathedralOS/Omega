@@ -234,7 +234,48 @@ machine shift_states_right(
             states[cursor] = states[prev];
             shift_states_right(states, insert_at, prev)
         },
-        false -> {
+        false -> {}
+    }
+}
+
+machine import_states_valid(
+    pool: @[u8],
+    states: @[ImportStateEntry]
+) -> bool {
+    step(pool, states, 0u64)
+
+    machine step(
+        pool: @[u8],
+        states: @[ImportStateEntry],
+        idx: u64
+    ) -> bool
+        requires idx <= states.length
+        terminates by states.length - idx
+    {
+        transition idx < states.length {
+            false -> true,
+            true -> {
+                let cur: ImportStateEntry = states[idx];
+                let cur_ok: bool = cur.key.scope <= SCOPE_PRODUCT && cur.state <= SOURCE_ALREADY_LOADED && cur.key.path_start <= pool.length && cur.key.path_len <= pool.length - cur.key.path_start;
+                match cur_ok {
+                    false -> false,
+                    true ->
+                        match idx == 0u64 {
+                            true -> step(pool, states, idx + 1u64),
+                            false -> {
+                                let prev: ScopedPathKey = states[idx - 1u64].key;
+                                match prev.path_start <= pool.length && prev.path_len <= pool.length - prev.path_start {
+                                    false -> false,
+                                    true ->
+                                        match compare_scoped_key(pool, prev, cur.key) < 0i8 {
+                                            false -> false,
+                                            true -> step(pool, states, idx + 1u64)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
         }
     }
 }
@@ -252,31 +293,40 @@ public machine queue_seed(
     requires key.path_start <= pool.length
     requires key.path_len <= pool.length - key.path_start
 {
-    let search: SearchResult = lookup_import_state(pool, @states[0u64..states_len], key);
-    match search.found {
+    match key.scope > SCOPE_PRODUCT || !import_states_valid(pool, @states[0u64..states_len]) {
         true -> SeedQueueResult {
-                status: QUEUE_ALREADY_PRESENT,
+                status: QUEUE_CAPACITY,
                 new_states_len: states_len,
                 new_pending_len: pending_len
             },
-        false ->
-            match states_len < states.length && pending_len < pending.length && search.index <= states_len {
-                true -> {
-                    shift_states_right(states, search.index, states_len);
-                    states[search.index] = ImportStateEntry { key: key, state: SOURCE_CAPTURED_FILE };
-                    pending[pending_len] = key;
-                    SeedQueueResult {
-                        status: QUEUE_OK,
-                        new_states_len: states_len + 1u64,
-                        new_pending_len: pending_len + 1u64
-                    }
-                },
-                false -> SeedQueueResult {
-                        status: QUEUE_CAPACITY,
+        false -> {
+            let search: SearchResult = lookup_import_state(pool, @states[0u64..states_len], key);
+            match search.found {
+                true -> SeedQueueResult {
+                        status: QUEUE_ALREADY_PRESENT,
                         new_states_len: states_len,
                         new_pending_len: pending_len
+                    },
+                false ->
+                    match states_len < states.length && pending_len < pending.length && search.index <= states_len {
+                        true -> {
+                            shift_states_right(states, search.index, states_len);
+                            states[search.index] = ImportStateEntry { key: key, state: SOURCE_CAPTURED_FILE };
+                            pending[pending_len] = key;
+                            SeedQueueResult {
+                                status: QUEUE_OK,
+                                new_states_len: states_len + 1u64,
+                                new_pending_len: pending_len + 1u64
+                            }
+                        },
+                        false -> SeedQueueResult {
+                                status: QUEUE_CAPACITY,
+                                new_states_len: states_len,
+                                new_pending_len: pending_len
+                            }
                     }
             }
+        }
     }
 }
 
@@ -290,25 +340,30 @@ public machine queue_mark_loaded(
     requires key.path_start <= pool.length
     requires key.path_len <= pool.length - key.path_start
 {
-    let search: SearchResult = lookup_import_state(pool, @states[0u64..states_len], key);
-    match search.found {
-        true ->
-            match search.index < states_len {
-                true -> {
-                    states[search.index] = ImportStateEntry { key: key, state: SOURCE_ALREADY_LOADED };
-                    MarkLoadedResult { status: QUEUE_OK, new_states_len: states_len }
-                },
-                false -> MarkLoadedResult { status: QUEUE_CAPACITY, new_states_len: states_len }
-            },
-        false ->
-            match states_len < states.length && search.index <= states_len {
-                true -> {
-                    shift_states_right(states, search.index, states_len);
-                    states[search.index] = ImportStateEntry { key: key, state: SOURCE_ALREADY_LOADED };
-                    MarkLoadedResult { status: QUEUE_OK, new_states_len: states_len + 1u64 }
-                },
-                false -> MarkLoadedResult { status: QUEUE_CAPACITY, new_states_len: states_len }
+    match key.scope > SCOPE_PRODUCT || !import_states_valid(pool, @states[0u64..states_len]) {
+        true -> MarkLoadedResult { status: QUEUE_CAPACITY, new_states_len: states_len },
+        false -> {
+            let search: SearchResult = lookup_import_state(pool, @states[0u64..states_len], key);
+            match search.found {
+                true ->
+                    match search.index < states_len {
+                        true -> {
+                            states[search.index] = ImportStateEntry { key: key, state: SOURCE_ALREADY_LOADED };
+                            MarkLoadedResult { status: QUEUE_OK, new_states_len: states_len }
+                        },
+                        false -> MarkLoadedResult { status: QUEUE_CAPACITY, new_states_len: states_len }
+                    },
+                false ->
+                    match states_len < states.length && search.index <= states_len {
+                        true -> {
+                            shift_states_right(states, search.index, states_len);
+                            states[search.index] = ImportStateEntry { key: key, state: SOURCE_ALREADY_LOADED };
+                            MarkLoadedResult { status: QUEUE_OK, new_states_len: states_len + 1u64 }
+                        },
+                        false -> MarkLoadedResult { status: QUEUE_CAPACITY, new_states_len: states_len }
+                    }
             }
+        }
     }
 }
 
@@ -331,7 +386,7 @@ machine filter_frontier_step(
     match read_idx < pending_len {
         true -> {
             let item: ScopedPathKey = pending[read_idx];
-            match item.path_start <= pool.length && item.path_len <= pool.length - item.path_start {
+            match item.scope <= SCOPE_PRODUCT && item.path_start <= pool.length && item.path_len <= pool.length - item.path_start {
                 true -> {
                     let found: SearchResult = lookup_import_state(pool, @states[0u64..states_len], item);
                     match found.found && found.index < states_len && states[found.index].state == SOURCE_CAPTURED_FILE && write_idx < out.length {
@@ -360,7 +415,10 @@ public machine queue_take_frontier(
     requires states_len <= states.length
     requires pending_len <= pending.length
 {
-    filter_frontier_step(pool, states, states_len, pending, pending_len, out, 0u64, 0u64)
+    match !import_states_valid(pool, @states[0u64..states_len]) {
+        true -> 0u64,
+        false -> filter_frontier_step(pool, states, states_len, pending, pending_len, out, 0u64, 0u64)
+    }
 }
 
 machine search_generated_keys(
@@ -483,7 +541,48 @@ machine shift_keys_right(
             occupied[cursor] = occupied[prev];
             shift_keys_right(occupied, insert_at, prev)
         },
-        false -> {
+        false -> {}
+    }
+}
+
+machine scoped_keys_valid(
+    pool: @[u8],
+    keys: @[ScopedPathKey]
+) -> bool {
+    step(pool, keys, 0u64)
+
+    machine step(
+        pool: @[u8],
+        keys: @[ScopedPathKey],
+        idx: u64
+    ) -> bool
+        requires idx <= keys.length
+        terminates by keys.length - idx
+    {
+        transition idx < keys.length {
+            false -> true,
+            true -> {
+                let cur: ScopedPathKey = keys[idx];
+                let cur_ok: bool = cur.scope <= SCOPE_PRODUCT && cur.path_start <= pool.length && cur.path_len <= pool.length - cur.path_start;
+                match cur_ok {
+                    false -> false,
+                    true ->
+                        match idx == 0u64 {
+                            true -> step(pool, keys, idx + 1u64),
+                            false -> {
+                                let prev: ScopedPathKey = keys[idx - 1u64];
+                                match prev.path_start <= pool.length && prev.path_len <= pool.length - prev.path_start {
+                                    false -> false,
+                                    true ->
+                                        match compare_scoped_key(pool, prev, cur) < 0i8 {
+                                            false -> false,
+                                            true -> step(pool, keys, idx + 1u64)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
         }
     }
 }
@@ -499,7 +598,7 @@ public machine mount_generated_file(
     requires key.path_start <= pool.length
     requires key.path_len <= pool.length - key.path_start
 {
-    match exists_on_disk {
+    match exists_on_disk || key.scope > SCOPE_PRODUCT || !scoped_keys_valid(pool, @occupied[0u64..len]) {
         true -> MountGeneratedResult { status: GEN_COLLISION, new_len: len },
         false -> {
             let search: SearchResult = lookup_generated_key(pool, @occupied[0u64..len], key);
@@ -637,7 +736,48 @@ machine in_any_nested_package(
                         true -> true,
                         false -> in_any_nested_package(pool, path, nested_packages, index + 1u64)
                     },
-                false -> in_any_nested_package(pool, path, nested_packages, index + 1u64)
+                false -> true
+            }
+        }
+    }
+}
+
+machine path_slices_valid_and_sorted(
+    pool: @[u8],
+    paths: @[PathSlice]
+) -> bool {
+    step(pool, paths, 0u64)
+
+    machine step(
+        pool: @[u8],
+        paths: @[PathSlice],
+        idx: u64
+    ) -> bool
+        requires idx <= paths.length
+        terminates by paths.length - idx
+    {
+        transition idx < paths.length {
+            false -> true,
+            true -> {
+                let cur: PathSlice = paths[idx];
+                match cur.start <= pool.length && cur.len <= pool.length - cur.start {
+                    false -> false,
+                    true ->
+                        match idx == 0u64 {
+                            true -> step(pool, paths, idx + 1u64),
+                            false -> {
+                                let prev: PathSlice = paths[idx - 1u64];
+                                match prev.start <= pool.length && prev.len <= pool.length - prev.start {
+                                    false -> false,
+                                    true ->
+                                        match compare_bytes_at(pool, prev.start, prev.len, cur.start, cur.len, 0u64) < 0i8 {
+                                            false -> false,
+                                            true -> step(pool, paths, idx + 1u64)
+                                        }
+                                }
+                            }
+                        }
+                }
             }
         }
     }
@@ -802,7 +942,10 @@ public machine filter_product_subject_paths(
 ) -> u64
     ensures result <= out.length
 {
-    filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, 0u64, 0u64)
+    match !path_slices_valid_and_sorted(pool, sorted_build_units) {
+        true -> 0u64,
+        false -> filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, 0u64, 0u64)
+    }
 }
 
 public data InsertPathResult [copy] {
@@ -935,8 +1078,7 @@ machine shift_paths_right(
             paths[cursor] = paths[prev];
             shift_paths_right(paths, insert_at, prev)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -951,7 +1093,10 @@ public machine contains_sorted_build_file(
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
 {
-    contains_sorted_path(pool, @build_files[0u64..len], target)
+    match !path_slices_valid_and_sorted(pool, @build_files[0u64..len]) {
+        true -> false,
+        false -> contains_sorted_path(pool, @build_files[0u64..len], target)
+    }
 }
 
 // Mirrors `RegisteredPackageRoot::insert_build_file` in `frontier.rs`:
@@ -967,18 +1112,23 @@ public machine insert_sorted_build_file(
     requires path.len <= pool.length - path.start
     ensures result.new_len <= build_files.length
 {
-    let search: SearchResult = lookup_sorted_path(pool, @build_files[0u64..len], path);
-    match search.found {
+    match !path_slices_valid_and_sorted(pool, @build_files[0u64..len]) {
         true -> InsertPathResult { inserted: false, new_len: len },
-        false ->
-            match len < build_files.length && search.index <= len {
-                true -> {
-                    shift_paths_right(build_files, search.index, len);
-                    build_files[search.index] = path;
-                    InsertPathResult { inserted: true, new_len: len + 1u64 }
-                },
-                false -> InsertPathResult { inserted: false, new_len: len }
+        false -> {
+            let search: SearchResult = lookup_sorted_path(pool, @build_files[0u64..len], path);
+            match search.found {
+                true -> InsertPathResult { inserted: false, new_len: len },
+                false ->
+                    match len < build_files.length && search.index <= len {
+                        true -> {
+                            shift_paths_right(build_files, search.index, len);
+                            build_files[search.index] = path;
+                            InsertPathResult { inserted: true, new_len: len + 1u64 }
+                        },
+                        false -> InsertPathResult { inserted: false, new_len: len }
+                    }
             }
+        }
     }
 }
 
@@ -1009,7 +1159,15 @@ public machine queue_provider_source_batch(
     ensures result.new_states_len <= states.length
     ensures result.new_pending_len <= pending.length
 {
-    step(pool, required_paths, queued, queued_len, states, states_len, pending, pending_len, 0u64, false)
+    match !path_slices_valid_and_sorted(pool, @queued[0u64..queued_len]) || !import_states_valid(pool, @states[0u64..states_len]) {
+        true -> ProviderQueueBatchResult {
+                added_any: false,
+                new_queued_len: queued_len,
+                new_states_len: states_len,
+                new_pending_len: pending_len
+            },
+        false -> step(pool, required_paths, queued, queued_len, states, states_len, pending, pending_len, 0u64, false)
+    }
 
     machine step(
         pool: @[u8],
@@ -1042,41 +1200,71 @@ public machine queue_provider_source_batch(
             true -> {
                 let path: PathSlice = required_paths[index];
                 transition path.start <= pool.length && path.len <= pool.length - path.start {
-                    false -> step(pool, required_paths, queued, queued_len, states, states_len, pending, pending_len, index + 1u64, added_any),
+                    false ->
+                        ProviderQueueBatchResult {
+                            added_any: added_any,
+                            new_queued_len: queued_len,
+                            new_states_len: states_len,
+                            new_pending_len: pending_len
+                        },
                     true -> {
-                        let ins: InsertPathResult = insert_sorted_build_file(pool, queued, queued_len, path);
-                        match ins.inserted {
-                            false -> step(pool, required_paths, queued, ins.new_len, states, states_len, pending, pending_len, index + 1u64, added_any),
-                            true -> {
-                                let key: ScopedPathKey = ScopedPathKey {
-                                    path_start: path.start,
-                                    path_len: path.len,
-                                    scope: SCOPE_BUILD
-                                };
-                                let seeded: SeedQueueResult = queue_seed(pool, states, states_len, pending, pending_len, key);
-                                transition seeded.new_states_len <= states.length && seeded.new_pending_len <= pending.length {
-                                    true ->
-                                        step(
-                                            pool,
-                                            required_paths,
-                                            queued,
-                                            ins.new_len,
-                                            states,
-                                            seeded.new_states_len,
-                                            pending,
-                                            seeded.new_pending_len,
-                                            index + 1u64,
-                                            true
-                                        ),
+                        let qsearch: SearchResult = lookup_sorted_path(pool, @queued[0u64..queued_len], path);
+                        match qsearch.found {
+                            true -> step(pool, required_paths, queued, queued_len, states, states_len, pending, pending_len, index + 1u64, added_any),
+                            false ->
+                                match queued_len < queued.length && qsearch.index <= queued_len {
                                     false ->
                                         ProviderQueueBatchResult {
-                                            added_any: true,
-                                            new_queued_len: ins.new_len,
+                                            added_any: added_any,
+                                            new_queued_len: queued_len,
                                             new_states_len: states_len,
                                             new_pending_len: pending_len
+                                        },
+                                    true -> {
+                                        let key: ScopedPathKey = ScopedPathKey {
+                                            path_start: path.start,
+                                            path_len: path.len,
+                                            scope: SCOPE_BUILD
+                                        };
+                                        let seeded: SeedQueueResult = queue_seed(pool, states, states_len, pending, pending_len, key);
+                                        match seeded.status == QUEUE_CAPACITY {
+                                            true ->
+                                                ProviderQueueBatchResult {
+                                                    added_any: added_any,
+                                                    new_queued_len: queued_len,
+                                                    new_states_len: states_len,
+                                                    new_pending_len: pending_len
+                                                },
+                                            false -> {
+                                                shift_paths_right(queued, qsearch.index, queued_len);
+                                                queued[qsearch.index] = path;
+                                                let next_added: bool = added_any || (seeded.status == QUEUE_OK);
+                                                transition seeded.new_states_len <= states.length && seeded.new_pending_len <= pending.length {
+                                                    true ->
+                                                        step(
+                                                            pool,
+                                                            required_paths,
+                                                            queued,
+                                                            queued_len + 1u64,
+                                                            states,
+                                                            seeded.new_states_len,
+                                                            pending,
+                                                            seeded.new_pending_len,
+                                                            index + 1u64,
+                                                            next_added
+                                                        ),
+                                                    false ->
+                                                        ProviderQueueBatchResult {
+                                                            added_any: next_added,
+                                                            new_queued_len: queued_len + 1u64,
+                                                            new_states_len: states_len,
+                                                            new_pending_len: pending_len
+                                                        }
+                                                }
+                                            }
                                         }
+                                    }
                                 }
-                            }
                         }
                     }
                 }
@@ -1095,6 +1283,47 @@ public data RootCacheLookupResult [copy] {
     hit: bool;
     index: u64;
     new_len: u64;
+}
+
+machine root_cache_valid(
+    pool: @[u8],
+    cache: @[RootExclusionCacheRow]
+) -> bool {
+    step(pool, cache, 0u64)
+
+    machine step(
+        pool: @[u8],
+        cache: @[RootExclusionCacheRow],
+        idx: u64
+    ) -> bool
+        requires idx <= cache.length
+        terminates by cache.length - idx
+    {
+        transition idx < cache.length {
+            false -> true,
+            true -> {
+                let cur: PathSlice = cache[idx].root;
+                match cur.start <= pool.length && cur.len <= pool.length - cur.start {
+                    false -> false,
+                    true ->
+                        match idx == 0u64 {
+                            true -> step(pool, cache, idx + 1u64),
+                            false -> {
+                                let prev: PathSlice = cache[idx - 1u64].root;
+                                match prev.start <= pool.length && prev.len <= pool.length - prev.start {
+                                    false -> false,
+                                    true ->
+                                        match compare_bytes_at(pool, prev.start, prev.len, cur.start, cur.len, 0u64) < 0i8 {
+                                            false -> false,
+                                            true -> step(pool, cache, idx + 1u64)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
 }
 
 machine lower_bound_root_cache(
@@ -1221,8 +1450,7 @@ machine shift_root_cache_right(
             cache[cursor] = cache[prev];
             shift_root_cache_right(cache, insert_at, prev)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -1240,21 +1468,26 @@ public machine lookup_or_insert_root_exclusions(
     requires root.len <= pool.length - root.start
     ensures result.new_len <= cache.length
 {
-    let search: SearchResult = lookup_root_cache(pool, @cache[0u64..len], root);
-    match search.found {
-        true -> RootCacheLookupResult { hit: true, index: search.index, new_len: len },
-        false ->
-            match len < cache.length && search.index <= len {
-                true -> {
-                    shift_root_cache_right(cache, search.index, len);
-                    cache[search.index] = RootExclusionCacheRow {
-                        root: root,
-                        excluded_start: excluded_start,
-                        excluded_len: excluded_len
-                    };
-                    RootCacheLookupResult { hit: false, index: search.index, new_len: len + 1u64 }
-                },
-                false -> RootCacheLookupResult { hit: false, index: len, new_len: len }
+    match !root_cache_valid(pool, @cache[0u64..len]) {
+        true -> RootCacheLookupResult { hit: false, index: len, new_len: len },
+        false -> {
+            let search: SearchResult = lookup_root_cache(pool, @cache[0u64..len], root);
+            match search.found {
+                true -> RootCacheLookupResult { hit: true, index: search.index, new_len: len },
+                false ->
+                    match len < cache.length && search.index <= len {
+                        true -> {
+                            shift_root_cache_right(cache, search.index, len);
+                            cache[search.index] = RootExclusionCacheRow {
+                                root: root,
+                                excluded_start: excluded_start,
+                                excluded_len: excluded_len
+                            };
+                            RootCacheLookupResult { hit: false, index: search.index, new_len: len + 1u64 }
+                        },
+                        false -> RootCacheLookupResult { hit: false, index: len, new_len: len }
+                    }
             }
+        }
     }
 }

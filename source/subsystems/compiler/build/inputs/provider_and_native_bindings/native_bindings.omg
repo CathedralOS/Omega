@@ -125,10 +125,54 @@ public machine append_native_bindings_for_target(
     match handoff_target != profile_target {
         true -> AppendResult { status: 1u8, appended_count: 0u64 },
         false ->
-            match intents.length == 0u64 {
-                true -> AppendResult { status: 0u8, appended_count: 0u64 },
-                false -> walk(handoff_package, profile_target, decls_len, intents, has_evaluation, out, out_start, intents.length, 0u64)
+            match out_start > out.length {
+                true -> AppendResult { status: 3u8, appended_count: 0u64 },
+                false ->
+                    match intents.length == 0u64 {
+                        true -> AppendResult { status: 0u8, appended_count: 0u64 },
+                        false -> {
+                            let pre_status: u8 = precheck(profile_target, decls_len, intents, has_evaluation, out.length - out_start, 0u64, intents.length);
+                            match pre_status != 0u8 {
+                                true -> AppendResult { status: pre_status, appended_count: 0u64 },
+                                false -> walk(handoff_package, profile_target, decls_len, intents, has_evaluation, out, out_start, intents.length, 0u64)
+                            }
+                        }
+                    }
             }
+    }
+
+    machine precheck(
+        profile_target: u32,
+        decls_len: u64,
+        intents: @[NativeIntentRecord],
+        has_evaluation: bool,
+        cap: u64,
+        needed: u64,
+        remaining: u64
+    ) -> u8
+        requires remaining <= intents.length
+        requires needed <= cap
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> 0u8,
+            true -> {
+                let idx: u64 = intents.length - remaining;
+                let intent: NativeIntentRecord = intents[idx];
+                match intent.target_id != profile_target {
+                    true -> precheck(profile_target, decls_len, intents, has_evaluation, cap, needed, remaining - 1u64),
+                    false ->
+                        match !has_evaluation || intent.declaration_idx >= decls_len {
+                            true -> 2u8,
+                            false ->
+                                match needed < cap {
+                                    false -> 3u8,
+                                    true -> precheck(profile_target, decls_len, intents, has_evaluation, cap, needed + 1u64, remaining - 1u64)
+                                }
+                        }
+                }
+            }
+        }
     }
 
     machine walk(
@@ -154,10 +198,10 @@ public machine append_native_bindings_for_target(
                     true -> walk(handoff_package, profile_target, decls_len, intents, has_evaluation, out, out_pos, remaining - 1u64, appended),
                     false ->
                         match !has_evaluation || intent.declaration_idx >= decls_len {
-                            true -> AppendResult { status: 2u8, appended_count: appended },
+                            true -> AppendResult { status: 2u8, appended_count: 0u64 },
                             false ->
                                 match out_pos < out.length {
-                                    false -> AppendResult { status: 3u8, appended_count: appended },
+                                    false -> AppendResult { status: 3u8, appended_count: 0u64 },
                                     true -> {
                                         out[out_pos] = MaterializedBinding {
                                             declaration_idx: intent.declaration_idx,

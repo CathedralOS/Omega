@@ -73,6 +73,13 @@ public machine test_import_queue_and_generated_collisions()
     require_true(g_dup.status == |iq|::GEN_COLLISION && g_dup.new_len == 2u64);
     let g_disk: |iq|::MountGeneratedResult = |iq|::mount_generated_file(@pool[..], @mutable occupied[..], 2u64, auth_build, true);
     require_true(g_disk.status == |iq|::GEN_COLLISION && g_disk.new_len == 2u64);
+
+    // Negative twin: unknown scope tag (> SCOPE_PRODUCT) fails closed.
+    let bad_scope: |iq|::ScopedPathKey = |iq|::ScopedPathKey { path_start: 0u64, path_len: 13u64, scope: 9u8 };
+    let s_bad: |iq|::SeedQueueResult = |iq|::queue_seed(@pool[..], @mutable states[..], 3u64, @mutable pending[..], 3u64, bad_scope);
+    require_true(s_bad.status == |iq|::QUEUE_CAPACITY && s_bad.new_states_len == 3u64 && s_bad.new_pending_len == 3u64);
+    let g_bad: |iq|::MountGeneratedResult = |iq|::mount_generated_file(@pool[..], @mutable occupied[..], 2u64, bad_scope, false);
+    require_true(g_bad.status == |iq|::GEN_COLLISION && g_bad.new_len == 2u64);
 }
 
 public machine test_product_subject_source_filtering()
@@ -112,6 +119,10 @@ public machine test_product_subject_source_filtering()
     require_true(kept == 2u64);
     require_true(out[0u64].start == 9u64 && out[0u64].len == 8u64);
     require_true(out[1u64].start == 41u64 && out[1u64].len == 14u64);
+
+    // Negative twin: OOB nested package span fails closed (keeps 0 files).
+    let bad_nested: [|iq|::PathSlice; 1] = [|iq|::PathSlice { start: 50u64, len: 20u64 }];
+    require_true(|iq|::filter_product_subject_paths(@pool[..], @captured[..], @build_units[..], @bad_nested[..], @mutable out[..]) == 0u64);
 }
 
 public machine test_registered_build_files_sorted_unique_set()
@@ -195,6 +206,22 @@ public machine test_provider_source_queue_and_root_exclusion_cache()
         pass1.new_pending_len
     );
     require_true(!pass2.added_any && pass2.new_queued_len == 2u64 && pass2.new_pending_len == 2u64);
+
+    // Negative twin: full pending buffer refuses seeding without mutating queued or reporting added_any.
+    mutable full_queued: [|iq|::PathSlice; 2] = [empty_path, empty_path];
+    mutable full_states: [|iq|::ImportStateEntry; 2] = [empty_state, empty_state];
+    mutable zero_pending: [|iq|::ScopedPathKey; 0] = [];
+    let blocked: |iq|::ProviderQueueBatchResult = |iq|::queue_provider_source_batch(
+        @pool[..],
+        @batch1[..],
+        @mutable full_queued[..],
+        0u64,
+        @mutable full_states[..],
+        0u64,
+        @mutable zero_pending[..],
+        0u64
+    );
+    require_true(!blocked.added_any && blocked.new_queued_len == 0u64 && blocked.new_states_len == 0u64 && blocked.new_pending_len == 0u64);
 
     // Per-root exclusion cache keeps roots sorted across front, tail, and interior inserts/hits.
     let empty_cache: |iq|::RootExclusionCacheRow = |iq|::RootExclusionCacheRow { root: empty_path, excluded_start: 0u64, excluded_len: 0u64 };
