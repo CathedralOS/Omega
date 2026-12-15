@@ -377,10 +377,12 @@ pub(crate) fn structural_operand_shape(
                             parameter.access == terminal_psi::StructuralAccess::Owned,
                         )
                     })
-                    .chain(source.instructions().filter_map(|row| {
-                        let result = row.kind.get_structural_result()?;
-                        (result.place == argument.place).then_some((result.structural_type, true))
-                    }));
+                    .chain(
+                        source
+                            .structural_result_instructions(argument.place)
+                            .filter_map(|row| row.kind.get_structural_result())
+                            .map(|result| (result.structural_type, true)),
+                    );
                 let (child_type, plain_owned) = matches.next()?;
                 if matches.next().is_some() || child_type != *nested || !plain_owned {
                     return None;
