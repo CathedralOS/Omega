@@ -7,7 +7,7 @@ use forwarding::{Argument, Forwarding, Parameter};
 
 use super::scalar_graph::fact_transport::SelectedFunctionBundle;
 use calling_conventions::ValueLocation;
-use legalized_operations::LegalizedScalarArgument;
+use legalized_operations::{LegalizedFunctionAbi, LegalizedScalarArgument, LegalizedScalarCall};
 use operation_evidence::value_ranges::ValueRange;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
@@ -19,7 +19,8 @@ use semantic_vocabulary::{CallableInvocationSite, InvocationSite, MachineId, Ope
 use std::sync::Arc;
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
 use terminal_psi::execution::callable_reach::{
-    CallableInvocationTarget, ReachableCallableInvocations, ReachedCallableTarget,
+    CallableInvocation, CallableInvocationTarget, ReachableCallableInvocations,
+    ReachedCallableTarget,
 };
 
 struct DirectCall<'a> {
@@ -105,12 +106,69 @@ impl DirectCall<'_> {
     }
 }
 
+// Psi numbers scalar and structural inputs separately. Legalization puts
+// scalar inputs first, irrespective of source order. Expose only the prefix
+// that agrees with the checked site and the callee's parameter ABI.
+fn scalar_arguments<'a>(
+    call: &'a LegalizedScalarCall,
+    invocation: &CallableInvocation,
+    abi: &LegalizedFunctionAbi,
+) -> Option<&'a [LegalizedScalarArgument]> {
+    let (scalars, structural) = call
+        .arguments
+        .split_at_checked(abi.scalar_parameters.len())?;
+    if scalars.len() != invocation.scalar_arguments.len()
+        || structural.len() != invocation.structural_arguments.len()
+        || structural.len() != abi.structural_parameters.len()
+        || call.call_plan.parameters != abi.call_plan.parameters
+    {
+        return None;
+    }
+    for ((argument, &value), parameter) in scalars
+        .iter()
+        .zip(&invocation.scalar_arguments)
+        .zip(&abi.scalar_parameters)
+    {
+        let LegalizedScalarArgument::Scalar { source, placement } = argument else {
+            return None;
+        };
+        if source.value != value
+            || source.scalar_type != parameter.scalar_type
+            || placement != &parameter.placement
+        {
+            return None;
+        }
+    }
+    // Selection has already checked the address, path and borrow for each
+    // structural argument. No fact about the referenced storage crosses here.
+    for ((argument, location), parameter) in structural
+        .iter()
+        .zip(&invocation.structural_arguments)
+        .zip(&abi.structural_parameters)
+    {
+        let LegalizedScalarArgument::Structural {
+            semantic, target, ..
+        } = argument
+        else {
+            return None;
+        };
+        if semantic.place != location.root
+            || semantic.access != parameter.access
+            || target.structural_type != parameter.structural_type
+            || target.destination != parameter.placement
+        {
+            return None;
+        }
+    }
+    Some(scalars)
+}
+
 fn direct_call<'a>(
     caller: &'a SelectedFunctionBundle,
     block: SelectedBlockId,
     instruction: &'a SelectedInstruction,
     contract: &'a SelectedCallContract,
-    callee: MachineId,
+    abi: &LegalizedFunctionAbi,
     reach: &ReachableCallableInvocations,
 ) -> Option<DirectCall<'a>> {
     let CallSiteOwner::Operation(operation) = contract.owner else {
@@ -119,16 +177,13 @@ fn direct_call<'a>(
     let site = CallableInvocationSite::Invocation(InvocationSite::Operation(operation));
     let reached = reach.site(caller.function.machine, site)?;
     let call = &contract.call;
+    let callee = abi.machine;
     if reached.target != ReachedCallableTarget::Declaration(callee)
         || reached.selected_machines != [callee]
         || reached.invocation.target != CallableInvocationTarget::Machine(callee)
         || call.target != NativeCallTarget::Machine(callee)
         || call.source != NativeCallOrigin::Authored
         || !contract.inline_path.is_empty()
-        || call.arguments.len() != reached.invocation.scalar_arguments.len()
-        || !call.arguments.iter().zip(&reached.invocation.scalar_arguments).all(|(arg, id)| {
-            matches!(arg, LegalizedScalarArgument::Scalar {source, ..} if source.value == *id)
-        })
     {
         return None;
     }
@@ -137,7 +192,7 @@ fn direct_call<'a>(
         block,
         instruction,
         operation,
-        arguments: &call.arguments,
+        arguments: scalar_arguments(call, &reached.invocation, abi)?,
     })
 }
 
@@ -217,7 +272,10 @@ pub(super) fn refine(
                                 .get(at + 1)
                                 .is_none_or(|next| next.instruction != instruction.id)
                     })
-                    .and_then(|row| direct_call(caller, block.id, instruction, row, callee, reach));
+                    .and_then(|row| {
+                        let abi = contracts.function_abi(callee)?;
+                        direct_call(caller, block.id, instruction, row, abi, reach)
+                    });
                 incoming.push((callee, call));
             }
         }

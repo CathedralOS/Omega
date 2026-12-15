@@ -294,7 +294,14 @@ fn tier4_native_fact_transport_closure_gate_range_sweep() {
 
 #[test]
 fn tier4_native_fact_transport_returned_range() {
-    check_range_program("returned_range", ("mix", None), &[("control", None)]);
+    check_range_program(
+        "returned_range",
+        &[RangeProbe {
+            bounded: "mix",
+            controls: &["control"],
+            parameter: None,
+        }],
+    );
 }
 
 #[test]
@@ -312,29 +319,56 @@ fn tier4_native_fact_transport_guarded_argument() {
     check_private_ranges("guarded_argument");
 }
 
+#[test]
+fn tier4_native_fact_transport_mixed_argument() {
+    check_private_probes(
+        "mixed_argument",
+        &[
+            RangeProbe {
+                bounded: "byte_merge",
+                controls: &["wide_merge"],
+                parameter: Some(0),
+            },
+            RangeProbe {
+                bounded: "byte_last",
+                controls: &["wide_last"],
+                parameter: Some(1),
+            },
+        ],
+    );
+}
+
 fn check_private_ranges(name: &'static str) {
+    check_private_probes(
+        name,
+        &[RangeProbe {
+            bounded: "byte_merge",
+            controls: &["wide_merge", "extra_merge"],
+            parameter: Some(0),
+        }],
+    );
+}
+
+fn check_private_probes(name: &'static str, probes: &'static [RangeProbe]) {
     // Like the packet checksum, this multi-machine program needs the
     // compiler worker's stack while building debug representations.
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
-        .spawn(move || {
-            check_range_program(
-                name,
-                ("byte_merge", Some(255)),
-                &[("wide_merge", Some(256)), ("extra_merge", Some(256))],
-            )
-        })
+        .spawn(move || check_range_program(name, probes))
         .expect("spawn private range compiler worker")
         .join()
         .expect("private range compiler worker failed");
 }
 
-// For private callees check parameter zero at selection independently
-// of the optimized instruction count. The return-only probe has no
-// corresponding entry bound.
-type RangeProbe<'a> = (&'a str, Option<i128>);
+// For private callees, check the logical scalar slot independently of
+// the optimized instruction count. The return probe has no entry bound.
+struct RangeProbe {
+    bounded: &'static str,
+    controls: &'static [&'static str],
+    parameter: Option<u32>,
+}
 
-fn check_range_program(name: &str, bounded: RangeProbe<'_>, controls: &[RangeProbe<'_>]) {
+fn check_range_program(name: &str, probes: &[RangeProbe]) {
     let (bundle, retained) = verify_live_workload(name, &fact_probe_manifest(name));
     let arm = emit_retained_native_body_for_audit(
         bundle.psi.clone(),
@@ -344,7 +378,9 @@ fn check_range_program(name: &str, bounded: RangeProbe<'_>, controls: &[RangePro
     // On Arm64 the shift is already part of the AND. An x64-only
     // comparison would miss loss of the range on that combined operation.
     for body in [&retained, &arm] {
-        assert_range_reduces_work(&bundle, body, bounded, controls);
+        for probe in probes {
+            assert_range_reduces_work(&bundle, body, probe);
+        }
     }
 
     let (exit, stdout, stderr) =
@@ -361,78 +397,98 @@ fn check_range_program(name: &str, bounded: RangeProbe<'_>, controls: &[RangePro
 fn assert_range_reduces_work(
     bundle: &ProjectBuildBundle,
     retained: &RetainedNativeAuditBody,
-    bounded_probe: RangeProbe<'_>,
-    controls: &[RangeProbe<'_>],
+    probe: &RangeProbe,
 ) {
     let module = bundle.psi.semantic_module();
     let root = retained.archive.root().expect("retained return-range body");
-    let work = |(name, entry_max): RangeProbe<'_>| {
+    let checked_machine = |name: &str, max: i128| {
         let machine = module
             .machines
             .iter()
             .find(|candidate| machine_has_name(module, candidate, name))
             .unwrap_or_else(|| panic!("missing machine {name}"));
-        if let Some(max) = entry_max {
+        if let Some(parameter) = probe.parameter {
             use operation_evidence::provenance::ValueDefinitionSite;
-            let plan = &root.selection.selected;
-            let selected = plan.function(machine.id).expect("selected range probe");
-            let entry = selected
-                .virtual_registers
-                .iter()
-                .find(|register| {
-                    register.origin.is_entry_defined()
-                        && register.definition_site
-                            == Some(ValueDefinitionSite::FunctionParameter(0))
-                })
-                .expect("first incoming range parameter");
-            let ranges = plan
-                .contracts
-                .selected_value_ranges(machine.id)
-                .unwrap_or_else(|| panic!("no selected ranges for {name}"));
-            let range = ranges
-                .register_range(entry.id)
-                .unwrap_or_else(|| panic!("no entry range for {name}"));
-            assert_eq!(
-                (range.min, range.max),
-                (0, max),
-                "{name} on {:?}",
-                plan.target
-            );
-            // A later call can read a canonical copy even when the entry
-            // register itself has no other uses. Check every projected copy.
-            for register in &selected.virtual_registers {
-                if register.id != entry.id
-                    && register.definition_site == entry.definition_site
-                    && register.scalar_type == entry.scalar_type
-                    && let Some(copy) = ranges.register_range(register.id)
-                {
-                    assert!(
-                        copy.min >= range.min && copy.max <= range.max,
-                        "stale parameter copy in {name} on {:?}: {copy:?}",
-                        plan.target
-                    );
+            // These bounds arise at selection. Check the actual plans up to
+            // the graph consumer, which can eliminate the value entirely.
+            let selection = &root.selection;
+            for (stage, plan) in [
+                ("selection", &selection.selected),
+                ("SIMD normalization", &selection.after_simd),
+            ] {
+                let selected = plan
+                    .function(machine.id)
+                    .unwrap_or_else(|| panic!("missing {name} at {stage}"));
+                let entry = selected
+                    .virtual_registers
+                    .iter()
+                    .find(|register| {
+                        register.origin.is_entry_defined()
+                            && register.definition_site
+                                == Some(ValueDefinitionSite::FunctionParameter(parameter))
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("missing scalar parameter {parameter} in {name} at {stage}")
+                    });
+                let ranges = plan
+                    .contracts
+                    .selected_value_ranges(machine.id)
+                    .unwrap_or_else(|| panic!("no selected ranges for {name} at {stage}"));
+                let range = ranges
+                    .register_range(entry.id)
+                    .unwrap_or_else(|| panic!("no entry range for {name} at {stage}"));
+                assert_eq!(
+                    (range.min, range.max),
+                    (0, max),
+                    "{name} at {stage} on {:?}",
+                    plan.target
+                );
+                // A later call can read a canonical copy even when the entry
+                // register itself has no other uses. Check every projected copy.
+                for register in &selected.virtual_registers {
+                    if register.id != entry.id
+                        && register.definition_site == entry.definition_site
+                        && register.scalar_type == entry.scalar_type
+                        && let Some(copy) = ranges.register_range(register.id)
+                    {
+                        assert!(
+                            copy.min >= range.min && copy.max <= range.max,
+                            "stale parameter copy in {name} at {stage} on {:?}: {copy:?}",
+                            plan.target
+                        );
+                    }
                 }
             }
         }
-        root.selection
-            .optimized
-            .function(machine.id)
-            .unwrap_or_else(|| panic!("missing optimized machine {name}"))
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len())
-            .sum::<usize>()
+        machine.id
     };
-    let bounded = work(bounded_probe);
-    for &probe in controls {
-        let wider = work(probe);
-        assert!(
-            bounded < wider,
-            "expected less work on {:?}, {}={bounded}, {}={wider}",
-            root.selection.optimized.target,
-            bounded_probe.0,
-            probe.0
-        );
+    let bounded = checked_machine(probe.bounded, 255);
+    for &control in probe.controls {
+        let wider = checked_machine(control, 256);
+        // Baseline addressing runs the graph and can renumber registers.
+        // From this point compare the actual work at each output. The old
+        // register IDs can no longer establish a bound on the new plan.
+        for (stage, plan) in [
+            ("address normalization", &root.selection.after_addressing),
+            ("structural rewrites", &root.selection.after_structural),
+            ("optimization", &root.selection.optimized),
+        ] {
+            let work = |machine| {
+                plan.function(machine)
+                    .unwrap_or_else(|| panic!("missing {machine:?} at {stage}"))
+                    .blocks
+                    .iter()
+                    .map(|block| block.instructions.len())
+                    .sum::<usize>()
+            };
+            let (short, long) = (work(bounded), work(wider));
+            assert!(
+                short < long,
+                "expected less work at {stage} on {:?}, {}={short}, {control}={long}",
+                plan.target,
+                probe.bounded,
+            );
+        }
     }
 }
 

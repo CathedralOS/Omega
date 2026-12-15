@@ -16,6 +16,7 @@ This ledger records individual native code experiments. The [transport inventory
 | [8](https://github.com/CathedralOS/Omega/pull/17634) | Every direct caller passes 7 or a return at most 255. A wider return or a third path passing 256 keeps bit eight live. | Selection joins all checked sites at the matching private parameter. The graph uses the resulting range. | `byte_merge` fell from 5 instructions / 14 bytes to 2 / 4. Both controls stayed at 5 / 14. | `heat_grid` returned 45. |
 | [9](https://github.com/CathedralOS/Omega/pull/17674) | A byte passes through a chain of private helpers with reordered arguments. Changing 255 to 256 or adding a second caller can set bit eight. | Propagate only through copies of the same typed parameter after accounting for all inputs. | The last helper fell from 5 instructions / 14 bytes to 2 / 4. Both controls stayed at 5 / 14. | `heat_grid` returned 45. |
 | [10](https://github.com/CathedralOS/Omega/pull/17674) | Only the true arm of `word <= 255` passes the word. Widening the guard or switching arms can pass 256. | Read the selected range in each call's own block before joining the inputs. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. Both controls stayed at 5 / 14. | `heat_grid` returned 45. |
+| [11](https://github.com/CathedralOS/Omega/pull/17674) | A slice length and a guarded word travel together. Only the wider guard can return 259 at word 256, salt 1 and length 2. | Check the scalar and structural ABI positions before joining the scalar. Test both orders of the two words. | Both bounded helpers fell from 7 instructions / 21 bytes to 3 / 8. Both controls stayed at 7 / 21. | `heat_grid` returned 45. |
 
 ## Run 1. Guarded masks
 
@@ -189,7 +190,7 @@ We built the forwarded fixture in two groups of six fresh pairs on CPUs 1 and 2.
 | Six pairs | Selection ms | Optimization ms | Both ms | Process seconds | Baseline first, Δ ms | Patch first, Δ ms |
 | --- | --- | --- | --- | --- | --- | --- |
 | First group | 21.10 → 16.91 | 19.62 → 15.41 | 39.74 → 30.98 | 7.65 → 8.19 | −3.64 | −10.47 |
-| Repeat | 17.78 → 15.68 | 18.67 → 15.36 | 36.97 → 30.98 | 6.81 → 6.06 | −3.46 | −5.07 |
+| Repeat | 17.78 → 15.68 | 18.67 → 15.36 | 36.97 → 30.98 | 6.81 → 6.06 | −5.07 | −3.46 |
 
 The combined stages were faster in eight of twelve pairs. Elapsed process time improved in two pairs in the first group and five in the repeat. Median user plus system time in the repeat was 8.56 → 8.01 seconds. The wall time changed direction, so the overall difference is inconclusive.
 
@@ -224,15 +225,46 @@ We repeated on CPUs 1 and 2 with an empty `OMEGA_ARTIFACT_STORE_BASE` for every 
 
 | Six pairs | Selection ms | Optimization ms | Both ms | Process seconds | Baseline first, Δ ms | Patch first, Δ ms |
 | --- | --- | --- | --- | --- | --- | --- |
-| Two CPUs, different cache paths | 24.81 → 22.81 | 23.68 → 17.48 | 45.46 → 43.04 | 7.28 → 3.65 | −10.96 | +8.52 |
+| Two CPUs, different cache paths | 24.81 → 22.81 | 23.68 → 17.48 | 45.46 → 43.04 | 7.28 → 3.65 | +8.52 | −10.96 |
 | One CPU, different cache paths | 22.21 → 18.70 | 19.87 → 17.83 | 44.03 → 36.18 | 7.23 → 4.64 | −7.22 | +1.65 |
-| Two CPUs, fresh stores | 15.74 → 18.79 | 14.77 → 21.90 | 31.16 → 40.69 | 12.76 → 13.74 | −3.81 | +15.36 |
+| Two CPUs, fresh stores | 15.74 → 18.79 | 14.77 → 21.90 | 31.16 → 40.69 | 12.76 → 13.74 | +15.36 | −3.81 |
 
-Columns show medians, with the final two columns giving the paired difference for the combined stages. In the cold comparison the changed compiler was faster in two of six pairs for both combined stages and total elapsed time. Median process CPU time increased from 15.03 to 15.92 seconds. The combined stage change switched sign with run order. Treat this as a possible compile-time regression. The samples do not isolate a stable cost for the lookup. We did not time application runtime.
+Columns show medians. For runs 9 and 10 we grouped pairs by the first compiler recorded in each pair and corrected three reversed order labels. The last two columns give the paired change in combined stage time, patch minus baseline. In the cold comparison the changed compiler was faster in two of six pairs for both combined stages and total elapsed time. Median process CPU time increased from 15.03 to 15.92 seconds. The combined stage change switched sign with run order. Treat this as a possible compile-time regression. The samples do not isolate a stable cost for the lookup. We did not time application runtime.
+
+## Run 11. An integer and a borrowed slice
+
+In [the mixed call](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/mixed_argument/main.omg), each helper computes `(value & (salt << 8)) ^ salt ^ bytes.length`. One caller passes the word only through 255 and substitutes 7 otherwise. Changing the guard to 256 admits bit eight. At word 256, salt 1 and length 2, the outputs must be 3 and 259. The second pair moves the word from the first scalar slot to the second while keeping the slice live.
+
+At [`39a3da6ff4f`](https://github.com/CathedralOS/Omega/commit/39a3da6ff4fa80b75e43cad53f51731d8f3bfd56) all 86 records in this workload balanced. The new entry assertion still failed on x86-64 with [0, 18446744073709551615] in place of [0, 255]. The audit counts the original facts. The tighter range inferred from the incoming calls needs its own test at the receiving register.
+
+[Legalization](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/legalization/source/scalar_graph/instruction/call_instructions.rs) puts the scalar arguments first and the structural arguments last. The old join compared the total argument count with the checked scalar count, rejecting a call as soon as it saw a slice. [Selection](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/construction/caller_ranges.rs) now checks the split against the callee’s scalar and structural parameters, the checked call and the ABI placements. Only the scalar prefix enters the range lookup. A proof about the word grants no access to the slice contents.
+
+We initially required a register range after address normalization and saw four failures. [Address normalization](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/vector_promotion.rs) already runs the graph. It may delete instructions and renumber registers, invalidating the old table. The tests now check the bound on the entry and its projected copies at selection and after SIMD normalization. They require less work in the bounded helper after addressing, structural rewrites and final optimization. This checks the use of the fact at the first observable output.
+
+### Machine code
+
+Each bounded helper became a load of the length, an XOR with the salt and a return. We followed the tail jumps from both arms and compared the bytes through the return. Both wider helpers kept their original bytes on each Linux target.
+
+| Linux target | Each bounded helper, instructions / bytes | Each control | Selected | Optimized, framed and encoded | Body bytes | File bytes |
+| --- | --- | --- | --- | --- | --- | --- |
+| x86-64 | 7 / 21 → 3 / 8 | 7 / 21 | 316 | 276 → 272 | 1,088 → 1,056 | 5,224 → 5,192 |
+| Arm64 | 5 / 20 → 3 / 12 | 5 / 20 | 308 | 268 → 266 | 720 → 704 | 4,880 → 4,864 |
+
+The middle columns count the whole program’s internal machine operations at each stage. These counts can differ from the disassembled CPU instruction counts. All three validators passed before and after on Linux, macOS and Windows for x86-64 and Arm64. We ran both Linux programs on x86-64 and under QEMU on Arm64. The x86-64 registered test agreed with Psi on both compilers. We checked emission only for macOS and Windows.
+
+A separate executable covered all 258 words from 0 through 257, all 256 byte salts and slice lengths 1 and 2. Both argument orders ran at both cutoffs. The independent expected value is the salt XOR the length, with bit eight set only for the wider guard at word 256 and odd salt. Both compilers passed all 132,096 combinations on each Linux target. The updated compiler also passed the three sweeps from runs 8–10.
+
+[Heat grid](../../samples/programs/collections/heat_grid/main.omg) passes a mutable grid beside bounded coordinates and the hottest cell. It retained identical bytes and exit 45. It does not exercise the exact shifted mask. We measured no application speedup.
+
+### Compilation cost
+
+Six alternating pairs ran on CPUs 1 and 2 after the suites finished. Each build had a new artifact directory. Both the Build and product frontends reported six misses and zero restores per compiler. Median selection time rose from 27.18 to 30.97 ms and optimization from 30.34 to 37.65 ms. The combined stages went from 55.24 to 67.54 ms and took longer in all six pairs. The paired median increase was 11.60 ms with the baseline first and 1.84 ms with the patch first.
+
+Median elapsed time rose from 14.17 to 15.33 seconds and median process CPU time from 16.72 to 17.93 seconds. The earlier product resolution step also moved from 8.96 to 9.70 seconds. This is a measured build cost on the fixture. The experiment cannot attribute the whole change to argument matching.
 
 ### What to check next
 
-Can an integer keep its bound across a private call that also carries a read-only slice? The direct join currently requires scalar arguments throughout. Add a slice argument to the run 10 helpers. Use its length separately from the guarded integer. Give them different bounds and then exchange the two arguments. Require a verified mapping between the logical positions and the ABI locations before trusting either bound. The structural arguments in heat grid make this worth checking on a real application.
+Does an unchanged word keep its bound when a loop carries it to another private call? A countdown that passes a byte through three iterations still emitted the shifted AND. Inspect the jump bindings and the original call in `--dump-psi`. Then check what legalization did to the argument ID. Compare a wider entry and a back edge that replaces the word with 256.
 
 ## Live fact accounting
 
@@ -252,9 +284,10 @@ These counts come from the Linux x86-64 [fact transport tests](../../source-rust
 | `private_range` | 45 | 0 | 35 | 0 | 80 |
 | `forwarded_range` | 47 | 0 | 31 | 0 | 78 |
 | `guarded_argument` | 41 | 0 | 32 | 0 | 73 |
-| **Total** | **705** | **37** | **761** | **0** | **1,503** |
+| `mixed_argument` | 47 | 0 | 39 | 0 | 86 |
+| **Total** | **752** | **37** | **800** | **0** | **1,589** |
 
-The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These ten workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These eleven workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -265,7 +298,7 @@ The live native tests require complete accounting even in a normal test run. For
 
 ## Reproduction
 
-From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9 or `case_name=guarded_argument` for run 10. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
+From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10 or `case_name=mixed_argument` for run 11. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
