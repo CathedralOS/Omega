@@ -3047,7 +3047,17 @@ public machine prepare_domain_predicates(
     definition: |decl|::DomainDefinition,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    let facts: |rel|::PageHandleSpan = definition.requires_facts;
+    prepare_predicates(tables, resolved, typed, definition.requires_facts, definition.index_arguments.count > 0, prepared);
+}
+
+machine prepare_predicates(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    facts: |rel|::PageHandleSpan,
+    indexed: bool,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
     transition {
         facts.count == 0 || !|pside|::is_ok(prepared) -> {},
         facts.start.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -3059,7 +3069,7 @@ public machine prepare_domain_predicates(
                 true -> {
                     mutable stack: PrepWorkStack;
                     stack.length = 0;
-                    prepare_facts(tables, resolved, typed, definition.index_arguments.count > 0, first, first + count, 0, @mutable stack, prepared);
+                    prepare_facts(tables, resolved, typed, indexed, first, first + count, 0, @mutable stack, prepared);
                 }
             }
         }
@@ -3103,6 +3113,7 @@ public machine prepare_machine_body(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -3110,7 +3121,7 @@ public machine prepare_machine_body(
     transition !|pside|::is_ok(prepared) || machine_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
-            prep_stmts(tables, resolved, typed, declaration.statements, prepared);
+            prep_body(tables, resolved, typed, clauses, declaration, prepared);
             mutable body_stack: MachinePrepStack;
             body_stack.length = 0u64;
             enqueue_nested_specs(
@@ -3122,20 +3133,47 @@ public machine prepare_machine_body(
                 @mutable body_stack,
                 prepared
             );
-            drain_nested_bodies(tables, resolved, typed, @mutable body_stack, prepared, 512u64);
+            drain_nested_bodies(tables, resolved, typed, clauses, @mutable body_stack, prepared, 512u64);
         }
     }
 
-    machine prep_stmts(
+    machine prep_preconditions(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
-        statements: |rel|::PageHandleSpan,
+        clauses: @|machines|::ClausePage,
+        span: |rel|::PageHandleSpan,
+        offset: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires offset <= span.count
+        terminates by span.count - offset
+    {
+        transition offset < span.count && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
+                    |machines|::Precondition::Invalid -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                    |machines|::Precondition::Requires { facts } -> prepare_predicates(tables, resolved, typed, facts, false, prepared),
+                    |machines|::Precondition::Other -> {}
+                };
+                prep_preconditions(tables, resolved, typed, clauses, span, offset + 1, prepared)
+            }
+        }
+    }
+
+    machine prep_body(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        declaration: |machines|::Machine,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) {
+        prep_preconditions(tables, resolved, typed, clauses, declaration.clauses, 0, prepared);
         mutable stack: PrepWorkStack;
         stack.length = 0u64;
-        push_stmt_handles_rev(@tables.statements.handles[..], statements, @mutable stack, prepared);
+        push_stmt_handles_rev(@tables.statements.handles[..], declaration.statements, @mutable stack, prepared);
         drain_prep_worklist(tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
     }
 
@@ -3143,6 +3181,7 @@ public machine prepare_machine_body(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
         body_stack: @mutable MachinePrepStack,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         fuel: u64
@@ -3166,7 +3205,7 @@ public machine prepare_machine_body(
                         match machine_slot < tables.nested_machines.items.length {
                             true -> {
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[machine_slot];
-                                prep_stmts(tables, resolved, typed, nested_decl.statements, prepared);
+                                prep_body(tables, resolved, typed, clauses, nested_decl, prepared);
                                 enqueue_nested_specs(
                                     tables,
                                     resolved,
@@ -3182,7 +3221,7 @@ public machine prepare_machine_body(
                     },
                     false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
-                drain_nested_bodies(tables, resolved, typed, body_stack, prepared, fuel - 1u64)
+                drain_nested_bodies(tables, resolved, typed, clauses, body_stack, prepared, fuel - 1u64)
             }
         }
     }

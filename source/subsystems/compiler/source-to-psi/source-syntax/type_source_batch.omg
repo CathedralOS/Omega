@@ -238,6 +238,7 @@ public data TypedPage {
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
     call_targets: [u32; |tside|::MAX_EXPR_TYPES];
     membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
+    fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_targets: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
     expr_meaning_kinds: [u8; |tside|::MAX_EXPR_TYPES];
@@ -295,6 +296,7 @@ public machine save_page(
     page.expr_types = typed.expr_types;
     page.call_targets = typed.call_targets;
     page.membership_domains = typed.membership_domains;
+    page.fact_indices = typed.fact_indices;
     page.fact_values = typed.fact_values;
     page.fact_targets = typed.fact_targets;
     page.expr_meaning_kinds = typed.expr_meaning_kinds;
@@ -310,6 +312,7 @@ public machine load_page(
     typed.expr_types = page.expr_types;
     typed.call_targets = page.call_targets;
     typed.membership_domains = page.membership_domains;
+    typed.fact_indices = page.fact_indices;
     typed.fact_values = page.fact_values;
     typed.fact_targets = page.fact_targets;
     typed.expr_meaning_kinds = page.expr_meaning_kinds;

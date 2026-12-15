@@ -726,7 +726,8 @@ public machine test_call_site_binding_arity_and_runtime_merge()
 
     // Positive: both direct machine call and state-entry call bind to `target_spec`.
     let good_caller: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
-    |prep|::prepare_machine_body(@tables, @resolved, @typed, good_caller, caller_sym, @mutable prepared);
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, good_caller, caller_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(prepared.call_spec_ids[3] == target_spec && prepared.call_spec_ids[5] == target_spec);
     require_ok(prepared.metrics.call_sites_bound_count == 2u32);
@@ -759,14 +760,14 @@ public machine test_call_site_binding_arity_and_runtime_merge()
 
     // Negative twin 1: wrong runtime argument count fails closed with PREP_REFUSAL_CALL_ARITY_MISMATCH.
     let bad_arity_caller: |machines|::Machine = |machines|::Machine { statements: make_span(2u64, 1u64), .. };
-    |prep|::prepare_machine_body(@tables, @resolved, @typed, bad_arity_caller, caller_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, bad_arity_caller, caller_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH);
 
     // Negative twin 2: unresolved call target fails closed with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, target_decl, target_sym, 0u32, @mutable prepared);
     let unresolved_caller: |machines|::Machine = |machines|::Machine { statements: make_span(3u64, 1u64), .. };
-    |prep|::prepare_machine_body(@tables, @resolved, @typed, unresolved_caller, caller_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, unresolved_caller, caller_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
 
@@ -1397,6 +1398,7 @@ public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers(
     // 6. Negative twin: non-empty Machine.statements with zero start arena_index fails closed.
     |prep|::init_prepared_side_table(@mutable prepared);
     let bad_body: |machines|::Machine = |machines|::Machine { statements: bad_span, .. };
-    |prep|::prepare_machine_body(@tables, @resolved, @typed, bad_body, fn_sym, @mutable prepared);
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, bad_body, fn_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 }

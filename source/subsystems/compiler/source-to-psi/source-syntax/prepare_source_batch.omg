@@ -37,7 +37,7 @@ machine prepare_roots(
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
                     match declarations {
                         true -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, declaration, sym, index as u32, prepared),
-                        false -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, declaration, sym, prepared)
+                        false -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
                     }
                 },
                 |parser|::Root::Data { item } ->
