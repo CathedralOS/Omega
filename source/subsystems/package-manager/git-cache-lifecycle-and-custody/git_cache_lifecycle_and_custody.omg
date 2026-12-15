@@ -60,18 +60,6 @@ public data TreeCustodyOutcome [copy] {
     observed_entries: u64;
 }
 
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= a, result <= b
-{
-    transition (a <= b) {
-        true -> a,
-        false -> b
-    }
-}
-
 machine classify_oid_algorithm(
     oid_len: u64,
     all_hex: bool
@@ -139,8 +127,10 @@ public machine parse_git_remote_object_format(
     rows: @[LsRemoteRow; 8],
     count: u64
 ) -> FormatDiscoveryResult {
-    let capped: u64 = min_u64(count, 8u64);
-    parse_remote_format_loop(rows, capped, 0u64, ALGO_NONE)
+    transition (count > 8u64) {
+        true -> FormatDiscoveryResult { status: ERR_MALFORMED_ROW, algorithm: ALGO_NONE },
+        false -> parse_remote_format_loop(rows, count, 0u64, ALGO_NONE)
+    }
 }
 
 // Mirrors `creation.rs::create_git_cache_entry` stack-slice `git init` arity.
@@ -149,7 +139,12 @@ public machine git_init_arg_count(
 ) -> u64 {
     transition (algorithm == ALGO_SHA256) {
         true -> 7u64,
-        false -> 6u64
+        false -> {
+            transition (algorithm == ALGO_SHA1) {
+                true -> 6u64,
+                false -> 0u64
+            }
+        }
     }
 }
 
@@ -161,7 +156,7 @@ machine verify_repo_tree_loop(
     depth_limit: u64,
     observed: u64
 ) -> TreeCustodyOutcome
-    requires idx <= count, count <= 8u64
+    requires idx <= count, count <= 8u64, observed <= idx + 1u64
     terminates by count - idx
 {
     transition (idx >= count) {
@@ -176,10 +171,15 @@ machine verify_repo_tree_loop(
                             transition (entry.nlink != 1u64) {
                                 true -> TreeCustodyOutcome { status: ERR_MULTIPLY_LINKED, observed_entries: observed },
                                 false -> {
-                                    let next_obs: u64 = (observed & 255u64) + 1u64;
-                                    transition (next_obs > entry_limit) {
-                                        true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
-                                        false -> verify_repo_tree_loop(entries, count, idx + 1u64, entry_limit, depth_limit, next_obs)
+                                    transition (entry.depth > depth_limit) {
+                                        true -> TreeCustodyOutcome { status: ERR_DEPTH_LIMIT, observed_entries: observed },
+                                        false -> {
+                                            let next_obs: u64 = observed + 1u64;
+                                            transition (next_obs > entry_limit) {
+                                                true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
+                                                false -> verify_repo_tree_loop(entries, count, idx + 1u64, entry_limit, depth_limit, next_obs)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -190,7 +190,7 @@ machine verify_repo_tree_loop(
                                     transition (entry.depth > depth_limit) {
                                         true -> TreeCustodyOutcome { status: ERR_DEPTH_LIMIT, observed_entries: observed },
                                         false -> {
-                                            let next_obs: u64 = (observed & 255u64) + 1u64;
+                                            let next_obs: u64 = observed + 1u64;
                                             transition (next_obs > entry_limit) {
                                                 true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
                                                 false -> verify_repo_tree_loop(entries, count, idx + 1u64, entry_limit, depth_limit, next_obs)
@@ -216,12 +216,9 @@ public machine verify_git_repository_tree_policy(
     entry_limit: u64,
     depth_limit: u64
 ) -> TreeCustodyOutcome {
-    transition (entry_limit < 1u64) {
+    transition (entry_limit < 1u64 || count > 8u64) {
         true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: 1u64 },
-        false -> {
-            let capped: u64 = min_u64(count, 8u64);
-            verify_repo_tree_loop(entries, capped, 0u64, entry_limit, depth_limit, 1u64)
-        }
+        false -> verify_repo_tree_loop(entries, count, 0u64, entry_limit, depth_limit, 1u64)
     }
 }
 

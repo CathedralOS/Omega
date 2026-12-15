@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -26,8 +25,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -126,4 +124,39 @@ public machine test_host_semantic_role_monotonic_uniqueness()
     let duplicate_roles: [u64; 3] = [5u64, 1u64, 5u64];
     let duplicate_result: |cibr|::HostRoleCheckResult = |cibr|::validate_host_semantic_roles_monotonic(@duplicate_roles[..], 3u64);
     assert_true(!duplicate_result.is_unique);
+}
+
+public machine test_fail_closed_scope_bounds_and_roles()
+    satisfies CompilerInputAndBuildResolutionTests::run
+    crashes? Trap
+{
+    let blank: |cibr|::ScopeEdge = |cibr|::ScopeEdge { requester: 0u64, target: 0u64, is_product: false };
+    let valid_edges: [|cibr|::ScopeEdge; 8] = [
+        |cibr|::ScopeEdge { requester: 0u64, target: 1u64, is_product: true },
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    let oob_edges: [|cibr|::ScopeEdge; 8] = [
+        |cibr|::ScopeEdge { requester: 0u64, target: 8u64, is_product: true },
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    // Over-capacity edge count, out-of-range root ID, and out-of-range edge endpoint fail closed with 0.
+    assert_eq_u64(|cibr|::compute_reachable_scope(@valid_edges, 9u64, 0u64), 0u64);
+    assert_eq_u64(|cibr|::compute_reachable_scope(@valid_edges, 1u64, 8u64), 0u64);
+    assert_eq_u64(|cibr|::compute_reachable_scope(@oob_edges, 1u64, 0u64), 0u64);
+
+    // Unknown graph_root_role fails closed with ROLE_INVALID.
+    assert_eq_u64(|cibr|::resolve_scope_root_role(0u64, 0u64, 99u64), |cibr|::ROLE_INVALID);
+    assert_eq_u64(|cibr|::resolve_scope_root_role(1u64, 0u64, 99u64), |cibr|::ROLE_INVALID);
 }

@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_bool(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -186,4 +184,48 @@ public machine test_indirection_rejection_and_cache_preservation()
     assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_OBJECT_INVALID), false);
     assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_TREE_INVALID), false);
     assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_CACHE_INVALID), false);
+}
+
+public machine test_fail_closed_counts_algorithms_and_file_depth()
+    satisfies GitCacheLifecycleAndCustodyTests::run
+    crashes? Trap
+{
+    let sha1_row: |gclc|::LsRemoteRow = |gclc|::LsRemoteRow {
+        is_empty: false,
+        is_symref: false,
+        has_tab: true,
+        oid_len: 40u64,
+        all_hex: true
+    };
+    let rows: [|gclc|::LsRemoteRow; 8] = [
+        sha1_row,
+        sha1_row,
+        sha1_row,
+        sha1_row,
+        sha1_row,
+        sha1_row,
+        sha1_row,
+        sha1_row
+    ];
+    // Over-capacity remote row count rejects instead of clamping to 8.
+    assert_eq_u64(|gclc|::parse_git_remote_object_format(@rows, 9u64).status, |gclc|::ERR_MALFORMED_ROW);
+    // Unknown algorithm fails closed with 0 args.
+    assert_eq_u64(|gclc|::git_init_arg_count(|gclc|::ALGO_NONE), 0u64);
+    assert_eq_u64(|gclc|::git_init_arg_count(99u64), 0u64);
+
+    let pad: |gclc|::RepoTreeEntry = |gclc|::RepoTreeEntry { kind: |gclc|::NODE_FILE, nlink: 1u64, depth: 1u64 };
+    let deep_file: [|gclc|::RepoTreeEntry; 8] = [
+        |gclc|::RepoTreeEntry { kind: |gclc|::NODE_FILE, nlink: 1u64, depth: 5u64 },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    // Over-capacity tree entry count rejects instead of clamping to 8.
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy(@deep_file, 9u64, 20u64, 10u64).status, |gclc|::ERR_ENTRY_LIMIT);
+    // File exceeding depth_limit fails closed with ERR_DEPTH_LIMIT.
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy(@deep_file, 1u64, 20u64, 4u64).status, |gclc|::ERR_DEPTH_LIMIT);
 }

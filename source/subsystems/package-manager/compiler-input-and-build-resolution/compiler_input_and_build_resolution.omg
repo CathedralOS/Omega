@@ -5,6 +5,7 @@
 
 public const ROLE_PACKAGE: u64 = 0u64;
 public const ROLE_PRODUCT: u64 = 1u64;
+public const ROLE_INVALID: u64 = 2u64;
 
 public const BIND_REUSE_CACHED_ROOT: u64 = 0u64;
 public const BIND_CAPTURE_ROOT_WITH_TREE: u64 = 1u64;
@@ -45,21 +46,35 @@ public machine resolve_scope_root_role(
     graph_root_id: u64,
     graph_root_role: u64
 ) -> u64 {
-    transition (scope_root_id == graph_root_id) {
-        true -> graph_root_role,
-        false -> ROLE_PACKAGE
+    transition (graph_root_role != ROLE_PACKAGE && graph_root_role != ROLE_PRODUCT) {
+        true -> ROLE_INVALID,
+        false -> {
+            transition (scope_root_id == graph_root_id) {
+                true -> graph_root_role,
+                false -> ROLE_PACKAGE
+            }
+        }
     }
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
+machine scope_edges_in_bounds_loop(
+    edges: @[ScopeEdge; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (value > limit) {
-        true -> limit,
-        false -> value
+    transition (idx >= count) {
+        true -> true,
+        false -> {
+            let e: ScopeEdge = edges[idx];
+            transition (e.requester < 8u64 && e.target < 8u64) {
+                true -> scope_edges_in_bounds_loop(edges, count, idx + 1u64),
+                false -> false
+            }
+        }
     }
 }
 
@@ -78,13 +93,18 @@ machine relax_edges_loop(
         true -> visited_mask,
         false -> {
             let e: ScopeEdge = edges[idx];
-            let req_bit: u64 = 1u64 << (e.requester & 7u64);
-            let tgt_bit: u64 = 1u64 << (e.target & 7u64);
-            let req_visited: bool = (visited_mask & req_bit) != 0u64;
-            let visible: bool = edge_visible_in_scope(e.is_product, e.requester, scope_root_id);
-            transition (req_visited && visible) {
-                true -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask | tgt_bit),
-                false -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask)
+            transition (e.requester < 8u64 && e.target < 8u64) {
+                false -> 0u64,
+                true -> {
+                    let req_bit: u64 = 1u64 << e.requester;
+                    let tgt_bit: u64 = 1u64 << e.target;
+                    let req_visited: bool = (visited_mask & req_bit) != 0u64;
+                    let visible: bool = edge_visible_in_scope(e.is_product, e.requester, scope_root_id);
+                    transition (req_visited && visible) {
+                        true -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask | tgt_bit),
+                        false -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask)
+                    }
+                }
             }
         }
     }
@@ -118,9 +138,18 @@ public machine compute_reachable_scope(
     raw_count: u64,
     scope_root_id: u64
 ) -> u64 {
-    let count: u64 = cap_u64(raw_count, 8u64);
-    let init_mask: u64 = 1u64 << (scope_root_id & 7u64);
-    reachability_fixpoint_loop(edges, count, scope_root_id, init_mask, 0u64)
+    transition (raw_count > 8u64 || scope_root_id >= 8u64) {
+        true -> 0u64,
+        false -> {
+            transition (scope_edges_in_bounds_loop(edges, raw_count, 0u64)) {
+                false -> 0u64,
+                true -> {
+                    let init_mask: u64 = 1u64 << scope_root_id;
+                    reachability_fixpoint_loop(edges, raw_count, scope_root_id, init_mask, 0u64)
+                }
+            }
+        }
+    }
 }
 
 public machine plan_root_binding_reuse(
