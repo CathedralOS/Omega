@@ -690,10 +690,11 @@ machine emit_function_prologue(
                             false -> 0u64
                         }
                     );
+                    let total_slots: u64 = frame_bytes >> 3u64;
                     let arm64_single_pre: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 1u64
                         && frame_bytes <= 240u64;
-                    let arm64_pair_pre: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 2u64
-                        && frame_bytes <= 504u64;
+                    let arm64_pair_pre: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count >= 2u64
+                        && total_slots >= saved_count && frame_bytes <= 504u64;
                     match {
                         arm64_single_pre -> {
                             // Fold `SUB SP, SP, #frame_bytes` + `STR reg, [SP, #off]` into `STR reg, [SP, #-frame_bytes]!`.
@@ -711,7 +712,8 @@ machine emit_function_prologue(
                             }
                         },
                         arm64_pair_pre -> {
-                            // Fold `SUB SP, SP, #frame_bytes` + `STP reg1, reg0, [SP, #0]` into `STP reg1, reg0, [SP, #-frame_bytes]!`.
+                            // Fold `SUB SP, SP, #frame_bytes` + first saved pair into `STP reg1, reg0, [SP, #-frame_bytes]!`,
+                            // storing (reg1, reg0) in slots 1..=2 and any remaining callee-saved regs at slots total_slots down to >= 3.
                             let reg0: u8 = match include_lr {
                                 true -> 30u8,
                                 false -> find_next_mask_reg(callee_saved_mask, 0u64, 30u64)
@@ -730,7 +732,29 @@ machine emit_function_prologue(
                                     let slots_u32: u32 = ((frame_bytes >> 3u64) & 63u64) as u32;
                                     let neg_imm7: u32 = (0u32 -% slots_u32) & 127u32;
                                     let stp_word: u32 = ARM64_OPC_STP_X_PRE | (neg_imm7 <<% 15u32) | ((reg0 as u32) <<% 10u32) | (31u32 <<% 5u32) | (reg1 as u32);
-                                    append_u32_le_text(stp_word, text_len, @mutable workspace.text_bytes)
+                                    let after_stp: u64 = append_u32_le_text(stp_word, text_len, @mutable workspace.text_bytes);
+                                    let mask_without_reg1: u32 = callee_saved_mask & ((1u32 << (reg1 as u32)) ^ 4294967295u32);
+                                    let remaining_mask: u32 = match include_lr {
+                                        true -> mask_without_reg1,
+                                        false -> mask_without_reg1 & ((1u32 << (reg0 as u32)) ^ 4294967295u32)
+                                    };
+                                    match remaining_mask == 0u32 || after_stp > MAX_TEXT_BYTES {
+                                        true -> after_stp,
+                                        false -> {
+                                            let limit: u64 = callee_saved_reg_limit(target_arch);
+                                            emit_callee_saved_slots(
+                                                target_arch,
+                                                remaining_mask,
+                                                false,
+                                                total_slots as u16,
+                                                0u64,
+                                                limit,
+                                                false,
+                                                after_stp,
+                                                workspace
+                                            )
+                                        }
+                                    }
                                 },
                                 false -> MAX_TEXT_BYTES + 1u64
                             }
@@ -767,8 +791,7 @@ machine emit_function_prologue(
                             };
                             match (callee_saved_mask == 0u32 && !include_lr) || after_sub_and_lr > MAX_TEXT_BYTES {
                                 true -> after_sub_and_lr,
-                                false -> {
-                                    let total_slots: u64 = frame_bytes >> 3u64;
+                                false ->
                                     match total_slots == 0u64 {
                                         true -> MAX_TEXT_BYTES + 1u64,
                                         false -> {
@@ -787,7 +810,6 @@ machine emit_function_prologue(
                                             )
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -818,10 +840,11 @@ machine emit_function_epilogue(
                             false -> 0u64
                         }
                     );
+                    let total_slots: u64 = frame_bytes >> 3u64;
                     let arm64_single_post: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 1u64
                         && frame_bytes <= 240u64;
-                    let arm64_pair_post: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 2u64
-                        && frame_bytes <= 504u64;
+                    let arm64_pair_post: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count >= 2u64
+                        && total_slots >= saved_count && frame_bytes <= 504u64;
                     match {
                         arm64_single_post -> {
                             // Fold `LDR reg, [SP, #off]` + `ADD SP, SP, #frame_bytes` into `LDR reg, [SP], #frame_bytes`.
@@ -839,7 +862,8 @@ machine emit_function_epilogue(
                             }
                         },
                         arm64_pair_post -> {
-                            // Fold `LDP reg1, reg0, [SP, #0]` + `ADD SP, SP, #frame_bytes` into `LDP reg1, reg0, [SP], #frame_bytes`.
+                            // Restore any remaining callee-saved regs at slots total_slots down to >= 3, then fold
+                            // the first saved pair + `ADD SP, SP, #frame_bytes` into `LDP reg1, reg0, [SP], #frame_bytes`.
                             let reg0: u8 = match include_lr {
                                 true -> 30u8,
                                 false -> find_next_mask_reg(callee_saved_mask, 0u64, 30u64)
@@ -855,9 +879,36 @@ machine emit_function_epilogue(
                             let reg1: u8 = find_next_mask_reg(callee_saved_mask, next_start, 30u64);
                             match reg0 <= 30u8 && reg1 <= 30u8 {
                                 true -> {
-                                    let pos_imm7: u32 = ((frame_bytes >> 3u64) & 63u64) as u32;
-                                    let ldp_word: u32 = ARM64_OPC_LDP_X_POST | (pos_imm7 <<% 15u32) | ((reg0 as u32) <<% 10u32) | (31u32 <<% 5u32) | (reg1 as u32);
-                                    append_u32_le_text(ldp_word, text_len, @mutable workspace.text_bytes)
+                                    let mask_without_reg1: u32 = callee_saved_mask & ((1u32 << (reg1 as u32)) ^ 4294967295u32);
+                                    let remaining_mask: u32 = match include_lr {
+                                        true -> mask_without_reg1,
+                                        false -> mask_without_reg1 & ((1u32 << (reg0 as u32)) ^ 4294967295u32)
+                                    };
+                                    let after_remaining: u64 = match remaining_mask == 0u32 {
+                                        true -> text_len,
+                                        false -> {
+                                            let limit: u64 = callee_saved_reg_limit(target_arch);
+                                            emit_callee_saved_slots(
+                                                target_arch,
+                                                remaining_mask,
+                                                true,
+                                                total_slots as u16,
+                                                0u64,
+                                                limit,
+                                                false,
+                                                text_len,
+                                                workspace
+                                            )
+                                        }
+                                    };
+                                    match after_remaining > MAX_TEXT_BYTES {
+                                        true -> after_remaining,
+                                        false -> {
+                                            let pos_imm7: u32 = ((frame_bytes >> 3u64) & 63u64) as u32;
+                                            let ldp_word: u32 = ARM64_OPC_LDP_X_POST | (pos_imm7 <<% 15u32) | ((reg0 as u32) <<% 10u32) | (31u32 <<% 5u32) | (reg1 as u32);
+                                            append_u32_le_text(ldp_word, after_remaining, @mutable workspace.text_bytes)
+                                        }
+                                    }
                                 },
                                 false -> MAX_TEXT_BYTES + 1u64
                             }
@@ -865,8 +916,7 @@ machine emit_function_epilogue(
                         _ -> {
                             let after_restore: u64 = match callee_saved_mask == 0u32 && !include_lr {
                                 true -> text_len,
-                                false -> {
-                                    let total_slots: u64 = frame_bytes >> 3u64;
+                                false ->
                                     match total_slots == 0u64 {
                                         true -> MAX_TEXT_BYTES + 1u64,
                                         false -> {
@@ -885,7 +935,6 @@ machine emit_function_epilogue(
                                             )
                                         }
                                     }
-                                }
                             };
                             match after_restore > MAX_TEXT_BYTES {
                                 true -> after_restore,
