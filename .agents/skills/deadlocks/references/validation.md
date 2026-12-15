@@ -9,6 +9,27 @@ Read both repositories' current instructions before running checks. Use a claime
 - For a source pin change, read the diff first. Classify any new accepted case, prove it or retain the earlier bound. Recomputing digests alone proves nothing about semantics.
 - Use the actual release gate after integration. If a check fails on an unrelated dependency, compare against a clean export of the same parent revision using the same command. Report a baseline failure as a failure.
 
+## Check contended leaf locks
+
+First determine what a valid caller must observe while a resource is busy. Keep a pending call pending if the API promises a wait. A try-lock is appropriate when failure to acquire is part of that API.
+
+1. Trace every operation under the guard, including helpers, destructors, error returns and unwinding. Account for nested locks, reentry, allocation and host calls. Make sure a suspended owner can run. If a waiter can preempt its only supplier indefinitely, investigate that policy explicitly.
+2. Identify where each operation takes effect. For an immutable payload, reserve a byte range under the guard and copy after release. Recheck mutable state on reacquisition. Bound both the work per visit and any growth retries. A finite critical section gives no scheduling or fairness guarantee.
+3. Prove that a blocked group containing a waiter must contain its owner, that the owner always has a step and that each of its own steps decreases a well-founded measure. Other callers must preserve that progress. Check every permitted table size. Distinguish poison or invalid input from contention.
+4. Exercise overlapping calls on one instance. Require all valid calls to succeed and check their combined result. Mutate the implementation to fail on contention and verify that the review refuses it. A stress test may miss this mutation when the scheduler happens to serialize the calls.
+
+The Linux x86-64 `ProcessArguments` cursor is a worked example. With the matching proof modules on `LEAN_PATH` and absolute checkout roots, run the following from a claimed worker.
+
+```bash
+cd "$OMEGA"
+timeout 600 mbx test --locked -p terminal-runtime -p omega --lib --test prism_runtime_io -- \
+  execution::host_imports::linux_arguments::tests linux_x64_psi_reads_indexed_arguments_from_the_installed_provider </dev/null
+cd "$PROOFS/soundness/synchronization"
+timeout 90 lean -DwarningAsError=true --run PsiArgumentCheck.lean "$OMEGA" "$OMEGA/source/library" </dev/null
+```
+
+Check that the reader test ran and reserved every byte exactly once. The opener test checks growth and reuse. Verify that the indexed argument product also ran through the ordinary interpreter. The source review should accept the matching implementation and refuse the try-lock substitution among its negative controls. If a source changed, review the difference before renewing any digest. The source review does not prove the Rust implementation or authorize a saved image. See [the cursor proof and assumptions](https://github.com/CathedralOS/omega-proofs/blob/main/soundness/synchronization/PSISYNC-ARGUMENTS.md).
+
 ## Decide what to rerun
 
 | What changed | Cheapest useful check | Evidence to renew before claiming success |
