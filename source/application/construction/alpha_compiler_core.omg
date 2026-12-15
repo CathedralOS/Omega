@@ -341,6 +341,9 @@ public data CompilerState {
     v_mutable: [u8; 48];
     v_access: [u8; 48];
     v_origin: [u64; 48];
+    // Entry parameter index, MAX_VARS for unknown, MAX_VARS + 1 for zero.
+    v_entry: [u64; 48];
+    same_args: [bool; 64];
     v_count: u64;
     op_k: [u64; 64];
     op_a: [u64; 64];
@@ -1549,13 +1552,22 @@ machine negate_operand(
 // A simple immutable initializer retains the range of its value.
 // Reused local slots receive their declaration tag before initialization.
 public machine remember_integer_initializer(
-    st: @mutable CompilerState
+    st: @mutable CompilerState,
+    start: u64
 ) {
     let count: u64 = st.v_count;
     match count > 0 && count <= MAX_VARS {
         true -> {
             let index: u64 = count - 1;
             let slot: u64 = st.v_kind[index];
+            let caller: u64 = st.cur_fn;
+            match caller < MAX_MACHINES && st.termination[caller] == 2 && (slot == SCALAR_U8 || slot == SCALAR_U32 || slot == SCALAR_U64) {
+                true -> {
+                    let value: u64 = entry_value(st, start);
+                    st.v_entry[index] = value;
+                },
+                _ -> {}
+            };
             match slot >= SCALAR_U8 && slot <= SCALAR_U64 && st.v_mutable[index] == 0 {
                 true -> {
                     st.v_kind[index] = cast_kind(slot, st.last_expr_kind);
@@ -3419,6 +3431,96 @@ machine rank_token(
     }
 }
 
+// Keep the value of each parameter at entry even if a later write
+// changes a local copy. Track exact copies and zero. Grouping cannot
+// change the result of x +/- 0 or x - x, even with a final +/- 0.
+machine entry_atom(
+    st: @CompilerState
+) -> u64 {
+    transition {
+        st.tok_kind == TK_INT && st.tok_val == 0 -> MAX_VARS + 1,
+        st.tok_kind == TK_IDENT -> {
+            let index: u64 = find_var(st, st.tok_start, st.tok_len);
+            transition index < MAX_VARS {
+                true -> st.v_entry[index],
+                _ -> MAX_VARS
+            }
+        },
+        _ -> MAX_VARS
+    }
+}
+
+machine entry_value(
+    st: @mutable CompilerState,
+    start: u64
+) -> u64 {
+    let end: u64 = st.tok_start;
+    st.pos = start;
+    rank_token(st, end, MAX_OPS);
+    mutable value: u64 = entry_atom(st);
+    rank_token(st, end, MAX_OPS);
+    match st.tok_kind == TK_PLUS || st.tok_kind == TK_MINUS {
+        true -> {
+            let subtract: bool = st.tok_kind == TK_MINUS;
+            rank_token(st, end, MAX_OPS);
+            let right: u64 = entry_atom(st);
+            match right != MAX_VARS + 1 {
+                true -> {
+                    let known: u64 = match subtract && value < MAX_VARS && value == right {
+                        true -> MAX_VARS + 1,
+                        _ -> MAX_VARS
+                    };
+                    value = known;
+                },
+                _ -> {}
+            };
+            rank_token(st, end, MAX_OPS);
+            match st.tok_kind == TK_PLUS || st.tok_kind == TK_MINUS {
+                true -> {
+                    rank_token(st, end, MAX_OPS);
+                    match entry_atom(st) == MAX_VARS + 1 {
+                        true -> rank_token(st, end, MAX_OPS),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    let complete: bool = st.tok_start == end;
+    st.pos = end;
+    next_tok(st);
+    transition complete {
+        true -> value,
+        _ -> MAX_VARS
+    }
+}
+
+// With only unchanged unsigned arguments no natural measure decreases.
+// Reset the prefix at argument zero. Nested calls use distinct frames.
+public machine check_entry_argument(
+    st: @mutable CompilerState,
+    frame: u64,
+    slot: u64
+)
+    requires frame < MAX_OPS, slot < MAX_VARS
+{
+    let caller: u64 = st.cur_fn;
+    match caller < MAX_MACHINES && st.termination[caller] == 2 && (slot == 0 || st.same_args[frame]) {
+        true -> {
+            let start: u64 = st.op_c[frame];
+            let value: u64 = entry_value(st, start);
+            st.same_args[frame] = value == slot;
+            match value == slot && st.tok_kind == TK_RPAREN {
+                true -> set_err(st, ERR_CHECKING),
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+}
+
 // Re-read only a direct self-call's ranked argument. The unsigned
 // counter must move in the direction required by its measure.
 // Check the full argument so a prefix alone cannot trigger a refusal.
@@ -3786,6 +3888,11 @@ machine register_binding(
     st.v_mutable[idx] = writable;
     st.v_access[idx] = access;
     st.v_origin[idx] = idx;
+    let entry: u64 = match visible == 1 && access == OWNED && (kind == SCALAR_U8 || kind == SCALAR_U32 || kind == SCALAR_U64) {
+        true -> idx,
+        _ -> MAX_VARS
+    };
+    st.v_entry[idx] = entry;
     st.v_count = idx + 1;
 }
 

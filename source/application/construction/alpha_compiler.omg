@@ -330,6 +330,7 @@ machine emit_borrow_var_or_slice(
         true -> {
             let writable: bool = can_write_place(st, vi);
             require_write(st, writable);
+            st.v_entry[vi] = |acor|::MAX_VARS;
             // The subset has no representation for nested references or
             // exclusive slice expressions.
             match st.v_access[vi] != |acor|::OWNED || st.tok_kind == |acor|::TK_DOT || st.tok_kind == |acor|::TK_LBRACK {
@@ -1485,6 +1486,10 @@ machine expr_end_call(
         true -> |acor|::bind_argument_result(st, fn_idx, argc),
         _ -> {}
     };
+    match st.cur_fn == fn_idx && argc < |acor|::MAX_VARS {
+        true -> |acor|::check_entry_argument(st, idx, argc),
+        _ -> {}
+    };
     match st.cur_fn == fn_idx && argc < |acor|::MAX_VARS && st.rank_slot == argc {
         true -> {
             let start: u64 = st.op_c[idx];
@@ -2020,9 +2025,10 @@ machine compile_let(
                     compile_match(st, true, off);
                 },
                 _ -> {
+                    let start: u64 = st.tok_start;
                     compile_value(st);
                     check_initializer(st, exclusive, kind, record);
-                    |acor|::remember_integer_initializer(st);
+                    |acor|::remember_integer_initializer(st, start);
                     |acor|::emit_slot_addr(st, 1, off);
                     |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
                     |acor|::expect(st, |acor|::TK_SEMI);
@@ -2437,6 +2443,7 @@ machine compile_var_stmt(
         true -> {
             let writable: bool = st.v_mutable[vi] == 1;
             require_write(st, writable);
+            st.v_entry[vi] = |acor|::MAX_VARS;
             |acor|::next_tok(st);
             compile_value(st);
             let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
