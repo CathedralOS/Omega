@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -254,6 +253,74 @@ machine descriptor_closure_invalidation_and_dynamic_test()
     assert_true(|ma|::entry_state_cell_eligible(hdr_bumped, |ma|::SLOT_BORROWED_STORAGE, 12u64, 0u64, @reached[..], 3u64, @states[..], true));
     assert_true(|ma|::reusable_analyses_compatible(3u64, 3u64, 12u64, 12u64));
     assert_true(!|ma|::reusable_analyses_compatible(3u64, 4u64, 12u64, 12u64));
+
+    // Unknown slot kind fails closed instead of aliasing SLOT_ACCESS_ORIGINS.
+    let bad_hdr: |ma|::RowFamilyHeader = |ma|::RowFamilyHeader { family_id: 7u64, slot_kind: 99u8, types_len: 12u64 };
+    assert_true(!|ma|::entry_state_cell_eligible(bad_hdr, |ma|::SLOT_ACCESS_ORIGINS, 12u64, 0u64, @reached[..], 3u64, @states[..], true));
+    assert_true(!|ma|::entry_state_cell_eligible(bad_hdr, 99u8, 12u64, 0u64, @reached[..], 3u64, @states[..], true));
+
+    // Insufficient pending/missing/reached capacity fails closed with CLOSURE_BUDGET_EXCEEDED
+    // instead of silently dropping roots, missing IDs, or reached slots.
+    mutable tiny_pending: [u64; 1] = [0u64];
+    let out_roots_over: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots_with_missing[..],
+        2u64,
+        @by_id[..],
+        3u64,
+        @dense_handles[0..built.dense_len],
+        @states[..],
+        @offsets[..],
+        @counts[..],
+        @pool[..],
+        @no_dyn[..],
+        0u64,
+        @mutable visited[..],
+        @mutable tiny_pending[..],
+        @mutable reached[..],
+        @mutable missing[..],
+        32u64
+    );
+    assert_true(out_roots_over.kind == |ma|::CLOSURE_BUDGET_EXCEEDED);
+    mutable zero_missing: [u64; 0] = [];
+    let out_missing_over: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots_with_missing[..],
+        2u64,
+        @by_id[..],
+        3u64,
+        @dense_handles[0..built.dense_len],
+        @states[..],
+        @offsets[..],
+        @counts[..],
+        @pool[..],
+        @no_dyn[..],
+        0u64,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable reached[..],
+        @mutable zero_missing[..],
+        32u64
+    );
+    assert_true(out_missing_over.kind == |ma|::CLOSURE_BUDGET_EXCEEDED);
+    mutable tiny_reached: [u64; 1] = [0u64];
+    let out_reached_over: |ma|::ClosureOutcome = |ma|::descriptor_closure(
+        @roots[..],
+        1u64,
+        @by_id[..],
+        3u64,
+        @dense_handles[0..built.dense_len],
+        @states[..],
+        @offsets[..],
+        @counts[..],
+        @pool[..],
+        @no_dyn[..],
+        0u64,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable tiny_reached[..],
+        @mutable missing[..],
+        32u64
+    );
+    assert_true(out_reached_over.kind == |ma|::CLOSURE_BUDGET_EXCEEDED);
 }
 
 machine reference_end_affected_machines_test()
@@ -359,6 +426,34 @@ machine reference_end_affected_machines_test()
         32u64
     );
     assert_true(!cold_result.exact);
+
+    // 4. Unknown RowSlotState.kind triggers conservative FallbackFullScan instead of being treated as cold.
+    let bad_kind_states: [|ma|::RowSlotState; 4] = [
+        |ma|::row_ready(),
+        |ma|::row_ready(),
+        |ma|::row_ready(),
+        |ma|::RowSlotState { kind: 99u8, error_code: 0u64 }
+    ];
+    let bad_kind_result: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
+        @no_local[..],
+        0u64,
+        @changed_leaf[..],
+        1u64,
+        false,
+        @by_id[..],
+        4u64,
+        @dense_handles[0..built.dense_len],
+        @bad_kind_states[..],
+        @borrowed_flags[..],
+        @offsets[..],
+        @counts[..],
+        @pool[..],
+        @mutable caller_slots[..],
+        @mutable links[..],
+        @mutable affected[..],
+        32u64
+    );
+    assert_true(!bad_kind_result.exact);
 }
 
 machine sparse_caller_walk(
@@ -443,6 +538,16 @@ machine dense_slot_probe_and_sort_dedup_fast_paths_test()
     assert_true(|ma|::contains_sorted_u64(@sparse[..], 3u64, 1u64));
     assert_true(|ma|::contains_sorted_u64(@sparse[..], 3u64, 4u64));
     assert_true(!|ma|::contains_sorted_u64(@sparse[..], 3u64, 2u64));
+
+    // Unsorted slices fail closed in contains_sorted_u64 and sparse lookup_machine_slot.
+    let unsorted_vals: [u64; 3] = [0u64, 9u64, 2u64];
+    assert_true(!|ma|::contains_sorted_u64(@unsorted_vals[..], 3u64, 0u64));
+    let unsorted_slots: [|slots|::MachineSlotEntry; 2] = [
+        |slots|::MachineSlotEntry { id: 20u64, slot: 0u64 },
+        |slots|::MachineSlotEntry { id: 10u64, slot: 1u64 }
+    ];
+    let empty_handles: [u32; 0] = [];
+    assert_true(!|slots|::lookup_machine_slot(20u64, @unsorted_slots[..], 2u64, @empty_handles[..]).found);
 
     // sort_dedup_u64: strictly ascending fast path, sorted-with-dup, and unsorted.
     mutable strict: [u64; 3] = [2u64, 5u64, 8u64];

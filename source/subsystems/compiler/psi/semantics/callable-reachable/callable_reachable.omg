@@ -195,11 +195,12 @@ public machine solve_reachable_callables(
         false
     ];
     clear_outputs(sites.length, out_selected, out_unresolved, 0u64);
+    let valid_roots_mask: u64 = initial_roots_mask & machine_mask_limit(num_machines);
     let init_rank: u64 = reach_lattice_rank(
         num_machines,
         sites.length,
-        initial_roots_mask,
-        initial_roots_mask,
+        valid_roots_mask,
+        valid_roots_mask,
         @formal_desc[..],
         @formal_inputs[..],
         @formal_active[..],
@@ -209,8 +210,8 @@ public machine solve_reachable_callables(
     let summary: ReachSummary = fixpoint(
         num_machines,
         sites,
-        initial_roots_mask,
-        initial_roots_mask,
+        valid_roots_mask,
+        valid_roots_mask,
         @mutable formal_desc[..],
         @mutable formal_inputs[..],
         @mutable formal_active[..],
@@ -218,7 +219,7 @@ public machine solve_reachable_callables(
         out_selected,
         init_rank
     );
-    finalize_sites(sites, summary.reached_mask, @formal_desc[..], @formal_inputs[..], @formal_ceiling[..], out_unresolved, 0u64);
+    finalize_sites(num_machines, sites, summary.reached_mask, @formal_desc[..], @formal_inputs[..], @formal_ceiling[..], out_unresolved, 0u64);
     summary
 
     machine clear_outputs(
@@ -389,26 +390,27 @@ public machine solve_reachable_callables(
                         let prev_d: u64 = formal_desc[callee];
                         let prev_i: u64 = formal_inputs[callee];
                         let prev_c: bool = formal_ceiling[callee];
-                        match s.actual_kind == ACTUAL_CONSTRUCTED {
-                            true -> {
-                                formal_desc[callee] = prev_d | (s.actual_mask & valid_mask);
-                            },
+                        match s.actual_kind == ACTUAL_NONE {
+                            true -> {},
                             _ ->
-                                match s.actual_kind == ACTUAL_FORMAL {
+                                match s.actual_kind == ACTUAL_CONSTRUCTED {
                                     true -> {
-                                        let was_act: bool = formal_active[s.caller];
-                                        formal_active[s.caller] = true;
-                                        let _unused: bool = was_act;
-                                        formal_desc[callee] = prev_d | formal_desc[s.caller];
-                                        formal_inputs[callee] = prev_i | formal_inputs[s.caller];
-                                        formal_ceiling[callee] = prev_c || formal_ceiling[s.caller];
+                                        formal_desc[callee] = prev_d | (s.actual_mask & valid_mask);
                                     },
                                     _ ->
-                                        match s.actual_kind == ACTUAL_CEILING {
+                                        match s.actual_kind == ACTUAL_FORMAL {
                                             true -> {
-                                                formal_ceiling[callee] = true;
+                                                let was_act: bool = formal_active[s.caller];
+                                                formal_active[s.caller] = true;
+                                                let _unused: bool = was_act;
+                                                formal_desc[callee] = prev_d | formal_desc[s.caller];
+                                                formal_inputs[callee] = prev_i | formal_inputs[s.caller];
+                                                formal_ceiling[callee] = prev_c || formal_ceiling[s.caller];
                                             },
-                                            _ -> {}
+                                            _ -> {
+                                                // ACTUAL_CEILING or any unknown actual_kind conservatively raises the ceiling.
+                                                formal_ceiling[callee] = true;
+                                            }
                                         }
                                 }
                         };
@@ -833,6 +835,7 @@ public machine solve_reachable_callables(
     }
 
     machine finalize_sites(
+        num_machines: u64,
         sites: @[CallSiteDesc],
         reached_mask: u64,
         formal_desc: @[u64],
@@ -841,7 +844,8 @@ public machine solve_reachable_callables(
         out_unresolved: @mutable [bool],
         idx: u64
     )
-        requires sites.length <= out_unresolved.length
+        requires num_machines <= MAX_MACHINES
+            && sites.length <= out_unresolved.length
             && formal_desc.length == MAX_MACHINES
             && formal_inputs.length == MAX_MACHINES
             && formal_ceiling.length == MAX_MACHINES
@@ -852,7 +856,8 @@ public machine solve_reachable_callables(
             false -> {},
             true -> {
                 let s: CallSiteDesc = sites[idx];
-                match s.caller < MAX_MACHINES && (reached_mask & bit_u64(s.caller)) != 0u64 {
+                let valid_mask: u64 = machine_mask_limit(num_machines);
+                match s.caller < num_machines && (reached_mask & bit_u64(s.caller)) != 0u64 {
                     true ->
                         match s.target_kind == TARGET_DYNAMIC_FORMAL {
                             true -> {
@@ -864,14 +869,20 @@ public machine solve_reachable_callables(
                             _ ->
                                 match s.target_kind == TARGET_DYNAMIC_CONSTRUCTED {
                                     true -> {
-                                        out_unresolved[idx] = s.constructed_mask == 0u64;
+                                        out_unresolved[idx] = (s.constructed_mask & valid_mask) == 0u64;
                                     },
-                                    _ -> {}
+                                    _ ->
+                                        match s.target_kind == TARGET_DIRECT || s.target_kind == TARGET_OPAQUE {
+                                            true -> {},
+                                            _ -> {
+                                                out_unresolved[idx] = true;
+                                            }
+                                        }
                                 }
                         },
                     _ -> {}
                 };
-                finalize_sites(sites, reached_mask, formal_desc, formal_inputs, formal_ceiling, out_unresolved, idx + 1u64)
+                finalize_sites(num_machines, sites, reached_mask, formal_desc, formal_inputs, formal_ceiling, out_unresolved, idx + 1u64)
             }
         }
     }
@@ -887,6 +898,7 @@ public data IncomingEdgeNode [copy] {
 // 1:1 port of `ReachedSolver::push_incoming_edge` in `callable_values/reachable.rs`:
 // appends `(invocation_index, NO_INCOMING_EDGE)` to the flat intrusive per-callee
 // incoming-edge list in FIFO order without per-callee Vec allocations.
+// Rejects inconsistent or out-of-bounds head/tail links without mutating caller buffers.
 public machine push_incoming_edge_intrusive(
     callee_index: u64,
     invocation_index: u32,
@@ -901,31 +913,35 @@ public machine push_incoming_edge_intrusive(
     match callee_index < edge_head.length && callee_index < edge_tail.length && node_count < edge_nodes.length {
         false -> node_count,
         true -> {
-            let new_node_id: u32 = node_count as u32;
-            edge_nodes[node_count] = IncomingEdgeNode {
-                invocation_index: invocation_index,
-                next_edge: NO_INCOMING_EDGE
-            };
+            let prev_head: u32 = edge_head[callee_index];
             let prev_tail: u32 = edge_tail[callee_index];
-            match prev_tail == NO_INCOMING_EDGE {
+            let empty_consistent: bool = prev_head == NO_INCOMING_EDGE && prev_tail == NO_INCOMING_EDGE;
+            let non_empty_consistent: bool = prev_head != NO_INCOMING_EDGE && prev_tail != NO_INCOMING_EDGE && (prev_head as u64) < node_count
+                && (prev_tail as u64) < node_count;
+            match empty_consistent || non_empty_consistent {
+                false -> node_count,
                 true -> {
-                    edge_head[callee_index] = new_node_id;
-                },
-                false -> {
-                    let prev_tail_index: u64 = prev_tail as u64;
-                    match prev_tail_index < edge_nodes.length {
+                    let new_node_id: u32 = node_count as u32;
+                    edge_nodes[node_count] = IncomingEdgeNode {
+                        invocation_index: invocation_index,
+                        next_edge: NO_INCOMING_EDGE
+                    };
+                    match prev_tail == NO_INCOMING_EDGE {
                         true -> {
+                            edge_head[callee_index] = new_node_id;
+                        },
+                        false -> {
+                            let prev_tail_index: u64 = prev_tail as u64;
                             edge_nodes[prev_tail_index] = IncomingEdgeNode {
                                 invocation_index: edge_nodes[prev_tail_index].invocation_index,
                                 next_edge: new_node_id
                             };
-                        },
-                        false -> {}
+                        }
                     };
+                    edge_tail[callee_index] = new_node_id;
+                    node_count + 1u64
                 }
-            };
-            edge_tail[callee_index] = new_node_id;
-            node_count + 1u64
+            }
         }
     }
 }
@@ -943,29 +959,30 @@ public machine collect_incoming_edges_intrusive(
 {
     match callee_index < edge_head.length {
         false -> 0u64,
-        true -> walk_edges(edge_head[callee_index], node_count, edge_nodes, out_invocations, 0u64)
+        true -> walk_edges(edge_head[callee_index], node_count, node_count, edge_nodes, out_invocations, 0u64)
     }
 
     machine walk_edges(
         edge_cursor: u32,
+        active_node_count: u64,
         remaining_steps: u64,
         edge_nodes: @[IncomingEdgeNode],
         out_invocations: @mutable [u32],
         written_count: u64
     ) -> u64
-        requires remaining_steps <= 1048576u64 && written_count <= 1048576u64
+        requires active_node_count <= edge_nodes.length && remaining_steps <= 1048576u64 && written_count <= 1048576u64
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 && edge_cursor != NO_INCOMING_EDGE {
             false -> written_count,
             true -> {
                 let node_index: u64 = edge_cursor as u64;
-                match node_index < edge_nodes.length && written_count < out_invocations.length && written_count < 1048576u64 {
+                match node_index < active_node_count && written_count < out_invocations.length && written_count < 1048576u64 {
                     false -> written_count,
                     true -> {
                         let node: IncomingEdgeNode = edge_nodes[node_index];
                         out_invocations[written_count] = node.invocation_index;
-                        walk_edges(node.next_edge, remaining_steps - 1u64, edge_nodes, out_invocations, written_count + 1u64)
+                        walk_edges(node.next_edge, active_node_count, remaining_steps - 1u64, edge_nodes, out_invocations, written_count + 1u64)
                     }
                 }
             }

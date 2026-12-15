@@ -296,6 +296,37 @@ machine binary_search_slot_loop(
     }
 }
 
+machine entries_strictly_sorted_loop(
+    by_id: @[MachineSlotEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= by_id.length
+    requires idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match by_id[idx - 1u64].id < by_id[idx].id {
+                true -> entries_strictly_sorted_loop(by_id, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine entries_strictly_sorted(
+    by_id: @[MachineSlotEntry],
+    count: u64
+) -> bool
+    requires count <= by_id.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> entries_strictly_sorted_loop(by_id, count, 1u64)
+    }
+}
+
 public machine lookup_machine_slot(
     target: u64,
     by_id: @[MachineSlotEntry],
@@ -306,7 +337,7 @@ public machine lookup_machine_slot(
 {
     match dense_handles.length == 0 {
         true ->
-            match count == 0u64 {
+            match count == 0u64 || !entries_strictly_sorted(by_id, count) {
                 true -> SlotLookup { found: false, slot: 0u64 },
                 _ -> {
                     let first: MachineSlotEntry = by_id[0u64];

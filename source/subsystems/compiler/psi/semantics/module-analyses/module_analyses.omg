@@ -145,6 +145,38 @@ machine binary_search_u64_loop(
     }
 }
 
+machine is_non_decreasing_u64_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true -> {
+            transition values[idx - 1u64] <= values[idx] {
+                true -> is_non_decreasing_u64_loop(values, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine is_non_decreasing_u64(
+    values: @[u64],
+    count: u64
+) -> bool
+    requires count <= values.length
+{
+    transition count <= 1u64 {
+        true -> true,
+        false -> is_non_decreasing_u64_loop(values, count, 1u64)
+    }
+}
+
 public machine contains_sorted_u64(
     values: @[u64],
     count: u64,
@@ -152,14 +184,19 @@ public machine contains_sorted_u64(
 ) -> bool
     requires count <= values.length
 {
-    transition target < count {
-        true -> {
-            transition values[target] == target {
-                true -> true,
+    transition !is_non_decreasing_u64(values, count) {
+        true -> false,
+        false -> {
+            transition target < count {
+                true -> {
+                    transition values[target] == target {
+                        true -> true,
+                        false -> binary_search_u64_loop(values, target, 0u64, count)
+                    }
+                },
                 false -> binary_search_u64_loop(values, target, 0u64, count)
             }
-        },
-        false -> binary_search_u64_loop(values, target, 0u64, count)
+        }
     }
 }
 
@@ -562,7 +599,7 @@ public machine entry_state_cell_eligible(
 ) -> bool
     requires member_count <= members.length
 {
-    transition slot_kind_index(family.slot_kind) == slot_kind_index(requested_kind) {
+    transition family.slot_kind <= SLOT_ACCESS_ORIGINS && requested_kind <= SLOT_ACCESS_ORIGINS && slot_kind_index(family.slot_kind) == slot_kind_index(requested_kind) {
         true -> {
             transition family.types_len == requested_types_len {
                 true -> {
@@ -628,6 +665,11 @@ machine push_slice_loop(
     }
 }
 
+data PushCalleesOutcome [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
 machine push_ready_callees(
     state: RowSlotState,
     start: u64,
@@ -635,23 +677,26 @@ machine push_ready_callees(
     callee_pool: @[u64],
     pending: @mutable [u64],
     pending_len: u64
-) -> u64
+) -> PushCalleesOutcome
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.next_len <= pending.length
 {
-    transition state.kind == ROW_READY {
-        true -> {
-            transition start <= callee_pool.length {
+    transition state.kind > ROW_FAILED {
+        true -> PushCalleesOutcome { ok: false, next_len: pending_len },
+        false -> {
+            transition state.kind == ROW_READY {
                 true -> {
-                    transition len <= callee_pool.length - start {
-                        true -> push_slice_loop(callee_pool, start, start + len, pending, pending_len),
-                        false -> pending_len
+                    transition start <= callee_pool.length && len <= callee_pool.length - start && len <= pending.length - pending_len {
+                        true -> PushCalleesOutcome {
+                                ok: true,
+                                next_len: push_slice_loop(callee_pool, start, start + len, pending, pending_len)
+                            },
+                        false -> PushCalleesOutcome { ok: false, next_len: pending_len }
                     }
                 },
-                false -> pending_len
+                false -> PushCalleesOutcome { ok: true, next_len: pending_len }
             }
-        },
-        false -> pending_len
+        }
     }
 }
 
@@ -709,24 +754,33 @@ machine reach_dfs_loop(
                     let lookup: |slots|::SlotLookup = |slots|::lookup_machine_slot(machine_id, by_id, slot_count, dense_handles);
                     transition lookup.found {
                         false -> {
-                            let next_missing: u64 = push_u64(missing_ids, missing_len, machine_id);
-                            reach_dfs_loop(
-                                by_id,
-                                slot_count,
-                                dense_handles,
-                                row_states,
-                                callee_offsets,
-                                callee_counts,
-                                callee_pool,
-                                visited,
-                                pending,
-                                top_index,
-                                reached_slots,
-                                reached_len,
-                                missing_ids,
-                                next_missing,
-                                budget - 1u64
-                            )
+                            transition missing_len >= missing_ids.length {
+                                true -> ReachCounts {
+                                        reached_count: reached_len,
+                                        missing_count: missing_len,
+                                        overflowed: true
+                                    },
+                                false -> {
+                                    let next_missing: u64 = push_u64(missing_ids, missing_len, machine_id);
+                                    reach_dfs_loop(
+                                        by_id,
+                                        slot_count,
+                                        dense_handles,
+                                        row_states,
+                                        callee_offsets,
+                                        callee_counts,
+                                        callee_pool,
+                                        visited,
+                                        pending,
+                                        top_index,
+                                        reached_slots,
+                                        reached_len,
+                                        missing_ids,
+                                        next_missing,
+                                        budget - 1u64
+                                    )
+                                }
+                            }
                         },
                         true -> {
                             let slot: u64 = lookup.slot;
@@ -752,54 +806,58 @@ machine reach_dfs_loop(
                                                 budget - 1u64
                                             ),
                                         false -> {
-                                            visited[slot] = true;
-                                            let next_reached: u64 = push_u64(reached_slots, reached_len, slot);
-                                            let next_pending: u64 = push_ready_callees(
-                                                row_states[slot],
-                                                callee_offsets[slot],
-                                                callee_counts[slot],
-                                                callee_pool,
-                                                pending,
-                                                top_index
-                                            );
-                                            reach_dfs_loop(
-                                                by_id,
-                                                slot_count,
-                                                dense_handles,
-                                                row_states,
-                                                callee_offsets,
-                                                callee_counts,
-                                                callee_pool,
-                                                visited,
-                                                pending,
-                                                next_pending,
-                                                reached_slots,
-                                                next_reached,
-                                                missing_ids,
-                                                missing_len,
-                                                budget - 1u64
-                                            )
+                                            transition reached_len >= reached_slots.length {
+                                                true -> ReachCounts {
+                                                        reached_count: reached_len,
+                                                        missing_count: missing_len,
+                                                        overflowed: true
+                                                    },
+                                                false -> {
+                                                    visited[slot] = true;
+                                                    let next_reached: u64 = push_u64(reached_slots, reached_len, slot);
+                                                    let pushed: PushCalleesOutcome = push_ready_callees(
+                                                        row_states[slot],
+                                                        callee_offsets[slot],
+                                                        callee_counts[slot],
+                                                        callee_pool,
+                                                        pending,
+                                                        top_index
+                                                    );
+                                                    transition !pushed.ok {
+                                                        true -> ReachCounts {
+                                                                reached_count: next_reached,
+                                                                missing_count: missing_len,
+                                                                overflowed: true
+                                                            },
+                                                        false ->
+                                                            reach_dfs_loop(
+                                                                by_id,
+                                                                slot_count,
+                                                                dense_handles,
+                                                                row_states,
+                                                                callee_offsets,
+                                                                callee_counts,
+                                                                callee_pool,
+                                                                visited,
+                                                                pending,
+                                                                pushed.next_len,
+                                                                reached_slots,
+                                                                next_reached,
+                                                                missing_ids,
+                                                                missing_len,
+                                                                budget - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 },
-                                false ->
-                                    reach_dfs_loop(
-                                        by_id,
-                                        slot_count,
-                                        dense_handles,
-                                        row_states,
-                                        callee_offsets,
-                                        callee_counts,
-                                        callee_pool,
-                                        visited,
-                                        pending,
-                                        top_index,
-                                        reached_slots,
-                                        reached_len,
-                                        missing_ids,
-                                        missing_len,
-                                        budget - 1u64
-                                    )
+                                false -> ReachCounts {
+                                        reached_count: reached_len,
+                                        missing_count: missing_len,
+                                        overflowed: true
+                                    }
                             }
                         }
                     }
@@ -916,47 +974,56 @@ public machine descriptor_closure(
     requires slot_count <= callee_counts.length
     requires dynamic_count <= dynamic_slots.length
 {
-    clear_bools_loop(visited, slot_count, 0u64);
-    let init_pending: u64 = push_slice_loop(roots, 0u64, root_count, pending, 0u64);
-    let counts: ReachCounts = reach_dfs_loop(
-        by_id,
-        slot_count,
-        dense_handles,
-        row_states,
-        callee_offsets,
-        callee_counts,
-        callee_pool,
-        visited,
-        pending,
-        init_pending,
-        reached_slots,
-        0u64,
-        missing_ids,
-        0u64,
-        budget
-    );
-    transition counts.overflowed {
+    let sparse_sorted_ok: bool = match dense_handles.length == 0u64 {
+        true -> |slots|::entries_strictly_sorted(by_id, slot_count),
+        false -> true
+    };
+    transition root_count > pending.length || !is_non_decreasing_u64(dynamic_slots, dynamic_count) || !sparse_sorted_ok {
         true -> ClosureOutcome { kind: CLOSURE_BUDGET_EXCEEDED, value: 0u64 },
         false -> {
-            let reached_count: u64 = counts.reached_count;
-            sort_u64_if_needed(reached_slots, reached_count);
-            let missing_count: u64 = sort_dedup_u64(missing_ids, counts.missing_count);
-            let has_dynamic: bool = closure_has_dynamic(@reached_slots[..], reached_count, row_states, dynamic_slots, dynamic_count);
-            transition has_dynamic {
-                true -> ClosureOutcome { kind: CLOSURE_OWNED_DYNAMIC, value: reached_count },
+            clear_bools_loop(visited, slot_count, 0u64);
+            let init_pending: u64 = push_slice_loop(roots, 0u64, root_count, pending, 0u64);
+            let counts: ReachCounts = reach_dfs_loop(
+                by_id,
+                slot_count,
+                dense_handles,
+                row_states,
+                callee_offsets,
+                callee_counts,
+                callee_pool,
+                visited,
+                pending,
+                init_pending,
+                reached_slots,
+                0u64,
+                missing_ids,
+                0u64,
+                budget
+            );
+            transition counts.overflowed {
+                true -> ClosureOutcome { kind: CLOSURE_BUDGET_EXCEEDED, value: 0u64 },
                 false -> {
-                    let failed: RowSlotState = first_failed_row(@reached_slots[0..reached_count], 0, row_states);
-                    transition failed.kind == ROW_FAILED {
-                        true -> ClosureOutcome { kind: CLOSURE_ROW_ERROR, value: failed.error_code },
+                    let reached_count: u64 = counts.reached_count;
+                    sort_u64_if_needed(reached_slots, reached_count);
+                    let missing_count: u64 = sort_dedup_u64(missing_ids, counts.missing_count);
+                    let has_dynamic: bool = closure_has_dynamic(@reached_slots[..], reached_count, row_states, dynamic_slots, dynamic_count);
+                    transition has_dynamic {
+                        true -> ClosureOutcome { kind: CLOSURE_OWNED_DYNAMIC, value: reached_count },
                         false -> {
-                            transition missing_count > 0u64 {
-                                true -> {
-                                    transition missing_ids.length > 0u64 {
-                                        true -> ClosureOutcome { kind: CLOSURE_MISSING_MACHINE, value: missing_ids[0u64] },
-                                        false -> ClosureOutcome { kind: CLOSURE_BUDGET_EXCEEDED, value: 0u64 }
+                            let failed: RowSlotState = first_failed_row(@reached_slots[0..reached_count], 0, row_states);
+                            transition failed.kind == ROW_FAILED {
+                                true -> ClosureOutcome { kind: CLOSURE_ROW_ERROR, value: failed.error_code },
+                                false -> {
+                                    transition missing_count > 0u64 {
+                                        true -> {
+                                            transition missing_ids.length > 0u64 {
+                                                true -> ClosureOutcome { kind: CLOSURE_MISSING_MACHINE, value: missing_ids[0u64] },
+                                                false -> ClosureOutcome { kind: CLOSURE_BUDGET_EXCEEDED, value: 0u64 }
+                                            }
+                                        },
+                                        false -> ClosureOutcome { kind: CLOSURE_SHARED, value: reached_count }
                                     }
-                                },
-                                false -> ClosureOutcome { kind: CLOSURE_SHARED, value: reached_count }
+                                }
                             }
                         }
                     }
@@ -1130,7 +1197,7 @@ machine index_warm_rows(
         true -> {
             let kind: u8 = row_states[slot].kind;
             let active: bool = kind == ROW_READY || slots_by_machine[slot].affected;
-            let valid: bool = match kind == ROW_FAILED {
+            let valid: bool = match kind >= ROW_FAILED {
                 true -> false,
                 false ->
                     match active {
