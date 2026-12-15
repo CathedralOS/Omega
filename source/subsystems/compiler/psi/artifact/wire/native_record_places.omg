@@ -1,6 +1,8 @@
 // Local operation-result places in a native scalar body. Keep field
 // identities separate from their positions in the packed record.
 use layout_catalog.omg as layout;
+use structural_stores.omg as stores;
+use {psi_wire_storage_operations}/storage_operations.omg as storage;
 use structural_catalog.omg as catalog;
 use {wire}/cursor.omg;
 use {psi_declaration_encoding}/tags.omg;
@@ -229,6 +231,9 @@ public data Locals {
     scalars: [|places|::ScalarTypeWire; 64];
     count: u64;
     established: u64;
+    vacant: u64;
+    discard: u64;
+    ordered: bool;
     total: u64;
 }
 
@@ -243,6 +248,9 @@ public machine declarations(
     locals.total = 0;
     locals.case_count = 0;
     locals.established = 0;
+    locals.vacant = 0;
+    locals.discard = 0;
+    locals.ordered = false;
     locals.root_count = 0;
     n.ok && locals.count <= locals.slots.length && read_places(bytes, pos, records, locals, 0, n.value as u64)
 }
@@ -596,7 +604,7 @@ public machine return_cleanup(
     }
 }
 
-machine discard_root(
+public machine discard_root(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     dest: u64
@@ -608,4 +616,47 @@ machine discard_root(
     let status: u8 = |operands|::decode_affine_cleanup_action(@mutable reader, bytes, @mutable action, @mutable transfers[..], @mutable obligations[..]);
     pos.offset = reader.offset;
     status == |codec|::CODEC_OK && action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && action.subject.place == dest && dest != 0
+}
+
+// A Rust local binding can move a constructed sum into a vacant home.
+// Consume a whole owned value once. Both declarations must have the
+// same claim-free, no-code-cleanup type and the destination must be dropped
+// on the jump out of this block.
+public machine move_sum(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable Locals
+) -> u64 {
+    let dest: u64 = locals.vacant;
+    mutable store: |stores|::StructuralStore;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset -| 1 };
+    transition {
+        dest == 0 || dest > locals.slots.length || pos.offset == 0 || locals.discard != 0 -> 0,
+        |stores|::decode_store_structural_field(@mutable reader, bytes, @mutable store) != |codec|::CODEC_OK -> 0,
+        store.disposition != |storage|::DISPOSITION_VACANT || store.streaming || store.destination != dest || store.field != 0 || store.path.len != 0 -> 0,
+        store.value.access != |tags|::ACCESS_OWNED || store.value.path.len != 0 -> 0,
+        _ -> {
+            let source: u64 = store.value.place;
+            let target: Place = locals.slots[dest - 1];
+            transition {
+                locals.root_count != 2 || locals.roots[0] != source || locals.roots[1] != dest -> 0,
+                // An unrestricted home needs RetireHome instead.
+                target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> 0,
+                source == 0 || source == dest || source > locals.slots.length || !target.live || target.case_count == 0 -> 0,
+                _ -> {
+                    let value: Place = locals.slots[source - 1];
+                    transition !value.live || value.storage != target.storage || value.case_count == 0 {
+                        true -> 0,
+                        false -> {
+                            locals.root_count = 0;
+                            locals.vacant = 0;
+                            locals.discard = dest;
+                            pos.offset = reader.offset;
+                            source
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -413,12 +413,9 @@ machine admit_published(
     }
 }
 
-// The case identity and its own field roster determine the payload.
-// A different case of the same type must never consume this initializer.
-public machine test_case_uses_only_the_selected_payload(
+machine prepare_case(
     bufs: @mutable RecordFieldTestBufs
 )
-    satisfies RecordFieldTests::run
     crashes? Trap
 {
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -510,6 +507,18 @@ public machine test_case_uses_only_the_selected_payload(
     bufs.publish_input.machines[0].block_ext_count = 1;
     bufs.publish_input.cleanup_actions[0] = |canonical_publish|::PublishedCleanupAction { tag: 1, place_id: 1, .. };
     bufs.publish_input.cleanup_action_count = 1;
+}
+
+// The case identity and its own field roster determine the payload.
+// A different case of the same type must never consume this initializer.
+public machine test_case_uses_only_the_selected_payload(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_case(bufs);
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     require_ok(admit(bufs));
     bufs.publish_input.block_exts[0].cleanup_count = 0;
     require_ok(!admit_published(bufs, true));
@@ -535,5 +544,108 @@ public machine test_case_uses_only_the_selected_payload(
     bufs.publish_input.struct_ops[0].count_a = 0;
     bufs.publish_input.struct_ops[0].op_tag = |structural|::OP_ESTABLISH_SCALAR_CASE;
     bufs.publish_input.record_field_init_count = 0;
+    require_ok(admit(bufs));
+}
+
+// The Rust publisher moves an owned sum from the entry to a vacant
+// home on the next block, then discards the destination on its jump.
+public machine test_owned_sum_move_requires_the_destination_cleanup(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_case(bufs);
+    bufs.publish_input.structural_places[1] = bufs.publish_input.structural_places[0];
+    bufs.publish_input.structural_places[1].place_id = 2;
+    bufs.publish_input.structural_places[1].kind.id_a = 3;
+    bufs.publish_input.structural_place_count = 2;
+    bufs.publish_input.struct_op_results[1] = bufs.publish_input.struct_op_results[0];
+    bufs.publish_input.struct_op_results[1].place_id = 2;
+    bufs.publish_input.struct_op_result_count = 2;
+    bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1,
+        ..
+    };
+    // StoreStructuralField(Vacant), no projections, Owned access.
+    bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: 1, .. };
+    bufs.publish_input.struct_arg_count = 1;
+    bufs.publish_input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
+        op_tag: 78,
+        result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+        id_a: 2,
+        count_b: 1,
+        ..
+    };
+    bufs.publish_input.struct_op_count = 3;
+    let unit: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+        id: 3,
+        result: unit,
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 1,
+        ..
+    };
+    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
+        id: 4,
+        result: unit,
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 2,
+        ..
+    };
+    bufs.publish_input.op_count = 4;
+    bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Jump {
+        successor: |scalar_body|::ScalarSuccessor { edge: 1, target: 2, .. }
+    };
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 2,
+        first_op: 2,
+        op_count: 2,
+        exit: |scalar_body|::ScalarExit::Jump {
+            successor: |scalar_body|::ScalarSuccessor { edge: 2, target: 3, .. }
+        },
+        ..
+    };
+    bufs.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
+        id: 3,
+        first_op: 4,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 3 },
+        ..
+    };
+    bufs.publish_input.blocks.count = 3;
+    bufs.publish_input.block_exts[0] = |canonical_publish|::PublishedBlockExt {
+        block_slot: 1,
+        has_cleanup_override: true,
+        cleanup_count: 1,
+        ..
+    };
+    bufs.publish_input.block_ext_count = 1;
+    bufs.publish_input.cleanup_actions[0] = |canonical_publish|::PublishedCleanupAction { tag: 1, place_id: 2, .. };
+    bufs.publish_input.cleanup_action_count = 1;
+    bufs.publish_input.machines[0].block_ext_count = 1;
+    bufs.publish_input.machines[0].structural_place_count = 2;
+    bufs.publish_input.machines[0].block_count = 3;
+    require_ok(admit(bufs));
+    bufs.publish_input.structural_types[0].multiplicity = 1;
+    bufs.publish_input.struct_op_results[0].multiplicity = 1;
+    bufs.publish_input.struct_op_results[1].multiplicity = 1;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.structural_types[0].multiplicity = 2;
+    bufs.publish_input.struct_op_results[0].multiplicity = 2;
+    bufs.publish_input.struct_op_results[1].multiplicity = 2;
+    bufs.publish_input.cleanup_actions[0].place_id = 1;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.cleanup_actions[0].place_id = 2;
+    bufs.publish_input.block_exts[0].cleanup_count = 0;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.block_exts[0].cleanup_count = 1;
+    bufs.publish_input.struct_args[0].place_id = 2;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.struct_args[0].place_id = 1;
+    bufs.publish_input.struct_args[0].access = 2;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.struct_args[0].access = 1;
     require_ok(admit(bufs));
 }
