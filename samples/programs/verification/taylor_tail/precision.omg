@@ -1,0 +1,18 @@
+use {omega}/language/core/math/exponential_series.omg as sums;
+use {omega}/language/core/math/taylor_sequence.omg as sequence;
+use {omega}/language/core/math/rational_bounds.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+// The caller chooses a positive reciprocal error budget.
+public machine accuracy(
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    precision: |nat|::Nat,
+    more: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |sequence|::partial(|sums|::expansion(factor, gap), precision).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |sequence|::partial(|sums|::expansion(factor, gap), |nat|::add(precision, more)).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|sequence|::partial(|sums|::expansion(factor, gap), precision), |sequence|::partial(|sums|::expansion(factor, gap), |nat|::add(precision, more)), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
+{
+    |sums|::accuracy(factor, gap, precision, more);
+}

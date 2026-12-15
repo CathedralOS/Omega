@@ -1,0 +1,376 @@
+use math/taylor_tail.omg as taylor;
+use proof/foundation.omg as proof;
+use math/nat.omg;
+use math/rat.omg;
+use math/int.omg;
+use math/cauchy.omg;
+use math/rational_bounds.omg;
+
+// Split the longer tail on its own denominator into the old prefix
+// and the additional terms. Reserve witnesses the modulus of convergence.
+machine extra(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (|taylor|::tail(more, factor, divisor, offset)),
+        |nat|::Nat::Succ { prev } -> (|nat|::mul(factor, extra(prev, more, factor, divisor, |nat|::add(offset, divisor))))
+    }
+}
+
+machine prefix(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (|nat|::Nat::Zero),
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::mul(
+                factor,
+                |nat|::add(
+                    |taylor|::bottom(|nat|::add(prev, more), factor, divisor, |nat|::add(offset, divisor)),
+                    prefix(prev, more, factor, divisor, |nat|::add(offset, divisor))
+                )
+            ))
+    }
+}
+
+machine reserve(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (|taylor|::slack(more, factor, divisor, offset)),
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::add(
+                |nat|::mul(offset, |taylor|::bottom(|nat|::add(prev, more), factor, divisor, |nat|::add(offset, divisor))),
+                |nat|::mul(
+                    factor,
+                    |nat|::add(
+                        |nat|::add(
+                            |nat|::mul(|nat|::add(prev, prev), extra(prev, more, factor, divisor, |nat|::add(offset, divisor))),
+                            |nat|::add(
+                                |nat|::add(
+                                    extra(prev, more, factor, divisor, |nat|::add(offset, divisor)),
+                                    extra(prev, more, factor, divisor, |nat|::add(offset, divisor))
+                                ),
+                                extra(prev, more, factor, divisor, |nat|::add(offset, divisor))
+                            )
+                        ),
+                        |nat|::add(
+                            |nat|::add(
+                                reserve(prev, more, factor, divisor, |nat|::add(offset, divisor)),
+                                reserve(prev, more, factor, divisor, |nat|::add(offset, divisor))
+                            ),
+                            reserve(prev, more, factor, divisor, |nat|::add(offset, divisor))
+                        )
+                    )
+                )
+            ))
+    }
+}
+
+machine split_sum(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(|taylor|::tail(|nat|::add(depth, more), factor, divisor, offset), |nat|::add(prefix(depth, more, factor, divisor, offset), extra(depth, more, factor, divisor, offset))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(prefix(depth, more, factor, divisor, offset), |taylor|::bottom(depth, factor, divisor, offset)), |nat|::mul(|taylor|::tail(depth, factor, divisor, offset), |taylor|::bottom(|nat|::add(depth, more), factor, divisor, offset)))
+{
+    transition depth {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> split_sum(prev, more, factor, divisor, |nat|::add(offset, divisor))
+    }
+    machine base() {
+    }
+}
+
+// For d terms already included, every continuation adds at most 1/(d+2).
+machine modulus(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(|taylor|::bottom(|nat|::add(depth, more), factor, divisor, offset), |nat|::add(|nat|::add(|nat|::mul(depth, extra(depth, more, factor, divisor, offset)), |nat|::add(extra(depth, more, factor, divisor, offset), extra(depth, more, factor, divisor, offset))), reserve(depth, more, factor, divisor, offset)))
+{
+    transition depth {
+        |nat|::Nat::Zero -> |taylor|::bound(more, factor, divisor, offset),
+        |nat|::Nat::Succ { prev } -> modulus(prev, more, factor, divisor, |nat|::add(offset, divisor))
+    }
+}
+
+machine fraction(
+    numerator: |nat|::Nat,
+    denominator: |nat|::Nat
+) -> |rat|::Rat {
+    |rat|::Rat {
+        num: |int|::IntPair { pos: numerator, neg: |nat|::Nat::Zero },
+        den: denominator
+    }
+}
+
+machine distance(
+    first_top: |nat|::Nat,
+    first_bottom: |nat|::Nat,
+    last_top: |nat|::Nat,
+    last_bottom: |nat|::Nat,
+    precision: |nat|::Nat,
+    growth: |nat|::Nat,
+    remainder: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::mul(last_top, first_bottom), |nat|::add(|nat|::mul(first_top, last_bottom), growth)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(first_bottom, last_bottom), |nat|::add(|nat|::mul(precision, growth), remainder))
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(fraction(first_top, first_bottom), fraction(last_top, last_bottom), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
+{
+    |nat|::add_zero_right(|nat|::mul(first_top, last_bottom));
+    |nat|::mul_comm(|nat|::mul(first_bottom, last_bottom), |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    |nat|::mul_comm(|nat|::mul(precision, growth), |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    |nat|::add_zero_right(|nat|::mul(first_bottom, last_bottom));
+    |nat|::add_zero_right(|nat|::mul(precision, growth));
+    |rational_bounds|::growth_bound(
+        fraction(first_top, first_bottom),
+        fraction(last_top, last_bottom),
+        precision,
+        |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+        growth,
+        remainder
+    );
+}
+
+machine difference(
+    constant: |nat|::Nat,
+    weight: |nat|::Nat,
+    scale: |nat|::Nat,
+    first: |nat|::Nat,
+    last: |nat|::Nat,
+    initial: |nat|::Nat,
+    retained: |nat|::Nat,
+    total: |nat|::Nat,
+    change: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(total, |nat|::add(retained, change)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(retained, first), |nat|::mul(initial, last))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(|nat|::mul(constant, last), |nat|::mul(weight, |nat|::add(last, total))), |nat|::mul(scale, first)), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(constant, first), |nat|::mul(weight, |nat|::add(first, initial))), |nat|::mul(scale, last)), |nat|::mul(|nat|::mul(|nat|::mul(weight, change), scale), first)))
+{
+}
+
+machine budget(
+    weight: |nat|::Nat,
+    scale: |nat|::Nat,
+    room: |nat|::Nat,
+    first: |nat|::Nat,
+    last: |nat|::Nat,
+    change: |nat|::Nat,
+    spare: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(scale, |nat|::add(weight, room)), |proof|::Identity::<|nat|::Nat>(last, |nat|::add(|nat|::add(|nat|::mul(precision, change), |nat|::add(change, change)), spare))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(scale, first), |nat|::mul(scale, last)), |nat|::add(|nat|::mul(precision, |nat|::mul(|nat|::mul(|nat|::mul(weight, change), scale), first)), |nat|::mul(|nat|::mul(scale, first), |nat|::add(|nat|::mul(room, last), |nat|::mul(weight, |nat|::add(|nat|::add(change, change), spare))))))
+{
+}
+
+// Apply the same translation and scaling to both partial sums.
+// The nonnegative room shows that the scale is at least the weight.
+machine transport(
+    constant: |nat|::Nat,
+    weight: |nat|::Nat,
+    scale: |nat|::Nat,
+    room: |nat|::Nat,
+    first: |nat|::Nat,
+    last: |nat|::Nat,
+    initial: |nat|::Nat,
+    retained: |nat|::Nat,
+    total: |nat|::Nat,
+    change: |nat|::Nat,
+    spare: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(total, |nat|::add(retained, change)), |proof|::Identity::<|nat|::Nat>(scale, |nat|::add(weight, room)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(retained, first), |nat|::mul(initial, last)), |proof|::Identity::<|nat|::Nat>(last, |nat|::add(|nat|::add(|nat|::mul(precision, change), |nat|::add(change, change)), spare))
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(fraction(|nat|::add(|nat|::mul(constant, first), |nat|::mul(weight, |nat|::add(first, initial))), |nat|::mul(scale, first)), fraction(|nat|::add(|nat|::mul(constant, last), |nat|::mul(weight, |nat|::add(last, total))), |nat|::mul(scale, last)), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
+{
+    difference(constant, weight, scale, first, last, initial, retained, total, change);
+    budget(weight, scale, room, first, last, change, spare, precision);
+    distance(
+        |nat|::add(|nat|::mul(constant, first), |nat|::mul(weight, |nat|::add(first, initial))),
+        |nat|::mul(scale, first),
+        |nat|::add(|nat|::mul(constant, last), |nat|::mul(weight, |nat|::add(last, total))),
+        |nat|::mul(scale, last),
+        precision,
+        |nat|::mul(|nat|::mul(|nat|::mul(weight, change), scale), first),
+        |nat|::mul(|nat|::mul(scale, first), |nat|::add(|nat|::mul(room, last), |nat|::mul(weight, |nat|::add(|nat|::add(change, change), spare))))
+    );
+}
+
+public data Series {
+    factor: |nat|::Nat;
+    divisor: |nat|::Nat;
+    offset: |nat|::Nat;
+    constant: |nat|::Nat;
+    weight: |nat|::Nat;
+    scale: |nat|::Nat;
+    room: |nat|::Nat;
+}
+
+public machine partial(
+    series: Series,
+    depth: |nat|::Nat
+) -> |rat|::Rat {
+    let product: |nat|::Nat = |taylor|::bottom(depth, series.factor, series.divisor, series.offset);
+    let rest: |nat|::Nat = |taylor|::tail(depth, series.factor, series.divisor, series.offset);
+    fraction(|nat|::add(|nat|::mul(series.constant, product), |nat|::mul(series.weight, |nat|::add(product, rest))), |nat|::mul(series.scale, product))
+}
+
+public machine extension(
+    series: Series,
+    depth: |nat|::Nat,
+    more: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(series.scale, |nat|::add(series.weight, series.room))
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(partial(series, depth), partial(series, |nat|::add(depth, more)), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, depth), |nat|::Nat::Zero)
+{
+    let factor: |nat|::Nat = series.factor;
+    let divisor: |nat|::Nat = series.divisor;
+    let offset: |nat|::Nat = series.offset;
+    split_sum(depth, more, factor, divisor, offset);
+    modulus(depth, more, factor, divisor, offset);
+    transport(
+        series.constant,
+        series.weight,
+        series.scale,
+        series.room,
+        |taylor|::bottom(depth, factor, divisor, offset),
+        |taylor|::bottom(|nat|::add(depth, more), factor, divisor, offset),
+        |taylor|::tail(depth, factor, divisor, offset),
+        prefix(depth, more, factor, divisor, offset),
+        |taylor|::tail(|nat|::add(depth, more), factor, divisor, offset),
+        extra(depth, more, factor, divisor, offset),
+        reserve(depth, more, factor, divisor, offset),
+        depth
+    );
+}
+
+public machine positive_sum(
+    left: |nat|::Nat,
+    right: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, left), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(left, right)), |nat|::Nat::Zero)
+{
+    transition left {
+        |nat|::Nat::Zero -> impossible(),
+        |nat|::Nat::Succ { prev } -> step(prev, right)
+    }
+    machine impossible() {
+        _ = |nat|::not_succ_le_zero(|nat|::Nat::Zero);
+    }
+    machine step(
+        prev: |nat|::Nat,
+        right: |nat|::Nat
+    ) {
+        _ = |nat|::le_one_succ(|nat|::add(prev, right));
+    }
+}
+
+public machine positive_product(
+    left: |nat|::Nat,
+    right: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, left), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, right), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::mul(left, right)), |nat|::Nat::Zero)
+{
+    transition left {
+        |nat|::Nat::Zero -> impossible(),
+        |nat|::Nat::Succ { prev } -> step(prev, right)
+    }
+    machine impossible() {
+        _ = |nat|::not_succ_le_zero(|nat|::Nat::Zero);
+    }
+    machine step(
+        prev: |nat|::Nat,
+        right: |nat|::Nat
+    ) {
+        positive_sum(right, |nat|::mul(prev, right));
+    }
+}
+
+machine positive_divisors(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, offset), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |taylor|::bottom(depth, factor, divisor, offset)), |nat|::Nat::Zero)
+{
+    transition offset {
+        |nat|::Nat::Zero -> impossible(),
+        |nat|::Nat::Succ { prev } -> step(depth, factor, divisor, prev)
+    }
+    machine impossible() {
+        _ = |nat|::not_succ_le_zero(|nat|::Nat::Zero);
+    }
+    machine step(
+        depth: |nat|::Nat,
+        factor: |nat|::Nat,
+        divisor: |nat|::Nat,
+        prev: |nat|::Nat
+    ) {
+        |taylor|::positive_bottom(depth, factor, divisor, prev);
+        _ = |nat|::le_one_succ(|taylor|::predecessor(depth, factor, divisor, prev));
+    }
+}
+
+public machine samples(
+    series: Series
+) -> |cauchy|::Samples {
+    let sequence: |cauchy|::Sequence<Series, partial> = |cauchy|::Sequence { state: series };
+    transition {
+        _ -> (|cauchy|::pack::<Series, partial>(sequence))
+    }
+}
+
+public machine positive(
+    series: Series,
+    depth: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.scale), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.offset), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, partial(series, depth).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |cauchy|::sample(samples(series), depth).den), |nat|::Nat::Zero)
+{
+    positive_divisors(depth, series.factor, series.divisor, series.offset);
+    positive_product(series.scale, |taylor|::bottom(depth, series.factor, series.divisor, series.offset));
+}
+
+public machine regular(
+    series: Series,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.scale), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, series.offset), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(series.scale, |nat|::add(series.weight, series.room))
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|cauchy|::sample(samples(series), first), |cauchy|::sample(samples(series), second), |nat|::add(first, second), |nat|::mul(first, second)), |nat|::Nat::Zero)
+{
+    let depth: |nat|::Nat = |nat|::add(first, second);
+    extension(series, first, second);
+    extension(series, second, first);
+    |nat|::add_comm(second, first);
+    positive(series, depth);
+    |rational_bounds|::common_sample(partial(series, first), partial(series, depth), partial(series, second), first, second);
+}
