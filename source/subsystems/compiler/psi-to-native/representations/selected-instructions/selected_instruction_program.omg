@@ -121,7 +121,7 @@ public const REWRITE_REFUSAL_INVALID_SPAN: u32 = 204u32;
 public const REWRITE_REFUSAL_INVALID_CONDITION: u32 = 205u32;
 
 public const MAX_SELECTED_FUNCTIONS: u64 = 8u64;
-public const MAX_SELECTED_INSTRUCTIONS: u64 = 64u64;
+public const MAX_SELECTED_INSTRUCTIONS: u64 = MAX_SELECTED_FUNCTIONS * 64u64;
 public const MAX_SELECTED_BLOCKS: u64 = MAX_SELECTED_INSTRUCTIONS;
 
 public data SelectedFunctionEntry [copy] {
@@ -214,7 +214,7 @@ public data SelectedInstructionProgram {
     body_facts_digest: u64;
     functions: [SelectedFunctionEntry; 8];
     blocks: [SelectedBlockEntry; MAX_SELECTED_BLOCKS];
-    instructions: [SelectedInstructionEntry; 64];
+    instructions: [SelectedInstructionEntry; MAX_SELECTED_INSTRUCTIONS];
     terminators: [SelectedTerminatorEntry; MAX_SELECTED_BLOCKS];
 }
 

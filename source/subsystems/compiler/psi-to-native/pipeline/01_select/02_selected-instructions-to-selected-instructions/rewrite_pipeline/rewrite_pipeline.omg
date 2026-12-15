@@ -2400,12 +2400,15 @@ machine rewrite_block_instructions_loop(
     cursor: u64,
     block_end: u64,
     constants: @mutable ConstantTrackTable,
-    flag_defs: @mutable [u64; 64],
+    flag_defs: @mutable [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS],
     flag_def_count: u64,
-    flag_clobbers: @mutable [u64; 64],
+    flag_clobbers: @mutable [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS],
     flag_clobber_count: u64
 ) -> u32
-    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && flag_def_count <= 64u64 && flag_clobber_count <= 64u64
+    requires cursor <= block_end
+        && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && flag_def_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && flag_clobber_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by block_end - cursor
 {
     transition cursor < block_end {
@@ -2482,7 +2485,7 @@ machine rewrite_block_instructions_loop(
             match inst.register_class > |selected_ir|::SEL_REG_CLASS_VEC128 {
                 true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_REG_CLASS, cursor),
                 false -> {
-                    let next_flag_def_count: u64 = match inst.writes_flags && flag_def_count < 64u64 {
+                    let next_flag_def_count: u64 = match inst.writes_flags && flag_def_count < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
                         true -> {
                             flag_defs[flag_def_count] = 1u64;
                             flag_def_count + 1u64
@@ -2490,7 +2493,7 @@ machine rewrite_block_instructions_loop(
                         false -> flag_def_count
                     };
                     let next_flag_clobber_count: u64 = match (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
-                            && flag_clobber_count < 64u64 {
+                            && flag_clobber_count < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
                         true -> {
                             flag_clobbers[flag_clobber_count] = 2u64;
                             flag_clobber_count + 1u64
@@ -4024,8 +4027,8 @@ machine rewrite_blocks_loop(
                 false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_cursor),
                 true -> {
                     clear_constant_track(constants);
-                    mutable flag_defs: [u64; 64];
-                    mutable flag_clobbers: [u64; 64];
+                    mutable flag_defs: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+                    mutable flag_clobbers: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
                     let block_status: u32 = rewrite_block_instructions_loop(
                         program,
                         addr_arch,

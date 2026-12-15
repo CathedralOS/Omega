@@ -848,7 +848,10 @@ machine scan_reverse(
     kills: u64,
     emit: bool
 )
-    requires word < 2u64 && block < |selected_ir|::MAX_SELECTED_BLOCKS && start <= 64u64 && remaining <= 64u64 - start
+    requires word < 2u64
+        && block < |selected_ir|::MAX_SELECTED_BLOCKS
+        && start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && remaining <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -986,7 +989,7 @@ machine scan_blocks(
             };
             let first: u64 = row.instructions_start;
             let length: u64 = row.instructions_len;
-            transition first <= 64u64 && length <= 64u64 - first {
+            transition first <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
                     scan_reverse(program, state, word, block, first, length, exit_mask | condition, 0u64, emit);

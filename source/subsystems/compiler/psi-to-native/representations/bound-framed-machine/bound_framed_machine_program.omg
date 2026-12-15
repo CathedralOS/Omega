@@ -22,7 +22,7 @@ public const ALLOC_REFUSAL_FRAME_ALIGNMENT: u32 = 307u32;
 public const ALLOC_REFUSAL_CAPACITY: u32 = 308u32;
 
 public const MAX_BOUND_FUNCTIONS: u64 = 8u64;
-public const MAX_BOUND_INSTRUCTIONS: u64 = 64u64;
+public const MAX_BOUND_INSTRUCTIONS: u64 = MAX_BOUND_FUNCTIONS * 64u64;
 public const MAX_BOUND_BLOCKS: u64 = MAX_BOUND_INSTRUCTIONS;
 
 // Entry moves run after saving the caller state and before any branch target.
@@ -132,7 +132,7 @@ public data BoundFramedMachineProgram {
     functions: [BoundFunctionEntry; 8];
     parameter_moves: [ParameterMove; 64];
     blocks: [BoundBlockEntry; MAX_BOUND_BLOCKS];
-    instructions: [BoundInstructionEntry; 64];
+    instructions: [BoundInstructionEntry; MAX_BOUND_INSTRUCTIONS];
     terminators: [BoundTerminatorEntry; MAX_BOUND_BLOCKS];
 }
 
