@@ -311,6 +311,22 @@ public machine test_stored_slice_binds_only_explicit_uses_of_the_owning_lifetime
     tables.type_references.nodes[4] = borrow(1, shared, outer);
     tables.text.sources[0].generation = 2;
     check_view(source, @tables, single, false, @mutable resolved);
+
+    // The field still belongs to its case. Its borrow names the sum's binder.
+    tables.text.sources[0].generation = 1;
+    tables.payload_fields[0] = |decl|::DataField { name: make_ident(19, 23), type_reference: make_handle(4), .. };
+    tables.payload_field_count = 1;
+    tables.data_members[0] = |decl|::DataMember::Variant { name: make_ident(10, 14), payload: single, .. };
+    check_view(source, @tables, single, true, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(1, shared, make_ident(34, 39));
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(1, shared, outer);
+    tables.data_members[0] = |decl|::DataMember::Variant {
+        name: make_ident(10, 14),
+        payload: |rel|::page_handle_span(0, 1, 2),
+        ..
+    };
+    check_view(source, @tables, single, false, @mutable resolved);
 }
 
 machine borrow(
@@ -344,8 +360,13 @@ machine check_view(
         ..
     };
     let owner: u32 = |resolver|::index_data_definition(source, tables, definition, 0, resolved);
-    let field: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, 0, |rside|::KIND_FIELD);
     require_ok(|resolver|::is_ok(resolved) && owner != 0);
+    let parent: u32 = match tables.data_members[0] in |decl|::DataMember::Variant {
+        true -> |rside|::find_child_by_decl_and_kind(resolved, owner, 0, |rside|::KIND_VARIANT),
+        false -> owner
+    };
+    require_ok(parent != 0);
+    let field: u32 = |rside|::find_child_by_decl_and_kind(resolved, parent, 0, |rside|::KIND_FIELD);
     transition field > 0 && (field as u64) <= resolved.stored_view_owner.length {
         true -> {
             let actual: u32 = resolved.stored_view_owner[(field - 1) as u64];
