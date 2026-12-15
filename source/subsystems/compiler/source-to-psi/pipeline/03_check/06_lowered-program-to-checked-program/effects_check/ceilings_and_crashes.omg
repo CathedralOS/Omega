@@ -93,6 +93,7 @@ public const DETAIL_STATIC_GENERIC_WRITE_FRAME_MISMATCH: u16 = 78u16;
 public const DETAIL_STATIC_GENERIC_COMMITMENT_MISMATCH: u16 = 79u16;
 public const DETAIL_STATIC_SUBSTITUTION_CHANGED_CALLEE: u16 = 80u16;
 public const DETAIL_STATIC_CALLBACK_LOST_BOUND: u16 = 81u16;
+public const DETAIL_ANALYSIS_INCOMPLETE: u16 = 82u16;
 
 // ============================================================================
 // Ceiling axes, envelope kinds, entries, callees, and constructs
@@ -970,6 +971,76 @@ machine union_u64_subrange_checked(
     match start_index <= end_index && end_index <= source_values.length {
         true -> union_u64_range(source_values, start_index, end_index, output_buffer, current_count),
         false -> current_count
+    }
+}
+
+data UnionU64Result [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine union_one_u64_strict(
+    output_buffer: @mutable [u64],
+    current_count: u64,
+    candidate_value: u64
+) -> UnionU64Result
+    requires current_count <= output_buffer.length
+    ensures result.count <= output_buffer.length
+{
+    let already_present: bool = binary_search_u64_range(output_buffer, 0u64, current_count, candidate_value);
+    match already_present {
+        true -> UnionU64Result { ok: true, count: current_count },
+        false ->
+            match current_count < output_buffer.length {
+                false -> UnionU64Result { ok: false, count: current_count },
+                true -> {
+                    _ = insert_sorted_u64_shift(output_buffer, current_count, candidate_value);
+                    UnionU64Result { ok: true, count: current_count + 1u64 }
+                }
+            }
+    }
+}
+
+machine union_u64_range_strict(
+    source_values: @[u64],
+    source_index: u64,
+    source_end: u64,
+    output_buffer: @mutable [u64],
+    current_count: u64
+) -> UnionU64Result
+    requires source_index <= source_end
+    requires source_end <= source_values.length
+    requires current_count <= output_buffer.length
+    ensures result.count <= output_buffer.length
+    terminates by source_end - source_index
+{
+    transition source_index == source_end {
+        true -> UnionU64Result { ok: true, count: current_count },
+        false -> {
+            let step: UnionU64Result = union_one_u64_strict(output_buffer, current_count, source_values[source_index]);
+            match step.ok {
+                false -> step,
+                true -> union_u64_range_strict(source_values, source_index + 1u64, source_end, output_buffer, step.count)
+            }
+        }
+    }
+}
+
+machine union_u64_subrange_strict(
+    source_values: @[u64],
+    range_start: u32,
+    range_end: u32,
+    output_buffer: @mutable [u64],
+    current_count: u64
+) -> UnionU64Result
+    requires current_count <= output_buffer.length
+    ensures result.count <= output_buffer.length
+{
+    let start_index: u64 = range_start as u64;
+    let end_index: u64 = range_end as u64;
+    match start_index <= end_index && end_index <= source_values.length {
+        true -> union_u64_range_strict(source_values, start_index, end_index, output_buffer, current_count),
+        false -> UnionU64Result { ok: false, count: current_count }
     }
 }
 
@@ -3638,6 +3709,12 @@ data WorklistStepOut [copy] {
     service_count: u64;
 }
 
+data RefinementStepOut [copy] {
+    ok: bool;
+    worklist_length: u64;
+    service_count: u64;
+}
+
 machine union_refinement_boundary_services(
     boundary_index: u64,
     boundaries: @[BoundaryCeilingRecord],
@@ -3645,18 +3722,18 @@ machine union_refinement_boundary_services(
     service_pool: @[u64],
     output_services: @mutable [u64],
     service_count: u64
-) -> u64
+) -> UnionU64Result
     requires boundary_count <= boundaries.length
     requires service_count <= output_services.length
-    ensures result <= output_services.length
+    ensures result.count <= output_services.length
 {
     match boundary_index < boundary_count {
-        false -> service_count,
+        false -> UnionU64Result { ok: false, count: service_count },
         true -> {
             let boundary: BoundaryCeilingRecord = boundaries[boundary_index];
             match boundary.service_reach_is_installation_bound {
-                true -> service_count,
-                false -> union_u64_subrange_checked(service_pool, boundary.published_reach_start, boundary.published_reach_end, output_services, service_count)
+                true -> UnionU64Result { ok: true, count: service_count },
+                false -> union_u64_subrange_strict(service_pool, boundary.published_reach_start, boundary.published_reach_end, output_services, service_count)
             }
         }
     }
@@ -3674,7 +3751,7 @@ machine push_refinement_edges_step(
     worklist_length: u64,
     output_services: @mutable [u64],
     service_count: u64
-) -> WorklistStepOut
+) -> RefinementStepOut
     requires edge_index <= edge_end
     requires edge_end <= edges.length
     requires boundary_count <= boundaries.length
@@ -3685,7 +3762,8 @@ machine push_refinement_edges_step(
     terminates by edge_end - edge_index
 {
     transition edge_index == edge_end {
-        true -> WorklistStepOut {
+        true -> RefinementStepOut {
+                ok: true,
                 worklist_length: worklist_length,
                 service_count: service_count
             },
@@ -3694,7 +3772,7 @@ machine push_refinement_edges_step(
             match edge.target_kind == CALLEE_BOUNDARY {
                 true -> {
                     let boundary_index: u64 = edge.target_index as u64;
-                    let next_services: u64 = union_refinement_boundary_services(
+                    let next_services: UnionU64Result = union_refinement_boundary_services(
                         boundary_index,
                         boundaries,
                         boundary_count,
@@ -3702,30 +3780,13 @@ machine push_refinement_edges_step(
                         output_services,
                         service_count
                     );
-                    push_refinement_edges_step(
-                        edges,
-                        edge_index + 1u64,
-                        edge_end,
-                        boundaries,
-                        boundary_count,
-                        machine_count,
-                        service_pool,
-                        worklist,
-                        worklist_length,
-                        output_services,
-                        next_services
-                    )
-                },
-                false ->
-                    match edge.has_required_contract || edge.target_kind == CALLEE_SELECTED {
-                        true -> {
-                            let next_services: u64 = union_u64_subrange_checked(
-                                service_pool,
-                                edge.contract_reach_start,
-                                edge.contract_reach_end,
-                                output_services,
-                                service_count
-                            );
+                    match next_services.ok {
+                        false -> RefinementStepOut {
+                                ok: false,
+                                worklist_length: worklist_length,
+                                service_count: next_services.count
+                            },
+                        true ->
                             push_refinement_edges_step(
                                 edges,
                                 edge_index + 1u64,
@@ -3737,28 +3798,67 @@ machine push_refinement_edges_step(
                                 worklist,
                                 worklist_length,
                                 output_services,
-                                next_services
+                                next_services.count
                             )
+                    }
+                },
+                false ->
+                    match edge.has_required_contract || edge.target_kind == CALLEE_SELECTED {
+                        true -> {
+                            let next_services: UnionU64Result = union_u64_subrange_strict(
+                                service_pool,
+                                edge.contract_reach_start,
+                                edge.contract_reach_end,
+                                output_services,
+                                service_count
+                            );
+                            match next_services.ok {
+                                false -> RefinementStepOut {
+                                        ok: false,
+                                        worklist_length: worklist_length,
+                                        service_count: next_services.count
+                                    },
+                                true ->
+                                    push_refinement_edges_step(
+                                        edges,
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        boundaries,
+                                        boundary_count,
+                                        machine_count,
+                                        service_pool,
+                                        worklist,
+                                        worklist_length,
+                                        output_services,
+                                        next_services.count
+                                    )
+                            }
                         },
                         false -> {
                             let target_machine_index: u64 = edge.target_index as u64;
-                            let next_worklist_length: u64 = match target_machine_index < machine_count {
-                                true -> push_u32_item(worklist, worklist_length, edge.target_index),
-                                false -> worklist_length
-                            };
-                            push_refinement_edges_step(
-                                edges,
-                                edge_index + 1u64,
-                                edge_end,
-                                boundaries,
-                                boundary_count,
-                                machine_count,
-                                service_pool,
-                                worklist,
-                                next_worklist_length,
-                                output_services,
-                                service_count
-                            )
+                            match target_machine_index < machine_count && worklist_length < worklist.length {
+                                false -> RefinementStepOut {
+                                        ok: false,
+                                        worklist_length: worklist_length,
+                                        service_count: service_count
+                                    },
+                                true -> {
+                                    worklist[worklist_length] = edge.target_index;
+                                    push_refinement_edges_step(
+                                        edges,
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        boundaries,
+                                        boundary_count,
+                                        machine_count,
+                                        service_pool,
+                                        worklist,
+                                        worklist_length + 1u64,
+                                        output_services,
+                                        service_count
+                                    )
+                                }
+                            }
                         }
                     }
             }
@@ -3788,114 +3888,45 @@ machine refinement_reach_worklist_loop(
     requires service_count <= output_services.length
     terminates by step_budget
 {
-    transition worklist_length == 0u64 || step_budget == 0u64 {
+    transition worklist_length == 0u64 {
         true -> ReachClosureResult { refusal: make_ok_refusal(), service_count: service_count },
-        false -> {
-            let remaining_length: u64 = worklist_length - 1u64;
-            let node_index: u64 = worklist[remaining_length] as u64;
-            match node_index < machine_count {
-                false ->
-                    refinement_reach_worklist_loop(
-                        step_budget - 1u64,
-                        remaining_length,
-                        nodes,
-                        machine_count,
-                        edges,
-                        boundaries,
-                        boundary_count,
-                        service_pool,
-                        from_machine_id,
-                        visited,
-                        worklist,
-                        output_services,
-                        service_count
-                    ),
-                true -> {
-                    let node: RefinementMachineNode = nodes[node_index];
-                    match node.has_declared_service_reach {
-                        true -> {
-                            let next_services: u64 = union_u64_subrange_checked(
-                                service_pool,
-                                node.published_reach_start,
-                                node.published_reach_end,
-                                output_services,
-                                service_count
-                            );
-                            refinement_reach_worklist_loop(
-                                step_budget - 1u64,
-                                remaining_length,
-                                nodes,
-                                machine_count,
-                                edges,
-                                boundaries,
-                                boundary_count,
-                                service_pool,
-                                from_machine_id,
-                                visited,
-                                worklist,
-                                output_services,
-                                next_services
-                            )
-                        },
+        false ->
+            match step_budget == 0u64 {
+                true ->
+                    ReachClosureResult {
+                        refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, from_machine_id, CONSTRUCT_MACHINE, from_machine_id),
+                        service_count: service_count
+                    },
+                false -> {
+                    let remaining_length: u64 = worklist_length - 1u64;
+                    let node_index: u64 = worklist[remaining_length] as u64;
+                    match node_index < machine_count {
                         false ->
-                            match visited[node_index] {
-                                true ->
-                                    refinement_reach_worklist_loop(
-                                        step_budget - 1u64,
-                                        remaining_length,
-                                        nodes,
-                                        machine_count,
-                                        edges,
-                                        boundaries,
-                                        boundary_count,
+                            ReachClosureResult {
+                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, from_machine_id, CONSTRUCT_MACHINE, from_machine_id),
+                                service_count: service_count
+                            },
+                        true -> {
+                            let node: RefinementMachineNode = nodes[node_index];
+                            match node.has_declared_service_reach {
+                                true -> {
+                                    let next_services: UnionU64Result = union_u64_subrange_strict(
                                         service_pool,
-                                        from_machine_id,
-                                        visited,
-                                        worklist,
+                                        node.published_reach_start,
+                                        node.published_reach_end,
                                         output_services,
                                         service_count
-                                    ),
-                                false -> {
-                                    visited[node_index] = true;
-                                    match node.blocks_empty {
-                                        true ->
+                                    );
+                                    match next_services.ok {
+                                        false ->
                                             ReachClosureResult {
-                                                refusal: make_foreign_fault(DETAIL_NO_OPERATIONAL_ENVELOPE, from_machine_id, CONSTRUCT_MACHINE, node.machine_id),
-                                                service_count: service_count
+                                                refusal: make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, from_machine_id, CONSTRUCT_MACHINE, node.machine_id),
+                                                service_count: next_services.count
                                             },
-                                        false -> {
-                                            let after_direct: u64 = union_u64_subrange_checked(
-                                                service_pool,
-                                                node.direct_service_start,
-                                                node.direct_service_end,
-                                                output_services,
-                                                service_count
-                                            );
-                                            let edge_begin: u64 = node.call_edge_start as u64;
-                                            let edge_finish: u64 = node.call_edge_end as u64;
-                                            let step_out: WorklistStepOut = match edge_begin <= edge_finish && edge_finish <= edges.length {
-                                                true ->
-                                                    push_refinement_edges_step(
-                                                        edges,
-                                                        edge_begin,
-                                                        edge_finish,
-                                                        boundaries,
-                                                        boundary_count,
-                                                        machine_count,
-                                                        service_pool,
-                                                        worklist,
-                                                        remaining_length,
-                                                        output_services,
-                                                        after_direct
-                                                    ),
-                                                false -> WorklistStepOut {
-                                                        worklist_length: remaining_length,
-                                                        service_count: after_direct
-                                                    }
-                                            };
+                                        true ->
                                             refinement_reach_worklist_loop(
                                                 step_budget - 1u64,
-                                                step_out.worklist_length,
+                                                remaining_length,
                                                 nodes,
                                                 machine_count,
                                                 edges,
@@ -3906,16 +3937,129 @@ machine refinement_reach_worklist_loop(
                                                 visited,
                                                 worklist,
                                                 output_services,
-                                                step_out.service_count
+                                                next_services.count
                                             )
+                                    }
+                                },
+                                false ->
+                                    match visited[node_index] {
+                                        true ->
+                                            refinement_reach_worklist_loop(
+                                                step_budget - 1u64,
+                                                remaining_length,
+                                                nodes,
+                                                machine_count,
+                                                edges,
+                                                boundaries,
+                                                boundary_count,
+                                                service_pool,
+                                                from_machine_id,
+                                                visited,
+                                                worklist,
+                                                output_services,
+                                                service_count
+                                            ),
+                                        false -> {
+                                            visited[node_index] = true;
+                                            match node.blocks_empty {
+                                                true ->
+                                                    ReachClosureResult {
+                                                        refusal: make_foreign_fault(
+                                                            DETAIL_NO_OPERATIONAL_ENVELOPE,
+                                                            from_machine_id,
+                                                            CONSTRUCT_MACHINE,
+                                                            node.machine_id
+                                                        ),
+                                                        service_count: service_count
+                                                    },
+                                                false -> {
+                                                    let after_direct: UnionU64Result = union_u64_subrange_strict(
+                                                        service_pool,
+                                                        node.direct_service_start,
+                                                        node.direct_service_end,
+                                                        output_services,
+                                                        service_count
+                                                    );
+                                                    match after_direct.ok {
+                                                        false ->
+                                                            ReachClosureResult {
+                                                                refusal: make_foreign_fault(
+                                                                    DETAIL_ANALYSIS_INCOMPLETE,
+                                                                    from_machine_id,
+                                                                    CONSTRUCT_MACHINE,
+                                                                    node.machine_id
+                                                                ),
+                                                                service_count: after_direct.count
+                                                            },
+                                                        true -> {
+                                                            let edge_begin: u64 = node.call_edge_start as u64;
+                                                            let edge_finish: u64 = node.call_edge_end as u64;
+                                                            match edge_begin <= edge_finish && edge_finish <= edges.length {
+                                                                false ->
+                                                                    ReachClosureResult {
+                                                                        refusal: make_foreign_fault(
+                                                                            DETAIL_ANALYSIS_INCOMPLETE,
+                                                                            from_machine_id,
+                                                                            CONSTRUCT_MACHINE,
+                                                                            node.machine_id
+                                                                        ),
+                                                                        service_count: after_direct.count
+                                                                    },
+                                                                true -> {
+                                                                    let step_out: RefinementStepOut = push_refinement_edges_step(
+                                                                        edges,
+                                                                        edge_begin,
+                                                                        edge_finish,
+                                                                        boundaries,
+                                                                        boundary_count,
+                                                                        machine_count,
+                                                                        service_pool,
+                                                                        worklist,
+                                                                        remaining_length,
+                                                                        output_services,
+                                                                        after_direct.count
+                                                                    );
+                                                                    match step_out.ok {
+                                                                        false ->
+                                                                            ReachClosureResult {
+                                                                                refusal: make_foreign_fault(
+                                                                                    DETAIL_ANALYSIS_INCOMPLETE,
+                                                                                    from_machine_id,
+                                                                                    CONSTRUCT_MACHINE,
+                                                                                    node.machine_id
+                                                                                ),
+                                                                                service_count: step_out.service_count
+                                                                            },
+                                                                        true ->
+                                                                            refinement_reach_worklist_loop(
+                                                                                step_budget - 1u64,
+                                                                                step_out.worklist_length,
+                                                                                nodes,
+                                                                                machine_count,
+                                                                                edges,
+                                                                                boundaries,
+                                                                                boundary_count,
+                                                                                service_pool,
+                                                                                from_machine_id,
+                                                                                visited,
+                                                                                worklist,
+                                                                                output_services,
+                                                                                step_out.service_count
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -6246,27 +6390,32 @@ machine validate_single_callback_argument(
     }
 }
 
+data ArgPushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine push_argument_range_to_stack(
     argument_index: u64,
     argument_end: u64,
     pending_stack: @mutable [u32],
     stack_length: u64
-) -> u64
+) -> ArgPushResult
     requires argument_index <= argument_end
     requires argument_end <= 4294967295u64
     requires stack_length <= pending_stack.length
-    ensures result <= pending_stack.length
+    ensures result.len <= pending_stack.length
     terminates by argument_end - argument_index
 {
     transition argument_index == argument_end {
-        true -> stack_length,
+        true -> ArgPushResult { ok: true, len: stack_length },
         false ->
             match stack_length < pending_stack.length {
                 true -> {
                     pending_stack[stack_length] = argument_index as u32;
                     push_argument_range_to_stack(argument_index + 1u64, argument_end, pending_stack, stack_length + 1u64)
                 },
-                false -> stack_length
+                false -> ArgPushResult { ok: false, len: stack_length }
             }
     }
 }
@@ -6292,67 +6441,63 @@ machine validate_application_args_dfs(
     requires stack_length <= pending_stack.length
     terminates by step_budget
 {
-    transition stack_length == 0u64 || step_budget == 0u64 {
+    transition stack_length == 0u64 {
         true -> make_ok_refusal(),
-        false -> {
-            let remaining_length: u64 = stack_length - 1u64;
-            let argument_index: u64 = pending_stack[remaining_length] as u64;
-            match argument_index < argument_count {
-                false ->
-                    validate_application_args_dfs(
-                        step_budget - 1u64,
-                        remaining_length,
-                        caller_machine_id,
-                        arguments,
-                        argument_count,
-                        requirement_decls,
-                        requirement_decl_count,
-                        conformances,
-                        conformance_count,
-                        parameters,
-                        parameter_count,
-                        pending_stack
-                    ),
-                true -> {
-                    let argument: StaticReachArgumentRow = arguments[argument_index];
-                    let argument_refusal: CeilingRefusal = validate_single_callback_argument(
-                        caller_machine_id,
-                        argument,
-                        requirement_decls,
-                        requirement_decl_count,
-                        conformances,
-                        conformance_count,
-                        parameters,
-                        parameter_count
-                    );
-                    match argument_refusal.reason != REFUSAL_OK {
-                        true -> argument_refusal,
-                        false -> {
-                            let child_begin: u64 = argument.child_start as u64;
-                            let child_finish: u64 = argument.child_end as u64;
-                            let next_stack_length: u64 = match child_begin <= child_finish && child_finish <= argument_count {
-                                true -> push_argument_range_to_stack(child_begin, child_finish, pending_stack, remaining_length),
-                                false -> remaining_length
-                            };
-                            validate_application_args_dfs(
-                                step_budget - 1u64,
-                                next_stack_length,
+        false ->
+            match step_budget == 0u64 {
+                true -> make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
+                false -> {
+                    let remaining_length: u64 = stack_length - 1u64;
+                    let argument_index: u64 = pending_stack[remaining_length] as u64;
+                    match argument_index < argument_count {
+                        false -> make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
+                        true -> {
+                            let argument: StaticReachArgumentRow = arguments[argument_index];
+                            let argument_refusal: CeilingRefusal = validate_single_callback_argument(
                                 caller_machine_id,
-                                arguments,
-                                argument_count,
+                                argument,
                                 requirement_decls,
                                 requirement_decl_count,
                                 conformances,
                                 conformance_count,
                                 parameters,
-                                parameter_count,
-                                pending_stack
-                            )
+                                parameter_count
+                            );
+                            match argument_refusal.reason != REFUSAL_OK {
+                                true -> argument_refusal,
+                                false -> {
+                                    let child_begin: u64 = argument.child_start as u64;
+                                    let child_finish: u64 = argument.child_end as u64;
+                                    match child_begin <= child_finish && child_finish <= argument_count {
+                                        false -> make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
+                                        true -> {
+                                            let pushed: ArgPushResult = push_argument_range_to_stack(child_begin, child_finish, pending_stack, remaining_length);
+                                            match pushed.ok {
+                                                false -> make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
+                                                true ->
+                                                    validate_application_args_dfs(
+                                                        step_budget - 1u64,
+                                                        pushed.len,
+                                                        caller_machine_id,
+                                                        arguments,
+                                                        argument_count,
+                                                        requirement_decls,
+                                                        requirement_decl_count,
+                                                        conformances,
+                                                        conformance_count,
+                                                        parameters,
+                                                        parameter_count,
+                                                        pending_stack
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -6385,42 +6530,49 @@ machine validate_static_applications_step(
             let application: StaticReachApplicationRow = applications[application_index];
             let argument_begin: u64 = application.argument_start as u64;
             let argument_finish: u64 = application.argument_end as u64;
-            let initial_stack_length: u64 = match argument_begin <= argument_finish && argument_finish <= argument_count {
-                true -> push_argument_range_to_stack(argument_begin, argument_finish, pending_stack, 0u64),
-                false -> 0u64
-            };
-            let step_budget: u64 = (argument_count * 2u64) + 16u64;
-            let application_refusal: CeilingRefusal = validate_application_args_dfs(
-                step_budget,
-                initial_stack_length,
-                application.caller_machine_id,
-                arguments,
-                argument_count,
-                requirement_decls,
-                requirement_decl_count,
-                conformances,
-                conformance_count,
-                parameters,
-                parameter_count,
-                pending_stack
-            );
-            match application_refusal.reason != REFUSAL_OK {
-                true -> application_refusal,
-                false ->
-                    validate_static_applications_step(
-                        applications,
-                        application_index + 1u64,
-                        application_count,
-                        arguments,
-                        argument_count,
-                        requirement_decls,
-                        requirement_decl_count,
-                        conformances,
-                        conformance_count,
-                        parameters,
-                        parameter_count,
-                        pending_stack
-                    )
+            match argument_begin <= argument_finish && argument_finish <= argument_count {
+                false -> make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, application.caller_machine_id, CONSTRUCT_MACHINE, application.caller_machine_id),
+                true -> {
+                    let seeded: ArgPushResult = push_argument_range_to_stack(argument_begin, argument_finish, pending_stack, 0u64);
+                    match seeded.ok {
+                        false -> make_foreign_fault(DETAIL_ANALYSIS_INCOMPLETE, application.caller_machine_id, CONSTRUCT_MACHINE, application.caller_machine_id),
+                        true -> {
+                            let step_budget: u64 = (argument_count * 2u64) + 16u64;
+                            let application_refusal: CeilingRefusal = validate_application_args_dfs(
+                                step_budget,
+                                seeded.len,
+                                application.caller_machine_id,
+                                arguments,
+                                argument_count,
+                                requirement_decls,
+                                requirement_decl_count,
+                                conformances,
+                                conformance_count,
+                                parameters,
+                                parameter_count,
+                                pending_stack
+                            );
+                            match application_refusal.reason != REFUSAL_OK {
+                                true -> application_refusal,
+                                false ->
+                                    validate_static_applications_step(
+                                        applications,
+                                        application_index + 1u64,
+                                        application_count,
+                                        arguments,
+                                        argument_count,
+                                        requirement_decls,
+                                        requirement_decl_count,
+                                        conformances,
+                                        conformance_count,
+                                        parameters,
+                                        parameter_count,
+                                        pending_stack
+                                    )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
