@@ -478,18 +478,54 @@ machine find_op_write_step(
         false -> acc,
         true -> {
             let wi: u64 = op_write_indices[idx];
-            let next_acc: WriteSearchResult = match wi < accesses.length {
+            match wi < accesses.length {
+                false -> WriteSearchResult { matches: U64_MAX, matched_idx: 0u64 },
                 true -> {
                     let wacc: MemoryAccessInfo = accesses[wi];
-                    match wacc.origin_id == op_id && wacc.place == place {
+                    let next_acc: WriteSearchResult = match wacc.origin_id == op_id && wacc.place == place {
                         true -> WriteSearchResult { matches: sat_add_u64(acc.matches, 1u64), matched_idx: wi },
                         false -> acc
-                    }
-                },
-                false -> acc
-            };
-            find_op_write_step(accesses, op_write_indices, op_write_count, op_id, place, idx + 1u64, next_acc)
+                    };
+                    find_op_write_step(accesses, op_write_indices, op_write_count, op_id, place, idx + 1u64, next_acc)
+                }
+            }
         }
+    }
+}
+
+machine all_insts_in_blocks_step(
+    insts: @[SelectedInstInfo],
+    block_count: u64,
+    idx: u64
+) -> bool
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    match idx < insts.length {
+        false -> true,
+        true ->
+            match insts[idx].block_index < block_count {
+                false -> false,
+                true -> all_insts_in_blocks_step(insts, block_count, idx + 1u64)
+            }
+    }
+}
+
+machine all_succs_in_blocks_step(
+    succ_bindings: @[SuccessorBindingInfo],
+    block_count: u64,
+    idx: u64
+) -> bool
+    requires idx <= succ_bindings.length
+    terminates by succ_bindings.length - idx
+{
+    match idx < succ_bindings.length {
+        false -> true,
+        true ->
+            match succ_bindings[idx].block_index < block_count {
+                false -> false,
+                true -> all_succs_in_blocks_step(succ_bindings, block_count, idx + 1u64)
+            }
     }
 }
 
@@ -1302,7 +1338,8 @@ public machine admit_candidate(
     let arch_ok: bool = arch == ARCH_X86_64 || arch == ARCH_AARCH64;
     let def_idx: u64 = find_inst_index_step(insts, vreg.def_inst, 0u64);
     let dup_def: bool = def_idx < insts.length && find_inst_index_step(insts, vreg.def_inst, def_idx + 1u64) < insts.length;
-    match meta.op_write_count > op_write_indices.length || dup_def {
+    let blocks_in_range: bool = all_insts_in_blocks_step(insts, block_count, 0u64) && all_succs_in_blocks_step(succ_bindings, block_count, 0u64);
+    match meta.op_write_count > op_write_indices.length || dup_def || !blocks_in_range {
         true -> reject_result(ERR_SOURCE_MISMATCH, vreg.id),
         false ->
             match !origin_ok || !arch_ok || vreg.has_entry_fixed_view || def_idx >= insts.length {
