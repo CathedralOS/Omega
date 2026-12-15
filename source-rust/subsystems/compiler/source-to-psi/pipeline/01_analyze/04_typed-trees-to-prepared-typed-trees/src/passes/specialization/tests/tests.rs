@@ -3299,6 +3299,87 @@ fn static_parameter_lookup_preserves_binding_order_and_generation() {
 }
 
 #[test]
+fn literal_projection_respects_selection_and_follows_earlier_values() {
+    use super::substitution::{ParameterBindings, substitute_values};
+    use crate::source_state::expression::{
+        CollectionMeasure, MemberSelection, TableIndexedExpression, TableMemberExpression,
+        TableStructLiteral, TableStructLiteralField,
+    };
+    use numeric_literals::IntegerLiteral;
+    use typed_trees::static_operand_binding::{Operand, Value};
+
+    let mut program = TypedTrees::default();
+    let table = &mut program.expression_table;
+    let parameter = SymbolHandle::from_parts(10, 1);
+    let operands = [Operand {
+        parameter,
+        identity: super::Identity::Scalar("true".into()),
+        argument: argument(parameter, "Enabled"),
+        value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
+        closed_value: Some(Value::Boolean(true)),
+    }];
+    let bindings = ParameterBindings::new(&operands);
+    let value = table.insert(ExpressionNode::Boolean(true));
+    let elements = table.insert_expression_handles([value]);
+    let collection = table.insert(ExpressionNode::ArrayLiteral(elements));
+    let index = table.insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let earlier = table.insert(ExpressionNode::Indexed(TableIndexedExpression {
+        collection,
+        index,
+    }));
+    let field = SymbolHandle::from_parts(20, 1);
+    let fields = table.insert_struct_fields([TableStructLiteralField {
+        name: Identifier::generated("length"),
+        field_symbol: field,
+        value: earlier,
+    }]);
+    let receiver = table.insert(ExpressionNode::StructLiteral(TableStructLiteral {
+        fields,
+        ..Default::default()
+    }));
+    let member = |selection, spelling| {
+        ExpressionNode::Member(TableMemberExpression {
+            receiver,
+            selection,
+            member: Identifier::generated(spelling),
+            case_variant: None,
+        })
+    };
+    let start = table.expression_count() + 1;
+    let selected = table.insert(member(MemberSelection::Field(field), "diagnostic"));
+    substitute_values(&mut program, start, &bindings).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(selected),
+        ExpressionNode::Boolean(true)
+    ));
+    assert!(matches!(
+        program.expression_table.expression(earlier),
+        ExpressionNode::Indexed(_)
+    ));
+
+    let table = &mut program.expression_table;
+    let start = table.expression_count() + 1;
+    let unresolved = table.insert(member(MemberSelection::Unresolved, "length"));
+    let unrelated = [
+        MemberSelection::Field(SymbolHandle::from_parts(20, 2)),
+        MemberSelection::Field(SymbolHandle::invalid()),
+        MemberSelection::CollectionMeasure(CollectionMeasure::Length),
+    ]
+    .map(|selection| table.insert(member(selection, "length")));
+    substitute_values(&mut program, start, &bindings).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(unresolved),
+        ExpressionNode::Boolean(true)
+    ));
+    for handle in unrelated {
+        assert!(matches!(
+            program.expression_table.expression(handle),
+            ExpressionNode::Member(_)
+        ));
+    }
+}
+
+#[test]
 fn aggregate_substitution_preserves_the_original_until_every_element_resolves() {
     use super::substitution::substituted_const_aggregate;
     use crate::source_state::expression::{TableStructLiteral, TableStructLiteralField};
