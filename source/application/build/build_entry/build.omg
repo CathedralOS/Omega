@@ -12,10 +12,10 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/manifest-planner" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/anonymous-owner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/anonymous-owner" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/build-declarations-and-library" })
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/declarations/build-declarations-and-library" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));

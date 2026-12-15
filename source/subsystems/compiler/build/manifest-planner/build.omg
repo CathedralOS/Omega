@@ -9,15 +9,15 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build-time" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/anonymous-owner" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/build-declarations-and-library" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/build-value" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/source/anonymous-owner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/declarations/build-declarations-and-library" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/build_execution/build-value" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../model" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../planning/product" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../settings" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/package-selection-and-generated" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/package/selection-and-generated" }));
     _ = builder.tests.group::<|manifest_test|::ManifestPlannerTests::run>();
 }

@@ -11,8 +11,14 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "omega" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build-declarations-and-library" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build-execution-inputs" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/declarations/build-declarations-and-library" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/build_execution/build-execution-inputs" })
+    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" })
@@ -67,7 +73,7 @@ machine build(
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bignum" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/trees" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/anonymous-owner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/source/anonymous-owner" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition/local-capture-policy-and-identity" })

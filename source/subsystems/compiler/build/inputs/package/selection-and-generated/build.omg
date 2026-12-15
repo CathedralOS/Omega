@@ -1,0 +1,19 @@
+use {omega}/build/dependency.omg;
+use entry_contract_seed_test.omg as contract_tests;
+use package_selection_and_generated_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_inputs_package_selection_and_generated" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi-to-code/targets/target" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/driver/compile_product/entries/entry_targets_and_contracts" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|contract_tests|::InstalledContractTests::run, |contract_tests|::with_storage>();
+    _ = builder.tests.group::<|test|::PackageSelectionAndGeneratedTests::run>();
+}

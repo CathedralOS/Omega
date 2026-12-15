@@ -356,7 +356,7 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
     ),
     (
         "source/subsystems/compiler/source-to-psi/driver/parse_source_batch",
-        "source/subsystems/compiler/build/inputs/core-artifact-store",
+        "source/subsystems/compiler/build/inputs/source/core-artifact-store",
     ),
     (
         "source/subsystems/compiler/source-to-psi/representations/evaluation-receipts",
@@ -364,7 +364,7 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
     ),
     (
         "source/subsystems/package-manager/project/bundled-build-store",
-        "source/subsystems/compiler/build/inputs/build-declarations-and-library",
+        "source/subsystems/compiler/build/inputs/declarations/build-declarations-and-library",
     ),
     (
         "source/subsystems/package-manager/project/bundled-build-store",

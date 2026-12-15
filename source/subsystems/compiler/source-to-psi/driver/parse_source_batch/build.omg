@@ -7,7 +7,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "compiler_driver_parse_source_batch" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../advisories" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/source-files" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../build/inputs/core-artifact-store" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../build/inputs/source/core-artifact-store" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/diagnostics" }));
     _ = builder.tests.group::<|batch_tests|::CompilerDriverParseSourceBatchTests::run>();
