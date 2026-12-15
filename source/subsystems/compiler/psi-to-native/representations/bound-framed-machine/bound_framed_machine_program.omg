@@ -1,0 +1,128 @@
+// Canonical flat handoff contract produced by Stage 03
+// (`03_selected-instructions-to-bound-framed-machine`) and consumed by Stage 04
+// (`04_bound-framed-machine-to-image`).
+// Zero cross-stage dependencies: representations never import `pipeline/` or `driver/`.
+
+public const BOUND_ARCH_X86_64: u8 = 0u8;
+public const BOUND_ARCH_AARCH64: u8 = 1u8;
+
+public const PHYS_REG_NONE: u8 = 255u8;
+public const SPILL_SLOT_NONE: u16 = 0u16;
+
+// Stage 03 allocation refusal codes (0 = admitted).
+public const ALLOC_OK: u32 = 0u32;
+public const ALLOC_REFUSAL_NOT_ADMITTED: u32 = 300u32;
+public const ALLOC_REFUSAL_UNSUPPORTED_TARGET: u32 = 301u32;
+public const ALLOC_REFUSAL_UNSUPPORTED_ABI: u32 = 302u32;
+public const ALLOC_REFUSAL_EMPTY_PROGRAM: u32 = 303u32;
+public const ALLOC_REFUSAL_INVALID_SPAN: u32 = 304u32;
+public const ALLOC_REFUSAL_INVALID_VREG: u32 = 305u32;
+public const ALLOC_REFUSAL_REGISTER_EXHAUSTED: u32 = 306u32;
+public const ALLOC_REFUSAL_FRAME_ALIGNMENT: u32 = 307u32;
+public const ALLOC_REFUSAL_CAPACITY: u32 = 308u32;
+
+public const MAX_BOUND_FUNCTIONS: u64 = 8u64;
+public const MAX_BOUND_BLOCKS: u64 = 16u64;
+public const MAX_BOUND_INSTRUCTIONS: u64 = 64u64;
+
+public data BoundFunctionEntry [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+    parameter_count: u64;
+    blocks_start: u64;
+    blocks_len: u64;
+    frame_size_bytes: u64;
+    spill_slot_count: u64;
+    callee_saved_mask: u32;
+    callee_saved_count: u64;
+    has_calls: bool;
+    frame_protocol_codec: u8;
+    return_custody_kind: u8;
+}
+
+public data BoundBlockEntry [copy] {
+    block_id: u64;
+    instructions_start: u64;
+    instructions_len: u64;
+}
+
+public data BoundInstructionEntry [copy] {
+    opcode: u8;
+    register_class: u8;
+    destination_preg: u8;
+    source_left_preg: u8;
+    source_right_preg: u8;
+    destination_spill_slot: u16;
+    source_left_spill_slot: u16;
+    source_right_spill_slot: u16;
+    immediate_value: u64;
+    auxiliary_kind: u8;
+    shift_amount: u8;
+    memory_offset: u32;
+    memory_width_bytes: u8;
+    logical_imm_encoded: bool;
+    logical_imm_bits: u32;
+    call_target_id: u64;
+    call_arg_count: u64;
+    reads_flags: bool;
+    writes_flags: bool;
+}
+
+public data BoundTerminatorEntry [copy] {
+    terminator_kind: u8;
+    condition_preg: u8;
+    condition_spill_slot: u16;
+    branch_condition_kind: u64;
+    taken_target_block: u64;
+    fallthrough_target_block: u64;
+    inverted_condition_code: u8;
+}
+
+public data BoundFramedMachineProgram {
+    admitted: bool;
+    refusal_code: u32;
+    refusal_site: u64;
+    target_arch: u8;
+    abi: u8;
+    frame_protocol_codec: u8;
+    entry_machine_id: u64;
+    function_count: u64;
+    block_count: u64;
+    instruction_count: u64;
+    allocated_vreg_count: u64;
+    spilled_vreg_count: u64;
+    total_frame_bytes: u64;
+    callee_saved_count: u64;
+    functions: [BoundFunctionEntry; 8];
+    blocks: [BoundBlockEntry; 16];
+    instructions: [BoundInstructionEntry; 64];
+    terminators: [BoundTerminatorEntry; 16];
+}
+
+public machine bound_program_frames_aligned_16(
+    program: @BoundFramedMachineProgram
+) -> bool {
+    let bounded_len: u64 = match program.function_count <= MAX_BOUND_FUNCTIONS {
+        true -> program.function_count,
+        false -> MAX_BOUND_FUNCTIONS
+    };
+    scan_functions(program, 0u64, bounded_len)
+
+    machine scan_functions(
+        source_program: @BoundFramedMachineProgram,
+        func_index: u64,
+        limit: u64
+    ) -> bool
+        requires func_index <= limit && limit <= MAX_BOUND_FUNCTIONS
+        terminates by limit - func_index
+    {
+        transition func_index < limit {
+            true ->
+                match (source_program.functions[func_index].frame_size_bytes & 15u64) == 0u64 {
+                    true -> scan_functions(source_program, func_index + 1u64, limit),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}

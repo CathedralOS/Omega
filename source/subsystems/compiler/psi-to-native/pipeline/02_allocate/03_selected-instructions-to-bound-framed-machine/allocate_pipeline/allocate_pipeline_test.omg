@@ -1,0 +1,169 @@
+// Positive and negative twin tests for Stage 03 `allocate_native_pipeline`
+// (`SelectedInstructionProgram` -> `BoundFramedMachineProgram`) across
+// x86-64 (SysV AMD64 & Microsoft x64) and AArch64 (Darwin AAPCS64).
+
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use allocate_pipeline.omg as allocator;
+
+public data AllocateTestBuffers {
+    selected: |selected_ir|::SelectedInstructionProgram;
+    bound: |bound_ir|::BoundFramedMachineProgram;
+}
+
+public data AllocateTestFn = machine(bufs: @mutable AllocateTestBuffers) crashes? Trap;
+
+public machine with_allocate_bufs<const Test: AllocateTestFn>()
+    crashes? Trap
+{
+    mutable bufs: AllocateTestBuffers;
+    Test(@mutable bufs);
+}
+
+public trait AllocatePipelineTests {
+    machine run(
+        bufs: @mutable AllocateTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine build_two_param_add_and_call(
+    arch: u8,
+    selected: @mutable |selected_ir|::SelectedInstructionProgram
+) {
+    selected.admitted = true;
+    selected.refusal_code = |selected_ir|::REWRITE_OK;
+    selected.refusal_site = 0u64;
+    selected.target_arch = arch;
+    selected.entry_machine_id = 1u64;
+    selected.function_count = 1u64;
+    selected.block_count = 1u64;
+    selected.instruction_count = 2u64;
+    selected.vreg_count = 4u64;
+    selected.functions[0] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        storage_id: 0u64
+    };
+    selected.blocks[0] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+    // v3 = v1 + v2; v4 = call helper(v3); return v4
+    selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 1u64,
+        source_right_vreg: 2u64,
+        ..
+    };
+    selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 3u64,
+        source_right_vreg: 0u64,
+        call_target_id: 2u64,
+        call_arg_count: 1u64,
+        ..
+    };
+    selected.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+}
+
+public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
+
+    // 1. SysV AMD64: params in rdi(7), rsi(6); caller-stack-slot custody; 16-byte aligned frame.
+    let sysv_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(sysv_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.frame_protocol_codec == |frame_proto|::CODEC_X86_64);
+    require_ok(bufs.bound.instructions[0].source_left_preg == 7u8); // rdi
+    require_ok(bufs.bound.instructions[0].source_right_preg == 6u8); // rsi
+    require_ok(bufs.bound.instructions[0].destination_preg != |bound_ir|::PHYS_REG_NONE);
+    require_ok(bufs.bound.instructions[1].source_left_preg == bufs.bound.instructions[0].destination_preg);
+    require_ok(bufs.bound.terminators[0].condition_preg == bufs.bound.instructions[1].destination_preg);
+    require_ok(bufs.bound.functions[0].has_calls);
+    require_ok(bufs.bound.functions[0].return_custody_kind == |frame_proto|::CUSTODY_CALLER_STACK_SLOT);
+    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
+
+    // 2. Microsoft x64: params in rcx(1), rdx(2); shadow space >= 32 bytes for calls.
+    let win_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound);
+    require_ok(win_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.instructions[0].source_left_preg == 1u8); // rcx
+    require_ok(bufs.bound.instructions[0].source_right_preg == 2u8); // rdx
+    require_ok(bufs.bound.functions[0].frame_size_bytes >= 32u64);
+    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
+}
+
+public machine test_allocate_aarch64_darwin_registers_calls_and_custody(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    let arm_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_DARWIN_AAPCS64, @mutable bufs.bound);
+    require_ok(arm_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.frame_protocol_codec == |frame_proto|::CODEC_AARCH64);
+    require_ok(bufs.bound.instructions[0].source_left_preg == 0u8); // x0
+    require_ok(bufs.bound.instructions[0].source_right_preg == 1u8); // x1
+    require_ok(bufs.bound.functions[0].has_calls);
+    require_ok(bufs.bound.functions[0].return_custody_kind == |frame_proto|::CUSTODY_SAVED_LINK_SLOT);
+    require_ok(bufs.bound.functions[0].frame_size_bytes >= 16u64);
+    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
+}
+
+public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
+
+    // 1. Unadmitted input fails closed.
+    bufs.selected.admitted = false;
+    let s1: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(s1 == |bound_ir|::ALLOC_REFUSAL_NOT_ADMITTED && !bufs.bound.admitted);
+
+    // 2. Arch/ABI mismatch (x86-64 with AAPCS64) fails closed.
+    bufs.selected.admitted = true;
+    let s2: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(s2 == |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI && !bufs.bound.admitted);
+
+    // 3. Undefined operand vreg fails closed.
+    bufs.selected.instructions[0].source_right_vreg = 55u64;
+    let s3: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(s3 == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
+}

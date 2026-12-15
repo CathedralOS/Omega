@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use allocate_pipeline_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "allocate_native_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/bound-framed-machine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../frame-layout" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../frame-protocol" }));
+    _ = builder.tests.group::<|test|::AllocatePipelineTests::run, |test|::with_allocate_bufs>();
+}
