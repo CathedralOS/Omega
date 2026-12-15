@@ -946,6 +946,53 @@ fn nested_matches_keep_each_saved_subject_in_its_own_scope() {
 }
 
 #[test]
+fn tuple_components_keep_nested_rows_and_enclosing_bindings() {
+    let trees = crate::tests::parse_source(
+        "machine choose() { match packet { selected -> match (left, right) { (selected, selected + 1) -> selected, (_, match flag { 0 -> 1, _ -> 2 }) -> selected } } }",
+    );
+    let table = &trees.expressions;
+    let outer = table
+        .iter_expressions()
+        .filter_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) => Some(*dispatch),
+            _ => None,
+        })
+        .last()
+        .expect("outer match");
+    let enclosing = table.match_captures(outer)[0];
+    let ExpressionNode::Match(pair) = table.expression(table.match_arms(outer.arms)[0].value)
+    else {
+        panic!("expected the tuple match");
+    };
+    let [bound, nested] = table.match_arms(pair.arms) else {
+        panic!("expected two tuple rows");
+    };
+    let [MatchPattern::Destructure(_), MatchPattern::Value(test)] =
+        table.match_patterns(bound.patterns)
+    else {
+        panic!("expected a binding followed by a value");
+    };
+    let ExpressionNode::Binary(sum) = table.expression(*test) else {
+        panic!("expected the component test");
+    };
+    let saved_capture = |expression| {
+        let ExpressionNode::SavedSubject(saved) = table.expression(expression) else {
+            panic!("expected a saved subject");
+        };
+        saved.capture
+    };
+    assert_eq!(saved_capture(sum.left), enclosing);
+    assert_eq!(saved_capture(bound.value), table.match_captures(*pair)[0]);
+    assert_eq!(saved_capture(nested.value), enclosing);
+    let [MatchPattern::Wildcard, MatchPattern::Value(inner)] =
+        table.match_patterns(nested.patterns)
+    else {
+        panic!("expected a wildcard and a nested match");
+    };
+    assert!(matches!(table.expression(*inner), ExpressionNode::Match(_)));
+}
+
+#[test]
 fn tuple_value_rows_keep_ordered_subjects_and_a_separate_guard() {
     let source = "match (first(), second()) { (0, _) if ready() -> selected(), _ -> fallback() }";
     let source_id = SourceId::default();
@@ -1043,6 +1090,10 @@ fn a_value_row_must_pair_each_pattern_with_one_subject() {
         ("1", "pattern arity 1 does not match subject arity 2"),
         ("(1)", "pattern arity 1 does not match subject arity 2"),
         ("(1, 2, 3)", "more than the 2 components"),
+        (
+            "(item, item)",
+            "tuple destructure binding `item` is introduced by more than one subject",
+        ),
         (
             "(First { value }, Second { value })",
             "introduced by more than one subject",

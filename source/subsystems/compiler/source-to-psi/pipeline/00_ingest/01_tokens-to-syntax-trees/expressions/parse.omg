@@ -66,6 +66,9 @@ public data ExpressionError [copy] {
     case ExtraArmComma;
     case MissingArrow;
     case PatternTail;
+    case TupleArity(expected: u32, actual: u32);
+    case ExcessComponent(expected: u32);
+    case DuplicateTupleBinding(name: |tokens|::TokenSpan);
     case DuplicateArmBinding(name: |tokens|::TokenSpan);
     case DuplicateProofSelector(name: |tokens|::TokenSpan);
     case DuplicateEvidenceTerm(name: |tokens|::TokenSpan);
@@ -117,6 +120,9 @@ public machine error_message(
         ExpressionError::TupleProofSelector -> "outcome proof selectors are only allowed on a single exact result-case arm",
         ExpressionError::RetiredCaseSelector -> "the `case` pattern selector is retired; hold the sum in a record field and match that field instead",
         ExpressionError::PatternTail -> "expected `if` or `->` after this pattern",
+        ExpressionError::TupleArity { .. } -> "pattern arity ",
+        ExpressionError::ExcessComponent { .. } -> "pattern has more than the ",
+        ExpressionError::DuplicateTupleBinding { .. } -> "tuple destructure binding `",
         ExpressionError::GuardTail -> "expected the end of the row guard",
         ExpressionError::EmptyEvidence -> "the `;` call-lane separator must be followed by an evidence term",
         ExpressionError::ExplicitArguments -> "expected explicit generic arguments followed by a call",
@@ -1958,7 +1964,20 @@ machine match_arms(
                     let after_name: |input|::ParserCursor = |input|::cursor_advance(stream, row);
                     transition {
                         |keywords|::lexeme_equals(word, "_") -> match_after_pattern(stream, stack, depth, next, after_name),
-                        frame.subjects.count > 1 -> Step::Stop { result: ExpressionResult::Incomplete },
+                        frame.subjects.count > 1 && code == |input|::PUNCT_LEFT_PAREN -> {
+                            let base: u64 = table.pattern_count as u64;
+                            let count: u64 = frame.subjects.count as u64;
+                            // Reserve one row before a component descends into a nested match.
+                            transition base < 4294967295 && base + count <= table.patterns.length && base + count <= 4294967295 {
+                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                true -> {
+                                    next.tuple_start = (base + 1) as u32;
+                                    table.pattern_count = (base + count) as u32;
+                                    tuple_components(source, stream, table, stack, depth, next, after_name, 0u32)
+                                }
+                            }
+                        },
+                        frame.subjects.count > 1 -> refuse(ExpressionError::TupleArity { expected: frame.subjects.count, actual: 1u32 }, row),
                         frame.subjects.count == 1 && row.pos < row.end && row.end <= stream.kinds.length && |heads|::is_bare_binding_pattern_head(@stream.kinds[row.pos..row.end], word) -> {
                             next.decomposition.subject_binding = |arms|::bind_subject(source, stream, row, table, @mutable stack.matches, next.subjects.start);
                             next.decomposition.has_rest = true;
@@ -1969,6 +1988,81 @@ machine match_arms(
                         },
                         _ -> descend(stack, depth, Frame::Match { state: next }, row)
                     }
+                }
+            }
+        }
+    }
+}
+
+// patterns/rows.rs::parse_tuple_pattern_arm. Wildcards and bare names
+// finish here. Values resume through match_value at their reserved slot.
+machine tuple_components(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    frame: |arms|::Frame,
+    rest: |input|::ParserCursor,
+    offset: u32
+) -> Step
+    terminates by 4294967295u64 - (offset as u64)
+{
+    let count: u32 = frame.subjects.count;
+    let first: u64 = frame.tuple_start as u64;
+    let slot: u64 = first + (offset as u64);
+    let separator: u8 = |input|::cursor_code(stream, rest);
+    let cursor: |input|::ParserCursor = match offset == 0u32 {
+        true -> rest,
+        false -> after_comma(stream, rest)
+    };
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    mutable next: |arms|::Frame = frame;
+    transition {
+        offset != 0u32 && separator == |input|::PUNCT_LEFT_BRACE -> Step::Stop { result: ExpressionResult::Incomplete },
+        offset != 0u32 && separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_PAREN ->
+            Step::Stop {
+                result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
+            },
+        code == |input|::PUNCT_RIGHT_PAREN -> {
+            mutable site: |input|::ParserCursor = rest;
+            site.pos = frame.arm_start_token;
+            transition {
+                offset != count -> refuse(ExpressionError::TupleArity { expected: count, actual: offset }, site),
+                !|named_fields|::bind_tuple(source, table, @mutable stack.matches, @mutable next, 0) -> Step::Stop { result: ExpressionResult::Incomplete },
+                next.duplicate.end > next.duplicate.start -> refuse(ExpressionError::DuplicateTupleBinding { name: next.duplicate }, site),
+                _ -> match_after_pattern(stream, stack, depth, next, after)
+            }
+        },
+        offset >= count -> refuse(ExpressionError::ExcessComponent { expected: count }, cursor),
+        // Positional record patterns need field decomposition, not a grouped value.
+        code == |input|::PUNCT_LEFT_PAREN && (|input|::leading_paren_group_has_top_level_comma(stream, cursor) || |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_PAREN || |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT) ->
+            Step::Stop { result: ExpressionResult::Incomplete },
+        slot == 0 || slot - 1 >= table.patterns.length || cursor.pos >= cursor.end || cursor.end > stream.kinds.length ->
+            Step::Stop { result: ExpressionResult::Incomplete },
+        _ -> {
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+            transition {
+                |keywords|::lexeme_equals(word, "_") -> {
+                    table.patterns[slot - 1] = |values|::MatchPattern::Wildcard;
+                    tuple_components(source, stream, table, stack, depth, frame, after, offset + 1u32)
+                },
+                |heads|::is_bare_binding_pattern_head(@stream.kinds[cursor.pos..cursor.end], word) -> {
+                    let binding: |rel|::PageHandle = |arms|::binding_name(source, stream, cursor, table, frame.subjects.start.generation);
+                    transition binding.arena_index == 0 {
+                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                        false -> {
+                            table.patterns[slot - 1] = |values|::MatchPattern::Destructure {
+                                pattern: |values|::TableDestructurePattern { subject_binding: binding, has_rest: true, .. }
+                            };
+                            tuple_components(source, stream, table, stack, depth, frame, after, offset + 1u32)
+                        }
+                    }
+                },
+                _ -> {
+                    next.phase = |arms|::Phase::TuplePattern { offset: offset };
+                    descend(stack, depth, Frame::Match { state: next }, cursor)
                 }
             }
         }
@@ -2156,6 +2250,16 @@ machine match_value(
                 _ -> Step::Stop {
                         result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
                     }
+            }
+        },
+        |arms|::Phase::TuplePattern { offset } -> {
+            let slot: u64 = (frame.tuple_start as u64) + (offset as u64);
+            transition slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count {
+                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                true -> {
+                    table.patterns[slot - 1] = |values|::MatchPattern::Value { value: value };
+                    tuple_components(source, stream, table, stack, depth, frame, rest, offset + 1u32)
+                }
             }
         },
         |arms|::Phase::Value -> {
