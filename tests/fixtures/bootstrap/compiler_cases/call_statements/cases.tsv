@@ -77,3 +77,15 @@ body-byte-value	exit	42
 body-byte-nested-empty	refuse	1
 body-nested-value	exit	42
 body-nested-empty	refuse	1
+lexical-local-nested-init	exit	42
+lexical-bare-return	exit	42
+lexical-param-nested	refuse	1
+lexical-arm-gone	exit	42
+lexical-parent	exit	42
+lexical-future	exit	42
+lexical-arm-local	refuse	1
+lexical-unit	refuse	1
+lexical-drop	refuse	1
+lexical-arg	refuse	1
+lexical-with-arg	refuse	1
+lexical-qualified	exit	42

@@ -1,0 +1,6 @@
+use lib.omg;
+machine main(
+) -> u8 {
+    let helper: u8 = 7;
+    |lib|::helper()
+}
