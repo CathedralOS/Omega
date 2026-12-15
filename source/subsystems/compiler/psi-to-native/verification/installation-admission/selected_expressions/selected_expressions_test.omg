@@ -100,4 +100,45 @@ public machine test_provenance_insensitive_eq_and_unique_operand()
     require_true(|se|::lookup_unique_operand(@ops, 2, 2).status == |se|::ERR_OPERAND_NOT_UNIQUE);
     ops[2] = |se|::InstrOperand { operand_index: 1, virtual_register: 33 };
     require_true(|se|::lookup_unique_operand(@ops, 3, 1).status == |se|::ERR_OPERAND_NOT_UNIQUE);
+    require_true(|se|::lookup_unique_operand(@ops, 9, 0).status == |se|::ERR_CAPACITY);
+
+    // Invalid binary op and root boundary kinds fail closed.
+    let c1: |se|::ExprRef = |se|::expr_constant(@mutable arena, 1);
+    let c2: |se|::ExprRef = |se|::expr_constant(@mutable arena, 2);
+    require_true(|se|::expr_binary(@mutable arena, 0, c1.node_id, c2.node_id).status == |se|::ERR_INVALID_OP);
+    require_true(|se|::expr_binary(@mutable arena, 99, c1.node_id, c2.node_id).status == |se|::ERR_INVALID_OP);
+    require_true(|se|::expr_root_boundary(@mutable arena, 0, 1).status == |se|::ERR_INVALID_BOUNDARY);
+    require_true(|se|::expr_root_boundary(@mutable arena, 3, 1).status == |se|::ERR_INVALID_BOUNDARY);
+
+    // Corrupted unknown node kind in arena must not compare equal in expr_eq.
+    mutable bad_arena: |se|::ExprArena;
+    bad_arena.count = 2;
+    bad_arena.nodes[0].kind = 99;
+    bad_arena.nodes[0].imm_or_id = 7;
+    bad_arena.nodes[1].kind = 99;
+    bad_arena.nodes[1].imm_or_id = 7;
+    require_true(!|se|::expr_eq(@bad_arena, 0, 1, |se|::MAX_EQ_DEPTH));
+    require_true(!|se|::expr_eq(@bad_arena, 0, 0, |se|::MAX_EQ_DEPTH));
+
+    // Over-capacity arena.count fails closed on expr_eq, expr_binary, expr_load, expr_offset.
+    bad_arena.count = 33;
+    require_true(!|se|::expr_eq(@bad_arena, 0, 0, |se|::MAX_EQ_DEPTH));
+    require_true(|se|::expr_binary(@mutable bad_arena, |se|::BIN_ADD, 0, 1).status == |se|::ERR_CAPACITY);
+    require_true(|se|::expr_load(@mutable bad_arena, 0, 8, 1).status == |se|::ERR_CAPACITY);
+    require_true(|se|::expr_offset(@mutable bad_arena, 0, 4).status == |se|::ERR_CAPACITY);
+
+    // Partial arena mutation rollback: when only 1 slot remains, power-of-two mul and expr_offset
+    // must fail with ERR_ARENA_FULL without leaving an orphan constant node behind.
+    mutable full_arena: |se|::ExprArena;
+    let fp: |se|::ExprRef = |se|::expr_parameter(@mutable full_arena, 1);
+    let f8: |se|::ExprRef = |se|::expr_constant(@mutable full_arena, 8);
+    full_arena.count = |se|::MAX_NODES - 1;
+    let r_mul: |se|::ExprRef = |se|::expr_binary(@mutable full_arena, |se|::BIN_MUL, fp.node_id, f8.node_id);
+    require_true(r_mul.status == |se|::ERR_ARENA_FULL && full_arena.count == |se|::MAX_NODES - 1);
+    let r_off: |se|::ExprRef = |se|::expr_offset(@mutable full_arena, fp.node_id, 16);
+    require_true(r_off.status == |se|::ERR_ARENA_FULL && full_arena.count == |se|::MAX_NODES - 1);
+    // Invalid base_id on expr_offset must not leak a constant node either.
+    let before_invalid: u64 = arena.count;
+    require_true(|se|::expr_offset(@mutable arena, 999, 16).status == |se|::ERR_INVALID_NODE);
+    require_true(arena.count == before_invalid);
 }
