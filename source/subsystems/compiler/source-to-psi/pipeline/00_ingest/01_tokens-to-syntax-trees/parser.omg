@@ -265,6 +265,20 @@ machine parse_definition(
     }
 }
 
+// declarations/items.rs::has_target_machine_prefix_after. Recognize the
+// removed syntax by shape, without treating target names as keywords.
+machine has_target_machine_prefix_after(
+    stream: @|tokens|::CompactTokenStream,
+    after: |input|::ParserCursor,
+    next_word: @[u8]
+) -> bool {
+    let head: |input|::ParserCursor = match |keywords|::lexeme_equals(next_word, "boundary") {
+        true -> |input|::cursor_advance(stream, after),
+        false -> after
+    };
+    |input|::cursor_code(stream, head) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE
+}
+
 machine parse_input_items(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -285,14 +299,18 @@ machine parse_input_items(
     let spelling: @[u8] = |text|::spelling(source, span);
     transition {
         cursor.pos == cursor.end -> finish(source, cursor.source_id, generation, roots, pending),
+        keyword.pos == keyword.end -> ParseResult::Refused { error: |expected|::declaration(stream, keyword) },
         slot >= roots.items.length || spelling.length == 0 -> ParseResult::Incomplete,
         _ -> {
             let start: u64 = span.start as u64;
             let end: u64 = span.end as u64;
             let visible: bool = keyword.pos != cursor.pos;
-            let word: u32 = |items|::classify_top_level_item_word(|input|::cursor_code(stream, keyword), spelling);
+            let code: u8 = |input|::cursor_code(stream, keyword);
+            let word: u32 = |items|::classify_top_level_item_word(code, spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
             let boundary: bool = word == |items|::ITEM_WORD_BOUNDARY;
+            let is_name: bool = code == |tokens|::KIND_IDENTIFIER && (word == |items|::ITEM_WORD_OTHER || word == |items|::ITEM_WORD_ASM || word == |items|::ITEM_WORD_RETIRED_SATISFIES
+                || word == |items|::ITEM_WORD_RETIRED_MODULE);
             let next_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
             let next_word: @[u8] = |text|::spelling(source, next_span);
             let kind: u32 = |items|::classify_boundary_item_word(|input|::cursor_code(stream, after), next_word);
@@ -450,9 +468,11 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_RETIRED_OPERATOR -> ParseResult::Refused { error: |expected|::retired_operator(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_HOST -> ParseResult::Refused { error: |expected|::retired_host(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_PLATFORM -> ParseResult::Refused { error: |expected|::retired_platform(start, end) },
-                // Contextual declaration heads own their parameters. Only a
-                // remaining identifier can introduce a named implementation.
-                (word == |items|::ITEM_WORD_OTHER || word == |items|::ITEM_WORD_ASM || word == |items|::ITEM_WORD_RETIRED_SATISFIES || word == |items|::ITEM_WORD_RETIRED_MODULE) && |input|::cursor_code(stream, keyword) == |tokens|::KIND_IDENTIFIER && |conformances|::starts_after_name(source, stream, after) -> {
+                // Recognized declarations still waiting for their own syntax pages.
+                word == |items|::ITEM_WORD_MEASURE || (word == |items|::ITEM_WORD_ASM && kind == |items|::BOUNDARY_ITEM_MACHINE) -> ParseResult::Incomplete,
+                is_name && has_target_machine_prefix_after(stream, after, next_word) ->
+                    ParseResult::Refused { error: |expected|::retired_target_prefix(start, end) },
+                is_name && |conformances|::starts_after_name(source, stream, after) -> {
                     transition |conformances|::parse(
                             source,
                             stream,
@@ -479,9 +499,6 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_RETIRED_SATISFIES -> ParseResult::Refused { error: |expected|::retired_satisfies(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_MODULE && after.pos < after.end && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) ->
                     ParseResult::Refused { error: |expected|::retired_module(start, end) },
-                // Recognized declarations still waiting for their own syntax pages.
-                |keywords|::lexeme_equals(spelling, "measure") || (word == |items|::ITEM_WORD_ASM && |keywords|::lexeme_equals(next_word, "machine")) ->
-                    ParseResult::Incomplete,
                 _ -> ParseResult::Refused { error: |expected|::declaration(stream, keyword) }
             }
         }
