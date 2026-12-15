@@ -68,6 +68,15 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
+        if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind
+            && let [StructuralPathSegment::FixedIndex(index)] = path.as_slice()
+            && self
+                .element_view_values
+                .get(source)
+                .is_some_and(|view| view.is_representation())
+        {
+            return self.copy_representation_element(*source, *index, result);
+        }
         let scalar_array_result = types
             .scalar_array_leaf_shape(result.structural_type)
             .is_some();
@@ -317,6 +326,83 @@ impl TerminalExecution<'_> {
         self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
         self.structural_values.insert(result.place, copied)?;
         self.track_affine_result(result);
+        Ok(OperationFlow::Advance)
+    }
+
+    // A representation view has no structural subtree at the requested index.
+    // Decode each leaf through the live window before publishing the new home.
+    fn copy_representation_element(
+        &mut self,
+        source: semantic_vocabulary::PlaceId,
+        index: u64,
+        result: &terminal_psi::StructuralOperationResult,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let argument = StructuralArgument {
+            place: source,
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+        };
+        self.validate_descriptor_borrow(&argument, argument.access)?;
+        let descriptor = self.resolve_live_projection(source, &[], argument.access)?;
+        let view = self.element_view_argument(&argument, &descriptor)?;
+        let index = usize::try_from(index).map_err(|_| malformed())?;
+        if !result.is_unrestricted_plain()
+            || self.scalar_array_values.contains_key(&result.place)
+            || !matches!(self.structural_declaration(descriptor.structural_type)?.shape,
+                StructuralTypeShape::ElementView { element, .. } if element == result.structural_type)
+        {
+            return Err(malformed());
+        }
+        let types = self.structural_types();
+        let leaves = self.representation_element_leaves(view, index)?;
+        if let Some((_, count)) = types.scalar_array_leaf_shape(result.structural_type) {
+            let packed = crate::storage::scalar_array::PackedScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                count,
+                leaves.map(|leaf| leaf.map(|(_, value)| value)),
+                self.account.as_ref(),
+            )?;
+            self.scalar_array_values
+                .publish_packed(result.place, packed)?;
+            return Ok(OperationFlow::Advance);
+        }
+
+        let mut cursor = self.local_structural_identities.cursor();
+        let copied = TerminalStructuralValue::minted(
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
+            result.structural_type,
+            Vec::new(),
+        );
+        let mut storage = ConstructorStorage::new(self.account.as_ref());
+        for leaf in leaves {
+            let (path, scalar) = leaf?;
+            let mut home = StructuralRuntimePlace {
+                opaque_identity: copied.opaque_identity,
+                path: path.to_vec(),
+            };
+            let endpoint = if let Some(field) = terminal_semantics::runtime_structural_field(
+                types,
+                result.structural_type,
+                &home.path,
+            ) && field.field_type.scalar_type().is_some()
+            {
+                if !scalar.satisfies_field(&field.field_type) {
+                    return Err(malformed());
+                }
+                home.path.pop();
+                PrimitiveStorageEndpoint::ScalarField(StructuralScalarRuntimeField::member(
+                    home, field.id,
+                ))
+            } else {
+                PrimitiveStorageEndpoint::Scalar(home)
+            };
+            storage.stage_scalar_endpoint(&endpoint, scalar)?;
+        }
+        storage.publish(self)?;
+        self.structural_values.insert(result.place, copied)?;
+        self.local_structural_identities.commit_cursor(cursor);
         Ok(OperationFlow::Advance)
     }
 

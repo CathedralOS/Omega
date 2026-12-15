@@ -15,6 +15,9 @@ use terminal_psi::{
 };
 use terminal_semantics::{RepresentationElementLayout, RepresentationScalarLeaf, ScalarViewValue};
 
+type DecodedLeaf<'a> =
+    Result<(&'a [StructuralPathSegment], TerminalScalarValue), TerminalInterpretError>;
+
 pub(crate) struct RepresentationView {
     storage: ByteStorage,
     // Byte offset within storage. Length and view windows count elements.
@@ -224,15 +227,28 @@ impl RepresentationView {
         expected: ScalarType,
         closed_expected: ClosedScalarType,
     ) -> Result<(usize, &'a RepresentationScalarLeaf), TerminalInterpretError> {
-        if index >= view.len() {
-            return Err(malformed());
-        }
         let leaf = self
             .layout
             .leaves
             .iter()
             .find(|leaf| leaf.scalar_type == expected && leaf.path == path)
             .ok_or(malformed())?;
+        Ok((
+            self.leaf_position(view, index, leaf, closed_expected)?,
+            leaf,
+        ))
+    }
+
+    fn leaf_position(
+        &self,
+        view: &ElementView,
+        index: usize,
+        leaf: &RepresentationScalarLeaf,
+        closed_expected: ClosedScalarType,
+    ) -> Result<usize, TerminalInterpretError> {
+        if index >= view.len() {
+            return Err(malformed());
+        }
         let element = view
             .window
             .start
@@ -245,11 +261,9 @@ impl RepresentationView {
         if offset.checked_add(width).is_none_or(|end| end > stride) {
             return Err(malformed());
         }
-        let position = self
-            .element_byte_offset(element, stride)
+        self.element_byte_offset(element, stride)
             .and_then(|position| position.checked_add(offset))
-            .ok_or(malformed())?;
-        Ok((position, leaf))
+            .ok_or(malformed())
     }
 }
 
@@ -365,6 +379,49 @@ impl TerminalExecution<'_> {
         };
         let closed = self.closed_scalar(expected)?;
         let (position, _) = representation.scalar_position(view, index, path, expected, closed)?;
+        self.decode_representation_leaf(representation, position, expected, closed)
+    }
+
+    // The view already retains a validated layout. Walk it in storage order
+    // instead of resolving each path from the beginning for a whole copy.
+    pub(crate) fn representation_element_leaves<'a>(
+        &'a self,
+        view: &'a ElementView,
+        index: usize,
+    ) -> Result<impl Iterator<Item = DecodedLeaf<'a>> + 'a, TerminalInterpretError> {
+        let ElementViewBacking::Representation(representation) = &view.backing else {
+            return Err(malformed());
+        };
+        if !crate::storage::reference::access_covers(view.access(), StructuralAccess::SharedBorrow)
+            || index >= view.len()
+        {
+            return Err(malformed());
+        }
+        Ok(representation.layout.leaves.iter().map(move |leaf| {
+            let closed = self.closed_scalar(leaf.scalar_type)?;
+            let position = representation.leaf_position(view, index, leaf, closed)?;
+            let scalar = self.decode_representation_leaf(
+                representation,
+                position,
+                leaf.scalar_type,
+                closed,
+            )?;
+            if scalar.scalar_type() != leaf.scalar_type
+                || !super::terminal_scalar_belongs_to_type(&scalar)
+            {
+                return Err(malformed());
+            }
+            Ok((leaf.path.as_slice(), scalar))
+        }))
+    }
+
+    fn decode_representation_leaf(
+        &self,
+        representation: &RepresentationView,
+        position: usize,
+        expected: ScalarType,
+        closed: ClosedScalarType,
+    ) -> Result<TerminalScalarValue, TerminalInterpretError> {
         let width = scalar_width(closed)?;
         let mut bits = 0_u64;
         match &representation.storage {
