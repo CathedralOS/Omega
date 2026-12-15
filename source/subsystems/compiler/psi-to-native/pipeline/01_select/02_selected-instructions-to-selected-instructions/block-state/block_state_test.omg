@@ -223,3 +223,38 @@ public machine test_call_clobber_vec16_chunk_and_flat_cache()
     require_true(|bs|::flat_cache_get(@cache[..], n4, 20u64, 2u64) == 200u64);
     require_true(|bs|::flat_cache_get(@cache[..], n4, 15u64, 0u64) == |bs|::NO_VREG);
 }
+
+public machine test_block_state_fail_closed_soundness()
+    satisfies BlockStateTests::run
+    crashes? Trap
+{
+    // Unknown PtrOrigin.kind (>= 3) fails closed as PTR_NONE instead of returning raw tag or synthesizing PTR_EXTERNAL.
+    let origins: [|bs|::PtrOrigin; 2] = [
+        |bs|::PtrOrigin { kind: 99u32, slot_or_base: 5u64, offset: 4u32 },
+        |bs|::PtrOrigin { kind: |bs|::PTR_NONE, slot_or_base: 0u64, offset: 0u32 }
+    ];
+    let bad: |bs|::PtrOrigin = |bs|::resolve_ptr(0u64, @origins[..], 2u64, 0u64);
+    require_true(bad.kind == |bs|::PTR_NONE);
+
+    // Near-u32::MAX pending write (16B) must NOT be dropped as covered by an 8B write at the same offset.
+    let near_max: u32 = 4294967287u32;
+    let pending: [|bs|::PendingVecWrite; 1] = [|bs|::PendingVecWrite { offset: near_max, len: 16u32, vreg: 77u64, is_gpr: false }];
+    let empty_pw: |bs|::PendingVecWrite = |bs|::PendingVecWrite { offset: 0u32, len: 0u32, vreg: 0u64, is_gpr: false };
+    mutable kept: [|bs|::PendingVecWrite; 1] = [empty_pw];
+    mutable flushed: [|bs|::PendingVecWrite; 1] = [empty_pw];
+    let counts: |bs|::PartitionCounts = |bs|::partition_pending_overlap(@pending[..], 1u64, near_max, 8u32, true, @mutable kept[..], @mutable flushed[..]);
+    require_true(counts.kept_len == 0u64 && counts.flush_len == 1u64 && flushed[0u64].vreg == 77u64);
+
+    // Unsorted FlatCache fails closed on get (NO_VREG) and insert (returns len without mutating).
+    let z: |bs|::FlatCacheEntry = |bs|::FlatCacheEntry { key_lo: 0u64, key_hi: 0u64, value: 0u64 };
+    mutable bad_cache: [|bs|::FlatCacheEntry; 4] = [
+        |bs|::FlatCacheEntry { key_lo: 20u64, key_hi: 1u64, value: 200u64 },
+        |bs|::FlatCacheEntry { key_lo: 10u64, key_hi: 1u64, value: 100u64 },
+        z,
+        z
+    ];
+    require_true(|bs|::flat_cache_get(@bad_cache[..], 2u64, 10u64, 1u64) == |bs|::NO_VREG);
+    require_true(|bs|::flat_cache_get(@bad_cache[..], 2u64, 20u64, 1u64) == |bs|::NO_VREG);
+    require_true(|bs|::flat_cache_insert(@mutable bad_cache[..], 2u64, 15u64, 0u64, 150u64) == 2u64);
+    require_true(bad_cache[0u64].key_lo == 20u64 && bad_cache[1u64].key_lo == 10u64);
+}

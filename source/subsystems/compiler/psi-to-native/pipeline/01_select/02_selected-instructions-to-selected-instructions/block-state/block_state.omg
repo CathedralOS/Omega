@@ -149,10 +149,10 @@ public machine resolve_ptr(
     match vreg < num_vregs {
         true -> {
             let orig: PtrOrigin = ptr_origins[vreg];
-            match orig.kind != PTR_NONE {
+            match orig.kind == PTR_LOCAL || orig.kind == PTR_EXTERNAL {
                 true -> orig,
                 _ ->
-                    match (multi_def_mask & bit_u64(vreg)) == 0u64 {
+                    match orig.kind == PTR_NONE && (multi_def_mask & bit_u64(vreg)) == 0u64 {
                         true -> PtrOrigin { kind: PTR_EXTERNAL, slot_or_base: vreg, offset: 0u32 },
                         _ -> PtrOrigin { kind: PTR_NONE, slot_or_base: 0u64, offset: 0u32 }
                     }
@@ -174,14 +174,15 @@ public machine partition_pending_overlap(
 ) -> PartitionCounts
     requires n <= entries.length && n <= kept_out.length && n <= flush_out.length
 {
-    let w_end: u32 = sat_add_u32(write_off, write_len);
-    step(entries, n, write_off, w_end, drop_fully_covered, kept_out, flush_out, 0u64, 0u64, 0u64)
+    let w_start: u64 = write_off as u64;
+    let w_end: u64 = w_start + (write_len as u64);
+    step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, 0u64, 0u64, 0u64)
 
     machine step(
         entries: @[PendingVecWrite],
         n: u64,
-        write_off: u32,
-        w_end: u32,
+        w_start: u64,
+        w_end: u64,
         drop_fully_covered: bool,
         kept_out: @mutable [PendingVecWrite],
         flush_out: @mutable [PendingVecWrite],
@@ -195,21 +196,22 @@ public machine partition_pending_overlap(
         transition i < n {
             true -> {
                 let entry: PendingVecWrite = entries[i];
-                let e_end: u32 = sat_add_u32(entry.offset, entry.len);
-                let overlaps: bool = entry.offset < w_end && write_off < e_end;
+                let e_start: u64 = entry.offset as u64;
+                let e_end: u64 = e_start + (entry.len as u64);
+                let overlaps: bool = e_start < w_end && w_start < e_end;
                 match !overlaps {
                     true -> {
                         kept_out[k] = entry;
-                        step(entries, n, write_off, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k + 1u64, f)
+                        step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k + 1u64, f)
                     },
                     _ -> {
-                        let covered: bool = drop_fully_covered && write_off <= entry.offset && e_end <= w_end;
+                        let covered: bool = drop_fully_covered && w_start <= e_start && e_end <= w_end;
                         match !covered {
                             true -> {
                                 flush_out[f] = entry;
-                                step(entries, n, write_off, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k, f + 1u64)
+                                step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k, f + 1u64)
                             },
-                            _ -> step(entries, n, write_off, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k, f)
+                            _ -> step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k, f)
                         }
                     }
                 }
@@ -534,8 +536,7 @@ public machine record_vreg_use_block(
                 true -> {
                     use_blocks[vreg] = MULTI_BLOCK;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
     }
 }
@@ -584,13 +585,11 @@ public machine clear_call_clobbered_slot_bytes(
                     true -> {
                         bytes[idx] = sym_unknown();
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 step(bytes, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -650,6 +649,39 @@ machine flat_key_lt(
     a_lo < b_lo || (a_lo == b_lo && a_hi < b_hi)
 }
 
+machine flat_cache_is_strictly_sorted(
+    entries: @[FlatCacheEntry],
+    len: u64
+) -> bool
+    requires len <= entries.length
+{
+    match len <= 1u64 {
+        true -> true,
+        false -> check(entries, len, 1u64)
+    }
+
+    machine check(
+        entries: @[FlatCacheEntry],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= len && len <= entries.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let prev: FlatCacheEntry = entries[idx - 1u64];
+                let cur: FlatCacheEntry = entries[idx];
+                match flat_key_lt(prev.key_lo, prev.key_hi, cur.key_lo, cur.key_hi) {
+                    false -> false,
+                    true -> check(entries, len, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
 /// 1:1 port of `FlatMap` sorted binary-search lookup (returns `NO_VREG` on miss).
 public machine flat_cache_get(
     entries: @[FlatCacheEntry],
@@ -659,7 +691,10 @@ public machine flat_cache_get(
 ) -> u64
     requires len <= entries.length
 {
-    search(entries, 0u64, len, key_lo, key_hi)
+    match flat_cache_is_strictly_sorted(entries, len) {
+        false -> NO_VREG,
+        true -> search(entries, 0u64, len, key_lo, key_hi)
+    }
 
     machine search(
         entries: @[FlatCacheEntry],
@@ -707,34 +742,39 @@ public machine flat_cache_insert(
     requires len <= entries.length
     ensures result <= entries.length
 {
-    let pos: u64 = find_pos(entries, len, key_lo, key_hi, 0u64);
-    match pos < len {
+    match flat_cache_is_strictly_sorted(@entries[..], len) {
+        false -> len,
         true -> {
-            let cur: FlatCacheEntry = entries[pos];
-            match cur.key_lo == key_lo && cur.key_hi == key_hi {
+            let pos: u64 = find_pos(@entries[..], len, key_lo, key_hi, 0u64);
+            match pos < len {
                 true -> {
-                    entries[pos] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
-                    len
+                    let cur: FlatCacheEntry = entries[pos];
+                    match cur.key_lo == key_lo && cur.key_hi == key_hi {
+                        true -> {
+                            entries[pos] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                            len
+                        },
+                        _ ->
+                            match len < entries.length {
+                                true -> {
+                                    shift_right(entries, pos, len);
+                                    entries[pos] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                                    len + 1u64
+                                },
+                                _ -> len
+                            }
+                    }
                 },
                 _ ->
                     match len < entries.length {
                         true -> {
-                            shift_right(entries, pos, len);
-                            entries[pos] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                            entries[len] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
                             len + 1u64
                         },
                         _ -> len
                     }
             }
-        },
-        _ ->
-            match len < entries.length {
-                true -> {
-                    entries[len] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
-                    len + 1u64
-                },
-                _ -> len
-            }
+        }
     }
 
     machine find_pos(
@@ -768,8 +808,7 @@ public machine flat_cache_insert(
         terminates by cursor - pos
     {
         transition cursor > pos {
-            false -> {
-            },
+            false -> {},
             _ -> {
                 entries[cursor] = entries[cursor - 1u64];
                 shift_right(entries, pos, cursor - 1u64)

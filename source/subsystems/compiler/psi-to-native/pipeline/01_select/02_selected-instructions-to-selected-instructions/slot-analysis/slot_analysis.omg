@@ -128,13 +128,21 @@ public machine edge_register_escapes(
     match edge_role {
         1u32 -> true,
         2u32 -> !is_edge_transfer_continuation,
-        _ -> false
+        3u32 -> false,
+        4u32 -> false,
+        5u32 -> false,
+        _ -> true
     }
 }
 
 data RelaxStepResult [copy] {
     tail_index: u64;
     escaped_mask: u64;
+}
+
+data SweepStepResult [copy] {
+    escaped_mask: u64;
+    changed: bool;
 }
 
 // Mirrors `slot_analysis.rs::propagate_local_ptr_edges_worklist`:
@@ -153,7 +161,7 @@ public machine propagate_local_ptrs(
     requires derive_count <= derives.length && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64
 {
     match derive_count <= 64u64 {
-        false -> rounds(derives, derive_count, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, escaped_mask, 8u64),
+        false -> rounds(derives, derive_count, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, escaped_mask, num_vregs + 1u64),
         true -> {
             mutable worklist: [u64; 64];
             let root_count: u64 = seed_roots(@origins[..], num_vregs, num_slots, 0u64, @mutable worklist, 0u64);
@@ -185,6 +193,44 @@ public machine propagate_local_ptrs(
                     )
                 }
             }
+        }
+    }
+
+    machine escape_all_tracked_slots(
+        entries: @[PtrOriginEntry],
+        vreg_count: u64,
+        slot_count: u64,
+        idx: u64,
+        escaped: u64
+    ) -> u64
+        requires vreg_count <= 64u64 && vreg_count <= entries.length && idx <= vreg_count && slot_count <= 64u64
+        terminates by vreg_count - idx
+    {
+        transition idx < vreg_count {
+            false -> escaped,
+            true -> {
+                let slot: u64 = entries[idx].slot;
+                let next_esc: u64 = match slot < slot_count {
+                    true -> escaped | bit_u64(slot),
+                    false -> escaped
+                };
+                escape_all_tracked_slots(entries, vreg_count, slot_count, idx + 1u64, next_esc)
+            }
+        }
+    }
+
+    machine escape_conflict(
+        src_slot: u64,
+        existing_slot: u64,
+        num_slots: u64,
+        escaped: u64
+    ) -> u64
+        requires num_slots <= 64u64 && src_slot < num_slots
+    {
+        let with_src: u64 = escaped | bit_u64(src_slot);
+        match existing_slot < num_slots {
+            true -> with_src | bit_u64(existing_slot),
+            false -> with_src
         }
     }
 
@@ -229,7 +275,7 @@ public machine propagate_local_ptrs(
             false -> {},
             true -> {
                 let row: PtrDeriveInst = rows[inst_index];
-                match row.src_vreg < vreg_count && row.dst_vreg < vreg_count {
+                match row.src_vreg < vreg_count {
                     true -> {
                         let cur_count: u64 = edge_counts[row.src_vreg];
                         match cur_count < 64u64 {
@@ -290,7 +336,7 @@ public machine propagate_local_ptrs(
             false -> {},
             true -> {
                 let row: PtrDeriveInst = rows[inst_index];
-                match row.src_vreg < vreg_count && row.dst_vreg < vreg_count {
+                match row.src_vreg < vreg_count {
                     true -> {
                         let cursor: u64 = write_cursors[row.src_vreg];
                         match cursor < 64u64 {
@@ -341,7 +387,10 @@ public machine propagate_local_ptrs(
                 let dst_vreg: u64 = edge_dsts[edge_index];
                 let add_offset: u64 = edge_adds[edge_index];
                 let step: RelaxStepResult = match dst_vreg < num_vregs {
-                    false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped },
+                    false -> RelaxStepResult {
+                            tail_index: tail_index,
+                            escaped_mask: escaped | bit_u64(src_origin.slot)
+                        },
                     true -> {
                         let dst_multi: bool = (multi_def_mask & bit_u64(dst_vreg)) != 0u64;
                         let sz: u64 = slot_sizes[src_origin.slot];
@@ -351,19 +400,31 @@ public machine propagate_local_ptrs(
                                     escaped_mask: escaped | bit_u64(src_origin.slot)
                                 },
                             true -> {
+                                let new_offset: u64 = src_origin.offset + add_offset;
                                 let existing: PtrOriginEntry = origins[dst_vreg];
-                                let next_tail: u64 = match existing.slot == NO_SLOT && tail_index < 64u64 {
-                                    true -> {
-                                        origins[dst_vreg] = PtrOriginEntry {
-                                            slot: src_origin.slot,
-                                            offset: src_origin.offset + add_offset
-                                        };
-                                        worklist[tail_index] = dst_vreg;
-                                        tail_index + 1u64
-                                    },
-                                    false -> tail_index
-                                };
-                                RelaxStepResult { tail_index: next_tail, escaped_mask: escaped }
+                                match existing.slot == NO_SLOT {
+                                    true ->
+                                        match tail_index < 64u64 {
+                                            true -> {
+                                                origins[dst_vreg] = PtrOriginEntry { slot: src_origin.slot, offset: new_offset };
+                                                worklist[tail_index] = dst_vreg;
+                                                RelaxStepResult { tail_index: tail_index + 1u64, escaped_mask: escaped }
+                                            },
+                                            false -> RelaxStepResult {
+                                                    tail_index: tail_index,
+                                                    escaped_mask: escaped | bit_u64(src_origin.slot)
+                                                }
+                                        },
+                                    false ->
+                                        match existing.slot == src_origin.slot && existing.offset == new_offset {
+                                            true -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped },
+                                            false ->
+                                                RelaxStepResult {
+                                                    tail_index: tail_index,
+                                                    escaped_mask: escape_conflict(src_origin.slot, existing.slot, num_slots, escaped)
+                                                }
+                                        }
+                                }
                             }
                         }
                     }
@@ -410,52 +471,57 @@ public machine propagate_local_ptrs(
             && tail_index <= 64u64
         terminates by remaining_steps
     {
-        transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
+        transition head_index < tail_index && head_index < 64u64 {
             false -> escaped,
             true -> {
-                let src_vreg: u64 = worklist[head_index];
-                let step: RelaxStepResult = match src_vreg < num_vregs {
-                    false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped },
+                transition remaining_steps > 0u64 {
+                    false -> escape_all_tracked_slots(@origins[..], num_vregs, num_slots, 0u64, escaped),
                     true -> {
-                        let src_origin: PtrOriginEntry = origins[src_vreg];
-                        let edge_start: u64 = edge_offsets[src_vreg];
-                        let edge_end: u64 = edge_offsets[src_vreg + 1u64];
-                        match src_origin.slot < num_slots && edge_start <= edge_end && edge_end <= 64u64 {
-                            true ->
-                                relax_edges(
-                                    edge_dsts,
-                                    edge_adds,
-                                    edge_start,
-                                    edge_end,
-                                    src_origin,
-                                    slot_sizes,
-                                    num_slots,
-                                    multi_def_mask,
-                                    origins,
-                                    num_vregs,
-                                    worklist,
-                                    tail_index,
-                                    escaped
-                                ),
-                            false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped }
-                        }
+                        let src_vreg: u64 = worklist[head_index];
+                        let step: RelaxStepResult = match src_vreg < num_vregs {
+                            false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped },
+                            true -> {
+                                let src_origin: PtrOriginEntry = origins[src_vreg];
+                                let edge_start: u64 = edge_offsets[src_vreg];
+                                let edge_end: u64 = edge_offsets[src_vreg + 1u64];
+                                match src_origin.slot < num_slots && edge_start <= edge_end && edge_end <= 64u64 {
+                                    true ->
+                                        relax_edges(
+                                            edge_dsts,
+                                            edge_adds,
+                                            edge_start,
+                                            edge_end,
+                                            src_origin,
+                                            slot_sizes,
+                                            num_slots,
+                                            multi_def_mask,
+                                            origins,
+                                            num_vregs,
+                                            worklist,
+                                            tail_index,
+                                            escaped
+                                        ),
+                                    false -> RelaxStepResult { tail_index: tail_index, escaped_mask: escaped }
+                                }
+                            }
+                        };
+                        bfs_propagate(
+                            edge_offsets,
+                            edge_dsts,
+                            edge_adds,
+                            slot_sizes,
+                            num_slots,
+                            multi_def_mask,
+                            origins,
+                            num_vregs,
+                            worklist,
+                            head_index + 1u64,
+                            step.tail_index,
+                            step.escaped_mask,
+                            remaining_steps - 1u64
+                        )
                     }
-                };
-                bfs_propagate(
-                    edge_offsets,
-                    edge_dsts,
-                    edge_adds,
-                    slot_sizes,
-                    num_slots,
-                    multi_def_mask,
-                    origins,
-                    num_vregs,
-                    worklist,
-                    head_index + 1u64,
-                    step.tail_index,
-                    step.escaped_mask,
-                    remaining_steps - 1u64
-                )
+                }
             }
         }
     }
@@ -471,46 +537,89 @@ public machine propagate_local_ptrs(
         i: u64,
         escaped: u64,
         changed: bool
-    ) -> u64
+    ) -> SweepStepResult
         requires n <= derives.length && i <= n && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64
         terminates by n - i
     {
         transition i < n {
             true -> {
                 let d: PtrDeriveInst = derives[i];
-                let valid_idx: bool = d.src_vreg < num_vregs && d.dst_vreg < num_vregs;
-                match valid_idx {
+                match d.src_vreg < num_vregs {
                     false -> sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, escaped, changed),
-                    _ -> {
+                    true -> {
                         let src_o: PtrOriginEntry = origins[d.src_vreg];
                         match src_o.slot < num_slots {
                             false -> sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, escaped, changed),
-                            _ -> {
-                                let dst_multi: bool = (multi_def_mask & bit_u64(d.dst_vreg)) != 0u64;
-                                let sz: u64 = slot_sizes[src_o.slot];
-                                match !dst_multi && src_o.offset <= MAX_TRACKED_SLOT_BYTES && d.add_offset <= MAX_TRACKED_SLOT_BYTES && src_o.offset + d.add_offset <= sz {
+                            true ->
+                                match d.dst_vreg < num_vregs {
+                                    false ->
+                                        sweep(
+                                            derives,
+                                            n,
+                                            slot_sizes,
+                                            num_slots,
+                                            multi_def_mask,
+                                            origins,
+                                            num_vregs,
+                                            i + 1u64,
+                                            escaped | bit_u64(src_o.slot),
+                                            changed
+                                        ),
                                     true -> {
-                                        let existing: PtrOriginEntry = origins[d.dst_vreg];
-                                        let did_insert: bool = match existing.slot == NO_SLOT {
+                                        let dst_multi: bool = (multi_def_mask & bit_u64(d.dst_vreg)) != 0u64;
+                                        let sz: u64 = slot_sizes[src_o.slot];
+                                        match !dst_multi && src_o.offset <= MAX_TRACKED_SLOT_BYTES && d.add_offset <= MAX_TRACKED_SLOT_BYTES && src_o.offset + d.add_offset <= sz {
                                             true -> {
-                                                origins[d.dst_vreg] = PtrOriginEntry { slot: src_o.slot, offset: src_o.offset + d.add_offset };
-                                                true
+                                                let new_offset: u64 = src_o.offset + d.add_offset;
+                                                let existing: PtrOriginEntry = origins[d.dst_vreg];
+                                                match existing.slot == NO_SLOT {
+                                                    true -> {
+                                                        origins[d.dst_vreg] = PtrOriginEntry { slot: src_o.slot, offset: new_offset };
+                                                        sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, escaped, true)
+                                                    },
+                                                    false ->
+                                                        match existing.slot == src_o.slot && existing.offset == new_offset {
+                                                            true ->
+                                                                sweep(
+                                                                    derives,
+                                                                    n,
+                                                                    slot_sizes,
+                                                                    num_slots,
+                                                                    multi_def_mask,
+                                                                    origins,
+                                                                    num_vregs,
+                                                                    i + 1u64,
+                                                                    escaped,
+                                                                    changed
+                                                                ),
+                                                            false ->
+                                                                sweep(
+                                                                    derives,
+                                                                    n,
+                                                                    slot_sizes,
+                                                                    num_slots,
+                                                                    multi_def_mask,
+                                                                    origins,
+                                                                    num_vregs,
+                                                                    i + 1u64,
+                                                                    escape_conflict(src_o.slot, existing.slot, num_slots, escaped),
+                                                                    changed
+                                                                )
+                                                        }
+                                                }
                                             },
-                                            _ -> false
-                                        };
-                                        sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, escaped, changed || did_insert)
-                                    },
-                                    _ -> {
-                                        let next_esc: u64 = escaped | bit_u64(src_o.slot);
-                                        sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, next_esc, changed)
+                                            false -> {
+                                                let next_esc: u64 = escaped | bit_u64(src_o.slot);
+                                                sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, i + 1u64, next_esc, changed)
+                                            }
+                                        }
                                     }
                                 }
-                            }
                         }
                     }
                 }
             },
-            _ -> escaped
+            _ -> SweepStepResult { escaped_mask: escaped, changed: changed }
         }
     }
 
@@ -530,31 +639,25 @@ public machine propagate_local_ptrs(
     {
         transition rem > 0u64 {
             true -> {
-                let next_esc: u64 = sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, 0u64, escaped, false);
-                rounds(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, next_esc, rem - 1u64)
+                let res: SweepStepResult = sweep(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, 0u64, escaped, false);
+                match res.changed {
+                    false -> res.escaped_mask,
+                    true -> rounds(derives, n, slot_sizes, num_slots, multi_def_mask, origins, num_vregs, res.escaped_mask, rem - 1u64)
+                }
             },
-            _ -> escaped
+            _ -> escape_all_tracked_slots(@origins[..], num_vregs, num_slots, 0u64, escaped)
         }
     }
 }
 
-machine safe_add_u32(
-    a: u32,
-    b: u32
-) -> u32 {
-    match a <= 1000000000u32 && b <= 1000000000u32 {
-        true -> a + b,
-        _ -> 4294967295u32
-    }
-}
-
 machine low_bits_16(
-    n: u32
+    n: u64
 ) -> u32 {
-    match n >= 16u32 {
+    match n >= 16u64 {
         true -> 65535u32,
         _ -> {
-            let b: u32 = 1u32 << n;
+            let shift: u32 = n as u32;
+            let b: u32 = 1u32 << shift;
             match b > 0u32 {
                 true -> b - 1u32,
                 _ -> 0u32
@@ -569,23 +672,60 @@ public machine overlap_mask_16(
     access_offset: u32,
     access_size: u32
 ) -> u16 {
-    let chunk_end: u32 = safe_add_u32(chunk_offset, 16u32);
-    let access_end: u32 = safe_add_u32(access_offset, access_size);
-    let lo: u32 = match chunk_offset >= access_offset {
-        true -> chunk_offset,
-        _ -> access_offset
-    };
-    let hi: u32 = match chunk_end <= access_end {
-        true -> chunk_end,
-        _ -> access_end
-    };
-    match lo >= hi {
+    match access_size == 0u32 {
         true -> 0u16,
         _ -> {
-            let lo_bit: u32 = lo - chunk_offset;
-            let hi_bit: u32 = hi - chunk_offset;
-            let raw: u32 = (low_bits_16(hi_bit) ^ low_bits_16(lo_bit)) & 65535u32;
-            raw as u16
+            let chunk_start: u64 = chunk_offset as u64;
+            let chunk_end: u64 = chunk_start + 16u64;
+            let access_start: u64 = access_offset as u64;
+            let access_end: u64 = access_start + (access_size as u64);
+            let lo: u64 = match chunk_start >= access_start {
+                true -> chunk_start,
+                _ -> access_start
+            };
+            let hi: u64 = match chunk_end <= access_end {
+                true -> chunk_end,
+                _ -> access_end
+            };
+            match lo >= hi || lo < chunk_start || hi < chunk_start {
+                true -> 0u16,
+                _ -> {
+                    let lo_bit: u64 = lo - chunk_start;
+                    let hi_bit: u64 = hi - chunk_start;
+                    let raw: u32 = (low_bits_16(hi_bit) ^ low_bits_16(lo_bit)) & 65535u32;
+                    raw as u16
+                }
+            }
+        }
+    }
+}
+
+machine flat_set_is_strictly_sorted(
+    entries: @[u64],
+    len: u64
+) -> bool
+    requires len <= entries.length
+{
+    match len <= 1u64 {
+        true -> true,
+        false -> check(entries, len, 1u64)
+    }
+
+    machine check(
+        entries: @[u64],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= len && len <= entries.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true ->
+                match entries[idx - 1u64] < entries[idx] {
+                    false -> false,
+                    true -> check(entries, len, idx + 1u64)
+                }
         }
     }
 }
@@ -598,7 +738,10 @@ public machine flat_set_contains(
 ) -> bool
     requires len <= entries.length
 {
-    search(entries, 0u64, len, key)
+    match flat_set_is_strictly_sorted(entries, len) {
+        false -> false,
+        true -> search(entries, 0u64, len, key)
+    }
 
     machine search(
         entries: @[u64],
@@ -643,29 +786,34 @@ public machine flat_set_insert(
     requires len <= entries.length
     ensures result <= entries.length
 {
-    let pos: u64 = find_pos(entries, len, key, 0u64);
-    match pos < len {
-        true ->
-            match entries[pos] == key {
-                true -> len,
+    match flat_set_is_strictly_sorted(@entries[..], len) {
+        false -> len,
+        true -> {
+            let pos: u64 = find_pos(@entries[..], len, key, 0u64);
+            match pos < len {
+                true ->
+                    match entries[pos] == key {
+                        true -> len,
+                        _ ->
+                            match len < entries.length {
+                                true -> {
+                                    shift_right(entries, pos, len);
+                                    entries[pos] = key;
+                                    len + 1u64
+                                },
+                                _ -> len
+                            }
+                    },
                 _ ->
                     match len < entries.length {
                         true -> {
-                            shift_right(entries, pos, len);
-                            entries[pos] = key;
+                            entries[len] = key;
                             len + 1u64
                         },
                         _ -> len
                     }
-            },
-        _ ->
-            match len < entries.length {
-                true -> {
-                    entries[len] = key;
-                    len + 1u64
-                },
-                _ -> len
             }
+        }
     }
 
     machine find_pos(
