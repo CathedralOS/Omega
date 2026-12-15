@@ -1794,7 +1794,7 @@ def verify_stream_limit(native: Path, rebuilt: Path) -> None:
 def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
     """Reach both source limits together, then exceed each independently."""
     unit_limit = 192 * 1024
-    retained_limit = 344 * 1024
+    retained_limit = 384 * 1024
     helper = b"public machine helper() -> u8 { 1 }\n"
     main = b"public machine main() -> u8 { 42 }\n"
 
@@ -1948,7 +1948,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
     from independent import construct as construct_mod  # noqa: E402
 
     prod_pkt, _ = construct_mod.compiler_input(with_build_sources=True)
-    assert struct.unpack_from("<I", prod_pkt, 32)[0] > 344 * 1024
+    assert struct.unpack_from("<I", prod_pkt, 32)[0] > 384 * 1024
     p1 = subprocess.run([str(binary)], input=prod_pkt, capture_output=True)
     assert p1.returncode == 0 and len(p1.stdout) > 0 and p1.stderr == b"", (
         f"ProductGen1 failed: exit={p1.returncode}, out={len(p1.stdout)}B"

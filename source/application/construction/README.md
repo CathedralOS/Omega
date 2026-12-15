@@ -62,7 +62,7 @@ and one selection per requester before any output or compilation effects:
   stdout bytes.
 - A valid closed source set compiles the ordinary units to a deterministic Alpha
   bytecode tape written to stdout and exits `0`.
-- The reader streams up to 8 MiB of buffer data and retains up to 344 KiB
+- The reader streams up to 8 MiB of buffer data and retains up to 384 KiB
   after dropping bundled source bodies. This arena includes the paths, names,
   ordinary source units and retained Build files. Each ordinary source unit
   can contain up to 192 KiB. Exceeding a limit exits `252` with zero stdout
