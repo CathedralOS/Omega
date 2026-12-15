@@ -1,9 +1,11 @@
 pub mod activation;
+mod arithmetic;
 pub(crate) mod coroutine;
 pub mod function;
 pub mod imports_exports;
 pub(crate) mod ops;
 pub(crate) mod ops_ext;
+mod reductions;
 mod rotate;
 pub mod scalar;
 pub mod storage;

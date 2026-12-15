@@ -1,0 +1,278 @@
+//! Expose limb and carry arithmetic hidden behind policy calls.
+//! Summarize only straight-line, non-trapping i64 expressions which
+//! consume their arguments once, in the order already on the Wasm stack.
+use self::Instruction::*;
+use crate::wasm::codec::{BlockType, DefinedFunction, FuncType, Instruction, ValType};
+
+struct Helpers {
+    imported: u32,
+    bodies: Vec<Option<Vec<Instruction>>>,
+}
+
+impl Helpers {
+    fn get(&self, index: u32) -> Option<&[Instruction]> {
+        self.bodies
+            .get(index.checked_sub(self.imported)? as usize)?
+            .as_deref()
+    }
+}
+
+fn binary(instruction: &Instruction) -> bool {
+    matches!(
+        instruction,
+        I64Add
+            | I64Sub
+            | I64Mul
+            | I64And
+            | I64Or
+            | I64Xor
+            | I64Shl
+            | I64ShrU
+            | I64ShrS
+            | I64Rotl
+            | I64Rotr
+    )
+}
+
+// Move each expression out of its local when read. A second read would
+// duplicate work and is rejected. Guards may inspect a literal without
+// consuming it, but only when the trap is statically unreachable.
+fn summarize(
+    function: &DefinedFunction,
+    signature: &FuncType,
+    helpers: &Helpers,
+) -> Option<Vec<Instruction>> {
+    let arity = signature.params.len();
+    if function.body.len() > 36
+        || function.locals.len() > 32
+        || !matches!(
+            signature.params.as_slice(),
+            [ValType::I64] | [ValType::I64, ValType::I64]
+        )
+        || signature.results != [ValType::I64]
+    {
+        return None;
+    }
+    let (Return, mut code) = function.body.split_last()? else {
+        return None;
+    };
+    let mut locals = vec![None; arity + function.locals.len()];
+    for (index, slot) in locals.iter_mut().take(arity).enumerate() {
+        *slot = Some(vec![LocalGet(index as u32)]);
+    }
+    let mut stack: Vec<Vec<Instruction>> = Vec::new();
+    while !code.is_empty() {
+        if let [
+            LocalGet(count),
+            I64Const(64),
+            I64GeU,
+            If(BlockType::Empty),
+            Unreachable,
+            End,
+            rest @ ..,
+        ] = code
+        {
+            let [I64Const(amount)] = locals[*count as usize].as_deref()? else {
+                return None;
+            };
+            if !(0..64).contains(amount) {
+                return None;
+            }
+            code = rest;
+            continue;
+        }
+        let (instruction, rest) = code.split_first()?;
+        code = rest;
+        match instruction {
+            LocalGet(index) => stack.push(locals[*index as usize].take()?),
+            LocalSet(index) => locals[*index as usize] = Some(stack.pop()?),
+            I64Const(_) => stack.push(vec![instruction.clone()]),
+            _ => {
+                let operation = if let Call(index) = instruction {
+                    let [primitive] = helpers.get(*index)? else {
+                        return None;
+                    };
+                    primitive
+                } else {
+                    instruction
+                };
+                if !binary(operation) {
+                    return None;
+                }
+                let right = stack.pop()?;
+                let left = stack.last_mut()?;
+                left.extend(right);
+                left.push(operation.clone());
+            }
+        }
+    }
+    let mut expression = stack.pop()?;
+    if !stack.is_empty() || expression.len() <= arity || expression.len() > arity + 4 {
+        return None;
+    }
+    for (index, instruction) in expression.iter().take(arity).enumerate() {
+        if *instruction != LocalGet(index as u32) {
+            return None;
+        }
+    }
+    if expression[arity..]
+        .iter()
+        .any(|instruction| matches!(instruction, LocalGet(_)))
+    {
+        return None;
+    }
+    expression.drain(..arity);
+    Some(expression)
+}
+
+pub(super) fn expose_arithmetic(
+    functions: &mut [DefinedFunction],
+    types: &[FuncType],
+    imported: u32,
+) {
+    let mut helpers = Helpers {
+        imported,
+        bodies: vec![None; functions.len()],
+    };
+    // First resolve primitive policy operations. Then inspect one layer
+    // of callers against that frozen table, independent of function order.
+    for (index, function) in functions.iter().enumerate() {
+        if !function
+            .body
+            .iter()
+            .any(|instruction| matches!(instruction, Call(_)))
+        {
+            helpers.bodies[index] =
+                summarize(function, &types[function.type_idx as usize], &helpers);
+        }
+    }
+    let mut replacements = Vec::new();
+    for (index, function) in functions.iter().enumerate() {
+        if function.body.len() <= 36
+            && function
+                .body
+                .iter()
+                .any(|instruction| matches!(instruction, Call(_)))
+            && let Some(expression) =
+                summarize(function, &types[function.type_idx as usize], &helpers)
+        {
+            replacements.push((index, expression));
+        }
+    }
+    for (index, expression) in replacements {
+        helpers.bodies[index] = Some(expression);
+    }
+    let mut output = Vec::new();
+    for function in functions {
+        let mut copied = 0;
+        output.clear();
+        for (position, instruction) in function.body.iter().enumerate() {
+            if let Call(index) = instruction
+                && let Some(expression) = helpers.get(*index)
+            {
+                output.extend_from_slice(&function.body[copied..position]);
+                output.extend_from_slice(expression);
+                copied = position + 1;
+            }
+        }
+        if copied != 0 {
+            output.extend_from_slice(&function.body[copied..]);
+            std::mem::swap(&mut function.body, &mut output);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn function(type_idx: u32, body: Vec<Instruction>) -> DefinedFunction {
+        DefinedFunction {
+            type_idx,
+            name: None,
+            locals: vec![ValType::I64; 4],
+            body,
+        }
+    }
+    fn types() -> [FuncType; 2] {
+        [1, 2].map(|count| FuncType {
+            params: vec![ValType::I64; count],
+            results: vec![ValType::I64],
+        })
+    }
+
+    #[test]
+    fn expose_constant_shift_through_wrapping_policy() {
+        let mut definitions = [
+            function(0, vec![LocalGet(0), Call(2), Return]),
+            function(
+                0,
+                vec![
+                    I64Const(36),
+                    LocalSet(1),
+                    LocalGet(0),
+                    LocalGet(1),
+                    Call(3),
+                    LocalSet(2),
+                    I64Const(36),
+                    LocalSet(3),
+                    LocalGet(3),
+                    I64Const(64),
+                    I64GeU,
+                    If(BlockType::Empty),
+                    Unreachable,
+                    End,
+                    LocalGet(2),
+                    LocalGet(3),
+                    I64ShrS,
+                    Return,
+                ],
+            ),
+            function(1, vec![LocalGet(0), LocalGet(1), I64Shl, Return]),
+        ];
+        expose_arithmetic(&mut definitions, &types(), 1);
+        assert_eq!(
+            definitions[0].body,
+            [
+                LocalGet(0),
+                I64Const(36),
+                I64Shl,
+                I64Const(36),
+                I64ShrS,
+                Return
+            ]
+        );
+    }
+
+    #[test]
+    fn reject_effects_traps_reordered_arguments_and_reuse() {
+        for body in [
+            vec![LocalGet(1), LocalGet(0), I64Sub, Return],
+            vec![LocalGet(0), LocalGet(0), I64Add, Return],
+            vec![LocalGet(0), LocalGet(1), I64DivU, Return],
+            vec![LocalGet(0), GlobalSet(0), LocalGet(1), Return],
+            vec![LocalGet(0), LocalGet(1), Call(0), Return],
+            vec![
+                I64Const(64),
+                LocalSet(2),
+                LocalGet(2),
+                I64Const(64),
+                I64GeU,
+                If(BlockType::Empty),
+                Unreachable,
+                End,
+                LocalGet(0),
+                LocalGet(1),
+                I64Shl,
+                Return,
+            ],
+        ] {
+            let mut definitions = [
+                function(1, body),
+                function(1, vec![LocalGet(0), LocalGet(1), Call(1), Return]),
+            ];
+            expose_arithmetic(&mut definitions, &types(), 1);
+            assert_eq!(definitions[1].body[2], Call(1));
+        }
+    }
+}
