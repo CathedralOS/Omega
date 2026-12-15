@@ -407,6 +407,99 @@ public machine test_record_additions_match_the_receiving_field()
     }
 }
 
+public machine test_record_result_casts_retain_their_domains_until_preparation()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
+    let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
+    check(outcome in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    let owned: u32 = workspace.resolved.domains[0].symbol;
+    let vacant: u32 = workspace.resolved.domains[1].symbol;
+    check(owned != 0 && vacant != 0 && owned != vacant);
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end >= 2 && end <= workspace.typed.membership_domains.length);
+    check(workspace.typed.membership_domains[end - 2] == vacant && workspace.typed.membership_domains[end - 1] == owned);
+}
+
+public machine test_record_domain_additions_match_machine_and_transition_results()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Other {} domain Other::Owned; machine produce() -> Block in Owned { Block { size: 1u64 } as +Owned }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce(pick: bool) -> Block in Owned & Vacant { transition pick { true -> Block { size: 1u64 } as +Owned +Vacant, false -> Block { size: 2u64 } as +Vacant +Owned } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce(pick: bool) -> Block in Owned & Vacant { transition pick { true -> Block { size: 1u64 } as +Owned +Vacant, false -> Block { size: 2u64 } as +Vacant } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Other { size: u64; } domain Other::Owned; domain Other::Vacant; data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Other { size: 1u64 } as +Owned +Vacant }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block { Block { size: 1u64 } as +Owned }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned { Block { size: 1u64 } as +Owned +Owned }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Owned }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; domain Block::Other; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Owned +Vacant +Other }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Owned as +Vacant }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: true } as +Owned +Vacant }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine earlier() -> Block in Owned { Block { size: 4u64 } as +Owned } machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Owned +Vacant } machine later() -> Block in Owned { Block { size: 1u64 } as +Vacant }",
+        false,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused)
+        }
+    }
+}
+
 public machine test_contract_embeddings_keep_the_selected_builtin_until_preparation()
     satisfies TypeSourceBatchTests::run
     crashes? Trap

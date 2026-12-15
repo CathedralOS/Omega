@@ -1,5 +1,5 @@
 // domain_cast_accounting.rs::account_run for an unqualified constructor
-// entering a record field. The outer cast and its entries are one operation.
+// entering a field or machine result. The outer cast and its entries are one operation.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -59,12 +59,12 @@ machine local_data(
     }
 }
 
-machine destination(
+public machine field_destination(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     field: u32
-) -> |spans|::PageHandleSpan {
-    let none: |spans|::PageHandleSpan = |spans|::PageHandleSpan { .. };
+) -> |spans|::PageHandle {
+    let none: |spans|::PageHandle = |spans|::PageHandle { .. };
     transition field > 0 && (field as u64) <= |symbols|::MAX_SYMBOLS {
         false -> none,
         true -> {
@@ -76,7 +76,7 @@ machine destination(
                 _ -> {
                     let member: |decl|::DataMember = tables.data_members[slot];
                     match member {
-                        |decl|::DataMember::Field { value } -> qualification(@tables.type_references, value.type_reference.arena_index as u64),
+                        |decl|::DataMember::Field { value } -> value.type_reference,
                         _ -> none
                     }
                 }
@@ -166,7 +166,7 @@ public machine account(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    field: u32,
+    destination: |spans|::PageHandle,
     carrier: u32,
     outer: |spans|::PageHandle,
     base: |spans|::PageHandle,
@@ -174,7 +174,7 @@ public machine account(
 ) -> bool {
     let id: u64 = base.arena_index as u64;
     let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
-    let constraints: |spans|::PageHandleSpan = destination(tables, resolved, field);
+    let constraints: |spans|::PageHandleSpan = qualification(@tables.type_references, destination.arena_index as u64);
     let count: u64 = constraints.count as u64;
     let first: u64 = constraints.start.arena_index as u64;
     // Each accepted entry must account for a distinct destination atom.
@@ -200,7 +200,7 @@ public machine account(
             );
             transition {
                 plan.status != 0 || plan.result_count != count -> false,
-                !matches_field(source, @tables.type_references, resolved, carrier, first - 1, count, typed, @mutable result[..]) -> false,
+                !matches_destination(source, @tables.type_references, resolved, carrier, first - 1, count, typed, @mutable result[..]) -> false,
                 _ -> publish(@tables.expressions, @sites[..count], carrier, typed, 0)
             }
         }
@@ -257,7 +257,7 @@ machine collect(
     }
 }
 
-machine matches_field(
+machine matches_destination(
     source: @[u8],
     page: @|refs|::TypeReferenceTable,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -278,7 +278,7 @@ machine matches_field(
             match sym > 0 && (sym as u64) <= result.length && result[(sym - 1) as u64] {
                 true -> {
                     result[(sym - 1) as u64] = false;
-                    matches_field(source, page, resolved, carrier, first, remaining - 1, typed, result)
+                    matches_destination(source, page, resolved, carrier, first, remaining - 1, typed, result)
                 },
                 false -> false
             }
