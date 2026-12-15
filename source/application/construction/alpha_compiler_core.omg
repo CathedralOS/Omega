@@ -307,9 +307,10 @@ public data CompilerState {
     m_param: [u8; 49152];
     m_parent: [u64; 1024];
     m_count: u64;
-    // From high to low: previous call to the same target, callee,
-    // caller, tape offset. Even with 1024 machines the product
-    // MAX_FIXUPS * MAX_MACHINES * MAX_MACHINES * OUT_CAP fits in 51 bits.
+    // From high to low: resumption flag, previous call to the same
+    // target, callee, caller, tape offset. The upper link is below
+    // MAX_FIXUPS because each previous call strictly precedes this one.
+    // 2 * MAX_FIXUPS * MAX_MACHINES * MAX_MACHINES * OUT_CAP fits in 52 bits.
     fx_pos: [u64; 5120];
     incoming: [u64; 1024];
     // Reuse the effect queue for the subsequent depth-first walk.
@@ -4283,6 +4284,48 @@ machine add_fixup(
     }
 }
 
+// A bare machine result can use a returning Alpha call. Look through
+// grouping only. An operator, argument or statement resumes the caller.
+machine resumes_call(
+    st: @mutable CompilerState
+) -> bool {
+    let start: u64 = st.tok_start;
+    let depth: u64 = st.op_sp;
+    let resumes: bool = continuation(st, depth);
+    match st.tok_start != start {
+        true -> {
+            st.pos = start;
+            next_tok(st);
+        },
+        _ -> {}
+    };
+    resumes
+
+    machine continuation(
+        st: @mutable CompilerState,
+        depth: u64
+    ) -> bool
+        terminates by depth
+    {
+        transition {
+            st.tok_kind == TK_SEMI || st.tok_kind == TK_LBRACE || st.tok_kind == TK_ARROW -> true,
+            tok_is2(st, 97, 115) || tok_to_binop(st.tok_kind) != 0 -> true,
+            depth > 0 && depth <= MAX_OPS -> {
+                let slot: u64 = depth - 1;
+                transition {
+                    st.op_k[slot] != OPK_LPAREN -> true,
+                    st.tok_kind == TK_RPAREN -> {
+                        next_tok(st);
+                        continuation(st, slot)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine add_fixup_ok(
     st: @mutable CompilerState,
     idx: u64,
@@ -4295,7 +4338,16 @@ machine add_fixup_ok(
     let prior: u64 = st.incoming[fn_idx];
     match prior <= idx {
         true -> {
-            st.fx_pos[idx] = ((prior * MAX_MACHINES + fn_idx) * MAX_MACHINES + caller) * OUT_CAP + patch_pos;
+            let head: u64 = match resumes_call(st) {
+                true -> prior + MAX_FIXUPS,
+                _ -> prior
+            };
+            match head < 2 * MAX_FIXUPS {
+                true -> {
+                    st.fx_pos[idx] = ((head * MAX_MACHINES + fn_idx) * MAX_MACHINES + caller) * OUT_CAP + patch_pos;
+                },
+                _ -> set_err(st, ERR_CAPACITY)
+            };
             st.incoming[fn_idx] = idx + 1;
         },
         _ -> set_err(st, ERR_CAPACITY)
@@ -4494,7 +4546,7 @@ machine mark_callers(
         head == 0 || st.err != ERR_OK -> {},
         head <= MAX_FIXUPS && fuel > 0 -> {
             let link: u64 = st.fx_pos[head - 1] / OUT_CAP;
-            let prior: u64 = link / MAX_MACHINES / MAX_MACHINES;
+            let prior: u64 = link / MAX_MACHINES / MAX_MACHINES % MAX_FIXUPS;
             mark_effect(st, link % MAX_MACHINES);
             transition prior < head {
                 true -> mark_callers(st, prior, fuel - 1),
@@ -4852,6 +4904,7 @@ public machine check_cycles(
 ) {
     helper_ranks(st, MAX_MACHINES + 1);
     roots(st, 0);
+    ranked_edges(st, 0);
 
     machine roots(
         st: @mutable CompilerState,
@@ -4928,7 +4981,7 @@ machine visit_vertex(
                 head == 0 -> finish_vertex(st, vertex, depth),
                 head <= MAX_FIXUPS -> {
                     let link: u64 = st.fx_pos[head - 1] / OUT_CAP;
-                    st.incoming[vertex] = link / MAX_MACHINES / MAX_MACHINES;
+                    st.incoming[vertex] = link / MAX_MACHINES / MAX_MACHINES % MAX_FIXUPS;
                     follow_call(st, vertex, link % MAX_MACHINES)
                 },
                 _ -> set_err(st, ERR_CAPACITY)
@@ -4985,7 +5038,7 @@ machine finish_vertex(
         true -> {
             let cyclic: bool = low < st.active_count || st.self_call[vertex] != 0;
             let count: u64 = st.active_count;
-            close_component(st, count, low - 1, cyclic, false, false);
+            close_component(st, count, low - 1, vertex, cyclic, false, false);
         },
         _ -> {}
     };
@@ -4995,15 +5048,23 @@ machine close_component(
     st: @mutable CompilerState,
     count: u64,
     start: u64,
+    root: u64,
     cyclic: bool,
     total: bool,
     ranked: bool
 )
+    requires root < MAX_MACHINES
     terminates by count
 {
     transition {
         count == start -> {
             st.active_count = start;
+            match ranked {
+                true -> {
+                    st.termination[root] = 2;
+                },
+                _ -> {}
+            };
             match cyclic && total && !ranked {
                 true -> set_err(st, ERR_CHECKING),
                 _ -> {}
@@ -5014,13 +5075,65 @@ machine close_component(
             transition vertex < MAX_MACHINES {
                 true -> {
                     st.discovery[vertex] = MAX_MACHINES + 1;
+                    st.low[vertex] = root;
                     let clause: u8 = st.termination[vertex];
-                    close_component(st, count - 1, start, cyclic, total || clause == 0, ranked || clause == 2)
+                    close_component(st, count - 1, start, root, cyclic, total || clause == 0, ranked || clause == 2)
                 },
                 _ -> set_err(st, ERR_CAPACITY)
             }
         },
         _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+// A top-level declaration belongs to a file scope. The subset permits
+// one level of nested helpers, which inherit their owner's file.
+machine rank_package(
+    st: @CompilerState,
+    vertex: u64
+) -> u64
+    requires vertex < MAX_MACHINES
+{
+    let parent: u64 = st.m_parent[vertex];
+    let scope: u64 = match parent < MAX_MACHINES {
+        true -> st.m_parent[parent],
+        _ -> parent
+    };
+    transition scope > TOP_SCOPE && scope <= TOP_SCOPE + MAX_SRC_UNITS {
+        true -> st.u_owner[scope - TOP_SCOPE - 1],
+        _ -> NO_PACKAGE
+    }
+}
+
+// Once a vertex leaves the active stack, low holds its component root.
+// Examine only edges inside a ranked component. Acyclic callers can
+// resume after a call, and a dependency can export a ranked machine.
+machine ranked_edges(
+    st: @mutable CompilerState,
+    i: u64
+)
+    requires i <= MAX_FIXUPS
+    terminates by MAX_FIXUPS - i
+{
+    transition i < st.fx_count && i < MAX_FIXUPS && st.err == ERR_OK {
+        true -> {
+            let link: u64 = st.fx_pos[i] / OUT_CAP;
+            let caller: u64 = link % MAX_MACHINES;
+            let target: u64 = link / MAX_MACHINES % MAX_MACHINES;
+            let root: u64 = st.low[caller];
+            match root < MAX_MACHINES && root == st.low[target] && st.termination[root] == 2 {
+                true -> {
+                    let resumes: bool = link / MAX_MACHINES / MAX_MACHINES >= MAX_FIXUPS;
+                    match resumes || rank_package(st, caller) != rank_package(st, target) {
+                        true -> set_err(st, ERR_CHECKING),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            ranked_edges(st, i + 1)
+        },
+        _ -> {}
     }
 }
 
