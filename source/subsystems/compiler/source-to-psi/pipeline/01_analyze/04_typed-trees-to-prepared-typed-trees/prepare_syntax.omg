@@ -1874,6 +1874,10 @@ machine finish_prep_expr(
                     let evaluated: |pside|::ConstValue = match node {
                         |exprs|::ExpressionNode::Integer { value,.. } ->
                             match {
+                                // Keep a runtime literal in its source-backed form until
+                                // Stage 05 can read both words. Required folds must still refuse.
+                                !require_const && !indexed_predicate && |numbers|::needs_integer128(value) && value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && value.landing.landed_type.carrier.width == 128 ->
+                                    |pside|::const_none(),
                                 value.is_large || (value.has_landing && !fits_integer_suffix(value)) -> {
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
                                     |pside|::const_none()

@@ -77,6 +77,11 @@ public const OP_CASE_TEST: u8 = 39u8;
 // arg_b is the decoded length. The type selects a shared view or owned array.
 public const OP_CONST_BYTES: u8 = 40u8;
 
+// A fixed 128-bit IntegerConstant occupies the three immediate fields.
+// imm_u64 holds bits 0..64, arg_a bits 64..96 and arg_b bits 96..128.
+// A distinct opcode keeps readers of single-word constants fail-closed.
+public const OP_CONST_INTEGER128: u8 = 42u8;
+
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;
 public const LOWER_REFUSAL_UNSUPPORTED_EXPR: u8 = 1u8;

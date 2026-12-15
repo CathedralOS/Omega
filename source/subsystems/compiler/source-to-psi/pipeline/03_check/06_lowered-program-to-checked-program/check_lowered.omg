@@ -1672,6 +1672,14 @@ machine check_instruction(
             let const_kb: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, inst.imm_u64);
             store_value_kb(workspace, verdict, inst_id, const_kb, false);
         },
+        // Neither the magnitude nor its known bits fit the single-word
+        // proof facts. In particular, a zero low word is not proof of zero.
+        op == |lpir|::OP_CONST_INTEGER128 -> {
+            match bit_width == 128 && |tside|::type_data_a(@typed.pool, inst.type_id) <= 1 {
+                true -> {},
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
+            };
+        },
         op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_BOOL -> {},
         op == |lpir|::OP_BLOCK_PARAM -> {
             let machine_slot: u64 = machine_idx as u64;

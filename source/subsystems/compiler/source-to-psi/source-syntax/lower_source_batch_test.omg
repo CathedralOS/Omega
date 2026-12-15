@@ -116,6 +116,64 @@ machine lower_pair(
     )
 }
 
+public machine test_wide_integer_literals_retain_both_words()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    exercise("machine main() crashes? Trap { let x: u128 = 18446744073709551616u128; let y: u128 = x <<! 64u64; }", 1u64, 0u64, @mutable work);
+    exercise(
+        "machine main() crashes? Trap { let x: i128 = 85070591730234615865843651857942052864i128; let y: i128 = x <<% 1u64; }",
+        4611686018427387904u64,
+        0u64,
+        @mutable work
+    );
+    exercise(
+        "machine main() crashes? Trap { let x: i128 = -85070591730234615865843651857942052865i128; let y: i128 = x <<! 1u64; }",
+        13835058055282163711u64,
+        18446744073709551615u64,
+        @mutable work
+    );
+    exercise(
+        "machine main() crashes? Trap { let x: i128 = -85070591730234615865843651857942052864i128; let y: i128 = x >>! 1u64; }",
+        13835058055282163712u64,
+        0u64,
+        @mutable work
+    );
+    exercise("machine main() { let x: u128 = 340282366920938463463374607431768211455u128; }", 18446744073709551615u64, 18446744073709551615u64, @mutable work);
+    exercise("machine main() { let x: i128 = -170141183460469231731687303715884105728i128; }", 9223372036854775808u64, 0u64, @mutable work);
+    exercise("machine main() { let x: i128 = -9223372036854775809i128; }", 18446744073709551615u64, 9223372036854775807u64, @mutable work);
+    exercise("machine main() { let x: u128 = 0xABCDef01_23456789_ed012345_6789AbCDu128; }", 12379813738877118345u64, 17077970042962422733u64, @mutable work);
+    exercise("machine main() { let x: u128 = 0b1_0000000000000000000000000000000000000000000000000000000000000000u128; }", 1u64, 0u64, @mutable work);
+    exercise("machine main() { let x: u128 = 0o2000000000000000000000u128; }", 1u64, 0u64, @mutable work);
+
+    // The high word cannot be discarded by changing the result carrier.
+    work.lowered.insts[0].type_id = |types|::TYPE_U64;
+    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    check(|envelope|::parse_through_check_text("machine main() { let x: i128 = 170141183460469231731687303715884105728i128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(|envelope|::parse_through_check_text("machine main() { let x: i128 = -170141183460469231731687303715884105729i128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(|envelope|::parse_through_check_text("machine main() { let x: u128 = -18446744073709551616u128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(|envelope|::parse_through_check_text("machine main() { let x: u128 = 0x100000000000000000000000000000000u128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(|envelope|::parse_through_check_text("machine main() { let x: u128 = 340282366920938463463374607431768211456u128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(|envelope|::parse_through_check_text("machine main() { let x: u64 = 18446744073709551616u64; }", @mutable work) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+
+    machine exercise(
+        source: @[u8],
+        high: u64,
+        low: u64,
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
+        let literal: |ir|::LoweredInst = work.lowered.insts[0];
+        check(literal.op == |ir|::OP_CONST_INTEGER128 && literal.imm_u64 == low);
+        check((literal.arg_a as u64) == high % 4294967296u64 && (literal.arg_b as u64) == high / 4294967296u64);
+        check(!work.verdict.value_has_bounds[0]);
+    }
+}
+
 public machine test_structured_call_operands()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

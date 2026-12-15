@@ -798,6 +798,36 @@ machine emit_const_value(
     }
 }
 
+// read/typing/types/literals.rs::integer_literal_expression checks the
+// original value against its written carrier before any policy can wrap it.
+machine emit_integer128(
+    source: @[u8],
+    digits: |rel|::SyntaxSpan,
+    value: |numbers|::IntegerLiteral,
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    block: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let sign: u8 = match |tside|::type_data_a(@typed.pool, ty) == 1 {
+        true -> |carrier|::SIGN_SIGNED,
+        false -> |carrier|::SIGN_UNSIGNED
+    };
+    let bits: |numbers|::Integer128 = match digits.start < digits.end && digits.end <= source.length && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
+            && |tside|::type_data_b(@typed.pool, ty) == 128 && value.landing.landed_type.carrier.sign == sign {
+        true -> |numbers|::integer128(value, @source[digits.start..digits.end]),
+        false -> |numbers|::Integer128::Invalid
+    };
+    transition bits {
+        |numbers|::Integer128::Invalid -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, digits.start, digits.end, |literals|::LAND_OUT_OF_RANGE as u32);
+            |lpir|::VALUE_NONE
+        },
+        |numbers|::Integer128::Bits { low, high } ->
+            |lpir|::append_inst(program, block, |lpir|::OP_CONST_INTEGER128, ty, (high % 4294967296u64) as u32, (high / 4294967296u64) as u32, low)
+    }
+}
+
 machine finish_lower_expr(
     source: @[u8],
     decoded: @[u8],
@@ -830,8 +860,11 @@ machine finish_lower_expr(
                         false -> {
                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                             match node {
-                                |exprs|::ExpressionNode::Integer { value,.. } ->
-                                    |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_UINT, expr_ty, 0u32, 0u32, value.magnitude),
+                                |exprs|::ExpressionNode::Integer { value, digits,.. } ->
+                                    match |numbers|::needs_integer128(value) {
+                                        true -> emit_integer128(source, digits, value, typed, expr_ty, block_id, program),
+                                        false -> |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_UINT, expr_ty, 0u32, 0u32, value.magnitude)
+                                    },
                                 |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
                                     let start: u64 = byte_start as u64;
                                     let end: u64 = byte_end as u64;
