@@ -1983,6 +1983,7 @@ machine compile_let(
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
+    let width: u64 = |acor|::subword_width(st, st.tok_start, st.tok_len);
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let kind: u64 = encoded / |acor|::TYPE_STRIDE;
     |acor|::require_owned_layout(st, kind);
@@ -2003,6 +2004,10 @@ machine compile_let(
                     compile_value(st);
                     |acor|::save_view(st, start);
                     check_initializer(st, exclusive, kind, record);
+                    match kind == 0 && width != 0 {
+                        true -> |acor|::check_subword_initializer(st, start, width),
+                        _ -> {}
+                    };
                     |acor|::remember_integer_initializer(st, start);
                     let slot_reg: u8 = |acor|::slot_operand(st, 1, off);
                     |acor|::emit_rr(st, |acor|::OP_STORE, slot_reg, 0);
