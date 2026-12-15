@@ -1121,8 +1121,50 @@ public machine type_domain_declaration(
             set_sym_type(typed, symbol, target);
             let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
             set_sym_type(typed, subject, target);
-            typed.domain_index_arity[(symbol - 1) as u64] = declaration.index_arguments.count;
-            typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate { subject: subject, facts: declaration.requires_facts };
+            bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
+            typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate {
+                indices: declaration.index_arguments,
+                subject: subject,
+                facts: declaration.requires_facts
+            };
+        }
+    }
+}
+
+machine bind_const_parameters(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan,
+    offset: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= parameters.count
+    terminates by parameters.count - offset
+{
+    transition {
+        offset == parameters.count || !|tside|::is_ok(typed) -> {},
+        parameters.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let slot: u64 = ((parameters.start.arena_index - 1) as u64) + (offset as u64);
+            transition slot < (tables.generics.type_count as u64) && slot < tables.generics.types.length {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                true -> {
+                    let node: |decl|::TypeParameterKind = tables.generics.types[slot].kind;
+                    match node {
+                        |decl|::TypeParameterKind::Const { type_reference } -> {
+                            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_GENERIC_PARAM);
+                            let value_type: u32 = lower_type_reference(tables, resolved, type_reference, typed);
+                            match binder != 0 && value_type != 0 {
+                                true -> set_sym_type(typed, binder, value_type),
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0)
+                            };
+                        },
+                        _ -> {}
+                    };
+                    bind_const_parameters(tables, resolved, owner, parameters, offset + 1, typed)
+                }
+            }
         }
     }
 }
@@ -1283,6 +1325,7 @@ public machine type_machine_signature(
         machine_sym: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
+        bind_const_parameters(tables, resolved, machine_sym, declaration.generics.type_parameters, 0, typed);
         let span: |rel|::PageHandleSpan = declaration.parameters;
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
@@ -2286,6 +2329,126 @@ machine late_membership_domain(
     }
 }
 
+// Argument spans index the handle page, not the type nodes themselves.
+machine domain_argument(
+    page: @|types|::TypeReferenceTable,
+    arguments: |rel|::PageHandleSpan,
+    offset: u32
+) -> u64 {
+    transition {
+        arguments.start.arena_index == 0 || offset >= arguments.count -> 0,
+        _ -> {
+            let slot: u64 = ((arguments.start.arena_index - 1) as u64) + (offset as u64);
+            transition slot < page.argument_count && slot < page.arguments.length {
+                false -> 0,
+                true -> {
+                    let index: u64 = page.arguments[slot].arena_index as u64;
+                    match index <= page.count && index <= page.nodes.length {
+                        true -> index,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Visit the value expressions with the same worklist and lexical context as the subject.
+machine push_index_values(
+    page: @|types|::TypeReferenceTable,
+    arguments: |rel|::PageHandleSpan,
+    remaining: u32,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    transition remaining > 0 && |tside|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let index: u64 = domain_argument(page, arguments, remaining - 1);
+            transition index > 0 && index <= page.nodes.length {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                true -> {
+                    let node: |types|::TypeReferenceNode = page.nodes[index - 1];
+                    match node {
+                        |types|::TypeReferenceNode::ConstExpression { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0, 0, typed),
+                        _ -> {}
+                    };
+                    push_index_values(page, arguments, remaining - 1, stack, typed)
+                }
+            }
+        }
+    }
+}
+
+machine const_parameter(
+    page: @|decl|::GenericParameterPage,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
+        false -> false,
+        true -> {
+            let slot: u64 = resolved.symbol_decl_index[(symbol - 1) as u64] as u64;
+            slot < (page.type_count as u64) && slot < page.types.length && page.types[slot].kind in |decl|::TypeParameterKind::Const
+        }
+    }
+}
+
+// Pair written indices after overload selection. The carrier is implicit and
+// need not occupy the first generic slot of the selected declaration.
+machine check_domain_indices(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declared: |rel|::PageHandleSpan,
+    supplied: |rel|::PageHandleSpan,
+    offset: u32,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= supplied.count
+    terminates by supplied.count - offset
+{
+    transition offset < supplied.count && |tside|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let parameter: u64 = domain_argument(@tables.type_references, declared, offset);
+            let argument: u64 = domain_argument(@tables.type_references, supplied, offset);
+            transition {
+                parameter == 0 || parameter > resolved.type_syms.length || argument == 0 || argument > resolved.type_syms.length || argument > tables.type_references.nodes.length ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+                _ -> {
+                    let binder: u32 = resolved.type_syms[parameter - 1];
+                    match const_parameter(@tables.generics, resolved, binder) {
+                        true -> {
+                            let expected: u32 = get_sym_type(typed, binder);
+                            let node: |types|::TypeReferenceNode = tables.type_references.nodes[argument - 1];
+                            let actual: u32 = match node {
+                                |types|::TypeReferenceNode::ConstExpression { expression } -> get_expr_type(typed, expression),
+                                |types|::TypeReferenceNode::Named { .. } -> {
+                                    let target: u32 = resolved.type_syms[argument - 1];
+                                    match lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT || const_parameter(@tables.generics, resolved, target) {
+                                        true -> get_sym_type(typed, target),
+                                        false -> |tside|::TYPE_NONE
+                                    }
+                                },
+                                _ -> |tside|::TYPE_NONE
+                            };
+                            match |tside|::types_compatible(@typed.pool, expected, actual) {
+                                true -> {},
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, expected, actual)
+                            };
+                        },
+                        false -> {}
+                    };
+                    check_domain_indices(tables, resolved, declared, supplied, offset + 1, span, typed)
+                }
+            }
+        }
+    }
+}
+
 // Both expression nodes and direct contract facts select the same targets.
 machine membership_target(
     source: @[u8],
@@ -2323,8 +2486,8 @@ machine membership_target(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start, span.end, expected, subject);
             0u32
         },
-        typed.domain_index_arity[(selected - 1) as u64] != arity -> {
-            let required: u32 = typed.domain_index_arity[(selected - 1) as u64];
+        typed.domain_predicates[(selected - 1) as u64].indices.count != arity -> {
+            let required: u32 = typed.domain_predicates[(selected - 1) as u64].indices.count;
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span.start, span.end, required, arity);
             0u32
         },
@@ -2332,7 +2495,14 @@ machine membership_target(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start, span.end, expected, subject);
             0u32
         },
-        _ -> selected
+        _ -> {
+            let declared: |rel|::PageHandleSpan = typed.domain_predicates[(selected - 1) as u64].indices;
+            check_domain_indices(tables, resolved, declared, expression.domain_arguments, 0, span, typed);
+            match |tside|::is_ok(typed) {
+                true -> selected,
+                false -> 0u32
+            }
+        }
     }
 }
 
@@ -2942,8 +3112,16 @@ machine drain_expr_worklist(
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.end, 0u32, 0u32, typed);
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.start, 0u32, 0u32, typed);
                                                 },
-                                                |exprs|::ExpressionNode::Membership { expression } ->
-                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed),
+                                                |exprs|::ExpressionNode::Membership { expression } -> {
+                                                    push_index_values(
+                                                        @tables.type_references,
+                                                        expression.domain_arguments,
+                                                        expression.domain_arguments.count,
+                                                        stack,
+                                                        typed
+                                                    );
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed);
+                                                },
                                                 |exprs|::ExpressionNode::Block { value } -> {
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, value.tail, 0u32, 0u32, typed);
                                                     push_stmt_handles_reverse(@tables.statements.block_statements[..], value.statements, 0u32, stack, typed);
@@ -3381,7 +3559,10 @@ machine type_domain_facts(
                             push_expr_work(stack, WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed);
                             value
                         },
-                        |machines|::ProofFact::Membership { test } -> test.value
+                        |machines|::ProofFact::Membership { test } -> {
+                            push_index_values(@tables.type_references, test.domain_arguments, test.domain_arguments.count, stack, typed);
+                            test.value
+                        }
                     };
                     typed.fact_values[slot] = value;
                     match value.arena_index != previous {

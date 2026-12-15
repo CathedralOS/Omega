@@ -1615,7 +1615,7 @@ machine begin_membership(
             let carrier: u32 = get_sym_type(typed, target);
             transition {
                 predicate.subject == 0 || carrier == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target),
-                typed.domain_index_arity[slot] != 0 || |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM ->
+                predicate.indices.count != 0 || |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, target),
                 _ -> {
                     let actual: u32 = land_integer_destination(tables, typed, prepared, work.handle, operand, carrier, program);
