@@ -82,6 +82,14 @@ natural-number identities with nonnegative remainders to express inequalities.
   three prefix equations and the two strict margins, it puts every
   later squared sample inside the same rounding cell. The five premises
   are independent of the number of later terms.
+* `sum_trace` proves the three prefix equations by induction over the rows
+  after order one. Each row holds both rounded terms and both remainders.
+  Equality of `actual_products` and `expected_products` checks each pair
+  separately, including the divisor increment.
+* `trace_rounding` starts with the two equations for order one, applies
+  `sum_trace` through `audit_prefix`, then uses the margins on the computed
+  endpoints. The grid uses fifteen further rows. The result bounds every
+  later square without assuming prefix bounds.
 * `squared_enclosure` uses `bounded` through `extend_enclosure`. Take the
   partial sum to be lower + below, its upper bound to be that sum + above,
   and the upper bound on its last term to be term + term_room. After clearing
@@ -118,8 +126,9 @@ fields are the predecessors of the strict gaps. Omega checks both
 one to each field gives the positive margin used by `stable_rounding`.
 
 The rounding theorem and the convergence proof now refer to the same
-sequence. Instantiating the prefix equations with the sixteen executable
-steps still requires a separate argument. The Omega construction defines the
+sequence. The proof composes any trace satisfying the step equations.
+Connecting the actual sixteen calls to that proof still requires a separate
+argument. The Omega construction defines the
 exponential by its Taylor limit on this interval. The Lean theorem uses
 Mathlib’s independently defined exponential.
 The independent theorem below covers the real-valued error of the full grid.
@@ -137,7 +146,7 @@ With the repository toolchain installed, run the normal sample gate.
 
 ```sh
 sample=samples/programs/verification/exponential_grid
-timeout 30 omega --check --verify "$sample/exponential_series.omg" </dev/null
+timeout 240 omega --check --verify "$sample/exponential_series.omg" </dev/null
 timeout 1050 omega --check --verify "$sample/exponential_real.omg" </dev/null
 timeout 30 omega --check --verify "$sample/arithmetic.omg" </dev/null
 timeout 1800 mbx xtask sample-gate --filter "$sample" --no-cache </dev/null
