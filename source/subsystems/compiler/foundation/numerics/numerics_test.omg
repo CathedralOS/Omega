@@ -486,6 +486,7 @@ public machine test_float_semantics_catalog_and_contracts(
     require_true(|fsem|::comparison_same_meaning_truth(|fsem|::CMP_EQUAL, |fsem|::OPT_BOOL_FALSE) == |fsem|::OPT_BOOL_TRUE);
     require_true(|fsem|::comparison_same_meaning_truth(|fsem|::CMP_EQUAL, |fsem|::OPT_BOOL_TRUE) == |fsem|::OPT_BOOL_FALSE);
     require_true(|fsem|::comparison_same_meaning_truth(|fsem|::CMP_NOT_EQUAL, |fsem|::OPT_BOOL_TRUE) == |fsem|::OPT_BOOL_TRUE);
+    require_true(|fsem|::comparison_same_meaning_truth(99u8, |fsem|::OPT_BOOL_FALSE) == |fsem|::OPT_BOOL_NONE);
     require_true(|fsem|::apply_trapping_policy_class(|fsem|::FLOAT_CLASS_NAN) == |fsem|::FLOAT_TRAP_NAN);
     require_true(|fsem|::apply_trapping_policy_class(|fsem|::FLOAT_CLASS_INFINITY) == |fsem|::FLOAT_TRAP_INFINITY);
     require_true(|fsem|::apply_trapping_policy_class(|fsem|::FLOAT_CLASS_NORMAL) == |fsem|::FLOAT_TRAP_NONE);
@@ -494,6 +495,24 @@ public machine test_float_semantics_catalog_and_contracts(
     require_true(|fsem|::predicate_ordered_interval(|fsem|::PRED_NAN, |fsem|::FLOAT_CLASS_NORMAL, |fsem|::FLOAT_CLASS_NORMAL, true, false) == |fsem|::OPT_BOOL_FALSE);
     require_true(|fsem|::predicate_ordered_interval(|fsem|::PRED_FINITE, |fsem|::FLOAT_CLASS_NORMAL, |fsem|::FLOAT_CLASS_ZERO, true, false) == |fsem|::OPT_BOOL_TRUE);
     require_true(|fsem|::predicate_ordered_interval(|fsem|::PRED_INFINITE, |fsem|::FLOAT_CLASS_INFINITY, |fsem|::FLOAT_CLASS_INFINITY, true, true) == |fsem|::OPT_BOOL_TRUE);
+    require_true(|fsem|::predicate_ordered_interval(99u8, |fsem|::FLOAT_CLASS_NORMAL, |fsem|::FLOAT_CLASS_NORMAL, true, false) == |fsem|::OPT_BOOL_NONE);
+    require_true(|fsem|::predicate_ordered_interval(|fsem|::PRED_FINITE, 99u8, |fsem|::FLOAT_CLASS_NORMAL, true, true) == |fsem|::OPT_BOOL_NONE);
+
+    // Invalid arithmetic domains and integer operands fail closed.
+    require_true(|arith|::arith_combine(|arith|::ARITH_NONE, |arith|::ARITH_EXACT) == |arith|::ARITH_NONE);
+    require_true(|arith|::arith_combine(|arith|::ARITH_EXACT, 99u8) == |arith|::ARITH_NONE);
+    let u32_carrier: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 32u64 };
+    let bad_pol_op: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u32_carrier, policy: 99u8 };
+    let valid_exact_op: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u32_carrier, policy: |arith|::ARITH_EXACT };
+    let valid_wrap_op: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand { carrier: u32_carrier, policy: |arith|::ARITH_WRAPPING };
+    let zero_w_op: |cio|::CoreIntegerOperand = |cio|::CoreIntegerOperand {
+        carrier: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 0u64 },
+        policy: |arith|::ARITH_WRAPPING
+    };
+    require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, bad_pol_op, valid_exact_op).some);
+    require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_SHIFT_LEFT, valid_wrap_op, bad_pol_op).some);
+    require_true(!|cio|::core_int_op_select(|cio|::SCALAR_BIN_ADD, zero_w_op, zero_w_op).some);
+
     let u13: |ic|::FixedInteger = |ic|::fixed_int_new(|ic|::SIGN_UNSIGNED, 13u64).carrier;
     require_true(|fsem|::integer_endpoint_fits_budget(u13, false, 13u64));
     require_true(!|fsem|::integer_endpoint_fits_budget(u13, false, 12u64));

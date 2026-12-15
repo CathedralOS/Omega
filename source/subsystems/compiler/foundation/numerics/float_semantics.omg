@@ -194,23 +194,27 @@ public machine comparison_same_meaning_truth(
     cmp_tag: u8,
     nan_state: u8
 ) -> u8 {
-    match cmp_tag == CMP_LESS || cmp_tag == CMP_GREATER {
-        true -> OPT_BOOL_FALSE,
+    match cmp_tag > CMP_GREATER_OR_EQUAL {
+        true -> OPT_BOOL_NONE,
         false ->
-            match nan_state == OPT_BOOL_TRUE {
-                true ->
-                    match comparison_unordered_truth(cmp_tag) {
-                        true -> OPT_BOOL_TRUE,
-                        false -> OPT_BOOL_FALSE
-                    },
+            match cmp_tag == CMP_LESS || cmp_tag == CMP_GREATER {
+                true -> OPT_BOOL_FALSE,
                 false ->
-                    match nan_state == OPT_BOOL_FALSE {
+                    match nan_state == OPT_BOOL_TRUE {
                         true ->
-                            match cmp_tag == CMP_NOT_EQUAL {
-                                true -> OPT_BOOL_FALSE,
-                                false -> OPT_BOOL_TRUE
+                            match comparison_unordered_truth(cmp_tag) {
+                                true -> OPT_BOOL_TRUE,
+                                false -> OPT_BOOL_FALSE
                             },
-                        false -> OPT_BOOL_NONE
+                        false ->
+                            match nan_state == OPT_BOOL_FALSE {
+                                true ->
+                                    match cmp_tag == CMP_NOT_EQUAL {
+                                        true -> OPT_BOOL_FALSE,
+                                        false -> OPT_BOOL_TRUE
+                                    },
+                                false -> OPT_BOOL_NONE
+                            }
                     }
             }
     }
@@ -267,9 +271,9 @@ public machine predicate_ordered_interval(
     ordered_le: bool,
     endpoints_equal: bool
 ) -> u8 {
-    match ordered_le {
-        false -> OPT_BOOL_NONE,
-        true ->
+    match !ordered_le || pred_tag > PRED_INFINITE || min_class > FLOAT_CLASS_ZERO || max_class > FLOAT_CLASS_ZERO {
+        true -> OPT_BOOL_NONE,
+        false ->
             match pred_tag == PRED_NAN {
                 true -> OPT_BOOL_FALSE,
                 false -> {
