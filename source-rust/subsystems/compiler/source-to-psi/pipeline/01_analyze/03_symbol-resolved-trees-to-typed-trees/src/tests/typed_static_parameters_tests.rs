@@ -6,6 +6,83 @@ use crate::source_state::trait_definition::AppliedTraitScope;
 use diagnostics::{RefusalKind, ResolutionRefusalKind, TypingRefusalKind};
 
 #[test]
+fn nested_machine_bindings_keep_their_owners_across_deep_lexical_chains() {
+    let resolved = crate::resolve_fixture(
+        "machine outer<Source>() {
+             machine prepare<Destination>() {
+                 machine stage() {
+                     machine encode<const Format: u32>() {
+                         machine forward() {
+                             machine publish<Policy>() {}
+                         }
+                     }
+                 }
+             }
+         }",
+    );
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let declaration = |name: &str| {
+        typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == name)
+            .unwrap()
+    };
+    let declared = |name: &str| {
+        typed
+            .machine_type_parameters(declaration(name))
+            .last()
+            .unwrap()
+            .symbol
+    };
+    let expected = [
+        declared("outer"),
+        declared("prepare"),
+        declared("encode"),
+        declared("publish"),
+    ];
+    let publish = declaration("publish");
+    let parameters = typed.machine_type_parameters(publish);
+    // Only machine headers contribute rows in this fixture. Each header
+    // publishes one span with its inherited and local parameters together.
+    let published_rows: usize = typed
+        .machines()
+        .iter()
+        .map(|machine| machine.type_parameters.len())
+        .sum();
+    assert_eq!(typed.data_type_parameters.len(), published_rows);
+    assert_eq!(parameters.len(), expected.len());
+    for (parameter, symbol) in parameters.iter().zip(expected) {
+        assert_eq!(parameter.symbol, symbol);
+    }
+    assert_eq!(parameters[0].name.as_str(), "Source");
+    assert_eq!(parameters[1].name.as_str(), "Destination");
+    assert_eq!(parameters[2].name.as_str(), "Format");
+    assert_eq!(
+        parameters[2],
+        typed.machine_type_parameters(declaration("encode"))[2]
+    );
+    assert_eq!(parameters[3].name.as_str(), "Policy");
+    let captured =
+        crate::signatures::lexical_context::captured_arguments(Some(&resolved), publish.symbol);
+    assert_eq!(captured.len(), 3);
+    for (argument, parameter) in captured.iter().zip(parameters) {
+        assert_eq!(argument.symbol, parameter.symbol);
+        assert_eq!(
+            argument.path.as_ref(),
+            std::slice::from_ref(&parameter.name)
+        );
+    }
+    assert!(
+        crate::signatures::lexical_context::captured_arguments(
+            Some(&resolved),
+            declaration("outer").symbol
+        )
+        .is_empty()
+    );
+}
+
+#[test]
 fn trait_lifetime_slots_keep_repeated_and_reordered_binders() {
     let resolved = crate::resolve_fixture(
         "trait Lease<'left, 'right, 'view> {}

@@ -6,7 +6,8 @@ use crate::declarations::items::state::{complete_state_body, lower_state_declara
 use crate::expressions::expression::lower_expression_handle;
 use crate::lowerer::Lowerer;
 use crate::lowerer::name::{lower_name, lower_names};
-use crate::signatures::type_parameters::lower_type_parameters;
+use crate::signatures::lexical_context::enclosing_declarations;
+use crate::signatures::type_parameters::lower_machine_type_parameters;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::resolved_expressions;
@@ -246,56 +247,9 @@ fn lower_machine_contents(
         states: HandleSpan::empty(),
     };
 
-    typed_machine.type_parameters = lower_type_parameters(lowerer, machine.type_parameters)?;
-    if machine.lexical_parent.is_valid() {
-        let inherited =
-            crate::signatures::lexical_context::enclosing_parameters(lowerer.source_trees, machine);
-        if !inherited.is_empty() {
-            // These are occurrences of their enclosing declaration's binders,
-            // not new declarations. Reuse that owner's exact typed row, including
-            // its schema/lifetime payload and original selection exposure.
-            let mut parameters = inherited
-                .into_iter()
-                .map(|parameter| {
-                    let trees = &lowerer.typed_trees;
-                    let owner = trees
-                        .symbols
-                        .symbols()
-                        .nodes()
-                        .is_valid(parameter.symbol)
-                        .then(|| trees.symbols.get(parameter.symbol).parent);
-                    owner
-                        .and_then(|owner| trees.machine_by_symbol(owner))
-                        .and_then(|owner| {
-                            trees
-                                .machine_type_parameters(owner)
-                                .iter()
-                                .find(|declared| declared.symbol == parameter.symbol)
-                        })
-                        .cloned()
-                        .ok_or_else(|| {
-                            Diagnostic::error(
-                                "an inherited static parameter lost its declaring machine's typed binder",
-                            )
-                            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
-                            .with_source_span(parameter.name.source_span())
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            parameters.extend(
-                lowerer
-                    .typed_trees
-                    .data_type_parameters
-                    .span_or_empty(typed_machine.type_parameters)
-                    .iter()
-                    .cloned(),
-            );
-            typed_machine.type_parameters = lowerer
-                .typed_trees
-                .data_type_parameters
-                .insert_many(parameters);
-        }
-    }
+    let source = lowerer.source_trees;
+    let enclosing = enclosing_declarations(source, machine);
+    typed_machine.type_parameters = lower_machine_type_parameters(lowerer, machine, &enclosing)?;
     if !machine.declared_type_equations.is_empty() {
         let mut equations = Vec::with_capacity(machine.declared_type_equations.len());
         for equation in lowerer
@@ -425,12 +379,10 @@ fn lower_machine_contents(
         );
     }
 
-    if !machine.conformance_bounds.is_empty() || machine.lexical_parent.is_valid() {
-        let source = lowerer.source_trees;
+    if !machine.conformance_bounds.is_empty() || enclosing.bound_count != 0 {
         typed_machine.conformance_bounds = crate::signatures::evidence::lower_conformance_bounds(
             lowerer,
-            crate::signatures::lexical_context::enclosing_bounds(source, machine)
-                .chain(&machine.conformance_bounds),
+            enclosing.bounds(source).chain(&machine.conformance_bounds),
         )?;
     }
 
