@@ -1890,7 +1890,16 @@ machine publish_selected(
                                         transition condition_value == 0u64 || !|scalar_body|::is_boolean(condition_type) {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
-                                                transition true_target == 0u64 || false_target == 0u64 {
+                                                transition true_target == 0u64 || false_target == 0u64 || !|cleanup|::branch_discards(
+                                                        @mutable workspace.input,
+                                                        program,
+                                                        first_op,
+                                                        output_block_slot,
+                                                        block_start,
+                                                        true_target,
+                                                        false_target,
+                                                        shape.storage == 0
+                                                    ) {
                                                     true -> block_state_error(CANONICAL_PUB_INVALID_CFG),
                                                     false -> {
                                                         let true_edge: u64 = ops_state.next_edge_id;
