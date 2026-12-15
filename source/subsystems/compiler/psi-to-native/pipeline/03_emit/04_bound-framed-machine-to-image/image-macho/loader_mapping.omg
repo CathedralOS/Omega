@@ -403,8 +403,8 @@ public machine validate_macho_executable_mapping(
                                 let next_st: ScanState = match cmd {
                                     0x19u32 -> handle_segment(bytes, cursor, sz, page_size, st),
                                     0xcu32 ->
-                                        match sz < 32u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 || read_le_u32(bytes, cursor + 8u64) != 24u32
-                                                || !contains_nul(bytes, cursor + 24u64, next_cur) || st.dylib_count >= 1024u64 {
+                                        match sz < 32u64 || bytes.length < 25u64 || cursor > bytes.length - 25u64 || read_le_u32(bytes, cursor + 8u64) != 24u32
+                                                || bytes[cursor + 24u64] == 0u8 || !contains_nul(bytes, cursor + 24u64, next_cur) || st.dylib_count >= 1024u64 {
                                             true -> fail_state(),
                                             false ->
                                                 ScanState {
@@ -590,6 +590,17 @@ public machine validate_macho_executable_mapping(
                                 14u64
                             ),
                         0x80000028u32 -> bytes.length >= 24u64 && cursor <= bytes.length - 24u64 && read_le_u64(bytes, cursor + 16u64) == 0u64,
+                        0x80000022u32 ->
+                            match bytes.length >= 24u64 && cursor <= bytes.length - 24u64 {
+                                false -> false,
+                                true -> {
+                                    let reb_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                    let reb_sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
+                                    let bind_off: u64 = read_le_u32(bytes, cursor + 16u64) as u64;
+                                    let bind_sz: u64 = read_le_u32(bytes, cursor + 20u64) as u64;
+                                    reb_sz <= bytes.length && reb_off <= bytes.length - reb_sz && bind_sz <= bytes.length && bind_off <= bytes.length - bind_sz
+                                }
+                            },
                         0x2u32 ->
                             match bytes.length >= 24u64 && cursor <= bytes.length - 24u64 {
                                 false -> false,
@@ -620,6 +631,15 @@ public machine validate_macho_executable_mapping(
                                         cursor + 32u64,
                                         cursor + 80u64
                                     )
+                                }
+                            },
+                        0x1du32 ->
+                            match bytes.length >= 16u64 && cursor <= bytes.length - 16u64 {
+                                false -> false,
+                                true -> {
+                                    let sig_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                    let sig_sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
+                                    sig_sz > 0u64 && sig_sz <= bytes.length && sig_off <= bytes.length - sig_sz
                                 }
                             },
                         _ -> true
