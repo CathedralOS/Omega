@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -156,6 +155,10 @@ machine scalar_expression_expansion_limits_test()
     assert_true(|preds|::expand_scalar_expression_limits(@nodes[..], 1u64, 8u64, 16u64));
     assert_true(!|preds|::expand_scalar_expression_limits(@nodes[..], 3u64, 4u64, 16u64));
     assert_true(!|preds|::expand_scalar_expression_limits(@nodes[..], 4u64, 8u64, 16u64));
+
+    // Unknown ExprExpandNode.kind >= 4 fails closed instead of acting as EXP_LEAF.
+    let bad_kind: [|preds|::ExprExpandNode; 1] = [|preds|::ExprExpandNode { kind: 9u8, scalar_type: 1u32, actual_type: 1u32, has_denotation: false, denotation_idx: 0u64, left_idx: 0u64, right_idx: 0u64 }];
+    assert_true(!|preds|::expand_scalar_expression_limits(@bad_kind[..], 0u64, 8u64, 16u64));
 }
 
 machine scalar_contracts_postconditions_and_types_test()
@@ -173,6 +176,18 @@ machine scalar_contracts_postconditions_and_types_test()
     assert_true(!|sc|::unique_scalar_value_type(@entries[..], 4u32).found);
     // Missing ID 5 returns found=false.
     assert_true(!|sc|::unique_scalar_value_type(@entries[..], 5u32).found);
+
+    // Unsorted or duplicate entries fail closed.
+    let unsorted_entries: [|sc|::ValueTypeEntry; 2] = [
+        |sc|::ValueTypeEntry { value_id: 9u32, is_unique: true, scalar_type: 20u32 },
+        |sc|::ValueTypeEntry { value_id: 1u32, is_unique: true, scalar_type: 10u32 }
+    ];
+    assert_true(!|sc|::unique_scalar_value_type(@unsorted_entries[..], 9u32).found);
+    let dup_entries: [|sc|::ValueTypeEntry; 2] = [
+        |sc|::ValueTypeEntry { value_id: 9u32, is_unique: true, scalar_type: 20u32 },
+        |sc|::ValueTypeEntry { value_id: 9u32, is_unique: false, scalar_type: 0u32 }
+    ];
+    assert_true(!|sc|::unique_scalar_value_type(@dup_entries[..], 9u32).found);
 
     let uniq: [u32; 3] = [1u32, 3u32, 7u32];
     let dup: [u32; 3] = [1u32, 7u32, 1u32];

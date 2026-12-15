@@ -54,19 +54,50 @@ machine bsearch_value_type_step(
     }
 }
 
+machine value_types_strictly_sorted_step(
+    entries: @[ValueTypeEntry],
+    idx: u64
+) -> bool
+    requires 1u64 <= idx && idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition idx < entries.length {
+        true ->
+            match entries[idx - 1u64].value_id < entries[idx].value_id {
+                true -> value_types_strictly_sorted_step(entries, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine value_types_strictly_sorted(
+    entries: @[ValueTypeEntry]
+) -> bool {
+    match entries.length <= 1u64 {
+        true -> true,
+        false -> value_types_strictly_sorted_step(entries, 1u64)
+    }
+}
+
 // Mirrors `MachineScalarValueTypes::unique_type`.
 public machine unique_scalar_value_type(
     entries: @[ValueTypeEntry],
     value_id: u32
 ) -> UniqueTypeLookup {
-    let pos: u64 = bsearch_value_type_step(entries, 0u64, entries.length, value_id);
-    transition pos < entries.length {
+    transition value_types_strictly_sorted(entries) {
         false -> UniqueTypeLookup { found: false, scalar_type: 0u32 },
         true -> {
-            let e: ValueTypeEntry = entries[pos];
-            transition e.is_unique {
-                true -> UniqueTypeLookup { found: true, scalar_type: e.scalar_type },
-                false -> UniqueTypeLookup { found: false, scalar_type: 0u32 }
+            let pos: u64 = bsearch_value_type_step(entries, 0u64, entries.length, value_id);
+            transition pos < entries.length {
+                false -> UniqueTypeLookup { found: false, scalar_type: 0u32 },
+                true -> {
+                    let e: ValueTypeEntry = entries[pos];
+                    transition e.is_unique {
+                        true -> UniqueTypeLookup { found: true, scalar_type: e.scalar_type },
+                        false -> UniqueTypeLookup { found: false, scalar_type: 0u32 }
+                    }
+                }
             }
         }
     }

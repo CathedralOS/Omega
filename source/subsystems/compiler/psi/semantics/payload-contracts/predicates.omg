@@ -359,7 +359,8 @@ machine expand_expr_loop(
                                                 }
                                             }
                                         },
-                                        _ -> expand_expr_loop(nodes, stack, top, remaining - 1u64, max_depth)
+                                        0u8 -> expand_expr_loop(nodes, stack, top, remaining - 1u64, max_depth),
+                                        _ -> false
                                     }
                                 }
                             }

@@ -74,7 +74,12 @@ machine arrival_roots_loop(
     terminates by len - idx
 {
     transition (idx >= len) {
-        true -> ArrivalResult { status: 0u64, has_roots: has_roots, roots_mask: acc_roots },
+        true -> {
+            transition has_roots {
+                true -> ArrivalResult { status: 0u64, has_roots: true, roots_mask: acc_roots },
+                false -> ArrivalResult { status: 3u64, has_roots: false, roots_mask: 0u64 }
+            }
+        },
         false -> {
             let e: IncomingArrival = edges[idx];
             transition (!e.is_owned) {
@@ -123,9 +128,10 @@ public machine disposal_action_admitted(
         1u64 -> {
             !claim_place_matches
         },
-        _ -> {
+        2u64 -> {
             !(claim_place_matches && claim_path_overlaps)
-        }
+        },
+        _ -> false
     }
 }
 
@@ -224,7 +230,7 @@ machine traversal_probe_find(
     ensures result <= TRAVERSAL_MAX_ENTRIES
     terminates by TRAVERSAL_SLOT_COUNT - probe_step
 {
-    match probe_step < TRAVERSAL_SLOT_COUNT {
+    match table.entry_count <= TRAVERSAL_MAX_ENTRIES && probe_step < TRAVERSAL_SLOT_COUNT {
         false -> TRAVERSAL_MAX_ENTRIES,
         true -> {
             let encoded: u64 = table.slots[slot_position] as u64;
@@ -232,9 +238,14 @@ machine traversal_probe_find(
                 false -> TRAVERSAL_MAX_ENTRIES,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index < TRAVERSAL_MAX_ENTRIES && table.entries[entry_index].key_high == key_high && table.entries[entry_index].key_low == key_low {
-                        true -> entry_index,
-                        false -> traversal_probe_find(table, key_high, key_low, (slot_position + 1u64) & (TRAVERSAL_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    match entry_index < table.entry_count {
+                        false -> TRAVERSAL_MAX_ENTRIES,
+                        true ->
+                            match table.entries[entry_index].key_high == key_high && table.entries[entry_index].key_low == key_low {
+                                true -> entry_index,
+                                false ->
+                                    traversal_probe_find(table, key_high, key_low, (slot_position + 1u64) & (TRAVERSAL_SLOT_COUNT - 1u64), probe_step + 1u64)
+                            }
                     }
                 }
             }
