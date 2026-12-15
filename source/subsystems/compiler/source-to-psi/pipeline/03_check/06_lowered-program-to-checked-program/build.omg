@@ -12,8 +12,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "effects" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/arithmetic" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/counterexample" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage_places/loans" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage_places/reaching" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict_checks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/places/loans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/places/reaching" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict/verdict_checks" }));
     _ = builder.tests.group::<|check_tests|::CheckLoweredTests::run>();
 }
