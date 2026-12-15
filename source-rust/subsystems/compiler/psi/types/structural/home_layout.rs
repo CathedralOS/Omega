@@ -174,8 +174,9 @@ pub fn sum_zero_sentinel_info_by<'types>(
     Some(info)
 }
 
+// Share the recursive wrapper checks across declaration lookup implementations.
 fn field_nonzero_info<'types>(
-    find: &impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
+    find: &dyn Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     field: &StructuralFieldDeclaration,
     sum_requires: &[Proposition],
     payload_case: StructuralCaseId,
