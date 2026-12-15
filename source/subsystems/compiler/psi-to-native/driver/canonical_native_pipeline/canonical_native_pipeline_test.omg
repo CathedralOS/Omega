@@ -199,7 +199,9 @@ public machine test_linux_dying_copy_adds_no_code(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(copied.admitted && copied.allocated_vreg_count == 4u64);
+    // Stage 02 folds constant shift count `v2 = 1` into `SHR_S_RI(v1, 1)` and eliminates dead `v2`,
+    // leaving 3 live vregs (`v1`, `v3`, `v4`) where Stage 03 coalesces dying copy `v4 = v3`.
+    require_ok(copied.admitted && copied.allocated_vreg_count == 3u64);
     require_ok(copied.text_byte_length <= plain.text_byte_length && copied.encoded_instruction_count == plain.encoded_instruction_count);
 }
 
@@ -221,8 +223,10 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     require_ok(linux_res.admitted && linux_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(linux_res.abstract_operation_count == 3u64);
     require_ok(linux_res.selected_instruction_count == 3u64);
-    require_ok(linux_res.allocated_vreg_count == 3u64);
-    require_ok(linux_res.encoded_instruction_count == 4u64);
+    // Stage 02 folds `19 + 23` -> `MOV_IMM64 42` and eliminates the two dead input constants,
+    // leaving 1 live vreg and 2 encoded instructions (`mov rax, 42; ret`).
+    require_ok(linux_res.allocated_vreg_count == 1u64);
+    require_ok(linux_res.encoded_instruction_count == 2u64);
     require_ok(linux_res.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
@@ -242,7 +246,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(macos_x64.admitted && macos_x64.object_format == |target_profile_mod|::FMT_MACHO && macos_x64.allocated_vreg_count == 3u64);
+    require_ok(macos_x64.admitted && macos_x64.object_format == |target_profile_mod|::FMT_MACHO && macos_x64.allocated_vreg_count == 1u64);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 }
 
@@ -280,7 +284,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(windows_arm.admitted && windows_arm.object_format == |target_profile_mod|::FMT_COFF && windows_arm.allocated_vreg_count == 3u64);
+    require_ok(windows_arm.admitted && windows_arm.object_format == |target_profile_mod|::FMT_COFF && windows_arm.allocated_vreg_count == 1u64);
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
 }
 

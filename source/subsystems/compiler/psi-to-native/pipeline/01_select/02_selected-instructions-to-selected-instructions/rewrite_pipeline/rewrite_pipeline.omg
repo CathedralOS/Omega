@@ -854,11 +854,34 @@ machine mark_block_instructions_uses(
         false -> {},
         true -> {
             let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-            let is_call_with_args: bool = (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
-                && inst.call_arg_count > 0u64;
-            match is_call_with_args {
+            let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+            match is_call_op && inst.call_arg_count > 4u64 {
                 true -> {
                     uses.bail_out = true;
+                },
+                false -> {}
+            };
+            match is_call_op && inst.call_arg_count > 0u64 && inst.call_arg_0_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.call_arg_0_vreg] = true;
+                },
+                false -> {}
+            };
+            match is_call_op && inst.call_arg_count > 1u64 && inst.call_arg_1_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.call_arg_1_vreg] = true;
+                },
+                false -> {}
+            };
+            match is_call_op && inst.call_arg_count > 2u64 && inst.call_arg_2_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.call_arg_2_vreg] = true;
+                },
+                false -> {}
+            };
+            match is_call_op && inst.call_arg_count > 3u64 && inst.call_arg_3_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.call_arg_3_vreg] = true;
                 },
                 false -> {}
             };
@@ -1084,7 +1107,11 @@ public machine rewrite_selected_instructions(
                         true -> {
                             let addr_arch: u8 = to_addr_arch(target_arch);
                             mutable constants: ConstantTrackTable;
-                            rewrite_blocks_loop(program, addr_arch, 0u64, block_limit, @mutable constants)
+                            let rewrite_status: u32 = rewrite_blocks_loop(program, addr_arch, 0u64, block_limit, @mutable constants);
+                            match rewrite_status != |selected_ir|::REWRITE_OK {
+                                true -> rewrite_status,
+                                false -> eliminate_dead_pure_instructions(program)
+                            }
                         }
                     }
                 }
