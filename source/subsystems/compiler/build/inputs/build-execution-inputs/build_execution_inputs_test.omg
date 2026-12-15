@@ -564,6 +564,17 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     require_true(mixed.targets[0] in |authored|::Target::Local && mixed.targets[1] in |authored|::Target::Installed && mixed.targets[2] in |authored|::Target::Local);
     require_true(!|authored|::request(local_source, 0, 2, local, @local_path[..], 3, @mutable mixed));
 
+    mutable captured: [|custody|::SourceFile; 1];
+    captured[0] = files[25];
+    mutable assembled: |prelude|::PreparedSources = prepared;
+    require_true(!|prelude|::bind_local_imports(@mixed, @captured[..], @mutable files[..], @mutable selection, @mutable assembled));
+    captured[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    require_true(|prelude|::bind_local_imports(@mixed, @captured[..], @mutable files[..], @mutable selection, @mutable assembled));
+    require_true(assembled.file_count == 30 && assembled.import_count == 42 && selection.flags[29]);
+    require_true(files[29].source_id.index == 29 && files[29].origin == |custody|::SOURCE_ORIGIN_USER);
+    require_true(assembled.imports[40].import_ordinal == 0 && assembled.imports[40].declaration_source_id == 29);
+    require_true(assembled.imports[41].import_ordinal == 2 && assembled.imports[41].declaration_source_id == 29);
+
     let scheduler: @[u8] = "use {omega}/language/core/concurrency/task_scheduler.omg;";
     let exit_service: @[u8] = "use {omega}/language/core/process/process_exit.omg;";
     mutable parts: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 37), name(38, 52)];

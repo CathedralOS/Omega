@@ -8,7 +8,6 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as sources;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory.omg as vm;
@@ -103,83 +102,6 @@ machine read_file(
                     };
                     |input|::release(move buffer);
                     ok
-                }
-            }
-        }
-    }
-}
-
-public machine bind(
-    imports: @|authored|::EntryImports,
-    captured: @Captured,
-    files: @mutable [|custody|::SourceFile],
-    selection: @mutable |sources|::SourceSelection,
-    prepared: @mutable |prelude|::PreparedSources
-) -> bool {
-    let first: u64 = prepared.file_count;
-    transition {
-        first == 0 || first > files.length || first != selection.flag_len || imports.local_count > captured.files.length -> false,
-        imports.count > imports.targets.length || imports.local_count > files.length - first -> false,
-        _ -> install(imports, captured, files, selection, prepared, 0) && bind_uses(imports, first, prepared, 0)
-    }
-
-    machine install(
-        imports: @|authored|::EntryImports,
-        captured: @Captured,
-        files: @mutable [|custody|::SourceFile],
-        selection: @mutable |sources|::SourceSelection,
-        prepared: @mutable |prelude|::PreparedSources,
-        index: u64
-    ) -> bool
-        requires index <= imports.local_count && imports.local_count <= captured.files.length
-        terminates by imports.local_count - index
-    {
-        let slot: u64 = prepared.file_count;
-        transition {
-            index == imports.local_count -> true,
-            slot >= files.length || slot >= selection.flags.length -> false,
-            _ -> {
-                files[slot] = captured.files[index];
-                files[slot].source_id.index = slot;
-                selection.flags[slot] = true;
-                selection.flag_len = slot + 1;
-                prepared.file_count = slot + 1;
-                install(imports, captured, files, selection, prepared, index + 1)
-            }
-        }
-    }
-
-    machine bind_uses(
-        imports: @|authored|::EntryImports,
-        first: u64,
-        prepared: @mutable |prelude|::PreparedSources,
-        index: u64
-    ) -> bool
-        requires index <= imports.count && imports.count <= imports.targets.length
-        terminates by imports.count - index
-    {
-        transition index == imports.count {
-            true -> true,
-            false -> {
-                let target: |authored|::Target = imports.targets[index];
-                transition target {
-                    |authored|::Target::Local { slot } -> {
-                        let id: u64 = first +| slot;
-                        let at: u64 = prepared.import_count;
-                        transition {
-                            id < first || id >= prepared.file_count || id - first != slot || at >= prepared.imports.length -> false,
-                            _ -> {
-                                prepared.imports[at] = |sources|::SourceImportBinding {
-                                    importer_source_id: 0,
-                                    import_ordinal: index,
-                                    declaration_source_id: id
-                                };
-                                prepared.import_count = at + 1;
-                                bind_uses(imports, first, prepared, index + 1)
-                            }
-                        }
-                    },
-                    _ -> bind_uses(imports, first, prepared, index + 1)
                 }
             }
         }

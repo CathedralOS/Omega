@@ -619,3 +619,83 @@ public machine prepare_sources(
         PreparedSources { units: PreludeSources { status: status,.. }, .. }
     }
 }
+
+// Keep the installed prefix stable. Assign the captured files their final
+// identities here, then bind each local use to that same file table.
+public machine bind_local_imports(
+    requests: @|imports|::EntryImports,
+    captured: @[|custody|::SourceFile],
+    files: @mutable [|custody|::SourceFile],
+    selection: @mutable |sources|::SourceSelection,
+    prepared: @mutable PreparedSources
+) -> bool {
+    let first: u64 = prepared.file_count;
+    transition {
+        first == 0 || first > files.length || first != selection.flag_len || requests.local_count > captured.length -> false,
+        requests.count > requests.targets.length || requests.local_count > files.length - first -> false,
+        _ -> install(requests, captured, files, selection, prepared, 0) && bind_uses(requests, first, prepared, 0)
+    }
+
+    machine install(
+        requests: @|imports|::EntryImports,
+        captured: @[|custody|::SourceFile],
+        files: @mutable [|custody|::SourceFile],
+        selection: @mutable |sources|::SourceSelection,
+        prepared: @mutable PreparedSources,
+        index: u64
+    ) -> bool
+        requires index <= requests.local_count && requests.local_count <= captured.length
+        terminates by requests.local_count - index
+    {
+        let slot: u64 = prepared.file_count;
+        transition {
+            index == requests.local_count -> true,
+            slot >= files.length || slot >= selection.flags.length -> false,
+            captured[index].origin != |custody|::SOURCE_ORIGIN_USER || captured[index].dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
+            _ -> {
+                files[slot] = captured[index];
+                files[slot].source_id.index = slot;
+                selection.flags[slot] = true;
+                selection.flag_len = slot + 1;
+                prepared.file_count = slot + 1;
+                install(requests, captured, files, selection, prepared, index + 1)
+            }
+        }
+    }
+
+    machine bind_uses(
+        requests: @|imports|::EntryImports,
+        first: u64,
+        prepared: @mutable PreparedSources,
+        index: u64
+    ) -> bool
+        requires index <= requests.count && requests.count <= requests.targets.length
+        terminates by requests.count - index
+    {
+        transition index == requests.count {
+            true -> true,
+            false -> {
+                let target: |imports|::Target = requests.targets[index];
+                transition target {
+                    |imports|::Target::Local { slot } -> {
+                        let id: u64 = first +| slot;
+                        let at: u64 = prepared.import_count;
+                        transition {
+                            id < first || id >= prepared.file_count || id - first != slot || at >= prepared.imports.length -> false,
+                            _ -> {
+                                prepared.imports[at] = |sources|::SourceImportBinding {
+                                    importer_source_id: 0,
+                                    import_ordinal: index,
+                                    declaration_source_id: id
+                                };
+                                prepared.import_count = at + 1;
+                                bind_uses(requests, first, prepared, index + 1)
+                            }
+                        }
+                    },
+                    _ -> bind_uses(requests, first, prepared, index + 1)
+                }
+            }
+        }
+    }
+}

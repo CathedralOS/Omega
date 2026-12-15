@@ -160,9 +160,9 @@ public machine prepare(
                 used,
                 @mutable workspace.selection
             );
-            let complete: bool = prepared.units.status == |prelude|::PRELUDE_OK && |local|::bind(
+            let complete: bool = prepared.units.status == |prelude|::PRELUDE_OK && |prelude|::bind_local_imports(
                 @workspace.requests,
-                @workspace.captured,
+                @workspace.captured.files[..],
                 @mutable workspace.files[..],
                 @mutable workspace.selection,
                 @mutable prepared
