@@ -5,7 +5,9 @@ use super::{Architecture, SelectedInstruction, TargetCostModel, byte_cost};
 use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(test)]
 mod context;
+pub(super) mod reuse;
 mod screen;
+pub use reuse::GraphReuse;
 pub use screen::GraphScreen;
 
 #[derive(Debug, Default)]
@@ -24,6 +26,14 @@ pub struct GraphComparison {
 
 impl GraphComparison {
     pub fn begin(sites: &[&str], mask: usize) -> Option<Self> {
+        Self::begin_with_reuse(sites, mask, None)
+    }
+
+    pub fn begin_with_reuse(
+        sites: &[&str],
+        mask: usize,
+        mut reuse: Option<GraphReuse>,
+    ) -> Option<Self> {
         if !(1..=3).contains(&sites.len())
             || mask >= 1 << sites.len()
             || sites.windows(2).any(|pair| pair[0] >= pair[1])
@@ -35,6 +45,10 @@ impl GraphComparison {
         trial.comparison = Some(Mutex::new(
             (0..sites.len()).map(|_| Observation::default()).collect(),
         ));
+        if let Some(cache) = &mut reuse {
+            cache.prepare(&trial.sites);
+        }
+        trial.reuse = reuse;
         trial.keep_mask = mask;
         let trial = Arc::new(trial);
         let scope = worker_budget::begin_experiment(trial.clone())?;
@@ -46,6 +60,9 @@ impl GraphComparison {
     }
 
     pub fn matches_plan(&self) -> bool {
+        if let Some(cache) = &self.trial.reuse {
+            cache.report();
+        }
         let Some(observations) = &self.trial.comparison else {
             return false;
         };
@@ -75,6 +92,8 @@ struct Trial {
     keep_mask: usize,
     screen: Option<Arc<Mutex<screen::Screen>>>,
     comparison: Option<Mutex<Vec<Observation>>>,
+    capture: Option<Arc<Mutex<GraphReuse>>>,
+    reuse: Option<GraphReuse>,
 }
 
 impl Trial {
@@ -110,6 +129,8 @@ impl Trial {
             keep_mask: 0,
             screen: None,
             comparison: None,
+            capture: None,
+            reuse: None,
         })
     }
 

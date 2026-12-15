@@ -148,7 +148,7 @@ pub(super) fn compare(
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
     let tie = keys.strip_prefix("tie:");
     let probes = match keys {
-        "joint" => Probes::Joint,
+        "joint" | "local" => Probes::Joint,
         "singles" | "occupied" => Probes::Singles,
         _ if tie.is_some() => Probes::Singles,
         _ => Probes::Exhaustive,
@@ -158,15 +158,17 @@ pub(super) fn compare(
     let mut rows = Vec::new();
     let mut discovered = Vec::new();
     let mut reference = None;
+    let mut reuse = None;
     if reuse_ordinary || keys == "screen" {
-        let screen = selected_rewrites::GraphScreen::begin().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "graph screen requires an available worker pool",
-            )]
-        })?;
+        let screen = selected_rewrites::GraphScreen::begin_with_capture(keys == "local")
+            .ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "graph screen requires an available worker pool",
+                )]
+            })?;
         let ((image, _), occupied) = probe()?;
-        discovered = screen
-            .finish()
+        (discovered, reuse) = screen
+            .finish_with_reuse()
             .ok_or_else(|| vec![Diagnostic::error("graph screen observation unavailable")])?;
         let ordinary = Measurement::read(0, &image, occupied)?;
         if reuse_ordinary {
@@ -200,8 +202,8 @@ pub(super) fn compare(
             "graph frontier expects one to three sites",
         )]);
     }
-    let begin = |mask| {
-        GraphComparison::begin(&sites, mask).ok_or_else(|| {
+    let begin = |mask, cache| {
+        GraphComparison::begin_with_reuse(&sites, mask, cache).ok_or_else(|| {
             vec![Diagnostic::error(
                 "invalid graph frontier sites or unavailable worker pool",
             )]
@@ -209,7 +211,7 @@ pub(super) fn compare(
     };
     eprintln!("frontier sites {sites:?}");
     for mask in probes.masks(sites.len()) {
-        let scope = begin(mask)?;
+        let scope = begin(mask, reuse.take())?;
         let ((image, _), occupied) = probe()?;
         if !scope.matches_plan() {
             return Err(vec![Diagnostic::error(format!(
@@ -232,13 +234,13 @@ pub(super) fn compare(
     }
     let selected = match tie {
         Some(request) => tied_image(&rows, request)?,
-        None if matches!(keys, "occupied" | "joint") => occupied_winner(&rows),
+        None if matches!(keys, "occupied" | "joint" | "local") => occupied_winner(&rows),
         None => winner(&rows),
     };
     let scope = if reuse_ordinary && selected.mask == 0 {
         None
     } else {
-        Some(begin(selected.mask)?)
+        Some(begin(selected.mask, None)?)
     };
     Ok((scope, selected.clone()))
 }

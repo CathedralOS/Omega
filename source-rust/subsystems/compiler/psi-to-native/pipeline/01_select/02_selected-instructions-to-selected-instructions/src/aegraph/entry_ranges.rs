@@ -11,7 +11,7 @@ use semantic_vocabulary::{IntegerSign, MachineId, ScalarType};
 pub(crate) struct EntryRanges<'a> {
     pub(crate) checked: Option<&'a MachineValueRanges>,
     selected: Option<&'a SelectedValueRanges>,
-    normalize: bool,
+    pub(super) normalize: bool,
 }
 
 impl<'a> EntryRanges<'a> {
