@@ -11,10 +11,26 @@ pub(super) struct Measurement {
     text: usize,
     file: usize,
     digest: String,
+    occupied: u64,
+}
+
+type Compilation = (FinishedNativeImage, RetainedStageInputs);
+
+// Callable bodies may run on different workers. Share only this pass's
+// counter across those workers and read it after compilation has joined.
+pub(super) fn measured(
+    clock: &super::observations::NativeTimings,
+    run: impl FnOnce(&super::observations::NativeTimings) -> ResearchResult<Compilation>,
+) -> ResearchResult<(Compilation, u64)> {
+    let total = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut trial = clock.clone();
+    trial.occupied = Some(total.clone());
+    let result = run(&trial)?;
+    Ok((result, total.load(std::sync::atomic::Ordering::Relaxed)))
 }
 
 impl Measurement {
-    fn read(mask: usize, image: &FinishedNativeImage) -> ResearchResult<Self> {
+    fn read(mask: usize, image: &FinishedNativeImage, occupied: u64) -> ResearchResult<Self> {
         let RequestedNativeArtifact::Direct(artifact) = image.parts().0 else {
             return Err(vec![Diagnostic::error(
                 "graph frontier requires a direct image",
@@ -25,6 +41,7 @@ impl Measurement {
             mask,
             text: output.final_text_bytes.len(),
             file: output.bytes.len(),
+            occupied,
             digest: wire::crypto::blake3::hash(&output.bytes[..]).to_string(),
         })
     }
@@ -39,10 +56,11 @@ impl Measurement {
         &self,
         scope: Option<&GraphComparison>,
         image: &FinishedNativeImage,
+        occupied: u64,
     ) -> ResearchResult<()> {
         if scope.is_none() && self.mask != 0
             || scope.is_some_and(|comparison| !comparison.matches_plan())
-            || Self::read(self.mask, image)? != *self
+            || Self::read(self.mask, image, occupied)? != *self
         {
             return Err(vec![Diagnostic::error(
                 "graph frontier winner did not reproduce",
@@ -61,6 +79,51 @@ fn winner(rows: &[Measurement]) -> &Measurement {
         .expect("ordinary compilation is always eligible")
 }
 
+// Keep the two primary objectives identical to the ordinary singles
+// winner. Only a strict reduction in occupied bytes can change a tie.
+fn occupied_winner(rows: &[Measurement]) -> &Measurement {
+    let selected = winner(rows);
+    rows.iter()
+        .filter(|row| {
+            row.text == selected.text
+                && row.file == selected.file
+                && row.occupied < selected.occupied
+        })
+        .min_by_key(|row| (row.occupied, row.mask))
+        .unwrap_or(selected)
+}
+
+// A profile refers to complete images. Site numbers and mask positions
+// alone are not stable across changes to inputs or compiler revisions.
+fn tied_image<'rows>(
+    rows: &'rows [Measurement],
+    request: &str,
+) -> ResearchResult<&'rows Measurement> {
+    let baseline = &rows[0];
+    let Some((ordinary, alternative)) = request.split_once(':') else {
+        return Err(vec![Diagnostic::error(
+            "graph tie expects ordinary and alternative BLAKE3 hashes",
+        )]);
+    };
+    if baseline.digest != ordinary || winner(rows).mask != 0 {
+        return Err(vec![Diagnostic::error(
+            "graph tie requires the recorded ordinary image to win singles",
+        )]);
+    }
+    rows.iter()
+        .find(|row| {
+            row.text == baseline.text
+                && row.file == baseline.file
+                && row.digest != baseline.digest
+                && row.digest == alternative
+        })
+        .ok_or_else(|| {
+            vec![Diagnostic::error(
+                "graph tie requires a distinct matching equal-size image",
+            )]
+        })
+}
+
 // Discovery is already an ordinary compilation. In singles mode keep its
 // measurement, then change exactly one site per additional probe.
 fn probe_masks(count: usize, singles: bool) -> impl Iterator<Item = usize> {
@@ -69,9 +132,10 @@ fn probe_masks(count: usize, singles: bool) -> impl Iterator<Item = usize> {
 
 pub(super) fn compare(
     keys: &str,
-    probe: impl Fn() -> ResearchResult<(FinishedNativeImage, RetainedStageInputs)>,
+    probe: impl Fn() -> ResearchResult<(Compilation, u64)>,
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
-    let singles = keys == "singles";
+    let tie = keys.strip_prefix("tie:");
+    let singles = matches!(keys, "singles" | "occupied") || tie.is_some();
     let mut rows = Vec::new();
     let mut discovered = Vec::new();
     let mut reference = None;
@@ -81,14 +145,19 @@ pub(super) fn compare(
                 "graph screen requires an available worker pool",
             )]
         })?;
-        let (image, _) = probe()?;
+        let ((image, _), occupied) = probe()?;
         discovered = screen
             .finish()
             .ok_or_else(|| vec![Diagnostic::error("graph screen observation unavailable")])?;
-        let ordinary = Measurement::read(0, &image)?;
+        let ordinary = Measurement::read(0, &image, occupied)?;
         if singles {
             eprintln!("frontier measured {ordinary:?}");
             if discovered.is_empty() {
+                if tie.is_some() {
+                    return Err(vec![Diagnostic::error(
+                        "graph tie requires a nonempty shortlist",
+                    )]);
+                }
                 return Ok((None, ordinary));
             }
             rows.push(ordinary);
@@ -122,13 +191,13 @@ pub(super) fn compare(
     eprintln!("frontier sites {sites:?}");
     for mask in probe_masks(sites.len(), singles) {
         let scope = begin(mask)?;
-        let (image, _) = probe()?;
+        let ((image, _), occupied) = probe()?;
         if !scope.matches_plan() {
             return Err(vec![Diagnostic::error(format!(
                 "graph frontier mask {mask} requires each named rewrite exactly once"
             ))]);
         }
-        let row = Measurement::read(mask, &image)?;
+        let row = Measurement::read(mask, &image, occupied)?;
         if mask == 0 && reference.as_ref().is_some_and(|baseline| baseline != &row) {
             return Err(vec![Diagnostic::error(
                 "graph screen did not reproduce the ordinary image",
@@ -142,7 +211,11 @@ pub(super) fn compare(
             eprintln!("frontier nondominated {}", row.mask);
         }
     }
-    let selected = winner(&rows);
+    let selected = match tie {
+        Some(request) => tied_image(&rows, request)?,
+        None if keys == "occupied" => occupied_winner(&rows),
+        None => winner(&rows),
+    };
     let scope = if singles && selected.mask == 0 {
         None
     } else {
@@ -194,7 +267,58 @@ mod tests {
             text,
             file,
             digest: String::new(),
+            occupied: text as u64,
         }
+    }
+
+    #[test]
+    fn occupied_bytes_break_only_exact_size_ties() {
+        let mut rows = [
+            measurement(0, 80, 100),
+            measurement(1, 80, 100),
+            measurement(2, 79, 101),
+            measurement(4, 81, 99),
+        ];
+        rows[2].occupied = 40;
+        rows[3].occupied = 40;
+        assert_eq!(occupied_winner(&rows).mask, 0);
+        rows[1].occupied = 77;
+        assert_eq!(occupied_winner(&rows).mask, 1);
+        assert_eq!(winner(&rows).mask, 0);
+        rows[2] = measurement(2, 79, 100);
+        assert_eq!(occupied_winner(&rows).mask, 2);
+        rows[3] = measurement(4, 79, 100);
+        rows[3].occupied = 78;
+        assert_eq!(occupied_winner(&rows).mask, 4);
+    }
+
+    #[test]
+    fn ties_bind_both_images_and_preserve_the_size_winner() {
+        let mut rows = [measurement(0, 80, 100), measurement(4, 80, 100)];
+        rows[0].digest = "ordinary".into();
+        rows[1].digest = "alternative".into();
+        let request = "ordinary:alternative";
+        assert_eq!(tied_image(&rows, request).unwrap().mask, 4);
+        assert_eq!(winner(&rows).mask, 0);
+        for invalid in [
+            "ordinary",
+            "old:alternative",
+            "ordinary:old",
+            "ordinary:ordinary",
+        ] {
+            assert!(tied_image(&rows, invalid).is_err());
+        }
+        assert!(tied_image(&rows[..1], request).is_err());
+        for (text, file) in [(81, 100), (80, 101), (79, 101), (81, 99)] {
+            rows[1].text = text;
+            rows[1].file = file;
+            assert!(tied_image(&rows, request).is_err());
+        }
+        rows[1].text = 80;
+        rows[1].file = 100;
+        let mut with_saving = rows.to_vec();
+        with_saving.push(measurement(2, 79, 100));
+        assert!(tied_image(&with_saving, request).is_err());
     }
 
     #[test]

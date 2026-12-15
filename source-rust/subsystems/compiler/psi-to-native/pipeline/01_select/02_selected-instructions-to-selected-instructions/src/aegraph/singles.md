@@ -147,3 +147,44 @@ command where applicable.
   `--strict --check-only`. The baseline includes two failing boundaries
   with 21983 unexplained losses and 13 silent substitutions in total.
   Strict rejection is expected.
+
+## Measuring equal-size alternatives
+
+Equal text and file lengths can hide changes in executed instructions.
+Use the ordinary and alternative whole-image BLAKE3 digests from a
+`singles` trace to request a specific pair. Run the same build in a fresh
+directory with the following environment setting.
+
+```sh
+export OMEGA_GRAPH_FRONTIER="tie:$ordinary_digest:$alternative_digest"
+```
+
+The driver repeats discovery and the single-site probes. It requires
+ordinary selection to win the size comparison, the ordinary digest to
+match and a distinct alternative to match both sizes and the requested
+digest. The first matching mask in ascending order supplies the veto.
+Publication repeats that decision and verifies the image as in singles.
+A stale pair, an empty shortlist or a better size winner fails the request.
+A site key alone cannot establish that an intervention happened.
+
+This mode lets an experiment measure a tie on the target host. It does
+not run programs during compilation or infer speed from a hash. Check
+the published digest and program outputs before comparing profiles.
+Keep input sets, executable hashes and target details with the results.
+
+## Breaking ties with occupied bytes
+
+`OMEGA_GRAPH_FRONTIER=occupied` uses the same probes and size winner as
+`singles`. Among rows matching that winner's text and file lengths, switch
+only for a strictly smaller sum of framed function lengths before trailing
+alignment. The layout stage reports the lengths of emitted function
+fragments. Each probe sums them across its compiled bodies.
+Prefer the lowest mask among equal improvements. Recheck this sum along
+with the image digest, lengths and site outcomes during publication.
+
+A shorter function can leave a larger gap before the next aligned entry.
+For example, removing a three-byte register move can leave the executable
+unchanged in size. Occupied bytes measure this difference. They cannot
+establish how often a function runs, how many instructions it executes
+or how long it takes. A smaller body can also require more instructions.
+Use the paired comparison above to test both directions independently.

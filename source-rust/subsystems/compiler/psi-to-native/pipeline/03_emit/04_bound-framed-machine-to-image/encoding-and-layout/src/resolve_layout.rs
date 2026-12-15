@@ -190,6 +190,9 @@ impl LayoutError {
 /// The issued function object and the optional baseline layout captured for
 /// independent replay.
 pub struct PublishedBodyResolution {
+    /// Framed machine code before trailing function alignment.
+    #[cfg(feature = "recovery-trace")]
+    pub occupied_bytes: u64,
     pub published: PublishedFunctionObject,
     pub baseline_for_audit: Option<machine_code::ResolvedMachineProgram>,
 }
@@ -262,6 +265,13 @@ pub fn publish_function_body(
     let published =
         fragment_container::publish_function_object(text, frame_application).map_err(Object)?;
     Ok(PublishedBodyResolution {
+        #[cfg(feature = "recovery-trace")]
+        occupied_bytes: application
+            .fragments
+            .functions
+            .iter()
+            .map(|function| function.byte_count)
+            .sum(),
         published,
         baseline_for_audit,
     })

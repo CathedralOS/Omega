@@ -412,6 +412,9 @@ pub(crate) fn publish_encoded_body(
     let placement::PublishedBodyResolution {
         published,
         baseline_for_audit,
+        #[cfg(feature = "graph-probes")]
+        occupied_bytes,
+        ..
     } = observation
         .timings
         .measure_counted(
@@ -448,6 +451,10 @@ pub(crate) fn publish_encoded_body(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
             ]),
         })?;
+    #[cfg(feature = "graph-probes")]
+    if let Some(total) = &observation.timings.occupied {
+        total.fetch_add(occupied_bytes, std::sync::atomic::Ordering::Relaxed);
+    }
     let retained = match (originals, baseline_for_audit) {
         (Some((earlier, encoding)), Some(baseline_layout)) => Some(Box::new(
             published_object_verification::RetainedPhysicalInputs {
