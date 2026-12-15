@@ -3,7 +3,7 @@ use crate::identifier::Identifier;
 use crate::paged_roster::paged_roster;
 use crate::statement::StatementHandle;
 use crate::types::TypeReferenceHandle;
-use arena::{Handle, HandleSpan};
+use arena::{ArenaSpanInserter, Handle, HandleSpan};
 use language_core::operator_spelling::OperatorSpelling;
 
 pub type ItemHandle = Handle<Item>;
@@ -628,6 +628,16 @@ impl ItemTable {
         self.declaration_storage
             .identifier_path_members
             .insert_many(members)
+    }
+
+    /// A refused declaration must leave the shared path page at its previous length.
+    pub fn try_insert_identifier_path_members<Error>(
+        &mut self,
+        write: impl FnOnce(&mut ArenaSpanInserter<'_, Identifier>) -> Result<(), Error>,
+    ) -> Result<HandleSpan<Identifier>, Error> {
+        self.declaration_storage
+            .identifier_path_members
+            .try_insert_many_with(write)
     }
 
     pub fn append_identifier_path_member(&mut self, member: Identifier) -> Handle<Identifier> {

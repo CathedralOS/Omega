@@ -393,12 +393,12 @@ machine parse_input_items(
                     );
                     transition package_result {
                         |namespaces|::PackageResult::Parsed { declaration, rest } -> {
-                            let n: u32 = declaration.path.count;
+                            let member_count: u32 = declaration.path.count;
                             transition {
                                 visible -> refuse_visibility(stream, rest),
-                                (used as u64) + (n as u64) <= roots.members.length && n <= 4294967295u32 - used && rest.pos > cursor.pos -> {
+                                (used as u64) + (member_count as u64) <= roots.members.length && member_count <= 4294967295u32 - used && rest.pos > cursor.pos -> {
                                     roots.items[slot] = Root::Package { declaration: declaration };
-                                    roots.used = used + n;
+                                    roots.used = used + member_count;
                                     roots.count = slot + 1;
                                     parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
                                 },
@@ -412,16 +412,16 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_USE -> {
                     let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after, @mutable roots.members[..], used, generation);
                     let index: u64 = roots.import_count;
-                    let n: u32 = parsed.item.components.count;
+                    let component_count: u32 = parsed.item.components.count;
                     transition {
                         parsed.status in |imports|::ImportStatus::PageFull || parsed.status in |imports|::ImportStatus::InvalidInput -> ParseResult::Incomplete,
                         !(parsed.status in |imports|::ImportStatus::Parsed) -> ParseResult::Refused { error: |expected|::import_error(stream, parsed) },
                         visible -> refuse_visibility(stream, parsed.rest),
-                        index < roots.imports.length && (used as u64) + (n as u64) <= roots.members.length && n <= 4294967295u32 - used && parsed.rest.pos > cursor.pos -> {
+                        index < roots.imports.length && (used as u64) + (component_count as u64) <= roots.members.length && component_count <= 4294967295u32 - used && parsed.rest.pos > cursor.pos -> {
                             roots.imports[index] = parsed.item;
                             roots.import_count = index + 1;
                             roots.items[slot] = Root::Use { index: index };
-                            roots.used = used + n;
+                            roots.used = used + component_count;
                             roots.count = slot + 1;
                             parse_input_items(source, stream, parsed.rest, generation, allow_primitives, roots, pending)
                         },

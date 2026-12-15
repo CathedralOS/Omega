@@ -30,7 +30,8 @@ machine check(
 machine parse(
     source: @[u8],
     stream: @mutable |tokens|::CompactTokenStream,
-    members: @mutable [|ids|::Identifier]
+    members: @mutable [|ids|::Identifier],
+    used: u32
 ) -> |imports|::ImportResult
     crashes? Trap
 {
@@ -38,7 +39,7 @@ machine parse(
     check(scan.status == |lexer|::OK);
     let first: |input|::ParserCursor = |input|::cursor_new(stream, 12u32);
     let after_use: |input|::ParserCursor = |input|::cursor_advance(stream, first);
-    |imports|::parse_use_item(source, stream, after_use, members, 0u32, 42u32)
+    |imports|::parse_use_item(source, stream, after_use, members, used, 42u32)
 }
 
 public machine test_rooted_file_and_following_import()
@@ -47,22 +48,22 @@ public machine test_rooted_file_and_following_import()
 {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 3];
-    let source: @[u8] = "use {pkg}/a-b/f.omg as name; use bar.omg;";
-    let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..]);
+    let source: @[u8] = "use {geometry}/vector-math/reader.omg as chosen; use writer.omg;";
+    let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
     check(result.status in |imports|::ImportStatus::Parsed);
-    check(result.item.root.source_span.span.start == 5 && result.item.root.source_span.span.end == 8);
+    check(result.item.root.source_span.span.start == 5 && result.item.root.source_span.span.end == 13);
     check(result.item.components.count == 2 && result.item.components.start.arena_index == 1);
     check(result.item.components.start.generation == 42 && result.item.span.source_id == 12);
-    check(result.item.span.span.start == 4 && result.item.span.span.end == 27);
-    check(members[0].source_span.span.start == 10 && members[0].source_span.span.end == 13);
-    check(members[1].source_span.span.start == 14 && members[1].source_span.span.end == 15);
-    check(result.item.alias.source_span.span.start == 23 && result.item.alias.source_span.span.end == 27);
+    check(result.item.span.span.start == 4 && result.item.span.span.end == 47);
+    check(members[0].source_span.span.start == 15 && members[0].source_span.span.end == 26);
+    check(members[1].source_span.span.start == 27 && members[1].source_span.span.end == 33);
+    check(result.item.alias.source_span.span.start == 41 && result.item.alias.source_span.span.end == 47);
     let after_use: |input|::ParserCursor = |input|::cursor_advance(@stream, result.rest);
     let second: |imports|::ImportResult = |imports|::parse_use_item(source, @stream, after_use, @mutable members[..], 2u32, 42u32);
     check(second.status in |imports|::ImportStatus::Parsed && second.rest.pos == second.rest.end);
     check(second.item.root.kind == |ids|::IDENT_KIND_MISSING && second.item.components.start.arena_index == 3);
-    check(second.item.alias.source_span.span.start == 33 && second.item.alias.source_span.span.end == 36);
-    check(members[2].source_span.span.start == 33 && members[0].source_span.span.start == 10);
+    check(second.item.alias.source_span.span.start == 53 && second.item.alias.source_span.span.end == 59);
+    check(members[2].source_span.span.start == 53 && members[0].source_span.span.start == 15);
 }
 
 machine accepted(
@@ -74,7 +75,7 @@ machine accepted(
 {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 3];
-    let parsed: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..]);
+    let parsed: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
     check(parsed.status in |imports|::ImportStatus::Parsed && parsed.rest.pos == parsed.rest.end);
     check(parsed.item.alias.source_span.span.start == start && parsed.item.alias.source_span.span.end == end);
     check(parsed.item.alias.kind == |ids|::IDENT_KIND_SOURCE_BACKED && parsed.item.alias.source_gen == 42);
@@ -84,13 +85,14 @@ public machine test_explicit_and_inferred_aliases()
     satisfies ImportTests::run
     crashes? Trap
 {
-    accepted("use foo.omg;", 4, 7);
-    accepted("use foo-bar.omg as other;", 19, 24);
-    accepted("use a . omg ;", 4, 5);
-    accepted("use {machine}/x.omg;", 14, 15);
-    accepted("use 9a.omg as n;", 14, 15);
-    accepted("use abc/01_test-file.omg as x;", 28, 29);
-    accepted("use {pkg}/lib/other.omg /*c*/ ;", 14, 19);
+    accepted("use reader.omg;", 4, 10);
+    accepted("use value-cell.omg as cell;", 22, 26);
+    accepted("use writer . omg ;", 4, 10);
+    accepted("use {machine}/reader.omg;", 14, 20);
+    accepted("use 9patch.omg as patch_data;", 18, 28);
+    accepted("use images/01_test-file.omg as test_image;", 31, 41);
+    accepted("use {geometry}/library/vector.omg /* trailing */ ;", 23, 29);
+    accepted("use machine.omg as definitions;", 19, 30);
 }
 
 machine refused(
@@ -102,7 +104,7 @@ machine refused(
 {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 3];
-    let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..]);
+    let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
     check(result.error_span.source_id == 12 && result.error_span.start == start && result.error_span.end == end);
     check(result.item.components.count == 0);
     result.status
@@ -128,15 +130,38 @@ public machine test_import_refusal_sites()
     check(refused("use f.omg as self;", 13, 17) in |imports|::ImportStatus::ExpectedAlias);
 }
 
+public machine test_refused_imports_leave_the_identifier_page_ready_for_the_next_file()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable members: [|ids|::Identifier; 3];
+    let retained: |imports|::ImportResult = parse("use retained.omg;", @mutable stream, @mutable members[..], 0);
+    check(retained.status in |imports|::ImportStatus::Parsed);
+    let used: u32 = retained.item.components.count;
+    check(used == 1);
+    let missing: |imports|::ImportResult = parse("use library/value-cell.omg as chosen", @mutable stream, @mutable members[..], used);
+    check(missing.status in |imports|::ImportStatus::ExpectedSemicolon);
+    check(missing.item.components.start.arena_index == 0 && missing.item.components.count == 0);
+    let writer: |imports|::ImportResult = parse("use library/writer.omg;", @mutable stream, @mutable members[..], used);
+    check(writer.status in |imports|::ImportStatus::Parsed);
+    check(writer.item.components.start.arena_index == 2 && writer.item.components.count == 2);
+    check(writer.item.components.start.generation == retained.item.components.start.generation);
+    check(members[0].source_span.span.start == 4 && members[0].source_span.span.end == 12);
+    check(members[1].source_span.span.start == 4 && members[1].source_span.span.end == 11);
+    check(members[2].source_span.span.start == 12 && members[2].source_span.span.end == 18);
+    check(writer.item.alias.source_span.span.start == 12 && writer.item.alias.source_span.span.end == 18);
+}
+
 public machine test_full_identifier_page()
     satisfies ImportTests::run
     crashes? Trap
 {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|ids|::Identifier; 1];
-    let result: |imports|::ImportResult = parse("use a/b.omg;", @mutable stream, @mutable members[..]);
+    let result: |imports|::ImportResult = parse("use library/writer.omg;", @mutable stream, @mutable members[..], 0);
     check(result.status in |imports|::ImportStatus::PageFull && result.item.components.count == 0);
-    check(result.error_span.start == 6 && result.error_span.end == 7);
+    check(result.error_span.start == 12 && result.error_span.end == 18);
 }
 
 // Exercise the file-wide checks with syntax pages populated by parse_use_item.
@@ -179,9 +204,9 @@ machine file_check(
                 let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after_use, @mutable members[..], used, 42);
                 check(parsed.status in |imports|::ImportStatus::Parsed);
                 items[count] = parsed.item;
-                let n: u32 = parsed.item.components.count;
-                transition n <= 16 && used <= 16 {
-                    true -> entries(source, stream, parsed.rest, items, count + 1, members, used + n, generation),
+                let component_count: u32 = parsed.item.components.count;
+                transition component_count <= 16 && used <= 16 {
+                    true -> entries(source, stream, parsed.rest, items, count + 1, members, used + component_count, generation),
                     false -> {
                         crash Trap;
                     }
@@ -258,9 +283,12 @@ public machine test_file_roots_share_one_identifier_page()
     crashes? Trap
 {
     mutable text: |syntax|::ParsedText;
-    let result: |syntax|::ParseResult = |syntax|::parse_text("package a.b; use foo/bar.omg; package c use other.omg as local;", @mutable text);
+    let result: |syntax|::ParseResult = |syntax|::parse_text(
+        "package graphics.geometry; use math/vector.omg; package layout use layout/point.omg as local;",
+        @mutable text
+    );
     check(result in |syntax|::ParseResult::Complete);
-    check(text.roots.count == 4 && text.roots.import_count == 2 && text.roots.used == 6u32);
+    check(text.roots.count == 4 && text.roots.import_count == 2 && text.roots.used == 7u32);
     match text.roots.items[2] {
         |parser|::Root::Package { declaration } -> {
             check(declaration.path.start.arena_index == 5u32 && declaration.path.count == 1u32);
@@ -278,12 +306,12 @@ public machine test_file_roots_share_one_identifier_page()
         }
     };
     check(text.roots.imports[0].components.start.arena_index == 3u32);
-    check(text.roots.imports[1].components.start.arena_index == 6u32);
-    check(|syntax|::parse_text("use a.omg; package z; use a.omg;", @mutable text) in |syntax|::ParseResult::Parse);
+    check(text.roots.imports[1].components.start.arena_index == 6u32 && text.roots.imports[1].components.count == 2u32);
+    check(|syntax|::parse_text("use reader.omg; package layout; use reader.omg;", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
-    check(|syntax|::parse_text("use a.omg; machine", @mutable text) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("use reader.omg; machine", @mutable text) in |syntax|::ParseResult::Parse);
     check(text.roots.count == 0 && text.roots.used == 0u32 && text.roots.import_count == 0);
-    check(|syntax|::parse_text("use a.omg;", @mutable text) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("use reader.omg;", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.count == 1 && text.roots.used == 1u32);
     check(|syntax|::parse_text("/*", @mutable text) in |syntax|::ParseResult::Lex);
     check(text.roots.count == 0);
