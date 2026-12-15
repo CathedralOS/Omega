@@ -77,27 +77,32 @@ machine find_closing_home(
     }
 }
 
+data UpsertClosingResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine upsert_closing_home(
     closing: @mutable [ClosingHome],
     len: u64,
     entry: ClosingHome
-) -> u64
+) -> UpsertClosingResult
     requires len <= closing.length
-    ensures result <= closing.length
+    ensures result.len <= closing.length
 {
     let pos: u64 = find_closing_home(@closing[..], len, entry.block_id, 0u64);
     match pos < len {
         true -> {
             closing[pos] = entry;
-            len
+            UpsertClosingResult { ok: true, len: len }
         },
         _ -> {
             match len < closing.length {
                 true -> {
                     closing[len] = entry;
-                    len + 1u64
+                    UpsertClosingResult { ok: true, len: len + 1u64 }
                 },
-                _ -> len
+                _ -> UpsertClosingResult { ok: false, len: len }
             }
         }
     }
@@ -136,11 +141,14 @@ machine derive_segments_loop(
                     match effective_has_prev {
                         true -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
                         _ -> {
-                            let next_closing_len: u64 = match seg.is_fragment_end {
+                            let up: UpsertClosingResult = match seg.is_fragment_end {
                                 true -> upsert_closing_home(closing, closing_len, current_home),
-                                _ -> closing_len
+                                _ -> UpsertClosingResult { ok: true, len: closing_len }
                             };
-                            derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, next_closing_len, out, out_len)
+                            match up.ok {
+                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                                true -> derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, up.len, out, out_len)
+                            }
                         }
                     }
                 },
@@ -153,11 +161,14 @@ machine derive_segments_loop(
                                     let src: ClosingHome = closing[pos];
                                     match seg.connector_target == seg.block_id && src.allocation_domain == seg.allocation_domain && src.view == seg.view {
                                         true -> {
-                                            let next_closing_len: u64 = match seg.is_fragment_end {
+                                            let up: UpsertClosingResult = match seg.is_fragment_end {
                                                 true -> upsert_closing_home(closing, closing_len, current_home),
-                                                _ -> closing_len
+                                                _ -> UpsertClosingResult { ok: true, len: closing_len }
                                             };
-                                            derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, next_closing_len, out, out_len)
+                                            match up.ok {
+                                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                                                true -> derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, up.len, out, out_len)
+                                            }
                                         },
                                         _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
                                     }
@@ -166,47 +177,66 @@ machine derive_segments_loop(
                             }
                         },
                         _ -> {
-                            let incoming_pos: u64 = match seg.has_incoming {
-                                true -> find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64),
-                                _ -> closing_len
-                            };
-                            let has_src: bool = match seg.has_incoming {
-                                true -> seg.connector_target == seg.block_id && incoming_pos < closing_len,
-                                _ -> effective_has_prev
-                            };
-                            match has_src {
+                            match seg.opening_kind == OPENING_INCOMPATIBLE_FIXED_USE {
+                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
                                 true -> {
-                                    let src: ClosingHome = match seg.has_incoming && incoming_pos < closing_len {
-                                        true -> closing[incoming_pos],
-                                        _ -> prev_home
+                                    let incoming_pos: u64 = match seg.has_incoming {
+                                        true -> find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64),
+                                        _ -> closing_len
                                     };
-                                    match seg.view == seg.expected_dest_view && src.allocation_domain != seg.allocation_domain && out_len < out.length {
+                                    let has_src: bool = match seg.has_incoming {
+                                        true -> seg.connector_target == seg.block_id && incoming_pos < closing_len,
+                                        _ -> effective_has_prev
+                                    };
+                                    match has_src {
                                         true -> {
-                                            out[out_len] = AuthenticatedBoundary {
-                                                virtual_register: vreg,
-                                                source_segment: src.source_segment,
-                                                source_domain: src.allocation_domain,
-                                                from_view: src.view,
-                                                dest_segment: seg.source_segment,
-                                                dest_domain: seg.allocation_domain,
-                                                block_id: seg.block_id,
-                                                to_view: seg.view,
-                                                has_incoming: seg.has_incoming,
-                                                connector_source: seg.connector_source,
-                                                connector_terminator: seg.connector_terminator,
-                                                site_instruction: seg.site_instruction,
-                                                site_operand: seg.site_operand
+                                            let src: ClosingHome = match seg.has_incoming && incoming_pos < closing_len {
+                                                true -> closing[incoming_pos],
+                                                _ -> prev_home
                                             };
-                                            let next_closing_len: u64 = match seg.is_fragment_end {
-                                                true -> upsert_closing_home(closing, closing_len, current_home),
-                                                _ -> closing_len
-                                            };
-                                            derive_segments_loop(vreg, segments, idx + 1u64, true, current_home, closing, next_closing_len, out, out_len + 1u64)
+                                            match seg.view == seg.expected_dest_view && src.allocation_domain != seg.allocation_domain && out_len < out.length {
+                                                true -> {
+                                                    out[out_len] = AuthenticatedBoundary {
+                                                        virtual_register: vreg,
+                                                        source_segment: src.source_segment,
+                                                        source_domain: src.allocation_domain,
+                                                        from_view: src.view,
+                                                        dest_segment: seg.source_segment,
+                                                        dest_domain: seg.allocation_domain,
+                                                        block_id: seg.block_id,
+                                                        to_view: seg.view,
+                                                        has_incoming: seg.has_incoming,
+                                                        connector_source: seg.connector_source,
+                                                        connector_terminator: seg.connector_terminator,
+                                                        site_instruction: seg.site_instruction,
+                                                        site_operand: seg.site_operand
+                                                    };
+                                                    let up: UpsertClosingResult = match seg.is_fragment_end {
+                                                        true -> upsert_closing_home(closing, closing_len, current_home),
+                                                        _ -> UpsertClosingResult { ok: true, len: closing_len }
+                                                    };
+                                                    match up.ok {
+                                                        false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
+                                                        true ->
+                                                            derive_segments_loop(
+                                                                vreg,
+                                                                segments,
+                                                                idx + 1u64,
+                                                                true,
+                                                                current_home,
+                                                                closing,
+                                                                up.len,
+                                                                out,
+                                                                out_len + 1u64
+                                                            )
+                                                    }
+                                                },
+                                                _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                            }
                                         },
                                         _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
                                     }
-                                },
-                                _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                }
                             }
                         }
                     }
@@ -224,30 +254,8 @@ public machine derive_register_boundaries(
 ) -> DeriveResult
     ensures result.boundary_count <= out.length
 {
-    let zero_home: ClosingHome = ClosingHome {
-        block_id: 0u32,
-        source_segment: 0u32,
-        allocation_domain: 0u32,
-        view: 0u16
-    };
-    mutable closing: [ClosingHome; 16] = [
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home,
-        zero_home
-    ];
+    let zero_home: ClosingHome = zero_value::<ClosingHome>();
+    mutable closing: [ClosingHome; 64] = zero_value::<[ClosingHome; 64]>();
     derive_segments_loop(vreg, segments, 0u64, false, zero_home, @mutable closing[..], 0u64, out, 0u64)
 }
 
@@ -1721,18 +1729,19 @@ machine closing_home_place_slot(
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
-)
+) -> bool
     requires entry_index < CLOSING_HOME_MAX_ENTRIES
     requires slot_position < CLOSING_HOME_SLOT_COUNT
     reaches none
     terminates by probes_left
 {
     match probes_left == 0u64 {
-        true -> {},
+        true -> false,
         false ->
             match table.slots[slot_position] == 0u16 {
                 true -> {
                     table.slots[slot_position] = (entry_index + 1u64) as u16;
+                    true
                 },
                 false -> closing_home_place_slot(table, entry_index, (slot_position + 1u64) & CLOSING_HOME_SLOT_MASK, probes_left - 1u64)
             }
@@ -1743,19 +1752,21 @@ machine closing_home_rehash_loop(
     table: @mutable BlockClosingHomeTable,
     entry_index: u64,
     limit: u64
-)
+) -> bool
     requires limit <= CLOSING_HOME_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
     terminates by limit - entry_index
 {
     match entry_index == limit {
-        true -> {},
+        true -> true,
         false -> {
             let entry_block: u32 = table.entries[entry_index].block_id;
             let start_slot: u64 = closing_home_hash(entry_block) & CLOSING_HOME_SLOT_MASK;
-            closing_home_place_slot(table, entry_index, start_slot, CLOSING_HOME_SLOT_COUNT);
-            closing_home_rehash_loop(table, entry_index + 1u64, limit)
+            match closing_home_place_slot(table, entry_index, start_slot, CLOSING_HOME_SLOT_COUNT) {
+                false -> false,
+                true -> closing_home_rehash_loop(table, entry_index + 1u64, limit)
+            }
         }
     }
 }
@@ -1790,18 +1801,17 @@ public machine block_closing_home_table_upsert(
                     match table.use_slots {
                         true -> {
                             let start_slot: u64 = closing_home_hash(block_id) & CLOSING_HOME_SLOT_MASK;
-                            closing_home_place_slot(table, entry_index, start_slot, CLOSING_HOME_SLOT_COUNT);
+                            closing_home_place_slot(table, entry_index, start_slot, CLOSING_HOME_SLOT_COUNT)
                         },
                         false ->
                             match next_count > CLOSING_HOME_INLINE_LIMIT {
                                 true -> {
                                     table.use_slots = true;
-                                    closing_home_rehash_loop(table, 0u64, next_count);
+                                    closing_home_rehash_loop(table, 0u64, next_count)
                                 },
-                                false -> {}
+                                false -> true
                             }
-                    };
-                    true
+                    }
                 }
             }
     }

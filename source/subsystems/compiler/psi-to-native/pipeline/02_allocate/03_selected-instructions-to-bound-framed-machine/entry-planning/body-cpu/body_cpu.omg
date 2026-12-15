@@ -571,56 +571,67 @@ machine scan_function_instrs_step(
                                 worklist_len: worklist_len
                             },
                         false -> {
-                            match preemption == PREEMPTION_MASKED && row.foreign_preemption != PREEMPTION_MASKED {
+                            match row.foreign_preemption > PREEMPTION_MASKED {
                                 true ->
                                     ScanInstrsResult {
-                                        status: CPU_STATUS_UNMASKED_FOREIGN_CALLEE,
+                                        status: CPU_STATUS_INVALID_INPUT,
                                         footprint: footprint,
                                         generated: generated,
                                         opaque_control: opaque_control,
                                         worklist_len: worklist_len
                                     },
-                                false -> {
-                                    let foreign_fp: StateEffectsMask = add_state_footprint(
-                                        compose_effects(footprint, row.decoded_effects),
-                                        row.foreign_ceiling_mask,
-                                        row.foreign_ceiling_mask
-                                    );
-                                    let fam_res: FamilyEffectResult = apply_alternative_family_footprint(
-                                        arch,
-                                        row.alternative_family,
-                                        row.msr_state_mask,
-                                        row.msr_clobber_mask,
-                                        foreign_fp
-                                    );
-                                    match fam_res.status == CPU_STATUS_OK {
-                                        false ->
+                                false ->
+                                    match preemption == PREEMPTION_MASKED && row.foreign_preemption != PREEMPTION_MASKED {
+                                        true ->
                                             ScanInstrsResult {
-                                                status: fam_res.status,
-                                                footprint: fam_res.footprint,
+                                                status: CPU_STATUS_UNMASKED_FOREIGN_CALLEE,
+                                                footprint: footprint,
                                                 generated: generated,
                                                 opaque_control: opaque_control,
                                                 worklist_len: worklist_len
                                             },
-                                        true -> {
-                                            let next_opaque: bool = opaque_control || ((row.foreign_ceiling_mask & (STATE_CONTROL | STATE_EXTENDED)) != 0u64);
-                                            scan_function_instrs_step(
+                                        false -> {
+                                            let foreign_fp: StateEffectsMask = add_state_footprint(
+                                                compose_effects(footprint, row.decoded_effects),
+                                                row.foreign_ceiling_mask,
+                                                row.foreign_ceiling_mask
+                                            );
+                                            let fam_res: FamilyEffectResult = apply_alternative_family_footprint(
                                                 arch,
-                                                preemption,
-                                                call_effects,
-                                                instrs,
-                                                callable_targets,
-                                                cursor + 1u64,
-                                                end,
-                                                fam_res.footprint,
-                                                generated,
-                                                next_opaque,
-                                                worklist,
-                                                worklist_len
-                                            )
+                                                row.alternative_family,
+                                                row.msr_state_mask,
+                                                row.msr_clobber_mask,
+                                                foreign_fp
+                                            );
+                                            match fam_res.status == CPU_STATUS_OK {
+                                                false ->
+                                                    ScanInstrsResult {
+                                                        status: fam_res.status,
+                                                        footprint: fam_res.footprint,
+                                                        generated: generated,
+                                                        opaque_control: opaque_control,
+                                                        worklist_len: worklist_len
+                                                    },
+                                                true -> {
+                                                    let next_opaque: bool = opaque_control || ((row.foreign_ceiling_mask & (STATE_CONTROL | STATE_EXTENDED)) != 0u64);
+                                                    scan_function_instrs_step(
+                                                        arch,
+                                                        preemption,
+                                                        call_effects,
+                                                        instrs,
+                                                        callable_targets,
+                                                        cursor + 1u64,
+                                                        end,
+                                                        fam_res.footprint,
+                                                        generated,
+                                                        next_opaque,
+                                                        worklist,
+                                                        worklist_len
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -820,18 +831,14 @@ machine plan_worklist_step(
                                                                                         visited_machines: visited_count
                                                                                     },
                                                                                 true ->
-                                                                                    match scanned.worklist_len <= worklist.length {
+                                                                                    match scanned.worklist_len <= worklist.length && visited_count < 256u64 {
                                                                                         false ->
                                                                                             PlanBodyCpuResult {
                                                                                                 status: CPU_STATUS_WORKLIST_OVERFLOW,
                                                                                                 state: empty_planned_state(),
                                                                                                 visited_machines: visited_count
                                                                                             },
-                                                                                        true -> {
-                                                                                            let next_visited: u64 = match visited_count < 18446744073709551615u64 {
-                                                                                                true -> visited_count + 1u64,
-                                                                                                false -> visited_count
-                                                                                            };
+                                                                                        true ->
                                                                                             plan_worklist_step(
                                                                                                 arch,
                                                                                                 preemption,
@@ -846,14 +853,13 @@ machine plan_worklist_step(
                                                                                                 worklist,
                                                                                                 scanned.worklist_len,
                                                                                                 mark.bitset,
-                                                                                                next_visited,
+                                                                                                visited_count + 1u64,
                                                                                                 budget - 1u64,
                                                                                                 scanned.footprint,
                                                                                                 scanned.generated,
                                                                                                 frame_floating_control || func.frame_floating_control,
                                                                                                 scanned.opaque_control
                                                                                             )
-                                                                                        }
                                                                                     }
                                                                             }
                                                                         }

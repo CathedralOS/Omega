@@ -556,12 +556,16 @@ machine assign_loop(
                                 }
                             }
                         },
-                        _ -> ASSIGN_OK
+                        _ -> ASSIGN_NO_COMPATIBLE_HOME
                     }
                 }
             }
         },
-        _ -> ASSIGN_OK
+        _ ->
+            match tree[1u64] == PACKED_EMPTY {
+                true -> ASSIGN_OK,
+                _ -> ASSIGN_NO_COMPATIBLE_HOME
+            }
     }
 }
 
