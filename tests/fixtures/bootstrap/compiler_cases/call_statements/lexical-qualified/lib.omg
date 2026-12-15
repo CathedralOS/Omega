@@ -1,0 +1,4 @@
+public machine helper(
+) -> u8 {
+    42
+}

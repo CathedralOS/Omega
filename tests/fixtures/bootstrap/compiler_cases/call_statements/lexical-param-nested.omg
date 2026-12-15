@@ -1,0 +1,13 @@
+machine main(
+) -> u8 {
+    caller(7)
+}
+machine caller(
+    helper: u8
+) -> u8 {
+    helper()
+    machine helper(
+    ) -> u8 {
+        42
+    }
+}

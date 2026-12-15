@@ -1,0 +1,14 @@
+machine main(
+) -> u8 {
+    transition false {
+        true -> {
+            let helper: u8 = 7;
+            helper()
+        },
+        _ -> 42
+    }
+    machine helper(
+    ) -> u8 {
+        42
+    }
+}

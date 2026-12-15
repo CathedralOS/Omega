@@ -1,0 +1,14 @@
+machine main(
+) -> u8 {
+    let helper: u8 = 7;
+    pass(helper())
+    machine helper(
+    ) -> u8 {
+        42
+    }
+    machine pass(
+        x: u8
+    ) -> u8 {
+        x
+    }
+}

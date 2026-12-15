@@ -721,9 +721,12 @@ machine expr_ident_name(
     let s: u64 = st.tok_start;
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
-    transition st.tok_kind == |acor|::TK_LPAREN {
-        true -> expr_start_call(st, base, s, l, 0, fuel),
-        _ -> expr_var_or_const(st, base, s, l, fuel)
+    // A visible value wins lexical lookup. This subset has no callable
+    // local values. A pending binding stays hidden in its own initializer.
+    transition {
+        st.tok_kind != |acor|::TK_LPAREN -> expr_var_or_const(st, base, s, l, fuel),
+        |acor|::find_var(st, s, l) < |acor|::MAX_VARS -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        _ -> expr_start_call(st, base, s, l, 0, fuel)
     }
 }
 

@@ -1,0 +1,10 @@
+machine main(
+) -> u8 {
+    let helper: u8 = 7;
+    helper(42)
+    machine helper(
+        x: u8
+    ) -> u8 {
+        x
+    }
+}
