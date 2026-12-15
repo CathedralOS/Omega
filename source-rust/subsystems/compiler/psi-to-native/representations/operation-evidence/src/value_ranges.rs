@@ -257,15 +257,31 @@ impl ValueRange {
         }
     }
 
+    /// Does every word in this unsigned interval have zeroes under the mask?
+    /// For the lowest selected bit k, the interval must stay in one block
+    /// of size 2^k. All selected bits are then constant throughout it.
+    pub const fn masked_bits_are_zero(self, mask: i128) -> bool {
+        if self.min < 0 || self.max < self.min || self.max > u64::MAX as i128 {
+            return false;
+        }
+        if mask < 0 || mask > u64::MAX as i128 {
+            return false;
+        }
+        // The zero mask gives 64, a valid shift for the i128 endpoints.
+        let shift = (mask as u64).trailing_zeros();
+        self.max & mask == 0 && (self.min >> shift) == (self.max >> shift)
+    }
+
     /// Bitwise AND transfer function within `carrier`.
-    /// When either operand is non-negative (so its sign bit is 0 in two's
-    /// complement), the result is non-negative and bounded above by that
-    /// operand's maximum.
+    /// A constant mask can rule out every set bit. Otherwise retain the
+    /// upper bound supplied by each non-negative operand.
     pub const fn bitwise_and(self, other: Self, carrier: Self) -> Self {
         let bound = if self.min >= 0 && other.min >= 0 {
+            let zero = (other.min == other.max && self.masked_bits_are_zero(other.max))
+                || (self.min == self.max && other.masked_bits_are_zero(self.max));
             Some(Self {
                 min: 0,
-                max: min2(self.max, other.max),
+                max: if zero { 0 } else { min2(self.max, other.max) },
             })
         } else if other.min >= 0 {
             Some(Self {
@@ -1328,6 +1344,47 @@ mod tests {
 
     fn i64_ty() -> IntegerType {
         IntegerType::new(IntegerSign::Signed, 64).unwrap()
+    }
+
+    #[test]
+    fn masked_intervals_match_every_byte_and_mask() {
+        let byte = ValueRange { min: 0, max: 255 };
+        for min in 0..=byte.max {
+            let mut seen = 0;
+            for max in min..=byte.max {
+                seen |= max;
+                let input = ValueRange { min, max };
+                for mask in 0..=byte.max {
+                    let constant = ValueRange {
+                        min: mask,
+                        max: mask,
+                    };
+                    let zero = seen & mask == 0;
+                    assert_eq!(input.masked_bits_are_zero(mask), zero);
+                    assert_eq!(input.bitwise_and(constant, byte).max == 0, zero);
+                    assert_eq!(constant.bitwise_and(input, byte).max == 0, zero);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn masked_intervals_respect_boundaries_and_word_width() {
+        let clear = |min, max, mask| ValueRange { min, max }.masked_bits_are_zero(mask);
+        assert!(clear(512, 767, 256));
+        assert!(!clear(512, 768, 256));
+        // Both endpoints are clear, but 256 lies between them.
+        assert!(!clear(0, 512, 256));
+        assert!(clear(0, 511, 2560));
+        assert!(!clear(0, 512, 2560));
+        let top = 1i128 << 63;
+        assert!(clear(0, top - 1, top));
+        assert!(!clear(0, top, top));
+        assert!(clear(0, u64::MAX as i128, 0));
+        assert!(!clear(-1, 0, 1));
+        assert!(!clear(1, 0, 0));
+        assert!(!clear(0, top * 2, 1));
+        assert!(!clear(0, 1, top * 2));
     }
 
     #[test]

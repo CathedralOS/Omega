@@ -5998,9 +5998,24 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
         // On the zero edge, (input >> 8) | input equals input. The result
         // of that shift is zero only where originally defined. Its own
         // interval cannot justify using the shifted expression elsewhere.
-        for upper in [255, 256] {
+        // Also test (input & 256) ^ input on the equality edge. At 255
+        // it returns input. At 256 it returns zero and the choice matters.
+        for (masked, upper) in [(false, 255), (false, 256), (true, 255), (true, 256)] {
             use operation_evidence::value_ranges::ValueRange;
             let mut guarded = build_obligated_return_diamond(true);
+            if masked {
+                guarded.blocks[0].instructions[0].kind =
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(upper as u128),
+                    };
+                guarded.blocks[1].instructions[0] = mk_inst(
+                    2,
+                    SelectedInstructionKind::BitwiseAndI64Immediate { mask: 256 },
+                    keys.extend_integer_word,
+                    ext_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                );
+            }
             guarded.virtual_registers.push(mk_vreg(
                 2,
                 VirtualRegisterOrigin::InstructionResult {
@@ -6010,7 +6025,11 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
             ));
             guarded.blocks[1].instructions.push(mk_inst(
                 3,
-                SelectedInstructionKind::BitwiseOrI64,
+                if masked {
+                    SelectedInstructionKind::BitwiseXorI64
+                } else {
+                    SelectedInstructionKind::BitwiseOrI64
+                },
                 keys.subtract_i64,
                 env.constraint(keys.subtract_i64).unwrap(),
                 &[
@@ -6025,7 +6044,11 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
             };
             instruction.operands[0].virtual_register = VirtualRegisterId(2);
             let ranges = selected_instructions::SelectedValueRanges {
-                register_ranges: [(VirtualRegisterId(1), ValueRange::new(0, 0).unwrap())].into(),
+                register_ranges: if masked {
+                    Default::default()
+                } else {
+                    [(VirtualRegisterId(1), ValueRange::new(0, 0).unwrap())].into()
+                },
                 block_offsets: [0, 0, 1, 1].into(),
                 block_entries: [(VirtualRegisterId(0), ValueRange::new(0, upper).unwrap())].into(),
             };
