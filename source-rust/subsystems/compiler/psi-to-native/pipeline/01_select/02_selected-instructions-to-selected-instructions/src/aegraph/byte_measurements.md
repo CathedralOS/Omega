@@ -683,9 +683,23 @@ of an addition. Check the bias against the Psi constant and follow
 the result through an optional adjacent stack spill and reload. For
 64-bit elements require a low-bit mask of one to seven bits. Follow
 direct predecessors to a single mask writer and compare its input
-load's offset and scale with the selection. The Psi operation must
-use the recorded constant and source, allowing a checked equivalent
+load's offset and scale with the selection. Bind the selected copies
+or incoming stack slot to the first structural argument and the first
+unsigned word parameter. Require a whole Psi record and a field path
+ending in a runtime index into a fixed array of unsigned 64-bit words.
+Derive the field offset from preceding scalar, array and record sizes
+with natural alignment. Reject unsupported layouts, including erased
+fields and explicit field storage along that prefix. The Psi operation
+must use the recorded constant and source, allowing a checked equivalent
 source through block parameters.
+
+For these masked loads the verifier admits integer scalar arguments
+followed by the record pointer under the System V convention. Starting
+at the fixed frame, propagate the original pointer and index through
+copies and spill slots. Retain only facts common to every path to the
+load, including loop returns. Require both decoded address operands to
+match. The `masked_sources` count reports checked source addresses.
+This check does not establish the contents of mutable input records.
 
 For signed indices the selected input must name a Psi subtraction with
 both operand IDs in order. Follow the bias input backwards along direct
@@ -747,7 +761,7 @@ a direct branch nor a call enters it. The comparison assumes System V
 register preservation and private spill slots across calls. It checks
 explicit stack-relative writes, including partial overlaps. It does
 not establish stack non-aliasing, external entries, all bounds checks,
-the complete Psi control flow or the addresses of masked source loads.
+the complete Psi control flow or the effects of stores through aliases.
 
 For consecutive byte-array addresses, follow selected copies to a guard
 and two byte loads, or count stack views with matching constant lengths.

@@ -15,14 +15,15 @@ pub(in crate::aegraph::byte_site_replay) struct Quote {
     place: u64,
 }
 mod joins;
+mod masked;
 struct Index {
     difference: Option<([ValueId; 2], Option<joins::Join>)>,
     values: [ValueId; 3],
-    mask: Option<(u8, u64)>,
+    mask: Option<masked::Mask>,
 }
 
 impl Input {
-    fn index(&self, register: usize, width: usize) -> Index {
+    fn index(&self, declarations: &str, register: usize, width: usize) -> Index {
         let producer = |number: usize| {
             let value = &self.registers[number];
             assert_eq!(value.definitions, 1);
@@ -59,7 +60,10 @@ impl Input {
                 .unwrap()
                 .parse()
                 .unwrap();
-            (row, Some((bits, offset)))
+            (
+                row,
+                Some(self.mask_operands(declarations, source.producer.unwrap(), bits, offset)),
+            )
         };
         let mut references = arithmetic
             .operations
@@ -349,9 +353,39 @@ impl Index {
             IntegerValue::Signed(number) => i64::try_from(number).unwrap(),
             IntegerValue::Unsigned(number) => i64::try_from(number).unwrap(),
         };
-        if let Some((bits, offset)) = self.mask {
+        if let Some(mask) = &self.mask {
+            let bits = mask.bits;
             assert_eq!(immediate, (1i64 << bits) - 1);
-            Calculation::Mask { bits, offset }
+            let Some(OperationKind::PrimitiveScalarRead {
+                source: place,
+                path,
+            }) = definition(machine, source)
+            else {
+                panic!("expected scalar read")
+            };
+            let [
+                terminal_psi::StructuralPathSegment::Field(field),
+                terminal_psi::StructuralPathSegment::RuntimeIndex { index, .. },
+            ] = path.as_slice()
+            else {
+                panic!("unexpected path")
+            };
+            assert_eq!(
+                whole_place(module, machine, *place),
+                machine.structural_parameters[0].place
+            );
+            assert!(equivalent(
+                machine,
+                *index,
+                machine.parameters[0].id,
+                &format!("{ty:?}").replace(' ', "")
+            ));
+            mask.check(module, machine, *field);
+            Calculation::Mask {
+                bits,
+                offset: mask.offset,
+                scalars: mask.scalars,
+            }
         } else {
             let Some(
                 OperationKind::ExactIntegerSubtract { left, right, .. }
@@ -469,6 +503,7 @@ impl Input {
     pub(in crate::aegraph::byte_site_replay) fn quotes(
         &self,
         machine: u64,
+        operands: &str,
         quotes: &mut Vec<Quote>,
     ) {
         let mut follows = false;
@@ -552,7 +587,7 @@ impl Input {
                 }
             };
             let index = if let Consumer::Indexed(width @ (4 | 8)) = consumer {
-                Some(self.index(user.reads[1], width))
+                Some(self.index(operands.split_once('!').unwrap().0, user.reads[1], width))
             } else {
                 None
             };

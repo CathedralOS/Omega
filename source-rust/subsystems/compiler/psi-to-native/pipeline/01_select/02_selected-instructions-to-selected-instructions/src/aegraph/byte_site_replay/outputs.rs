@@ -159,7 +159,7 @@ impl Audit {
                 let input = Input::new(serial, 0, &frame.sites, &operands);
                 input.check_scalar_inputs(&scalars);
                 if let Some((_, quotes)) = &mut self.image {
-                    input.quotes(machine, quotes);
+                    input.quotes(machine, &operands, quotes);
                 }
                 if TARGETS[stage.target] == "X86_64" {
                     self.expansions.record(machine, &input, &operands);
