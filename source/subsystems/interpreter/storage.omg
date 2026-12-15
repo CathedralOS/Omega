@@ -1578,6 +1578,118 @@ public machine lookup_array_extent(
     lookup_array_shape(vm, type_id).extent
 }
 
+// embedding/boundary_inputs/scalar_fields.rs::apply_zero_initialized_overrides.
+// Parent steps are storage identities and fixed indices. The leaf is the
+// declaration's field ID, which may differ from its storage identity.
+public data ScalarFieldOverride [copy] {
+    argument_index: u32;
+    parent: PathKey;
+    field_id: u64;
+    value: |vals|::ScalarVal;
+}
+
+// The launcher supplies one flag per staged structural parameter, before
+// pushing the root frame. A caller cannot name an arbitrary storage root.
+// Ordinary record zeros are implicit in the VM. Only a declared scalar
+// with a matching zero can acquire a cell through this route.
+public machine apply_zero_initialized_override(
+    vm: @mutable InterpreterState,
+    zeroed: @[bool],
+    input: ScalarFieldOverride
+) -> bool {
+    let position: u64 = input.argument_index as u64;
+    transition {
+        vm.frame_depth != 0 || zeroed.length > vm.tmp_places.length || position >= zeroed.length || position >= vm.tmp_places.length -> false,
+        !zeroed[position] || input.field_id == 0 || (input.parent.len as u64) >= MAX_PATH_DEPTH -> false,
+        vm.field_map_count > MAX_FIELD_MAP -> false,
+        _ -> {
+            let home: PlaceBinding = vm.tmp_places[position];
+            transition {
+                home.kind != PLACE_HOME || home.path.len != 0 || home.root_id == 0 || home.root_id > vm.next_root_id -> false,
+                _ -> {
+                    let owner: u64 = parent_type(vm, home.type_id, input.parent, 0);
+                    let index: u64 = scalar_member(vm, owner, input.field_id, 0);
+                    transition {
+                        owner == 0 || index >= MAX_FIELD_MAP || index >= vm.field_map_count -> false,
+                        vm.field_identities[index] == 0 || !fits_zero(vm.field_zeros[index], input.value) -> false,
+                        _ -> {
+                            let path: PathKey = path_append(input.parent, SEG_KIND_FIELD, vm.field_identities[index] as u64);
+                            cell_set(vm, home.root_id, path, input.value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parent_type(
+        vm: @InterpreterState,
+        owner: u64,
+        path: PathKey,
+        index: u64
+    ) -> u64
+        requires index <= MAX_PATH_DEPTH
+        terminates by MAX_PATH_DEPTH - index
+    {
+        transition {
+            owner == 0 || index >= MAX_PATH_DEPTH -> 0,
+            index == (path.len as u64) -> owner,
+            _ -> {
+                let part: u64 = path.ids[index];
+                let kind: u8 = path_tag(path.tags, index);
+                transition {
+                    kind == SEG_KIND_FIELD ->
+                        match part > 0 && part <= 4294967295u64 {
+                            true -> parent_type(vm, lookup_field_target_type(vm, owner, empty_path(), part as u32), path, index + 1),
+                            false -> 0
+                        },
+                    kind == SEG_KIND_INDEX -> {
+                        let array: ArrayShape = lookup_array_shape(vm, owner);
+                        transition part < array.extent {
+                            true -> parent_type(vm, array.element, path, index + 1),
+                            false -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+        }
+    }
+
+    machine scalar_member(
+        vm: @InterpreterState,
+        owner: u64,
+        field_id: u64,
+        index: u64
+    ) -> u64
+        requires index <= MAX_FIELD_MAP
+        terminates by MAX_FIELD_MAP - index
+    {
+        transition {
+            index >= MAX_FIELD_MAP || index >= vm.field_map_count -> MAX_FIELD_MAP,
+            vm.field_owner_types[index] == owner && vm.field_case_ids[index] == 0 && vm.field_ids[index] == field_id -> index,
+            _ -> scalar_member(vm, owner, field_id, index + 1)
+        }
+    }
+
+    machine fits_zero(
+        zero: |vals|::ScalarVal,
+        value: |vals|::ScalarVal
+    ) -> bool {
+        transition {
+            value.tag != zero.tag || value.sign != zero.sign || value.width_bits != zero.width_bits -> false,
+            value.tag == |vals|::VAL_BOOL -> value.hi == 0 && value.lo <= 1,
+            value.tag == |vals|::VAL_FLOAT32 -> value.hi == 0 && value.lo <= 4294967295u64,
+            value.tag == |vals|::VAL_FLOAT64 -> value.hi == 0,
+            value.tag == |vals|::VAL_INT -> {
+                let canonical: |vals|::ScalarVal = |vals|::normalize_int(value.sign, value.width_bits, value.lo, value.hi);
+                canonical.width_bits == value.width_bits && canonical.lo == value.lo && canonical.hi == value.hi
+            },
+            _ -> false
+        }
+    }
+}
+
 machine place_bytes_equal_loop(
     semantic: @[u8],
     vm: @InterpreterState,
