@@ -177,35 +177,130 @@ machine is_restated_by_any(
     }
 }
 
-machine filter_restated_step(
+data RestatedSummary [copy] {
+    total_kept: u64;
+    written: u64;
+    all_incomplete: bool;
+    has_first: bool;
+    first_machine: u64;
+}
+
+machine filter_restated_summary_step(
     unproved: @[UnprovedObligation],
     count: u64,
     idx: u64,
     out: @mutable [UnprovedObligation],
-    written: u64
-) -> u64
+    total_kept: u64,
+    written: u64,
+    all_inc: bool,
+    has_first: bool,
+    first_machine: u64
+) -> RestatedSummary
     requires idx <= count && count <= unproved.length
+    requires total_kept <= idx
     requires written <= out.length
-    ensures result <= out.length
+    ensures result.written <= out.length
     terminates by count - idx
 {
     match idx < count {
-        false -> written,
+        false -> RestatedSummary {
+                total_kept: total_kept,
+                written: written,
+                all_incomplete: all_inc,
+                has_first: has_first,
+                first_machine: first_machine
+            },
         true -> {
             let cand: UnprovedObligation = unproved[idx];
             let drop_it: bool = cand.kind == OBL_PUBLISHED_GUARANTEE && is_restated_by_any(unproved, count, cand.machine, cand.source_obligation, 0u64);
             match drop_it {
-                true -> filter_restated_step(unproved, count, idx + 1u64, out, written),
-                false ->
-                    match written < out.length {
-                        false -> written,
+                true -> filter_restated_summary_step(unproved, count, idx + 1u64, out, total_kept, written, all_inc, has_first, first_machine),
+                false -> {
+                    let next_written: u64 = match written < out.length {
                         true -> {
                             out[written] = cand;
-                            filter_restated_step(unproved, count, idx + 1u64, out, written + 1u64)
-                        }
-                    }
+                            written + 1u64
+                        },
+                        false -> written
+                    };
+                    let next_first_machine: u64 = match has_first {
+                        true -> first_machine,
+                        false -> cand.machine
+                    };
+                    filter_restated_summary_step(
+                        unproved,
+                        count,
+                        idx + 1u64,
+                        out,
+                        total_kept + 1u64,
+                        next_written,
+                        all_inc && cand.is_incomplete,
+                        true,
+                        next_first_machine
+                    )
+                }
             }
         }
+    }
+}
+
+machine copy_unproved_summary_step(
+    unproved: @[UnprovedObligation],
+    count: u64,
+    idx: u64,
+    out: @mutable [UnprovedObligation],
+    written: u64,
+    all_inc: bool,
+    has_first: bool,
+    first_machine: u64
+) -> RestatedSummary
+    requires idx <= count && count <= unproved.length
+    requires written <= out.length
+    ensures result.written <= out.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> RestatedSummary {
+                total_kept: count,
+                written: written,
+                all_incomplete: all_inc,
+                has_first: has_first,
+                first_machine: first_machine
+            },
+        true -> {
+            let cand: UnprovedObligation = unproved[idx];
+            let next_written: u64 = match written < out.length {
+                true -> {
+                    out[written] = cand;
+                    written + 1u64
+                },
+                false -> written
+            };
+            let next_first_machine: u64 = match has_first {
+                true -> first_machine,
+                false -> cand.machine
+            };
+            copy_unproved_summary_step(unproved, count, idx + 1u64, out, next_written, all_inc && cand.is_incomplete, true, next_first_machine)
+        }
+    }
+}
+
+machine summarize_without_restated(
+    unproved: @[UnprovedObligation],
+    count: u64,
+    out: @mutable [UnprovedObligation]
+) -> RestatedSummary
+    requires count <= unproved.length
+    ensures result.written <= out.length
+{
+    match count <= 1u64 || !has_obligation_kind(unproved, count, OBL_PUBLISHED_GUARANTEE, 0u64) || !has_obligation_kind(
+            unproved,
+            count,
+            OBL_NORMAL_GUARANTEE,
+            0u64
+        ) {
+        true -> copy_unproved_summary_step(unproved, count, 0u64, out, 0u64, true, false, 0u64),
+        false -> filter_restated_summary_step(unproved, count, 0u64, out, 0u64, 0u64, true, false, 0u64)
     }
 }
 
@@ -228,26 +323,6 @@ machine has_obligation_kind(
     }
 }
 
-machine copy_unproved_step(
-    unproved: @[UnprovedObligation],
-    count: u64,
-    obligation_index: u64,
-    out: @mutable [UnprovedObligation]
-) -> u64
-    requires obligation_index <= count && count <= unproved.length
-    requires obligation_index <= out.length
-    ensures result <= out.length
-    terminates by count - obligation_index
-{
-    match obligation_index < count && obligation_index < out.length {
-        false -> obligation_index,
-        true -> {
-            out[obligation_index] = unproved[obligation_index];
-            copy_unproved_step(unproved, count, obligation_index + 1u64, out)
-        }
-    }
-}
-
 // 1:1 port of `verdict/diagnostics.rs::without_restated_clauses`.
 public machine without_restated_clauses(
     unproved: @[UnprovedObligation],
@@ -257,33 +332,7 @@ public machine without_restated_clauses(
     requires count <= unproved.length
     ensures result <= out.length
 {
-    match count <= 1u64 || !has_obligation_kind(unproved, count, OBL_PUBLISHED_GUARANTEE, 0u64) || !has_obligation_kind(
-            unproved,
-            count,
-            OBL_NORMAL_GUARANTEE,
-            0u64
-        ) {
-        true -> copy_unproved_step(unproved, count, 0u64, out),
-        false -> filter_restated_step(unproved, count, 0u64, out, 0u64)
-    }
-}
-
-machine all_incomplete(
-    unproved: @[UnprovedObligation],
-    count: u64,
-    idx: u64
-) -> bool
-    requires idx <= count && count <= unproved.length
-    terminates by count - idx
-{
-    match idx < count {
-        false -> true,
-        true ->
-            match unproved[idx].is_incomplete {
-                false -> false,
-                true -> all_incomplete(unproved, count, idx + 1u64)
-            }
-    }
+    summarize_without_restated(unproved, count, out).written
 }
 
 // 1:1 port of Stage 06 verdict precedence (`verdict.rs` / `examination.rs::conclude`):
@@ -319,7 +368,7 @@ public machine conclude_verdict(
                 exceeded_count: 0u64
             },
         false -> {
-            let kept: u64 = without_restated_clauses(unproved, unproved_count, filtered_out);
+            let summary: RestatedSummary = summarize_without_restated(unproved, unproved_count, filtered_out);
             let has_structural: bool = formations_count > 0u64 || violations_count > 0u64 || unestablished_count > 0u64 || conflicts_count > 0u64
                 || exceeded_count > 0u64;
             match has_structural {
@@ -330,13 +379,13 @@ public machine conclude_verdict(
                         primary_machine: 0u64,
                         formations_count: formations_count,
                         violations_count: violations_count,
-                        unproved_count: kept,
+                        unproved_count: summary.total_kept,
                         unestablished_count: unestablished_count,
                         conflicts_count: conflicts_count,
                         exceeded_count: exceeded_count
                     },
                 false ->
-                    match kept == 0u64 {
+                    match summary.total_kept == 0u64 {
                         true ->
                             VerdictSummary {
                                 outcome: VERDICT_ACCEPTED,
@@ -350,15 +399,15 @@ public machine conclude_verdict(
                                 exceeded_count: 0u64
                             },
                         false ->
-                            match all_incomplete(filtered_out, kept, 0u64) {
+                            match summary.all_incomplete {
                                 true ->
                                     VerdictSummary {
                                         outcome: VERDICT_INCOMPLETE,
                                         primary_reason: 0u8,
-                                        primary_machine: filtered_out[0u64].machine,
+                                        primary_machine: summary.first_machine,
                                         formations_count: 0u64,
                                         violations_count: 0u64,
-                                        unproved_count: kept,
+                                        unproved_count: summary.total_kept,
                                         unestablished_count: 0u64,
                                         conflicts_count: 0u64,
                                         exceeded_count: 0u64
@@ -367,10 +416,10 @@ public machine conclude_verdict(
                                     VerdictSummary {
                                         outcome: VERDICT_REJECTED,
                                         primary_reason: 0u8,
-                                        primary_machine: filtered_out[0u64].machine,
+                                        primary_machine: summary.first_machine,
                                         formations_count: 0u64,
                                         violations_count: 0u64,
-                                        unproved_count: kept,
+                                        unproved_count: summary.total_kept,
                                         unestablished_count: 0u64,
                                         conflicts_count: 0u64,
                                         exceeded_count: 0u64
