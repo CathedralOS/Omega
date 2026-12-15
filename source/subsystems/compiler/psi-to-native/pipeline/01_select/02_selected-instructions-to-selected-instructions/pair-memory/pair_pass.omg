@@ -46,6 +46,19 @@ machine is_u8_flag_set(
     }
 }
 
+machine is_multi_def_flag(
+    flags: @[u8],
+    idx: u32
+) -> bool {
+    let i: u64 = idx as u64;
+    transition i < flags.length {
+        true -> {
+            flags[i] != 0u8
+        },
+        false -> true
+    }
+}
+
 machine get_slot_origin_raw(
     kinds: @[u8],
     ids: @[u32],
@@ -201,7 +214,7 @@ machine track_disjoint_def(
     transition inst.kind == |pm|::IK_FRAME_ADDRESS && inst.op_count == 1u8 {
         true -> {
             let dst: u32 = inst.op0;
-            transition !is_u8_flag_set(multi_def, dst) {
+            transition !is_multi_def_flag(multi_def, dst) {
                 true -> {
                     transition inst.slot_kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, inst.slot_id) {
                         true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, |pm|::SLOT_LOCAL, inst.slot_id, inst.byte_offset),
@@ -221,7 +234,7 @@ machine track_disjoint_def(
                 true -> {
                     let src: u32 = inst.op0;
                     let dst: u32 = inst.op1;
-                    transition !is_u8_flag_set(multi_def, dst) {
+                    transition !is_multi_def_flag(multi_def, dst) {
                         true -> {
                             let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
                             transition orig.kind != |pm|::SLOT_NONE {
@@ -237,7 +250,7 @@ machine track_disjoint_def(
                         true -> {
                             let src: u32 = inst.op0;
                             let dst: u32 = inst.op1;
-                            transition !is_u8_flag_set(multi_def, dst) {
+                            transition !is_multi_def_flag(multi_def, dst) {
                                 true -> {
                                     let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
                                     transition orig.kind != |pm|::SLOT_NONE && |pm|::checked_add_u32_ok(orig.offset, inst.byte_offset) {

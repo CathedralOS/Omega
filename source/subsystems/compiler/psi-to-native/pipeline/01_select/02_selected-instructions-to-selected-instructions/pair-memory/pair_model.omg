@@ -171,7 +171,12 @@ public machine pair_kind_is_enabled(
                             caps.has_vec_load_pair != 0u8
                         },
                         false -> {
-                            caps.has_vec_store_pair != 0u8
+                            transition kind == PAIR_PACKED_STORE128 {
+                                true -> {
+                                    caps.has_vec_store_pair != 0u8
+                                },
+                                false -> false
+                            }
                         }
                     }
                 }
@@ -339,13 +344,18 @@ public machine intervals_disjoint(
     off2: u32,
     width2: u32
 ) -> bool {
-    let e1: u64 = (off1 as u64) + (width1 as u64);
-    let e2: u64 = (off2 as u64) + (width2 as u64);
-    let max_u32: u64 = 4294967295u64;
-    transition e1 > max_u32 || e2 > max_u32 {
+    transition width1 == 0u32 || width2 == 0u32 {
         true -> false,
         false -> {
-            e1 <= (off2 as u64) || e2 <= (off1 as u64)
+            let e1: u64 = (off1 as u64) + (width1 as u64);
+            let e2: u64 = (off2 as u64) + (width2 as u64);
+            let max_u32: u64 = 4294967295u64;
+            transition e1 > max_u32 || e2 > max_u32 {
+                true -> false,
+                false -> {
+                    e1 <= (off2 as u64) || e2 <= (off1 as u64)
+                }
+            }
         }
     }
 }
@@ -375,7 +385,9 @@ public machine origins_disjoint(
     o2: SlotOrigin,
     w2: u32
 ) -> bool {
-    transition o1.kind == SLOT_NONE && o2.kind == SLOT_NONE {
+    let k1_known: bool = o1.kind == SLOT_NONE || o1.kind == SLOT_LOCAL || o1.kind == SLOT_OUTGOING;
+    let k2_known: bool = o2.kind == SLOT_NONE || o2.kind == SLOT_LOCAL || o2.kind == SLOT_OUTGOING;
+    transition !k1_known || !k2_known || (o1.kind == SLOT_NONE && o2.kind == SLOT_NONE) {
         true -> false,
         false -> {
             transition o1.kind == SLOT_LOCAL && o2.kind == SLOT_LOCAL {
