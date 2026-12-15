@@ -165,12 +165,9 @@ public machine skip_operation_kind_payload_pub(
 ) -> u8 {
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
-    transition {
-        operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, @empty[..0], @mutable sites, operation_tag),
-        operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, @empty[..0], @mutable sites, operation_tag),
-        operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, @empty[..0], @mutable sites, operation_tag),
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    mutable goals: [|evidence|::GoalLink; 1];
+    let result: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
+    decode_operation_payload(reader, bytes, @empty[..0], @mutable sites, @mutable goals[..0], operation_tag, result)
 }
 
 public machine skip_terminator_payload_pub(
@@ -1370,16 +1367,27 @@ machine decode_operation_kind(
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
         true -> tag_result.status,
-        false -> {
-            let operation_tag: u8 = tag_result.value;
-            transition {
-                operation_tag >= 24 && operation_tag <= 32 -> read_integer_goal(reader, bytes, keys, sites, goals, operation_tag, result),
-                operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
-                operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
-                operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
+        false -> decode_operation_payload(reader, bytes, keys, sites, goals, tag_result.value, result)
+    }
+}
+
+// Catalog walks and readers positioned just after the tag consume the
+// same payload. An index walk supplies no identity or goal destinations.
+machine decode_operation_payload(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
+    operation_tag: u8,
+    result: |places|::ScalarTypeWire
+) -> u8 {
+    transition {
+        operation_tag >= 24 && operation_tag <= 32 -> read_integer_goal(reader, bytes, keys, sites, goals, operation_tag, result),
+        operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
+        operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
+        operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
 
