@@ -2,6 +2,7 @@ use crate::expressions::operand_owners::CohortOperandOwners;
 use crate::source_state::TypedTrees;
 use crate::source_state::deferred_refusals::DeferredRequest;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
+use crate::source_state::operator::unconstrained_type_reference;
 use crate::source_state::statement::{StatementNode, TransitionTargetNode};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use crate::tables::{expression_table, expression_table_mut};
@@ -584,33 +585,34 @@ fn assigned_place_type(
 ) -> Option<TypeReferenceHandle> {
     let declared =
         crate::types::typing_queries::declared_place_type(program, state, target).ok()?;
-    let mut carrier = declared;
-    while let TypeReferenceNode::Constrained { base_type, .. } =
-        program.type_reference_table.type_reference(carrier)
-    {
-        carrier = *base_type;
-    }
-    // Unwrap reference bindings to their referent type for whole-binding writes (except slices);
-    // field writes replace the stored value directly. Write access and domains check later.
-    let binding = matches!(program.expression_table.expression(target),
+    let is_single_segment_binding = matches!(program.expression_table.expression(target),
         ExpressionNode::Name(path)
             if program.expression_table.name_path_members(path.members).len() == 1);
-    match program.type_reference_table.type_reference(carrier) {
-        TypeReferenceNode::Reference { referee, .. }
-            if binding
-                && !matches!(
-                    program.type_reference_table.type_reference(
-                        program
-                            .type_reference_table
-                            .unconstrained_type_reference(*referee)
-                    ),
-                    TypeReferenceNode::Slice { .. }
-                ) =>
-        {
-            Some(*referee)
+    classify_assigned_place_receiving_type(program, declared, is_single_segment_binding)
+}
+
+// A field receives its stored value. A whole binding writes through one
+// reference unless it holds a slice descriptor. Keep the receiving type's
+// constraints so later passes can check the domains at the write.
+fn classify_assigned_place_receiving_type(
+    program: &TypedTrees,
+    declared: TypeReferenceHandle,
+    is_single_segment_binding: bool,
+) -> Option<TypeReferenceHandle> {
+    let carrier = unconstrained_type_reference(program, declared)?;
+    if is_single_segment_binding
+        && let TypeReferenceNode::Reference { referee, .. } =
+            program.type_reference_table.type_reference(carrier)
+    {
+        let referent = unconstrained_type_reference(program, *referee)?;
+        if !matches!(
+            program.type_reference_table.type_reference(referent),
+            TypeReferenceNode::Slice { .. }
+        ) {
+            return Some(*referee);
         }
-        _ => Some(declared),
     }
+    Some(declared)
 }
 
 fn type_argument_needs_destination(program: &TypedTrees, argument: TypeReferenceHandle) -> bool {
@@ -974,30 +976,38 @@ fn binder_destination(
     Some((*ty, substitutions))
 }
 
-fn needs_destination(program: &TypedTrees, value: ExpressionHandle) -> bool {
-    value.is_valid()
-        && match program.expression_table.expression(value) {
+fn needs_destination(program: &TypedTrees, mut value: ExpressionHandle) -> bool {
+    let expressions = &program.expression_table;
+    // Each block delivers its tail. A longer chain would revisit a block.
+    for _ in 0..expressions.expression_count() {
+        if !expressions.expression_is_valid(value) {
+            return false;
+        }
+        match expressions.expression(value) {
+            ExpressionNode::Block(block) => value = block.tail,
             ExpressionNode::Name(_) => {
-                crate::expressions::runtime_callables::named_value_needs_destination(program, value)
+                return crate::expressions::runtime_callables::named_value_needs_destination(
+                    program, value,
+                );
             }
             ExpressionNode::MachineValue(_)
             | ExpressionNode::StructLiteral(_)
             | ExpressionNode::Call(_)
             | ExpressionNode::String(_)
             | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Match(_) => true,
-            // A block delivers its tail expression.
-            ExpressionNode::Block(block) => needs_destination(program, block.tail),
-            ExpressionNode::Cast(cast) => cast.form.entry().is_some(),
-            _ => false,
+            | ExpressionNode::Match(_) => return true,
+            ExpressionNode::Cast(cast) => return cast.form.entry().is_some(),
+            _ => return false,
         }
+    }
+    false
 }
 
 /// Resolves an array literal's receiving array/slice type and element type.
 pub(crate) fn array_literal_destination(
     program: &TypedTrees,
     value: ExpressionHandle,
-    mut destination: TypeReferenceHandle,
+    destination: TypeReferenceHandle,
 ) -> Option<(TypeReferenceHandle, TypeReferenceHandle)> {
     if !program.expression_table.expression_is_valid(value)
         || !matches!(
@@ -1007,26 +1017,14 @@ pub(crate) fn array_literal_destination(
     {
         return None;
     }
-    for _ in 0..program.type_reference_table.type_reference_count() {
-        if !program
-            .type_reference_table
-            .contains_type_reference(destination)
-        {
-            return None;
-        }
-        match program.type_reference_table.type_reference(destination) {
-            TypeReferenceNode::Constrained { base_type, .. } => destination = *base_type,
-            TypeReferenceNode::FixedArray { element_type, .. }
-            | TypeReferenceNode::Slice { element_type } => {
-                return program
-                    .type_reference_table
-                    .contains_type_reference(*element_type)
-                    .then_some((destination, *element_type));
-            }
-            _ => return None,
-        }
+    let carrier = unconstrained_type_reference(program, destination)?;
+    match program.type_reference_table.type_reference(carrier) {
+        TypeReferenceNode::FixedArray { element_type, .. }
+        | TypeReferenceNode::Slice { element_type } => program
+            .contains_type_reference(*element_type)
+            .then_some((carrier, *element_type)),
+        _ => None,
     }
-    None
 }
 
 const SPARSE_LINEAR_SCAN_LIMIT: usize = 16;
