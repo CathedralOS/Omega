@@ -77,7 +77,6 @@ data Probe [copy] {
     checkpoint: |trees|::OperandCheckpoint;
     base: u64;
     goal: |expressions|::Goal;
-    fields: |expressions|::ExpressionLists;
     match_fields: u64;
     bound: u64;
     lists: |expressions|::ExpressionLists;
@@ -956,7 +955,7 @@ public machine parse_domain_argument_handles(
         false -> DomainArguments::Parsed { arguments: |spans|::PageHandleSpan { .. }, rest: cursor },
         true -> {
             mutable stack: Stack;
-            initialize(@mutable stack, tables.expressions.field_count);
+            initialize(@mutable stack);
             let call: |args|::Application = |args|::Application { target: |args|::Target::DomainIndices, .. };
             let first: Step = Step::Enter {
                 frame: TypeFrame::Application { call: call },
@@ -1138,8 +1137,7 @@ data Start [copy] {
 }
 
 public machine initialize(
-    stack: @mutable Stack,
-    fields: u32
+    stack: @mutable Stack
 ) {
     stack.depth = 0;
     stack.without_domain_suffix = false;
@@ -1147,7 +1145,6 @@ public machine initialize(
     stack.expressions.base = 0;
     stack.expressions.match_fields.used = 0;
     stack.expressions.matches.bound = 0;
-    stack.expressions.field_lists = |expressions|::ExpressionLists { page_used: fields, .. };
     stack.expressions.static_lists.count = 0;
     stack.expressions.static_lists.depth = 0;
     stack.expressions.lists = |expressions|::ExpressionLists { .. };
@@ -1169,7 +1166,6 @@ public machine statement_operand(
     stack: @mutable Stack,
     operand: |expressions|::Step
 ) -> Progress {
-    stack.expressions.field_lists.page_used = tables.expressions.field_count;
     let first: Step = Step::Expression { next: operand };
     transition run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
         Step::Block { opening, depth } -> Progress::Block { opening: opening, depth: depth },
@@ -1194,7 +1190,7 @@ public machine parse_proof_membership(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> ProofMember {
     mutable stack: Stack;
-    initialize(@mutable stack, tables.expressions.field_count);
+    initialize(@mutable stack);
     stack.expressions.goal = |expressions|::Goal::ProofFact { logical: false };
     let form: |membership|::Form = match alternatives {
         true -> |membership|::Form::Alternatives,
@@ -1218,7 +1214,7 @@ machine parse(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> TypeResult {
     mutable stack: Stack;
-    initialize(@mutable stack, tables.expressions.field_count);
+    initialize(@mutable stack);
     parse_with_stack(source, stream, cursor, generation, start, tables, @mutable stack)
 }
 
@@ -1292,7 +1288,6 @@ machine begin_probe(
         checkpoint: |trees|::operand_checkpoint(tables),
         base: stack.expressions.base,
         goal: stack.expressions.goal,
-        fields: stack.expressions.field_lists,
         match_fields: stack.expressions.match_fields.used,
         bound: stack.expressions.matches.bound,
         static_count: stack.expressions.static_lists.count,
@@ -1310,7 +1305,6 @@ machine rewind_probe(
     stack.expressions.goal = probe.goal;
     |trees|::rewind_operand(tables, probe.checkpoint);
     stack.pending_arguments.argument_count = probe.first;
-    stack.expressions.field_lists = probe.fields;
     stack.expressions.match_fields.used = probe.match_fields;
     stack.expressions.matches.bound = probe.bound;
     stack.expressions.static_lists.count = probe.static_count;
@@ -1777,7 +1771,6 @@ machine advance_type(
             // The provisional generic validated the head. Keep only the
             // selection and its arguments, including the original qualifier.
             |trees|::rewind_operand(tables, post_check.checkpoint);
-            stack.expressions.field_lists.page_used = tables.expressions.field_count;
             transition |generic|::parse_static_name_selection(source, stream, post_check.authored, generation, @mutable tables.expressions, position) {
                 |generic|::StaticSelectionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
                 |generic|::StaticSelectionResult::Invalid { site } -> {

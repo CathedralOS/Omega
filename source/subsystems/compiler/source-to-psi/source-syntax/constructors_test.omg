@@ -169,18 +169,20 @@ public machine test_nested_constructor_near_the_end_of_the_field_table()
     check(scan.status == |lexer|::OK);
     let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
     let fields: u32 = file.roots.tables.expressions.fields.length as u32;
-    check(fields >= 512);
+    check(fields >= 2048);
 
     // The inner field can be published, but there is one slot too few
     // for the three outer fields. Rewind both the inner field and path.
     file.roots.tables.expressions.field_count = fields - 3u32;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
     check(file.roots.tables.expressions.path_count == 0 && file.roots.tables.expressions.field_count == fields - 3u32);
+    check(file.roots.tables.expressions.pending_fields == 0);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.statements.count == 0);
 
     file.roots.tables.expressions.field_count = fields - 4u32;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
     check(file.roots.tables.expressions.path_count == 2 && file.roots.tables.expressions.field_count == fields);
+    check(file.roots.tables.expressions.pending_fields == 0);
     check(file.roots.tables.expressions.fields[(fields as u64) - 4].value.arena_index == 2);
     check(file.roots.tables.expressions.fields[(fields as u64) - 3].value.arena_index == 1);
     check(file.roots.tables.expressions.fields[(fields as u64) - 2].value.arena_index == 3);

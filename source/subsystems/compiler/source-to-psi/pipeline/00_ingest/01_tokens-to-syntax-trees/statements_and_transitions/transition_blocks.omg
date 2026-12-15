@@ -3,7 +3,7 @@
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use transitions.omg as construction;
 use {source_parser_expressions}/record_heads.omg as records;
-use {source_parser_expressions}/arm_publication.omg;
+use {source_parser_expressions}/row_publication.omg;
 use {source_parser_expressions}/match_fields.omg as named_fields;
 use {source_parser_expressions}/outcome_proof_selectors.omg;
 use {source_parser_expressions}/match_arms.omg as arms;
@@ -941,10 +941,10 @@ machine publish_rows(
     requires offset <= rows.length
     terminates by rows.length - offset
 {
-    transition |arm_publication|::placement(rows.length, published, pending, base, offset) {
-        |arm_publication|::Placement::Invalid -> false,
-        |arm_publication|::Placement::Done -> true,
-        |arm_publication|::Placement::Move { first, last, swap } -> {
+    transition |row_publication|::placement(rows.length, published, pending, base, offset) {
+        |row_publication|::Placement::Invalid -> false,
+        |row_publication|::Placement::Done -> true,
+        |row_publication|::Placement::Move { first, last, swap } -> {
             transition offset < rows.length && first < last && last < rows.length {
                 false -> false,
                 true -> {
