@@ -187,6 +187,16 @@ data DomainEnsureResult [copy] {
     next_domain_count: u64;
 }
 
+data MachineIndexInsertResult [copy] {
+    ok: bool;
+    next_count: u64;
+}
+
+data TemplateBuildResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 data ValueRemapLookup [copy] {
     found: bool;
     mapped_id: u64;
@@ -546,7 +556,7 @@ machine opcode_defines_destination(
     opcode: u8
 ) -> bool {
     opcode != |selected_ir|::SEL_OP_NOP && opcode != |selected_ir|::SEL_OP_STORE_MEM && opcode != |selected_ir|::SEL_OP_CMP_RR && opcode != |selected_ir|::SEL_OP_CMP_RI
-        && opcode != |selected_ir|::SEL_OP_CMP_ZERO
+        && opcode != |selected_ir|::SEL_OP_CMP_ZERO && opcode != |selected_ir|::SEL_OP_TEST_RR && opcode != |selected_ir|::SEL_OP_TEST_RI
 }
 
 machine opcode_uses_left(
@@ -561,7 +571,7 @@ machine opcode_uses_right(
     opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_DIV_RR
         || opcode == |selected_ir|::SEL_OP_REM_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR
         || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
-        || opcode == |selected_ir|::SEL_OP_CMP_RR || opcode == |selected_ir|::SEL_OP_STORE_MEM
+        || opcode == |selected_ir|::SEL_OP_CMP_RR || opcode == |selected_ir|::SEL_OP_TEST_RR || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_STORE_MEM
 }
 
 machine find_selected_entry_function(
@@ -653,6 +663,14 @@ machine evaluate_selected_constant_step(
             workspace.domain_known_const[destination_domain] = left_known && right_known;
             workspace.domain_const_value[destination_domain] = left_value *% right_value;
         },
+        opcode == |selected_ir|::SEL_OP_MUL_RI -> {
+            workspace.domain_known_const[destination_domain] = left_known;
+            workspace.domain_const_value[destination_domain] = left_value *% instruction.immediate_value;
+        },
+        opcode == |selected_ir|::SEL_OP_NEG -> {
+            workspace.domain_known_const[destination_domain] = left_known;
+            workspace.domain_const_value[destination_domain] = 0u64 -% left_value;
+        },
         opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED -> {
             let add_shifted: u64 = left_value +% (left_value <<% ((instruction.auxiliary_kind as u64) & 63u64));
             let combined_value: u64 = add_shifted <<% ((instruction.shift_amount as u64) & 63u64);
@@ -698,6 +716,15 @@ machine evaluate_selected_constant_step(
         opcode == |selected_ir|::SEL_OP_SHR_U_RI -> {
             workspace.domain_known_const[destination_domain] = left_known;
             workspace.domain_const_value[destination_domain] = left_value >>((instruction.shift_amount as u64) & 63u64);
+        },
+        opcode == |selected_ir|::SEL_OP_ROR_RI -> {
+            let rot: u64 = (instruction.shift_amount as u64) & 63u64;
+            let rotated: u64 = match rot == 0u64 {
+                true -> left_value,
+                false -> (left_value >> rot) | (left_value <<% (64u64 - rot))
+            };
+            workspace.domain_known_const[destination_domain] = left_known;
+            workspace.domain_const_value[destination_domain] = rotated;
         },
         opcode == |selected_ir|::SEL_OP_ZEXT_U8 -> {
             workspace.domain_known_const[destination_domain] = left_known;
@@ -864,19 +891,19 @@ machine register_machine_index_unique(
     workspace: @mutable FullNativePipelineWorkspace,
     row_count: u64,
     machine_id: u64
-) -> u64
+) -> MachineIndexInsertResult
     requires row_count <= MAX_BRIDGE_MACHINES
-    ensures result <= MAX_BRIDGE_MACHINES
+    ensures result.next_count <= MAX_BRIDGE_MACHINES
 {
     match machine_already_indexed(workspace, row_count, machine_id, 0u64) {
-        true -> row_count,
+        true -> MachineIndexInsertResult { ok: true, next_count: row_count },
         false ->
             match row_count < MAX_BRIDGE_MACHINES {
                 true -> {
                     workspace.machine_index_rows[row_count] = |internal_calls|::MachineIndexRow { machine_id: machine_id, payload_index: row_count };
-                    row_count + 1u64
+                    MachineIndexInsertResult { ok: true, next_count: row_count + 1u64 }
                 },
-                false -> row_count
+                false -> MachineIndexInsertResult { ok: false, next_count: row_count }
             }
     }
 
@@ -905,18 +932,21 @@ machine seed_program_machine_rows_loop(
     function_count: u64,
     function_index: u64,
     row_count: u64
-) -> u64
+) -> MachineIndexInsertResult
     requires function_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && function_index <= function_count
     requires row_count <= MAX_BRIDGE_MACHINES
-    ensures result <= MAX_BRIDGE_MACHINES
+    ensures result.next_count <= MAX_BRIDGE_MACHINES
     terminates by function_count - function_index
 {
     transition function_index < function_count {
-        false -> row_count,
+        false -> MachineIndexInsertResult { ok: true, next_count: row_count },
         true -> {
             let machine_id: u64 = workspace.selected_program.functions[function_index].machine_id;
-            let next_count: u64 = register_machine_index_unique(workspace, row_count, machine_id);
-            seed_program_machine_rows_loop(workspace, function_count, function_index + 1u64, next_count)
+            let inserted: MachineIndexInsertResult = register_machine_index_unique(workspace, row_count, machine_id);
+            match inserted.ok {
+                false -> inserted,
+                true -> seed_program_machine_rows_loop(workspace, function_count, function_index + 1u64, inserted.next_count)
+            }
         }
     }
 }
@@ -1019,43 +1049,20 @@ machine prepare_back_half_from_selected_program(
         requires function_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
         requires instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     {
-        let initial_machines: u64 = seed_program_machine_rows_loop(workspace, function_count, 0u64, 0u64);
-        // Domain 0 is always the entry function's return value (or synthetic unit return vreg).
-        let return_lookup: DomainLookupResult = find_entry_return_vreg(@workspace.selected_program, blocks_start, blocks_end);
-        let return_vreg: u64 = match return_lookup.found {
-            true -> return_lookup.domain_index,
-            false -> UNASSIGNED_POS
-        };
-        let ensured_ret: DomainEnsureResult = ensure_domain(workspace, 0u64, return_vreg, 0u64);
-        workspace.domain_first_def[0u64] = UNASSIGNED_POS;
-        workspace.domain_last_use[0u64] = 0u64;
-        mutable scan_state: BridgeScanState = BridgeScanState {
-            domain_count: ensured_ret.next_domain_count,
-            copy_edge_count: 0u64,
-            pres_inst_count: 0u64,
-            pres_op_count: 0u64,
-            local_slot_count: 0u64,
-            machine_row_count: initial_machines,
-            contains_call: false,
-            expected_callee: 0u64,
-            event_cursor: 1u64
-        };
-
-        // Pre-register function parameter vregs (`0 .. parameter_count`) at entry position 0.
-        let param_seed_ok: bool = seed_parameters_loop(workspace, entry_fn.parameter_count, 0u64, @mutable scan_state);
-        transition !param_seed_ok {
+        let initial_machines_res: MachineIndexInsertResult = seed_program_machine_rows_loop(workspace, function_count, 0u64, 0u64);
+        transition !initial_machines_res.ok {
             true ->
                 BridgePreparedPlan {
                     ok: false,
                     status_code: FULL_ERR_BRIDGE_CAPACITY,
-                    detail_code: 1u32,
+                    detail_code: 4u32,
                     entry_machine_id: entry_fn.machine_id,
                     entry_block_count: blocks_end - blocks_start,
-                    domain_count: scan_state.domain_count,
+                    domain_count: 0u64,
                     interference_count: 0u64,
                     pres_instruction_count: 0u64,
                     pres_operand_count: 0u64,
-                    machine_row_count: 0u64,
+                    machine_row_count: initial_machines_res.next_count,
                     local_slot_count: 0u64,
                     template_count: 0u64,
                     contains_call: false,
@@ -1064,62 +1071,61 @@ machine prepare_back_half_from_selected_program(
                     evaluated_return_value: 0u64
                 },
             false -> {
-                let scan_ok: bool = scan_blocks_loop(workspace, blocks_start, blocks_end, instruction_count, @mutable scan_state);
-                transition !scan_ok || scan_state.domain_count == 0u64 || scan_state.domain_count > MAX_BRIDGE_DOMAINS || scan_state.copy_edge_count > MAX_BRIDGE_INTERFERENCES
-                        || scan_state.pres_inst_count > MAX_BRIDGE_INSTRUCTIONS || scan_state.pres_op_count > MAX_BRIDGE_INSTRUCTIONS || scan_state.local_slot_count > MAX_BRIDGE_LOCALS
-                        || scan_state.machine_row_count > MAX_BRIDGE_MACHINES {
+                // Domain 0 is always the entry function's return value (or synthetic unit return vreg).
+                let return_lookup: DomainLookupResult = find_entry_return_vreg(@workspace.selected_program, blocks_start, blocks_end);
+                let return_vreg: u64 = match return_lookup.found {
+                    true -> return_lookup.domain_index,
+                    false -> UNASSIGNED_POS
+                };
+                let ensured_ret: DomainEnsureResult = ensure_domain(workspace, 0u64, return_vreg, 0u64);
+                workspace.domain_first_def[0u64] = UNASSIGNED_POS;
+                workspace.domain_last_use[0u64] = 0u64;
+                mutable scan_state: BridgeScanState = BridgeScanState {
+                    domain_count: ensured_ret.next_domain_count,
+                    copy_edge_count: 0u64,
+                    pres_inst_count: 0u64,
+                    pres_op_count: 0u64,
+                    local_slot_count: 0u64,
+                    machine_row_count: initial_machines_res.next_count,
+                    contains_call: false,
+                    expected_callee: 0u64,
+                    event_cursor: 1u64
+                };
+
+                // Pre-register function parameter vregs (`0 .. parameter_count`) at entry position 0
+                // and emit entry preservation DEF rows so any parameter assigned a callee-saved
+                // register (e.g. live across a call) is preserved in the prologue/epilogue.
+                let param_seed_ok: bool = seed_parameters_loop(workspace, blocks_start, entry_fn.parameter_count, 0u64, @mutable scan_state);
+                transition !param_seed_ok {
                     true ->
                         BridgePreparedPlan {
                             ok: false,
                             status_code: FULL_ERR_BRIDGE_CAPACITY,
-                            detail_code: 2u32,
+                            detail_code: 1u32,
                             entry_machine_id: entry_fn.machine_id,
                             entry_block_count: blocks_end - blocks_start,
                             domain_count: scan_state.domain_count,
                             interference_count: 0u64,
-                            pres_instruction_count: scan_state.pres_inst_count,
-                            pres_operand_count: scan_state.pres_op_count,
-                            machine_row_count: scan_state.machine_row_count,
-                            local_slot_count: scan_state.local_slot_count,
+                            pres_instruction_count: 0u64,
+                            pres_operand_count: 0u64,
+                            machine_row_count: 0u64,
+                            local_slot_count: 0u64,
                             template_count: 0u64,
-                            contains_call: scan_state.contains_call,
-                            expected_callee_machine: scan_state.expected_callee,
+                            contains_call: false,
+                            expected_callee_machine: 0u64,
                             evaluated_return_known: false,
                             evaluated_return_value: 0u64
                         },
                     false -> {
-                        // Normalize domain 0 if never explicitly defined (e.g. unit return).
-                        match workspace.domain_first_def[0u64] == UNASSIGNED_POS {
-                            true -> {
-                                workspace.domain_first_def[0u64] = scan_state.event_cursor;
-                                workspace.domain_last_use[0u64] = scan_state.event_cursor;
-                            },
-                            false -> {}
-                        };
-                        // Second pass over calls to mark any domain whose live interval strictly crosses a call.
-                        mark_call_crossings_loop(workspace, blocks_start, blocks_end, instruction_count, scan_state.domain_count, 1u64);
-                        // Optional caller-requested stack local slot (for testing frame alignment / spill pressure).
-                        match options.extra_local_bytes > 0u32 && scan_state.local_slot_count < MAX_BRIDGE_LOCALS {
-                            true -> {
-                                let slot_id: u64 = 1000u64 + scan_state.local_slot_count;
-                                workspace.local_slots[scan_state.local_slot_count] = |frame_layout|::LocalSlotIn {
-                                    slot_id: slot_id,
-                                    is_spill: false,
-                                    byte_size: options.extra_local_bytes,
-                                    alignment: 8u32
-                                };
-                                workspace.stable_loans[scan_state.local_slot_count] = slot_id;
-                                scan_state.local_slot_count = scan_state.local_slot_count + 1u64;
-                            },
-                            false -> {}
-                        };
-                        let edge_count: u64 = build_interference_edges_outer(workspace, scan_state.domain_count, 0u64, 0u64);
-                        transition edge_count > MAX_BRIDGE_INTERFERENCES {
+                        let scan_ok: bool = scan_blocks_loop(workspace, blocks_start, blocks_end, instruction_count, @mutable scan_state);
+                        transition !scan_ok || scan_state.domain_count == 0u64 || scan_state.domain_count > MAX_BRIDGE_DOMAINS || scan_state.copy_edge_count > MAX_BRIDGE_INTERFERENCES
+                                || scan_state.pres_inst_count > MAX_BRIDGE_INSTRUCTIONS || scan_state.pres_op_count > MAX_BRIDGE_INSTRUCTIONS
+                                || scan_state.local_slot_count > MAX_BRIDGE_LOCALS || scan_state.machine_row_count > MAX_BRIDGE_MACHINES {
                             true ->
                                 BridgePreparedPlan {
                                     ok: false,
                                     status_code: FULL_ERR_BRIDGE_CAPACITY,
-                                    detail_code: 3u32,
+                                    detail_code: 2u32,
                                     entry_machine_id: entry_fn.machine_id,
                                     entry_block_count: blocks_end - blocks_start,
                                     domain_count: scan_state.domain_count,
@@ -1135,27 +1141,121 @@ machine prepare_back_half_from_selected_program(
                                     evaluated_return_value: 0u64
                                 },
                             false -> {
-                                workspace.solver_problem.interference_len = edge_count;
-                                workspace.solver_problem.copies_len = scan_state.copy_edge_count;
-                                seed_canonical_solver_views(workspace, scan_state.domain_count);
-                                let template_count: u64 = build_body_templates(workspace, scan_state.domain_count);
-                                BridgePreparedPlan {
-                                    ok: true,
-                                    status_code: FULL_PIPELINE_OK,
-                                    detail_code: 0u32,
-                                    entry_machine_id: entry_fn.machine_id,
-                                    entry_block_count: blocks_end - blocks_start,
-                                    domain_count: scan_state.domain_count,
-                                    interference_count: edge_count,
-                                    pres_instruction_count: scan_state.pres_inst_count,
-                                    pres_operand_count: scan_state.pres_op_count,
-                                    machine_row_count: scan_state.machine_row_count,
-                                    local_slot_count: scan_state.local_slot_count,
-                                    template_count: template_count,
-                                    contains_call: scan_state.contains_call,
-                                    expected_callee_machine: scan_state.expected_callee,
-                                    evaluated_return_known: workspace.domain_known_const[0u64],
-                                    evaluated_return_value: workspace.domain_const_value[0u64]
+                                // Normalize domain 0 if never explicitly defined (e.g. unit return).
+                                match workspace.domain_first_def[0u64] == UNASSIGNED_POS {
+                                    true -> {
+                                        workspace.domain_first_def[0u64] = scan_state.event_cursor;
+                                        workspace.domain_last_use[0u64] = scan_state.event_cursor;
+                                    },
+                                    false -> {}
+                                };
+                                // Second pass over calls to mark any domain whose live interval strictly crosses a call.
+                                mark_call_crossings_loop(workspace, blocks_start, blocks_end, instruction_count, scan_state.domain_count, 1u64);
+                                // Optional caller-requested stack local slot (for testing frame alignment / spill pressure).
+                                transition options.extra_local_bytes > 0u32 && scan_state.local_slot_count >= MAX_BRIDGE_LOCALS {
+                                    true ->
+                                        BridgePreparedPlan {
+                                            ok: false,
+                                            status_code: FULL_ERR_BRIDGE_CAPACITY,
+                                            detail_code: 5u32,
+                                            entry_machine_id: entry_fn.machine_id,
+                                            entry_block_count: blocks_end - blocks_start,
+                                            domain_count: scan_state.domain_count,
+                                            interference_count: 0u64,
+                                            pres_instruction_count: scan_state.pres_inst_count,
+                                            pres_operand_count: scan_state.pres_op_count,
+                                            machine_row_count: scan_state.machine_row_count,
+                                            local_slot_count: scan_state.local_slot_count,
+                                            template_count: 0u64,
+                                            contains_call: scan_state.contains_call,
+                                            expected_callee_machine: scan_state.expected_callee,
+                                            evaluated_return_known: false,
+                                            evaluated_return_value: 0u64
+                                        },
+                                    false -> {
+                                        match options.extra_local_bytes > 0u32 {
+                                            true -> {
+                                                let slot_id: u64 = 1000u64 + scan_state.local_slot_count;
+                                                workspace.local_slots[scan_state.local_slot_count] = |frame_layout|::LocalSlotIn {
+                                                    slot_id: slot_id,
+                                                    is_spill: false,
+                                                    byte_size: options.extra_local_bytes,
+                                                    alignment: 8u32
+                                                };
+                                                workspace.stable_loans[scan_state.local_slot_count] = slot_id;
+                                                scan_state.local_slot_count = scan_state.local_slot_count + 1u64;
+                                            },
+                                            false -> {}
+                                        };
+                                        let edge_count: u64 = build_interference_edges_outer(workspace, scan_state.domain_count, 0u64, 0u64);
+                                        transition edge_count > MAX_BRIDGE_INTERFERENCES {
+                                            true ->
+                                                BridgePreparedPlan {
+                                                    ok: false,
+                                                    status_code: FULL_ERR_BRIDGE_CAPACITY,
+                                                    detail_code: 3u32,
+                                                    entry_machine_id: entry_fn.machine_id,
+                                                    entry_block_count: blocks_end - blocks_start,
+                                                    domain_count: scan_state.domain_count,
+                                                    interference_count: 0u64,
+                                                    pres_instruction_count: scan_state.pres_inst_count,
+                                                    pres_operand_count: scan_state.pres_op_count,
+                                                    machine_row_count: scan_state.machine_row_count,
+                                                    local_slot_count: scan_state.local_slot_count,
+                                                    template_count: 0u64,
+                                                    contains_call: scan_state.contains_call,
+                                                    expected_callee_machine: scan_state.expected_callee,
+                                                    evaluated_return_known: false,
+                                                    evaluated_return_value: 0u64
+                                                },
+                                            false -> {
+                                                workspace.solver_problem.interference_len = edge_count;
+                                                workspace.solver_problem.copies_len = scan_state.copy_edge_count;
+                                                seed_canonical_solver_views(workspace, scan_state.domain_count);
+                                                let built_templates: TemplateBuildResult = build_body_templates(workspace, scan_state.domain_count);
+                                                transition !built_templates.ok {
+                                                    true ->
+                                                        BridgePreparedPlan {
+                                                            ok: false,
+                                                            status_code: FULL_ERR_BRIDGE_CAPACITY,
+                                                            detail_code: 6u32,
+                                                            entry_machine_id: entry_fn.machine_id,
+                                                            entry_block_count: blocks_end - blocks_start,
+                                                            domain_count: scan_state.domain_count,
+                                                            interference_count: edge_count,
+                                                            pres_instruction_count: scan_state.pres_inst_count,
+                                                            pres_operand_count: scan_state.pres_op_count,
+                                                            machine_row_count: scan_state.machine_row_count,
+                                                            local_slot_count: scan_state.local_slot_count,
+                                                            template_count: built_templates.count,
+                                                            contains_call: scan_state.contains_call,
+                                                            expected_callee_machine: scan_state.expected_callee,
+                                                            evaluated_return_known: false,
+                                                            evaluated_return_value: 0u64
+                                                        },
+                                                    false ->
+                                                        BridgePreparedPlan {
+                                                            ok: true,
+                                                            status_code: FULL_PIPELINE_OK,
+                                                            detail_code: 0u32,
+                                                            entry_machine_id: entry_fn.machine_id,
+                                                            entry_block_count: blocks_end - blocks_start,
+                                                            domain_count: scan_state.domain_count,
+                                                            interference_count: edge_count,
+                                                            pres_instruction_count: scan_state.pres_inst_count,
+                                                            pres_operand_count: scan_state.pres_op_count,
+                                                            machine_row_count: scan_state.machine_row_count,
+                                                            local_slot_count: scan_state.local_slot_count,
+                                                            template_count: built_templates.count,
+                                                            contains_call: scan_state.contains_call,
+                                                            expected_callee_machine: scan_state.expected_callee,
+                                                            evaluated_return_known: workspace.domain_known_const[0u64],
+                                                            evaluated_return_value: workspace.domain_const_value[0u64]
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1167,10 +1267,12 @@ machine prepare_back_half_from_selected_program(
 
     machine seed_parameters_loop(
         workspace: @mutable FullNativePipelineWorkspace,
+        entry_block_index: u64,
         parameter_count: u64,
         parameter_index: u64,
         scan_state: @mutable BridgeScanState
     ) -> bool
+        requires entry_block_index < |selected_ir|::MAX_SELECTED_BLOCKS
         requires parameter_index <= parameter_count && scan_state.domain_count <= MAX_BRIDGE_DOMAINS
         ensures scan_state.domain_count <= MAX_BRIDGE_DOMAINS
         terminates by parameter_count - parameter_index
@@ -1179,11 +1281,62 @@ machine prepare_back_half_from_selected_program(
             false -> true,
             true -> {
                 let ensured: DomainEnsureResult = ensure_domain(workspace, scan_state.domain_count, parameter_index, 0u64);
+                match !ensured.ok || ensured.domain_index >= MAX_BRIDGE_DOMAINS {
+                    true -> false,
+                    false -> {
+                        scan_state.domain_count = ensured.next_domain_count;
+                        let inst_row_idx: u64 = scan_state.pres_inst_count;
+                        let op_row_idx: u64 = scan_state.pres_op_count;
+                        match inst_row_idx < MAX_BRIDGE_INSTRUCTIONS && op_row_idx < MAX_BRIDGE_INSTRUCTIONS {
+                            false -> false,
+                            true -> {
+                                workspace.pres_operands[op_row_idx] = |preservation|::OperandRow {
+                                    block_id: entry_block_index as u32,
+                                    instruction_id: inst_row_idx as u32,
+                                    operand_ordinal: 0u16,
+                                    virtual_register: ensured.domain_index as u32,
+                                    access: |preservation|::ACCESS_DEF,
+                                    class_id: 0u16,
+                                    has_fixed_view: false,
+                                    fixed_view_id: 0u16
+                                };
+                                workspace.pres_instructions[inst_row_idx] = |preservation|::InstructionRow {
+                                    block_id: entry_block_index as u32,
+                                    instruction_id: inst_row_idx as u32,
+                                    operand_start: op_row_idx,
+                                    operand_end: op_row_idx + 1u64,
+                                    implicit_def_start: 0u64,
+                                    implicit_def_end: 0u64,
+                                    clobber_start: 0u64,
+                                    clobber_end: 0u64
+                                };
+                                scan_state.pres_inst_count = inst_row_idx + 1u64;
+                                scan_state.pres_op_count = op_row_idx + 1u64;
+                                seed_parameters_loop(workspace, entry_block_index, parameter_count, parameter_index + 1u64, scan_state)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine ensure_domain_use_at_pos(
+        workspace: @mutable FullNativePipelineWorkspace,
+        scan_state: @mutable BridgeScanState,
+        target_vreg: u64,
+        pos: u64
+    ) -> bool {
+        let domains_before: u64 = scan_state.domain_count;
+        match domains_before <= MAX_BRIDGE_DOMAINS {
+            false -> false,
+            true -> {
+                let ensured: DomainEnsureResult = ensure_domain(workspace, domains_before, target_vreg, pos);
                 match !ensured.ok {
                     true -> false,
                     false -> {
                         scan_state.domain_count = ensured.next_domain_count;
-                        seed_parameters_loop(workspace, parameter_count, parameter_index + 1u64, scan_state)
+                        true
                     }
                 }
             }
@@ -1217,30 +1370,11 @@ machine prepare_back_half_from_selected_program(
                                 // Record terminator use of return value or branch condition at end of block.
                                 let term: |selected_ir|::SelectedTerminatorEntry = workspace.selected_program.terminators[block_cursor];
                                 let term_uses_vreg: bool = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
-                                    || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                                    || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+                                let term_pos: u64 = scan_state.event_cursor;
                                 let term_ok: bool = match term_uses_vreg {
                                     false -> true,
-                                    true -> {
-                                        let current_domains: u64 = scan_state.domain_count;
-                                        match current_domains <= MAX_BRIDGE_DOMAINS {
-                                            false -> false,
-                                            true -> {
-                                                let ensured_term: DomainEnsureResult = ensure_domain(
-                                                    workspace,
-                                                    current_domains,
-                                                    term.condition_vreg,
-                                                    scan_state.event_cursor
-                                                );
-                                                match !ensured_term.ok {
-                                                    true -> false,
-                                                    false -> {
-                                                        scan_state.domain_count = ensured_term.next_domain_count;
-                                                        true
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    true -> ensure_domain_use_at_pos(workspace, scan_state, term.condition_vreg, term_pos)
                                 };
                                 match !term_ok {
                                     true -> false,
@@ -1289,177 +1423,181 @@ machine prepare_back_half_from_selected_program(
                     false -> {
                         let left_ok: bool = match opcode_uses_left(instruction.opcode) {
                             false -> true,
-                            true -> {
-                                let domains_before_left: u64 = scan_state.domain_count;
-                                match domains_before_left <= MAX_BRIDGE_DOMAINS {
-                                    false -> false,
-                                    true -> {
-                                        let ensured_left: DomainEnsureResult = ensure_domain(
-                                            workspace,
-                                            domains_before_left,
-                                            instruction.source_left_vreg,
-                                            current_pos
-                                        );
-                                        match !ensured_left.ok {
-                                            true -> false,
-                                            false -> {
-                                                scan_state.domain_count = ensured_left.next_domain_count;
-                                                true
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            true -> ensure_domain_use_at_pos(workspace, scan_state, instruction.source_left_vreg, current_pos)
                         };
                         let right_ok: bool = match left_ok && opcode_uses_right(instruction.opcode) {
                             false -> left_ok,
-                            true -> {
-                                let domains_before_right: u64 = scan_state.domain_count;
-                                match domains_before_right <= MAX_BRIDGE_DOMAINS {
-                                    false -> false,
-                                    true -> {
-                                        let ensured_right: DomainEnsureResult = ensure_domain(
-                                            workspace,
-                                            domains_before_right,
-                                            instruction.source_right_vreg,
-                                            current_pos
-                                        );
-                                        match !ensured_right.ok {
-                                            true -> false,
-                                            false -> {
-                                                scan_state.domain_count = ensured_right.next_domain_count;
-                                                true
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            true -> ensure_domain_use_at_pos(workspace, scan_state, instruction.source_right_vreg, current_pos)
                         };
                         match !right_ok {
                             true -> false,
                             false -> {
-                                // Record call target and machine-index row for Stage 03 call-plan verification.
-                                match instruction.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || instruction.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
-                                    true -> {
-                                        scan_state.contains_call = true;
-                                        match scan_state.expected_callee == 0u64 {
-                                            true -> {
-                                                scan_state.expected_callee = instruction.call_target_id;
-                                            },
-                                            false -> {}
-                                        };
-                                        let current_machines: u64 = scan_state.machine_row_count;
-                                        match current_machines <= MAX_BRIDGE_MACHINES {
-                                            true -> {
-                                                scan_state.machine_row_count = register_machine_index_unique(
-                                                    workspace,
-                                                    current_machines,
-                                                    instruction.call_target_id
-                                                );
-                                            },
-                                            false -> {}
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                                // Record local frame slot for memory load/store operations.
-                                let current_locals: u64 = scan_state.local_slot_count;
-                                match (instruction.opcode == |selected_ir|::SEL_OP_LOAD_MEM || instruction.opcode == |selected_ir|::SEL_OP_STORE_MEM)
-                                        && current_locals < MAX_BRIDGE_LOCALS {
-                                    true -> {
-                                        let slot_id: u64 = 100u64 + current_locals;
-                                        let width_bytes: u32 = match instruction.memory_width_bytes > 0u8 {
-                                            true -> instruction.memory_width_bytes as u32,
-                                            false -> 8u32
-                                        };
-                                        workspace.local_slots[current_locals] = |frame_layout|::LocalSlotIn {
-                                            slot_id: slot_id,
-                                            is_spill: false,
-                                            byte_size: width_bytes,
-                                            alignment: 8u32
-                                        };
-                                        workspace.stable_loans[current_locals] = slot_id;
-                                        scan_state.local_slot_count = current_locals + 1u64;
-                                    },
-                                    false -> {}
-                                };
-                                // Register destination domain, constant evaluation, copy preference, and preservation DEF row.
-                                let def_ok: bool = match !opcode_defines_destination(instruction.opcode) {
-                                    true -> true,
-                                    false -> {
-                                        let domains_before_def: u64 = scan_state.domain_count;
-                                        match domains_before_def <= MAX_BRIDGE_DOMAINS {
-                                            false -> false,
-                                            true -> {
-                                                let ensured_def: DomainEnsureResult = ensure_domain(
-                                                    workspace,
-                                                    domains_before_def,
-                                                    instruction.destination_vreg,
-                                                    current_pos
-                                                );
-                                                match !ensured_def.ok || ensured_def.domain_index >= MAX_BRIDGE_DOMAINS {
+                                // Record call argument uses and machine-index row for Stage 03 call-plan verification.
+                                let call_ok: bool = match instruction.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || instruction.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                                    false -> true,
+                                    true ->
+                                        match instruction.call_arg_count > 4u64 {
+                                            true -> false,
+                                            false -> {
+                                                let arg0_ok: bool = match instruction.call_arg_count > 0u64 {
+                                                    false -> true,
+                                                    true -> ensure_domain_use_at_pos(workspace, scan_state, instruction.call_arg_0_vreg, current_pos)
+                                                };
+                                                let arg1_ok: bool = match arg0_ok && instruction.call_arg_count > 1u64 {
+                                                    false -> arg0_ok,
+                                                    true -> ensure_domain_use_at_pos(workspace, scan_state, instruction.call_arg_1_vreg, current_pos)
+                                                };
+                                                let arg2_ok: bool = match arg1_ok && instruction.call_arg_count > 2u64 {
+                                                    false -> arg1_ok,
+                                                    true -> ensure_domain_use_at_pos(workspace, scan_state, instruction.call_arg_2_vreg, current_pos)
+                                                };
+                                                let arg3_ok: bool = match arg2_ok && instruction.call_arg_count > 3u64 {
+                                                    false -> arg2_ok,
+                                                    true -> ensure_domain_use_at_pos(workspace, scan_state, instruction.call_arg_3_vreg, current_pos)
+                                                };
+                                                match !arg3_ok {
                                                     true -> false,
                                                     false -> {
-                                                        let next_domains: u64 = ensured_def.next_domain_count;
-                                                        scan_state.domain_count = next_domains;
-                                                        evaluate_selected_constant_step(workspace, instruction, ensured_def.domain_index, next_domains);
-                                                        let current_copies: u64 = scan_state.copy_edge_count;
-                                                        match instruction.opcode == |selected_ir|::SEL_OP_COPY_I64 && current_copies < MAX_BRIDGE_INTERFERENCES {
+                                                        scan_state.contains_call = true;
+                                                        match scan_state.expected_callee == 0u64 {
                                                             true -> {
-                                                                let src_lookup: DomainLookupResult = lookup_domain_index(
-                                                                    @workspace.domain_vreg_ids,
-                                                                    next_domains,
-                                                                    instruction.source_left_vreg,
-                                                                    0u64
-                                                                );
-                                                                match src_lookup.found && src_lookup.domain_index != ensured_def.domain_index {
-                                                                    true -> {
-                                                                        workspace.solver_problem.copies[current_copies] = |home_solver|::SolverEdge {
-                                                                            left_domain: ensured_def.domain_index,
-                                                                            right_domain: src_lookup.domain_index
-                                                                        };
-                                                                        scan_state.copy_edge_count = current_copies + 1u64;
-                                                                    },
-                                                                    false -> {}
-                                                                };
+                                                                scan_state.expected_callee = instruction.call_target_id;
                                                             },
                                                             false -> {}
                                                         };
-                                                        let inst_row_idx: u64 = scan_state.pres_inst_count;
-                                                        let op_row_idx: u64 = scan_state.pres_op_count;
-                                                        match inst_row_idx < MAX_BRIDGE_INSTRUCTIONS && op_row_idx < MAX_BRIDGE_INSTRUCTIONS {
+                                                        let current_machines: u64 = scan_state.machine_row_count;
+                                                        match current_machines <= MAX_BRIDGE_MACHINES {
+                                                            false -> false,
                                                             true -> {
-                                                                workspace.pres_operands[op_row_idx] = |preservation|::OperandRow {
-                                                                    block_id: block_index as u32,
-                                                                    instruction_id: inst_row_idx as u32,
-                                                                    operand_ordinal: 0u16,
-                                                                    virtual_register: ensured_def.domain_index as u32,
-                                                                    access: |preservation|::ACCESS_DEF,
-                                                                    class_id: 0u16,
-                                                                    has_fixed_view: false,
-                                                                    fixed_view_id: 0u16
-                                                                };
-                                                                workspace.pres_instructions[inst_row_idx] = |preservation|::InstructionRow {
-                                                                    block_id: block_index as u32,
-                                                                    instruction_id: inst_row_idx as u32,
-                                                                    operand_start: op_row_idx,
-                                                                    operand_end: op_row_idx + 1u64,
-                                                                    implicit_def_start: 0u64,
-                                                                    implicit_def_end: 0u64,
-                                                                    clobber_start: 0u64,
-                                                                    clobber_end: 0u64
-                                                                };
-                                                                scan_state.pres_inst_count = inst_row_idx + 1u64;
-                                                                scan_state.pres_op_count = op_row_idx + 1u64;
-                                                                true
-                                                            },
-                                                            false -> false
+                                                                let inserted_callee: MachineIndexInsertResult = register_machine_index_unique(
+                                                                    workspace,
+                                                                    current_machines,
+                                                                    instruction.call_target_id
+                                                                );
+                                                                scan_state.machine_row_count = inserted_callee.next_count;
+                                                                inserted_callee.ok
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
+                                };
+                                // Record local frame slot for memory load/store operations.
+                                let current_locals: u64 = scan_state.local_slot_count;
+                                let local_ok: bool = match !call_ok {
+                                    true -> false,
+                                    false ->
+                                        match instruction.opcode == |selected_ir|::SEL_OP_LOAD_MEM || instruction.opcode == |selected_ir|::SEL_OP_STORE_MEM {
+                                            false -> true,
+                                            true ->
+                                                match current_locals < MAX_BRIDGE_LOCALS {
+                                                    false -> false,
+                                                    true -> {
+                                                        let slot_id: u64 = 100u64 + current_locals;
+                                                        let width_bytes: u32 = match instruction.memory_width_bytes > 0u8 {
+                                                            true -> instruction.memory_width_bytes as u32,
+                                                            false -> 8u32
+                                                        };
+                                                        workspace.local_slots[current_locals] = |frame_layout|::LocalSlotIn {
+                                                            slot_id: slot_id,
+                                                            is_spill: false,
+                                                            byte_size: width_bytes,
+                                                            alignment: 8u32
+                                                        };
+                                                        workspace.stable_loans[current_locals] = slot_id;
+                                                        scan_state.local_slot_count = current_locals + 1u64;
+                                                        true
+                                                    }
+                                                }
+                                        }
+                                };
+                                // Register destination domain, constant evaluation, copy preference, and preservation DEF row.
+                                let def_ok: bool = match !local_ok {
+                                    true -> false,
+                                    false ->
+                                        match !opcode_defines_destination(instruction.opcode) {
+                                            true -> true,
+                                            false -> {
+                                                let domains_before_def: u64 = scan_state.domain_count;
+                                                match domains_before_def <= MAX_BRIDGE_DOMAINS {
+                                                    false -> false,
+                                                    true -> {
+                                                        let ensured_def: DomainEnsureResult = ensure_domain(
+                                                            workspace,
+                                                            domains_before_def,
+                                                            instruction.destination_vreg,
+                                                            current_pos
+                                                        );
+                                                        match !ensured_def.ok || ensured_def.domain_index >= MAX_BRIDGE_DOMAINS {
+                                                            true -> false,
+                                                            false -> {
+                                                                let next_domains: u64 = ensured_def.next_domain_count;
+                                                                scan_state.domain_count = next_domains;
+                                                                evaluate_selected_constant_step(workspace, instruction, ensured_def.domain_index, next_domains);
+                                                                let current_copies: u64 = scan_state.copy_edge_count;
+                                                                let copy_ok: bool = match instruction.opcode == |selected_ir|::SEL_OP_COPY_I64 {
+                                                                    false -> true,
+                                                                    true -> {
+                                                                        let src_lookup: DomainLookupResult = lookup_domain_index(
+                                                                            @workspace.domain_vreg_ids,
+                                                                            next_domains,
+                                                                            instruction.source_left_vreg,
+                                                                            0u64
+                                                                        );
+                                                                        match src_lookup.found && src_lookup.domain_index != ensured_def.domain_index {
+                                                                            false -> true,
+                                                                            true ->
+                                                                                match current_copies < MAX_BRIDGE_INTERFERENCES {
+                                                                                    false -> false,
+                                                                                    true -> {
+                                                                                        workspace.solver_problem.copies[current_copies] = |home_solver|::SolverEdge {
+                                                                                            left_domain: ensured_def.domain_index,
+                                                                                            right_domain: src_lookup.domain_index
+                                                                                        };
+                                                                                        scan_state.copy_edge_count = current_copies + 1u64;
+                                                                                        true
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                };
+                                                                let inst_row_idx: u64 = scan_state.pres_inst_count;
+                                                                let op_row_idx: u64 = scan_state.pres_op_count;
+                                                                match copy_ok && inst_row_idx < MAX_BRIDGE_INSTRUCTIONS && op_row_idx < MAX_BRIDGE_INSTRUCTIONS {
+                                                                    true -> {
+                                                                        workspace.pres_operands[op_row_idx] = |preservation|::OperandRow {
+                                                                            block_id: block_index as u32,
+                                                                            instruction_id: inst_row_idx as u32,
+                                                                            operand_ordinal: 0u16,
+                                                                            virtual_register: ensured_def.domain_index as u32,
+                                                                            access: |preservation|::ACCESS_DEF,
+                                                                            class_id: 0u16,
+                                                                            has_fixed_view: false,
+                                                                            fixed_view_id: 0u16
+                                                                        };
+                                                                        workspace.pres_instructions[inst_row_idx] = |preservation|::InstructionRow {
+                                                                            block_id: block_index as u32,
+                                                                            instruction_id: inst_row_idx as u32,
+                                                                            operand_start: op_row_idx,
+                                                                            operand_end: op_row_idx + 1u64,
+                                                                            implicit_def_start: 0u64,
+                                                                            implicit_def_end: 0u64,
+                                                                            clobber_start: 0u64,
+                                                                            clobber_end: 0u64
+                                                                        };
+                                                                        scan_state.pres_inst_count = inst_row_idx + 1u64;
+                                                                        scan_state.pres_op_count = op_row_idx + 1u64;
+                                                                        true
+                                                                    },
+                                                                    false -> false
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                 };
                                 match !def_ok {
                                     true -> false,
@@ -1542,51 +1680,60 @@ machine prepare_back_half_from_selected_program(
     machine build_body_templates(
         workspace: @mutable FullNativePipelineWorkspace,
         domain_count: u64
-    ) -> u64
+    ) -> TemplateBuildResult
         requires domain_count > 0u64 && domain_count <= MAX_BRIDGE_DOMAINS
-        ensures result > 0u64 && result <= MAX_BRIDGE_TEMPLATES
+        ensures result.count <= MAX_BRIDGE_TEMPLATES
     {
-        let scratch_written: u64 = append_scratch_constants_loop(workspace, domain_count, 1u64, 0u64);
-        let return_value: u64 = match workspace.domain_known_const[0u64] {
-            true -> workspace.domain_const_value[0u64],
-            false -> 0u64
-        };
-        workspace.body_templates[scratch_written] = |back_half|::SelectedBodyTemplateInstruction {
-            opcode: |stage04_emit|::BODY_OP_LOAD_CONST_U64,
-            destination_virtual_register: 0u32,
-            immediate_value: return_value
-        };
-        workspace.body_templates[scratch_written + 1u64] = |back_half|::SelectedBodyTemplateInstruction {
-            opcode: |stage04_emit|::BODY_OP_RETURN,
-            destination_virtual_register: 0u32,
-            immediate_value: 0u64
-        };
-        scratch_written + 2u64
+        let scratch: TemplateBuildResult = append_scratch_constants_loop(workspace, domain_count, 1u64, 0u64);
+        match scratch.ok {
+            false -> scratch,
+            true -> {
+                let return_value: u64 = match workspace.domain_known_const[0u64] {
+                    true -> workspace.domain_const_value[0u64],
+                    false -> 0u64
+                };
+                workspace.body_templates[scratch.count] = |back_half|::SelectedBodyTemplateInstruction {
+                    opcode: |stage04_emit|::BODY_OP_LOAD_CONST_U64,
+                    destination_virtual_register: 0u32,
+                    immediate_value: return_value
+                };
+                workspace.body_templates[scratch.count + 1u64] = |back_half|::SelectedBodyTemplateInstruction {
+                    opcode: |stage04_emit|::BODY_OP_RETURN,
+                    destination_virtual_register: 0u32,
+                    immediate_value: 0u64
+                };
+                TemplateBuildResult { ok: true, count: scratch.count + 2u64 }
+            }
+        }
 
         machine append_scratch_constants_loop(
             workspace: @mutable FullNativePipelineWorkspace,
             domain_count: u64,
             domain_index: u64,
             written_count: u64
-        ) -> u64
+        ) -> TemplateBuildResult
             requires domain_count <= MAX_BRIDGE_DOMAINS && domain_index <= domain_count
             requires written_count <= 14u64
-            ensures result <= 14u64
+            ensures result.count <= 14u64
             terminates by domain_count - domain_index
         {
-            transition domain_index < domain_count && written_count < 14u64 {
-                false -> written_count,
+            transition domain_index < domain_count {
+                false -> TemplateBuildResult { ok: true, count: written_count },
                 true ->
                     match workspace.domain_known_const[domain_index] {
                         false -> append_scratch_constants_loop(workspace, domain_count, domain_index + 1u64, written_count),
-                        true -> {
-                            workspace.body_templates[written_count] = |back_half|::SelectedBodyTemplateInstruction {
-                                opcode: |stage04_emit|::BODY_OP_LOAD_CONST_U64,
-                                destination_virtual_register: domain_index as u32,
-                                immediate_value: workspace.domain_const_value[domain_index]
-                            };
-                            append_scratch_constants_loop(workspace, domain_count, domain_index + 1u64, written_count + 1u64)
-                        }
+                        true ->
+                            match written_count < 14u64 {
+                                false -> TemplateBuildResult { ok: false, count: written_count },
+                                true -> {
+                                    workspace.body_templates[written_count] = |back_half|::SelectedBodyTemplateInstruction {
+                                        opcode: |stage04_emit|::BODY_OP_LOAD_CONST_U64,
+                                        destination_virtual_register: domain_index as u32,
+                                        immediate_value: workspace.domain_const_value[domain_index]
+                                    };
+                                    append_scratch_constants_loop(workspace, domain_count, domain_index + 1u64, written_count + 1u64)
+                                }
+                            }
                     }
             }
         }
