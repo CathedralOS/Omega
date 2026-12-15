@@ -1,3 +1,4 @@
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
 use commands/build_sources.omg;
 use {compiler_source_to_psi}/source-syntax/parse_source_batch.omg as batch;
@@ -295,29 +296,56 @@ public machine select_target(
     |planner|::plan_build_manifest(manifest, logical_path, |targets|::profile_target_name(target), request, plan);
 }
 
-public machine build_input_error(
+public data BuildInputResult [copy] {
+    case InvalidSelection;
+    case Capacity;
+    case ParseFailed;
+    case Resolution(result: |resolver|::ModuleResult);
+}
+
+public machine prepare_build(
     plan: @|planner|::ValidatedBuildPlan,
     logical_path: @[u8],
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> @[u8]
+) -> BuildInputResult
     crashes? Trap
 {
     transition |build_sources|::prepare(plan, logical_path, inputs) {
-        |batch|::BatchResult::InvalidSource -> "invalid Build source selection",
-        |batch|::BatchResult::PageCapacity -> "Build sources exceed hosted storage",
-        |batch|::BatchResult::Refused { .. } -> "could not parse the installed Build declarations",
+        |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
+        |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
+        |batch|::BatchResult::Refused { .. } -> BuildInputResult::ParseFailed,
         |batch|::BatchResult::Complete { .. } ->
-            match |build_sources|::resolve_entry(@frontend_workspace.parsed.roots, inputs, @mutable frontend_workspace.resolved) {
+            BuildInputResult::Resolution {
+                result: |build_sources|::resolve_entry(@frontend_workspace.parsed.roots, inputs, @mutable frontend_workspace.resolved)
+            }
+    }
+}
+
+public machine build_input_error(
+    outcome: BuildInputResult
+) -> @[u8] {
+    transition outcome {
+        BuildInputResult::InvalidSelection -> "invalid Build source selection",
+        BuildInputResult::Capacity -> "Build sources exceed hosted storage",
+        BuildInputResult::ParseFailed -> "could not parse the installed Build declarations",
+        BuildInputResult::Resolution { result } -> {
+            transition result {
                 |resolver|::ModuleResult::InvalidPage { .. } -> "invalid Build declaration page",
                 |resolver|::ModuleResult::Capacity -> "Build declarations exceed name resolution storage",
-                |resolver|::ModuleResult::Refused { source_id, refusal as _ } ->
-                    match source_id == 0 {
-                        true -> "could not resolve names in the authored Build",
-                        false -> "could not resolve names in the installed Build declarations"
-                    },
+                |resolver|::ModuleResult::Refused { source_id, refusal } -> {
+                    transition {
+                        refusal.kind == |symbols|::REFUSAL_CAPACITY -> "Build name table is full",
+                        refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in Build scope",
+                        refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in Build scope",
+                        refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in Build scope",
+                        source_id == 0 -> "could not resolve names in the authored Build",
+                        _ -> "could not resolve names in the installed Build declarations"
+                    }
+                },
                 |resolver|::ModuleResult::Complete -> "type checking the selected Build files together is unavailable"
             }
+        }
     }
 }
 
@@ -350,7 +378,7 @@ public machine plan_target(
         plan.stage_selection.has_build_root -> {
             |err|::ErrorConsole::write(display_path);
             |err|::ErrorConsole::write(": ");
-            failure(build_input_error(@plan, logical_path, @mutable project.build_inputs, @mutable project.workspace))
+            failure(build_input_error(prepare_build(@plan, logical_path, @mutable project.build_inputs, @mutable project.workspace)))
         },
         request.tests || request.compare_tests -> failure("omega: hosted test builds are unavailable"),
         plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),

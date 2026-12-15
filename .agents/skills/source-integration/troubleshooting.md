@@ -118,3 +118,19 @@ Batch independent Omega comparisons alongside Rust work. Serialize Clippy
 and Rust tests sharing a target directory so a blocked process does not spend
 its test timeout waiting for the build lock. Check the lock message and
 compiler progress separately before treating a timeout as a test failure.
+
+When a previously small stage acquires many new imports, compare every
+production file reached from that stage with its current manifest before
+reusing an old dependency list. At `cc1b124ba53`, the type checker's
+manifest was unchanged but its implementation and three local helpers
+used all 23 declared dependencies. The old scope kept four and first failed
+on `stage03_access_borrow_factory`. Restore the current manifest as a unit
+when every edge is live. Check the changed import set even if the stage
+lies outside the files edited for this batch.
+
+For a focused test that exceeds memory before scheduling, inspect what the
+test's imports pull in. The selected-source tests used a single forwarding
+function from the full compiler entry. Keeping that function unchanged and
+limiting the temporary graph to parsing and resolution ran four comparisons
+on 278 source files. Verify both test files and implementations with `cmp`
+and record this as scoped evidence. The full hosted build remains separate.
