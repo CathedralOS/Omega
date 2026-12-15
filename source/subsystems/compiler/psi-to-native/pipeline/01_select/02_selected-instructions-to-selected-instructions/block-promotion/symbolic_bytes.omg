@@ -121,7 +121,11 @@ public machine sym_word_get(
                                                 false ->
                                                     match lane_index == 6u8 {
                                                         true -> word.b6,
-                                                        false -> word.b7
+                                                        false ->
+                                                            match lane_index == 7u8 {
+                                                                true -> word.b7,
+                                                                false -> sym_unknown()
+                                                            }
                                                     }
                                             }
                                     }
@@ -287,7 +291,7 @@ public machine shift_bytes_const(
     shift_direction: u8,
     shift_bits: u8
 ) -> OptionalSymWord8 {
-    match shift_bits >= 64u8 || (shift_bits % 8u8) != 0u8 {
+    match shift_direction > SHIFT_DIR_RIGHT_SIGNED || shift_bits >= 64u8 || (shift_bits % 8u8) != 0u8 {
         true -> OptionalSymWord8 { is_some: false, word: src },
         false -> {
             let byte_shift: u8 = shift_bits / 8u8;

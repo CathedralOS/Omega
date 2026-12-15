@@ -238,4 +238,66 @@ public machine test_dst_consumed_only_symbolically_and_external_store()
     require_true(|bp|::classify_encoded_scalar_load_ext(258u64) == |bp|::ENCODED_EXT_SEXT_I16);
     require_true(|bp|::classify_encoded_scalar_load_ext(4u64) == |bp|::ENCODED_EXT_ZEXT_U32);
     require_true(|bp|::classify_encoded_scalar_load_ext(264u64) == |bp|::ENCODED_EXT_COPY_I64);
+
+    // OOB sym_word_get returns SYM_BYTE_UNKNOWN, and unknown shift direction fails closed.
+    let oob_lane: |sym|::SymByte = |sym|::sym_word_get(zero_word, 8u8);
+    require_true(oob_lane.kind == |sym|::SYM_BYTE_UNKNOWN);
+    require_true(!|sym|::shift_bytes_const(zero_word, 99u8, 8u8).is_some);
+
+    // Near-u32::MAX load_overlaps_pending uses u64 intervals without saturating away overlap.
+    let high_pending: [|bp|::PendingVecWrite; 1] = [|bp|::PendingVecWrite { slot_id: 1u32, byte_offset: 4294967295u32, byte_length: 8u32 }];
+    require_true(|bp|::load_overlaps_pending(@high_pending[..], 1u64, 1u32, 4294967295u32, 4u32));
+
+    // Unknown kind or >3 operands conservatively counts as reading local slots.
+    let unk_inst: [|bp|::LaterInstruction; 1] = [blank_later_inst(99u8)];
+    require_true(|bp|::slot_read_raw_later(false, false, @unk_inst[..], 0u64, 1u64, @ptrs[..], 1u32));
+    mutable wide_inst: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_OTHER);
+    wide_inst.operand_count = 4u8;
+    let wide_seq: [|bp|::LaterInstruction; 1] = [wide_inst];
+    require_true(|bp|::slot_read_raw_later(false, false, @wide_seq[..], 0u64, 1u64, @ptrs[..], 1u32));
+
+    // OOB vreg in flag_at fails closed in dst_consumed_only_symbolically.
+    require_true(!|bp|::dst_consumed_only_symbolically(
+        @ok_seq[..],
+        2u64,
+        @ptrs[..],
+        @multi_def[..],
+        @escapes[..],
+        @slot_ext[..],
+        99u32,
+        8u8,
+        low_vec_word,
+        4095u32,
+        @mutable scratch[..]
+    ));
+
+    // Overflowing external-store effective offset fails closed even when ext_offset_ok_limit == u32::MAX.
+    mutable ov_ptrs: [|bp|::LocalPtrEntry; 2] = [
+        blank_ptr,
+        |bp|::LocalPtrEntry {
+            kind: |bp|::PTR_KIND_EXTERNAL,
+            slot_id: 0u32,
+            byte_offset: 4294967290u32
+        }
+    ];
+    mutable ov_store: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_STORE_GENERIC);
+    ov_store.operand_count = 2u8;
+    ov_store.op0_vreg = 1u32;
+    ov_store.op1_vreg = 4u32;
+    ov_store.store_byte_offset = 16u32;
+    ov_store.store_byte_size = 8u8;
+    let ov_seq: [|bp|::LaterInstruction; 1] = [ov_store];
+    require_true(!|bp|::dst_consumed_only_symbolically(
+        @ov_seq[..],
+        1u64,
+        @ov_ptrs[..],
+        @multi_def[..],
+        @escapes[..],
+        @slot_ext[..],
+        4u32,
+        8u8,
+        low_vec_word,
+        4294967295u32,
+        @mutable scratch[..]
+    ));
 }
