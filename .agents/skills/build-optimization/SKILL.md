@@ -32,6 +32,7 @@ Write the [experiment record](references/experiment.md) before changing code. Se
 | Source analysis takes minutes | Compare source publication with explicit admission and inspection of its Psi. Optimize the phase that consumed the time. |
 | Many packages repeat the same work | Count distinct immutable inputs, exact matches, misses, restores and bytes copied. Vary package count and shared fan-out independently. |
 | A costly helper runs twice | Time construction and repeat lookups separately. Trace which parts each later consumer reads. Check whether deferral avoids work or moves it to another stage. |
+| An unchanged crate keeps rebuilding | Inspect `mbx[cache]` and `mbx[gc]` together. Compare free space on the cache volume with the reported minimum. Check whether retained benchmark files are triggering eviction. |
 | A batch waits for its slowest job | [Check the proposed schedule](references/experiment.md#check-the-worker-budget) against the actual workers, dependency order and live inputs before changing the scheduler. |
 | Peak RSS rises during lowering | Inspect owners live across the transition. Release one proven last use and check whether the high-water mark moved to a different stage. |
 | Wall time falls while CPU work rises | Compare serial and bounded concurrent execution, worker overlap, retained inputs and the first refusal in traversal order. |
@@ -41,6 +42,7 @@ Use `omega source analyze` for structural leads and [source complexity](../../..
 
 ## Spend the build budget deliberately
 
+- Budget space for the next trial and the build cache. If space is tight, compress your own completed snapshots and verify them against the originals before retiring redundant copies. Repeat the same build and check for a cache hit or an already up-to-date crate. Each cold application trial still needs an empty Omega cache.
 - Reuse a saved binary for runtime-only experiments. Rebuild only the affected packages during investigation. Confirm a changed hot path with a counter, a narrow trace or a small workload before another whole-application trial.
 - Before training a compiler, compare isolated settings such as optimization level or link-time optimization. Estimate the break-even invocation count as extra build and training seconds divided by seconds saved per invocation. A nonpositive saving never repays the cost.
 - When one change improves time and worsens memory, keep both numbers together. Reject a move outside a hard constraint. For multiple viable candidates prefer the simpler one unless the improvement survives measurement noise. Stop when the stated goal is verified. If two experiments fail the same prediction, re-profile the owner before another variant.
