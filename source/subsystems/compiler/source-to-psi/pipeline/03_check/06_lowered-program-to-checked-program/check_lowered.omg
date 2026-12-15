@@ -759,12 +759,14 @@ machine check_preconditions(
                 |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, offset),
             _ -> {
                 let actual: u32 = program.args[argument];
-                let id: u64 = actual as u64;
+                let slot: u64 = match actual == 0 {
+                    true -> |cverdict|::MAX_CHECKED_VALUES,
+                    false -> (actual - 1) as u64
+                };
                 match program.locals[parameter].entry_range {
                     |lpir|::EntryRange::Unrestricted -> {},
                     |lpir|::EntryRange::Unsigned { minimum, maximum } -> {
-                        match id > 0 && id <= |cverdict|::MAX_CHECKED_VALUES && verdict.value_has_bounds[id - 1] && minimum <= verdict.value_min[id - 1]
-                                && verdict.value_max[id - 1] <= maximum {
+                        match slot < |cverdict|::MAX_CHECKED_VALUES && verdict.value_has_bounds[slot] && minimum <= verdict.value_min[slot] && verdict.value_max[slot] <= maximum {
                             true -> record_discharged_obligation(verdict),
                             false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, actual)
                         };
