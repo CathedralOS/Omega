@@ -825,4 +825,155 @@ public machine test_frame_layout_and_storage_fail_closed_guards()
     );
     assert_eq_u8(r_huge.status, |fl|::LAYOUT_ERR_EXCEEDS_MAX_FRAME);
     assert_eq_u64(unmutated_cs[0u64].frame_offset_bytes, 0u64);
+
+    // 8. Misaligned callee-save offset, overlapping callee-save slots, duplicate abstract_slot/storage_view,
+    //    and nonzero callee_save_area_bytes with zero slots refuse LAYOUT_ERR_NON_CANONICAL.
+    mutable misaligned_cs: [|fl|::CalleeSaveFrameSlot; 1] = [|fl|::CalleeSaveFrameSlot { abstract_slot: 0u16, storage_view: 3u16, frame_offset_bytes: 4u64, size_bytes: 8u64, alignment_bytes: 8u64 }];
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            base_sysv,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            16u64,
+            @mutable misaligned_cs[..],
+            1u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    mutable overlap_cs: [|fl|::CalleeSaveFrameSlot; 2] = [
+        |fl|::CalleeSaveFrameSlot {
+            abstract_slot: 0u16,
+            storage_view: 3u16,
+            frame_offset_bytes: 0u64,
+            size_bytes: 16u64,
+            alignment_bytes: 16u64
+        },
+        |fl|::CalleeSaveFrameSlot {
+            abstract_slot: 1u16,
+            storage_view: 12u16,
+            frame_offset_bytes: 8u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        }
+    ];
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            base_sysv,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            16u64,
+            @mutable overlap_cs[..],
+            2u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    mutable dup_view_cs: [|fl|::CalleeSaveFrameSlot; 2] = [
+        |fl|::CalleeSaveFrameSlot {
+            abstract_slot: 0u16,
+            storage_view: 3u16,
+            frame_offset_bytes: 0u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        },
+        |fl|::CalleeSaveFrameSlot {
+            abstract_slot: 1u16,
+            storage_view: 3u16,
+            frame_offset_bytes: 8u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        }
+    ];
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            base_sysv,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            16u64,
+            @mutable dup_view_cs[..],
+            2u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    mutable dup_slot_cs: [|fl|::CalleeSaveFrameSlot; 2] = [
+        |fl|::CalleeSaveFrameSlot {
+            abstract_slot: 0u16,
+            storage_view: 3u16,
+            frame_offset_bytes: 0u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        },
+        |fl|::CalleeSaveFrameSlot {
+            abstract_slot: 0u16,
+            storage_view: 12u16,
+            frame_offset_bytes: 8u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        }
+    ];
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            base_sysv,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            16u64,
+            @mutable dup_slot_cs[..],
+            2u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            base_sysv,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            8u64,
+            @mutable cs_slots[..],
+            0u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
 }
