@@ -63,28 +63,26 @@ public data X64SlotsResult [copy] {
 public machine ranges_sorted_non_overlapping(
     ranges: @[FunctionRangeSpan]
 ) -> bool {
-    transition ranges.length < 2u64 {
-        true -> true,
-        _ -> scan(ranges, 1u64)
-    }
+    scan(ranges, 0u64, false, 0u32)
 
     machine scan(
         ranges: @[FunctionRangeSpan],
-        range_index: u64
+        range_index: u64,
+        has_prev: bool,
+        prev_end: u32
     ) -> bool
-        requires range_index >= 1u64 && range_index <= ranges.length
+        requires range_index <= ranges.length
         terminates by ranges.length - range_index
     {
         transition range_index < ranges.length {
+            false -> true,
             true -> {
-                let prev: FunctionRangeSpan = ranges[range_index - 1u64];
                 let cur: FunctionRangeSpan = ranges[range_index];
-                transition prev.end > cur.begin || prev.begin >= cur.begin {
+                transition cur.begin >= cur.end || (has_prev && prev_end > cur.begin) {
                     true -> false,
-                    _ -> scan(ranges, range_index + 1u64)
+                    _ -> scan(ranges, range_index + 1u64, true, cur.end)
                 }
-            },
-            _ -> true
+            }
         }
     }
 }
@@ -119,7 +117,7 @@ public machine x64_append_unwind_info(
     out: @mutable [u8],
     pos: u64
 ) -> UnwindEmitResult {
-    transition region_end < region_start {
+    transition region_end < region_start || (has_parent && parent_begin >= parent_end) {
         true -> UnwindEmitResult { ok: false, written: pos },
         _ -> {
             let prolog_len: u32 = region_end - region_start;
@@ -127,7 +125,7 @@ public machine x64_append_unwind_info(
                 true -> UnwindEmitResult { ok: false, written: pos },
                 _ -> {
                     mutable slots: [u16; 256];
-                    let sr: X64SlotsResult = collect_slots_rev(steps, steps.length, region_start, @mutable slots[..], 0u64);
+                    let sr: X64SlotsResult = collect_slots_rev(steps, steps.length, region_start, region_end, false, 0u32, @mutable slots[..], 0u64);
                     transition !sr.ok || sr.count > 255u64 {
                         true -> UnwindEmitResult { ok: false, written: pos },
                         _ -> emit_x64_record(prolog_len as u8, @slots[..], sr.count, has_parent, parent_begin, parent_end, parent_info, out, pos)
@@ -157,6 +155,9 @@ public machine x64_append_unwind_info(
         steps: @[FrameProtocolStep],
         remaining: u64,
         region_start: u32,
+        region_end: u32,
+        has_later: bool,
+        later_offset: u32,
         slots: @mutable [u16],
         count: u64
     ) -> X64SlotsResult
@@ -168,7 +169,7 @@ public machine x64_append_unwind_info(
             _ -> {
                 let step_index: u64 = remaining - 1u64;
                 let step: FrameProtocolStep = steps[step_index];
-                transition step.end_offset < region_start {
+                transition step.end_offset < region_start || step.end_offset > region_end || (has_later && step.end_offset > later_offset) {
                     true -> X64SlotsResult { ok: false, count: count },
                     _ -> {
                         let rel: u32 = step.end_offset - region_start;
@@ -180,7 +181,7 @@ public machine x64_append_unwind_info(
                                     false -> res,
                                     _ -> {
                                         transition res.count <= slots.length {
-                                            true -> collect_slots_rev(steps, step_index, region_start, slots, res.count),
+                                            true -> collect_slots_rev(steps, step_index, region_start, region_end, true, step.end_offset, slots, res.count),
                                             _ -> X64SlotsResult { ok: false, count: count }
                                         }
                                     }
@@ -695,7 +696,7 @@ public machine arm64_append_xdata(
     out: @mutable [u8],
     pos: u64
 ) -> UnwindEmitResult {
-    transition func_end <= func_begin {
+    transition func_end <= func_begin || (func_begin & 3u32) != 0u32 {
         true -> UnwindEmitResult { ok: false, written: pos },
         _ -> {
             let length: u32 = func_end - func_begin;
