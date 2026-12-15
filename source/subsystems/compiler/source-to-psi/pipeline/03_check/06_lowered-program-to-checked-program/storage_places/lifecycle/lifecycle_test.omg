@@ -301,3 +301,32 @@ public machine test_edge_sorted_cleanup_write_spans_and_indexed_arrival()
     // Edge 20 vacates root_place -> REACHED_UNESTABLISHED.
     assert_true(|cln|::cleanup_arrival_indexed(@sorted_writes[..], 4u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 50u64, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
 }
+
+public machine test_cleanup_fails_closed_on_unknown_asked_and_content_tags()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+{
+    let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
+    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
+    let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
+
+    // Unknown asked query kind (> ASKED_WINDOW) must fail closed (true) even on a sub-field write.
+    assert_true(!|cln|::cleanup_write_ends(|cln|::ASKED_WINDOW, root_place, field0, @segs[..]));
+    assert_true(|cln|::cleanup_write_ends(99u64, root_place, field0, @segs[..]));
+
+    // Unknown write content tag (> CONTENT_VACATED) must fail closed as REACHED_UNESTABLISHED
+    // across cleanup_at_point, cleanup_arrival, and cleanup_arrival_indexed.
+    let bad_writes: [|cln|::CleanupWriteRow; 1] = [|cln|::CleanupWriteRow { edge: 10u64, action_ordinal: 0u64, backing: field0, content: 99u64, only_carrier_above_referent: true }];
+    let pt: |cln|::CleanupPoint = |cln|::CleanupPoint {
+        kind: |cln|::POINT_EDGE,
+        block_id: 1u64,
+        edge: 10u64,
+        action_ordinal: 0u64
+    };
+    assert_true(|cln|::cleanup_at_point(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, 1u64, pt, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
+
+    let edges: [|cln|::SuccessorEdgeRow; 1] = [|cln|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 }];
+    mutable restored: [bool; 1] = [false];
+    assert_true(|cln|::cleanup_arrival(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segs[..], @mutable restored[..]) == |cln|::REACHED_UNESTABLISHED);
+    assert_true(|cln|::cleanup_arrival_indexed(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
+}

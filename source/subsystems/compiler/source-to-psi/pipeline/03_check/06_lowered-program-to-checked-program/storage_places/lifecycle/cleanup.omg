@@ -193,7 +193,11 @@ public machine cleanup_write_ends(
         false ->
             match asked == ASKED_CASE {
                 true -> !backing_definitely_contains(watched, written, segments) || backing_definitely_contains(written, watched, segments),
-                false -> backing_definitely_contains(written, watched, segments)
+                false ->
+                    match asked == ASKED_WINDOW {
+                        true -> backing_definitely_contains(written, watched, segments),
+                        false -> true
+                    }
             }
     }
 }
@@ -279,12 +283,13 @@ machine cleanup_at_point_step(
                 true -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed),
                 false -> {
                     let overlaps: bool = backings_overlap(watched, w.backing, segments);
-                    let skip: bool = !overlaps || (w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+                    let unknown_content: bool = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
+                    let skip: bool = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
                     match skip {
                         true -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed),
                         false -> {
                             let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
-                            let unestablished: bool = w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends);
+                            let unestablished: bool = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
                             match unestablished {
                                 true -> REACHED_UNESTABLISHED,
                                 false -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed || ends)
@@ -463,7 +468,8 @@ machine cleanup_arrival_step(
                             cleanup_arrival_step(writes, write_count, idx + 1u64, asked, watched, edges, edge_count, target_block, segments, restored, changed),
                         true -> {
                             let overlaps: bool = backings_overlap(watched, w.backing, segments);
-                            let skip: bool = !overlaps || (w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+                            let unknown_content: bool = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
+                            let skip: bool = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
                             match skip {
                                 true ->
                                     cleanup_arrival_step(
@@ -481,7 +487,7 @@ machine cleanup_arrival_step(
                                     ),
                                 false -> {
                                     let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
-                                    let unestablished: bool = w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends);
+                                    let unestablished: bool = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
                                     match unestablished {
                                         true -> REACHED_UNESTABLISHED,
                                         false -> {
@@ -798,12 +804,13 @@ machine eval_edge_writes_span(
         true -> {
             let w: CleanupWriteRow = writes[cursor];
             let overlaps: bool = backings_overlap(watched, w.backing, segments);
-            let skip: bool = !overlaps || (w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+            let unknown_content: bool = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
+            let skip: bool = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
             match skip {
                 true -> eval_edge_writes_span(writes, end_index, cursor + 1u64, asked, watched, segments, ended_so_far),
                 false -> {
                     let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
-                    let unestablished: bool = w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends);
+                    let unestablished: bool = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
                     match unestablished {
                         true -> EdgeArrivalEval { unestablished: true, ended: true },
                         false -> eval_edge_writes_span(writes, end_index, cursor + 1u64, asked, watched, segments, ended_so_far || ends)

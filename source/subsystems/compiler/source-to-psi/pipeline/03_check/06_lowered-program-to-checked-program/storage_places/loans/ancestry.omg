@@ -259,104 +259,93 @@ machine ancestry_dfs_step(
                         false -> ANC_ERR_MISSING_PARENT,
                         true -> {
                             let node: FormedLoanNode = formed[frame.loan_idx];
-                            let edge_count: u64 = match node.lender_kind == |conf|::LENDER_LOAN {
-                                true -> 1u64,
-                                false -> node.selected_count
-                            };
-                            let edge_idx: u64 = frame.next_edge;
-                            match frame.decisive_set || edge_idx >= edge_count {
+                            match node.lender_kind <= |conf|::LENDER_SELECTED {
+                                false -> ANC_ERR_MISSING_PARENT,
                                 true -> {
-                                    let verdict: bool = match frame.decisive_set {
-                                        true -> frame.decisive_val,
+                                    let edge_count: u64 = match node.lender_kind == |conf|::LENDER_LOAN {
+                                        true -> 1u64,
                                         false ->
-                                            match edge_count == 0u64 {
-                                                true -> false,
+                                            match node.lender_kind == |conf|::LENDER_SELECTED {
+                                                true -> node.selected_count,
+                                                false -> 0u64
+                                            }
+                                    };
+                                    let edge_idx: u64 = frame.next_edge;
+                                    match frame.decisive_set || edge_idx >= edge_count {
+                                        true -> {
+                                            let verdict: bool = match frame.decisive_set {
+                                                true -> frame.decisive_val,
                                                 false ->
-                                                    match any_mode {
+                                                    match edge_count == 0u64 {
                                                         true -> false,
-                                                        false -> frame.relevant
-                                                    }
-                                            }
-                                    };
-                                    visited[frame.loan_idx] = match verdict {
-                                        true -> STATE_CHECKED_TRUE,
-                                        false -> STATE_CHECKED_FALSE
-                                    };
-                                    match top_idx == 0u64 {
-                                        true ->
-                                            match verdict {
-                                                true -> ANC_OK_TRUE,
-                                                false -> ANC_OK_FALSE
-                                            },
-                                        false -> {
-                                            let parent_pos: u64 = top_idx - 1u64;
-                                            let pframe: DfsFrame = stack[parent_pos];
-                                            stack[parent_pos] = apply_child_verdict(pframe, any_mode, verdict);
-                                            ancestry_dfs_step(
-                                                formed,
-                                                formed_count,
-                                                selected_parents,
-                                                by_obligation,
-                                                target_idx,
-                                                target_ob,
-                                                any_mode,
-                                                visited,
-                                                stack,
-                                                top_idx,
-                                                steps_left - 1u64
-                                            )
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    // Advance edge cursor on current frame first.
-                                    stack[top_idx] = DfsFrame {
-                                        loan_idx: frame.loan_idx,
-                                        next_edge: edge_idx + 1u64,
-                                        relevant: frame.relevant,
-                                        decisive_set: frame.decisive_set,
-                                        decisive_val: frame.decisive_val
-                                    };
-                                    let parent_ob: u64 = match node.lender_kind == |conf|::LENDER_LOAN {
-                                        true -> node.parent_obligation,
-                                        false ->
-                                            match node.selected_start <= selected_parents.length && edge_idx < selected_parents.length - node.selected_start {
-                                                true -> selected_parents[node.selected_start + edge_idx],
-                                                false -> |conf|::ABSENT_U64
-                                            }
-                                    };
-                                    match parent_ob == |conf|::ABSENT_U64 {
-                                        true -> ANC_ERR_MISSING_PARENT,
-                                        false -> {
-                                            let pslot: u64 = lookup_loan_parent(parent_ob, formed_count, by_obligation);
-                                            match pslot < formed_count {
-                                                false -> ANC_ERR_MISSING_PARENT,
-                                                true -> {
-                                                    let choice: FormedLoanNode = formed[pslot];
-                                                    let skip_irrelevant: bool = node.lender_kind != |conf|::LENDER_LOAN && !any_mode && !can_govern_same_use(
-                                                        choice,
-                                                        target_idx
-                                                    );
-                                                    match skip_irrelevant {
-                                                        true ->
-                                                            ancestry_dfs_step(
-                                                                formed,
-                                                                formed_count,
-                                                                selected_parents,
-                                                                by_obligation,
-                                                                target_idx,
-                                                                target_ob,
-                                                                any_mode,
-                                                                visited,
-                                                                stack,
-                                                                depth,
-                                                                steps_left - 1u64
-                                                            ),
                                                         false ->
-                                                            match parent_ob == target_ob {
-                                                                true -> {
-                                                                    let updated: DfsFrame = stack[top_idx];
-                                                                    stack[top_idx] = apply_child_verdict(updated, any_mode, true);
+                                                            match any_mode {
+                                                                true -> false,
+                                                                false -> frame.relevant
+                                                            }
+                                                    }
+                                            };
+                                            visited[frame.loan_idx] = match verdict {
+                                                true -> STATE_CHECKED_TRUE,
+                                                false -> STATE_CHECKED_FALSE
+                                            };
+                                            match top_idx == 0u64 {
+                                                true ->
+                                                    match verdict {
+                                                        true -> ANC_OK_TRUE,
+                                                        false -> ANC_OK_FALSE
+                                                    },
+                                                false -> {
+                                                    let parent_pos: u64 = top_idx - 1u64;
+                                                    let pframe: DfsFrame = stack[parent_pos];
+                                                    stack[parent_pos] = apply_child_verdict(pframe, any_mode, verdict);
+                                                    ancestry_dfs_step(
+                                                        formed,
+                                                        formed_count,
+                                                        selected_parents,
+                                                        by_obligation,
+                                                        target_idx,
+                                                        target_ob,
+                                                        any_mode,
+                                                        visited,
+                                                        stack,
+                                                        top_idx,
+                                                        steps_left - 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            // Advance edge cursor on current frame first.
+                                            stack[top_idx] = DfsFrame {
+                                                loan_idx: frame.loan_idx,
+                                                next_edge: edge_idx + 1u64,
+                                                relevant: frame.relevant,
+                                                decisive_set: frame.decisive_set,
+                                                decisive_val: frame.decisive_val
+                                            };
+                                            let parent_ob: u64 = match node.lender_kind == |conf|::LENDER_LOAN {
+                                                true -> node.parent_obligation,
+                                                false ->
+                                                    match node.selected_start <= selected_parents.length && edge_idx < selected_parents.length - node.selected_start {
+                                                        true -> selected_parents[node.selected_start + edge_idx],
+                                                        false -> |conf|::ABSENT_U64
+                                                    }
+                                            };
+                                            match parent_ob == |conf|::ABSENT_U64 {
+                                                true -> ANC_ERR_MISSING_PARENT,
+                                                false -> {
+                                                    let pslot: u64 = lookup_loan_parent(parent_ob, formed_count, by_obligation);
+                                                    match pslot < formed_count {
+                                                        false -> ANC_ERR_MISSING_PARENT,
+                                                        true -> {
+                                                            let choice: FormedLoanNode = formed[pslot];
+                                                            let skip_irrelevant: bool = node.lender_kind != |conf|::LENDER_LOAN && !any_mode && !can_govern_same_use(
+                                                                choice,
+                                                                target_idx
+                                                            );
+                                                            match skip_irrelevant {
+                                                                true ->
                                                                     ancestry_dfs_step(
                                                                         formed,
                                                                         formed_count,
@@ -369,18 +358,15 @@ machine ancestry_dfs_step(
                                                                         stack,
                                                                         depth,
                                                                         steps_left - 1u64
-                                                                    )
-                                                                },
-                                                                false -> {
-                                                                    let st: u64 = visited[pslot];
-                                                                    match st == STATE_VISITING {
+                                                                    ),
+                                                                false ->
+                                                                    match visited[pslot] == STATE_VISITING {
                                                                         true -> ANC_ERR_CYCLE,
                                                                         false ->
-                                                                            match st == STATE_CHECKED_TRUE || st == STATE_CHECKED_FALSE {
+                                                                            match parent_ob == target_ob {
                                                                                 true -> {
-                                                                                    let cached_val: bool = st == STATE_CHECKED_TRUE;
                                                                                     let updated: DfsFrame = stack[top_idx];
-                                                                                    stack[top_idx] = apply_child_verdict(updated, any_mode, cached_val);
+                                                                                    stack[top_idx] = apply_child_verdict(updated, any_mode, true);
                                                                                     ancestry_dfs_step(
                                                                                         formed,
                                                                                         formed_count,
@@ -395,18 +381,13 @@ machine ancestry_dfs_step(
                                                                                         steps_left - 1u64
                                                                                     )
                                                                                 },
-                                                                                false ->
-                                                                                    match depth < stack.length {
-                                                                                        false -> ANC_ERR_STACK_OVERFLOW,
+                                                                                false -> {
+                                                                                    let st: u64 = visited[pslot];
+                                                                                    match st == STATE_CHECKED_TRUE || st == STATE_CHECKED_FALSE {
                                                                                         true -> {
-                                                                                            visited[pslot] = STATE_VISITING;
-                                                                                            stack[depth] = DfsFrame {
-                                                                                                loan_idx: pslot,
-                                                                                                next_edge: 0u64,
-                                                                                                relevant: false,
-                                                                                                decisive_set: false,
-                                                                                                decisive_val: false
-                                                                                            };
+                                                                                            let cached_val: bool = st == STATE_CHECKED_TRUE;
+                                                                                            let updated: DfsFrame = stack[top_idx];
+                                                                                            stack[top_idx] = apply_child_verdict(updated, any_mode, cached_val);
                                                                                             ancestry_dfs_step(
                                                                                                 formed,
                                                                                                 formed_count,
@@ -417,15 +398,43 @@ machine ancestry_dfs_step(
                                                                                                 any_mode,
                                                                                                 visited,
                                                                                                 stack,
-                                                                                                depth + 1u64,
+                                                                                                depth,
                                                                                                 steps_left - 1u64
                                                                                             )
-                                                                                        }
+                                                                                        },
+                                                                                        false ->
+                                                                                            match depth < stack.length {
+                                                                                                false -> ANC_ERR_STACK_OVERFLOW,
+                                                                                                true -> {
+                                                                                                    visited[pslot] = STATE_VISITING;
+                                                                                                    stack[depth] = DfsFrame {
+                                                                                                        loan_idx: pslot,
+                                                                                                        next_edge: 0u64,
+                                                                                                        relevant: false,
+                                                                                                        decisive_set: false,
+                                                                                                        decisive_val: false
+                                                                                                    };
+                                                                                                    ancestry_dfs_step(
+                                                                                                        formed,
+                                                                                                        formed_count,
+                                                                                                        selected_parents,
+                                                                                                        by_obligation,
+                                                                                                        target_idx,
+                                                                                                        target_ob,
+                                                                                                        any_mode,
+                                                                                                        visited,
+                                                                                                        stack,
+                                                                                                        depth + 1u64,
+                                                                                                        steps_left - 1u64
+                                                                                                    )
+                                                                                                }
+                                                                                            }
                                                                                     }
+                                                                                }
                                                                             }
                                                                     }
-                                                                }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -459,40 +468,51 @@ public machine check_loan_ancestry(
 {
     let child: FormedLoanNode = formed[child_idx];
     let target: FormedLoanNode = formed[target_idx];
-    match child.lender_kind != |conf|::LENDER_LOAN && child.selected_count == 0u64 {
-        true -> ANC_OK_FALSE,
-        false ->
-            match child.lender_kind == |conf|::LENDER_LOAN && child.parent_obligation == target.obligation {
-                true -> ANC_OK_TRUE,
-                false -> {
-                    let _z: u64 = zero_u64_slice(visited, formed_count, 0u64, STATE_UNVISITED);
-                    visited[child_idx] = STATE_VISITING;
-                    stack[0u64] = DfsFrame {
-                        loan_idx: child_idx,
-                        next_edge: 0u64,
-                        relevant: false,
-                        decisive_set: false,
-                        decisive_val: false
-                    };
-                    let step_bound: u64 = match formed_count <= 1152921504606846975u64 && selected_parents.length <= 1152921504606846975u64 {
-                        true -> 3u64 * formed_count + selected_parents.length + 1u64,
-                        false -> 18446744073709551615u64
-                    };
-                    ancestry_dfs_step(
-                        formed,
-                        formed_count,
-                        selected_parents,
-                        by_obligation,
-                        target_idx,
-                        target.obligation,
-                        any_mode,
-                        visited,
-                        stack,
-                        1u64,
-                        step_bound
-                    )
-                }
+    match child.lender_kind <= |conf|::LENDER_SELECTED {
+        false -> ANC_ERR_MISSING_PARENT,
+        true -> {
+            let is_root: bool = child.lender_kind == |conf|::LENDER_OWNER || child.lender_kind == |conf|::LENDER_INCOMING || child.lender_kind == |conf|::LENDER_PROVIDER
+                || (child.lender_kind == |conf|::LENDER_SELECTED && child.selected_count == 0u64);
+            match is_root {
+                true -> ANC_OK_FALSE,
+                false ->
+                    match child.lender_kind == |conf|::LENDER_LOAN && child.parent_obligation == target.obligation {
+                        true ->
+                            match child_idx == target_idx {
+                                true -> ANC_ERR_CYCLE,
+                                false -> ANC_OK_TRUE
+                            },
+                        false -> {
+                            let _z: u64 = zero_u64_slice(visited, formed_count, 0u64, STATE_UNVISITED);
+                            visited[child_idx] = STATE_VISITING;
+                            stack[0u64] = DfsFrame {
+                                loan_idx: child_idx,
+                                next_edge: 0u64,
+                                relevant: false,
+                                decisive_set: false,
+                                decisive_val: false
+                            };
+                            let step_bound: u64 = match formed_count <= 1152921504606846975u64 && selected_parents.length <= 1152921504606846975u64 {
+                                true -> 3u64 * formed_count + selected_parents.length + 1u64,
+                                false -> 18446744073709551615u64
+                            };
+                            ancestry_dfs_step(
+                                formed,
+                                formed_count,
+                                selected_parents,
+                                by_obligation,
+                                target_idx,
+                                target.obligation,
+                                any_mode,
+                                visited,
+                                stack,
+                                1u64,
+                                step_bound
+                            )
+                        }
+                    }
             }
+        }
     }
 }
 
