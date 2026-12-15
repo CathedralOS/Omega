@@ -855,7 +855,7 @@ impl Coverage {
                 &self.passes,
                 &self.sealed,
                 &self.source,
-                self.outputs.as_mut().map(|outputs| &mut outputs.incoming),
+                self.outputs.as_mut(),
             );
         }
         std::mem::take(&mut self.sealed).finish();

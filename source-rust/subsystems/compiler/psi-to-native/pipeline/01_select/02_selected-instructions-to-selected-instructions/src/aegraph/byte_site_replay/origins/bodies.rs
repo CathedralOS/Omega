@@ -189,7 +189,7 @@ pub(super) fn inventory(
     paths: &[u64],
     source: &super::super::retained::Source,
     sealed: &super::super::sealed::Audit,
-) {
+) -> Vec<(u64, u64, u64)> {
     use semantic_vocabulary::{CallableInvocationSite, InvocationSite, MachineId};
     use terminal_psi::execution::callable_reach::CallableInvocationTarget;
     let (module, fingerprint) = source.decode();
@@ -309,8 +309,16 @@ pub(super) fn inventory(
             }
         }
     }
+    let mut deficits = Vec::new();
     for (caller, site, count) in unmatched {
         if count > 0 {
+            let call = occurrences(before, serial, caller)
+                .iter()
+                .find(|call| call.origin.site == site)
+                .unwrap();
+            if let Some(leaf) = direct(call) {
+                deficits.push((caller, leaf, count));
+            }
             eprintln!(
                 "DAG unmatched call serial={serial} caller={caller} site={site} occurrences={count}"
             );
@@ -323,6 +331,66 @@ pub(super) fn inventory(
         "DAG omitted inventory direct_calls={} other_calls={other_calls} psi_operations={psi_operations} selected_operations={selected} unselected={} psi_occurrences={expanded_psi} operation_occurrences={expanded} expected_calls={remaining_calls} matched={matched} unmatched={missing} beyond_retained={beyond}",
         original.len(),
         psi_operations - selected
+    );
+    deficits
+}
+
+pub(super) fn expansions(
+    input: &[Function],
+    output: &[Function],
+    before: &[Contract],
+    deficits: &[(u64, u64, u64)],
+    audit: &super::super::bindings::expansions::Audit,
+) {
+    let stage = (input[0].serial, output[0].serial);
+    let original = |machine| occurrences(before, stage.0, machine);
+    let mut compared = 0;
+    let mut total = 0;
+    for &(caller, leaf, count) in deficits {
+        total += count;
+        // Require a single retained destination and one level of removed
+        // callers. Deeper paths cannot be identified from an outer tag.
+        if index(output, caller).is_some()
+            || !original(leaf).is_empty()
+            || original(caller)
+                .iter()
+                .filter(|call| direct(call).is_none_or(|target| index(output, target).is_some()))
+                .count()
+                != 1
+        {
+            continue;
+        }
+        let mut roots = Vec::new();
+        let mut incoming = 0u64;
+        for body in input {
+            for call in original(body.machine)
+                .iter()
+                .filter(|call| direct(call) == Some(caller))
+            {
+                incoming += 1;
+                let site = call
+                    .origin
+                    .site
+                    .strip_prefix("Operation(OperationId(")
+                    .and_then(|value| value.strip_suffix("))"));
+                if let Some(site) = site
+                    && index(output, body.machine).is_some()
+                {
+                    roots.push((body.machine, positive(site)));
+                }
+            }
+        }
+        if incoming != count || roots.len() as u64 != count {
+            continue;
+        }
+        for (machine, operation) in roots {
+            audit.check(stage, machine, operation, leaf);
+            compared += 1;
+        }
+    }
+    eprintln!(
+        "DAG nested structure compared={compared} unclassified={}",
+        total - compared
     );
 }
 

@@ -133,6 +133,10 @@ impl Flow {
             })
         })
     }
+    pub(super) fn outgoing(&self) -> &[[Option<usize>; 2]] {
+        &self.successors
+    }
+
     pub(super) fn entry_block(&self) -> usize {
         assert!(!self.successors.is_empty(), "missing incoming control flow");
         self.entry

@@ -331,7 +331,7 @@ impl Audit {
         passes: &[(usize, Visit)],
         sealed: &super::sealed::Audit,
         psi: &super::retained::Source,
-        mut incoming: Option<&mut super::bindings::incoming::Incoming>,
+        mut observations: Option<&mut super::outputs::Audit>,
     ) {
         self.reconcile(functions);
         // The enclosing coverage check has already ruled out overlapping
@@ -427,8 +427,9 @@ impl Audit {
             {
                 let paths =
                     bodies::check(original, published_bodies, &inputs, &outputs, protections);
-                if let Some(incoming) = incoming.as_deref_mut() {
-                    bodies::inventory(
+                if let Some(observations) = observations.as_deref_mut() {
+                    let incoming = &mut observations.incoming;
+                    let deficits = bodies::inventory(
                         original,
                         published_bodies,
                         &inputs,
@@ -437,6 +438,15 @@ impl Audit {
                         psi,
                         sealed,
                     );
+                    if super::TARGETS[input.target] == "X86_64" {
+                        bodies::expansions(
+                            original,
+                            published_bodies,
+                            &inputs,
+                            &deficits,
+                            &observations.expansions,
+                        );
+                    }
                     let removed = original
                         .iter()
                         .map(|row| row.machine)

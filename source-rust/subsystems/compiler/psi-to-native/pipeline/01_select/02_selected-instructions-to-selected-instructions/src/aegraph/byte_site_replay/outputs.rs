@@ -10,6 +10,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct Audit {
     pub(super) strict: bool,
+    pub(super) expansions: super::bindings::expansions::Audit,
     pub(super) borrows: super::retained::Borrows,
     pending: Vec<Frame>,
     pub(super) incoming: super::bindings::incoming::Incoming,
@@ -157,6 +158,7 @@ impl Audit {
                 let input = Input::new(serial, 0, &frame.sites, &operands);
                 input.check_scalar_inputs(&scalars);
                 if TARGETS[stage.target] == "X86_64" {
+                    self.expansions.record(machine, &input, &operands);
                     if let Some(arguments) = &plan(plans, stage.owner).arguments {
                         arguments.published(machine, &input, &operands);
                     }
@@ -200,6 +202,9 @@ impl Audit {
     ) {
         let visit = self.visits.last_mut().unwrap();
         assert_eq!(visit.serial, input.serial);
+        if TARGETS[visit.target] == "X86_64" {
+            self.expansions.record(visit.machine, input, stream);
+        }
         visit.pointers = pointers;
         visit.values = values(input, scalars, stream, self.strict);
     }
