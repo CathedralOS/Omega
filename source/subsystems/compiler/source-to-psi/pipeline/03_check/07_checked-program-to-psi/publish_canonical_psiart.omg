@@ -330,7 +330,13 @@ machine is_value_scalar(
 machine is_local_scalar(
     scalar_type: |scalar_body|::ScalarType
 ) -> bool {
-    is_value_scalar(scalar_type) || (scalar_type.tag == |scalar_body|::unsigned_type(128u16).tag && scalar_type.width == 128u16)
+    |scalar_body|::is_boolean(scalar_type) || is_local_integer(scalar_type)
+}
+
+machine is_local_integer(
+    scalar_type: |scalar_body|::ScalarType
+) -> bool {
+    is_fixed_integer_scalar(scalar_type) || (scalar_type.tag == |scalar_body|::unsigned_type(128u16).tag && scalar_type.width == 128u16)
 }
 
 machine scalar_type_for_type_id(
@@ -631,7 +637,7 @@ machine emit_trapping_shift(
     let ty: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
     transition {
         target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= |canonical_publish|::CANONICAL_MAX_STRUCT_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
-        left == 0 || right == 0 || !is_fixed_integer_scalar(value) || !is_fixed_integer_scalar(count) || !|scalar_body|::same_type(value, ty) ->
+        left == 0 || right == 0 || !is_local_integer(value) || !is_local_integer(count) || !|scalar_body|::same_type(value, ty) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             let primitive: u8 = match instruction.op == |lowered_ir|::OP_SHL {

@@ -557,7 +557,49 @@ public machine test_publish_local_integer128(
     mutable verdict: |checked_verdict|::CheckedProgramVerdict;
     |checked_verdict|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
-    let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+    expect_rows(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        bufs,
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xbf\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x11\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
+    );
+
+    // The trapping form retains the original carrier and count type.
+    program.insts[4].imm_u64 = 3;
+    program.crash_routes[0] = |lowered_ir|::LoweredCrashRoute {
+        machine_id: 1,
+        cause: |lowered_ir|::CRASH_TRAP,
+        unconditional: true,
+        guaranteed: false
+    };
+    program.crash_route_count = 1;
+    // Rust --emit-psi for x <<! 1u64 (SHA-256 2caeb7004027723131f422018993de206ca90ced30f90a8eb55787f56b0ef8b3).
+    expect_rows(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        bufs,
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xbf\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x5b\x06\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
+    );
+    program.insts[4].op = |lowered_ir|::OP_SHR;
+    program.insts[0].arg_a = 0;
+    program.insts[0].arg_b = 3221225472u32;
+    program.insts[0].imm_u64 = 0;
+    // Rust --emit-psi for (-2^126 as i128) >>! 1u64 (SHA-256 09823c97c9eb3194ec2dd908976c6a8b26220b074ee765dd362df58cf4cdc89a).
+    expect_rows(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        bufs,
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\xc0\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x5b\x07\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
+    );
+    program.insts[3].op = |lowered_ir|::OP_CONST_BOOL;
+    program.insts[3].type_id = |typed_table|::TYPE_BOOL;
+    let boolean_count: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
         @typed,
         @program,
@@ -565,12 +607,9 @@ public machine test_publish_local_integer128(
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(published.ok && published.written <= bufs.out_bytes.length);
-    require_ok(contains (
-        @bufs.out_bytes[..published.written],
-        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xbf\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x11\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0",
-        0
-    ));
+    require_ok(!boolean_count.ok && boolean_count.written == 0 && boolean_count.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+    program.insts[3].op = |lowered_ir|::OP_CONST_UINT;
+    program.insts[3].type_id = |typed_table|::TYPE_U64;
     program.locals[0].type_id = |typed_table|::TYPE_I64;
     let narrowed: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
@@ -591,6 +630,58 @@ public machine test_publish_local_integer128(
         @mutable bufs.out_bytes[..]
     );
     require_ok(!malformed.ok && malformed.written == 0 && malformed.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
+
+    // The count is independent of the result carrier. Rust --emit-psi
+    // for x = 3u64, x <<! 18446744073709551616u128 (SHA-256
+    // a67a68b2b95cae86a675ac7a242bfb9a90639120b9183615c927f27cf5299138).
+    let unsigned: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 0, 128, 0);
+    program.locals[0].type_id = |typed_table|::TYPE_U64;
+    program.insts[0] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_CONST_UINT,
+        type_id: |typed_table|::TYPE_U64,
+        imm_u64: 3,
+        ..
+    };
+    program.insts[1].type_id = |typed_table|::TYPE_U64;
+    program.insts[2].type_id = |typed_table|::TYPE_U64;
+    program.insts[3] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_CONST_INTEGER128,
+        type_id: unsigned,
+        arg_a: 1,
+        ..
+    };
+    program.insts[4].op = |lowered_ir|::OP_SHL;
+    program.insts[4].type_id = |typed_table|::TYPE_U64;
+    expect_rows(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        bufs,
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x80\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x5b\x06\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
+    );
+
+    machine expect_rows(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        bufs: @mutable CanonicalPsiartTestBufs,
+        rows: @[u8]
+    )
+        crashes? Trap
+    {
+        let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+            resolved,
+            typed,
+            program,
+            verdict,
+            @mutable bufs.workspace,
+            @mutable bufs.out_bytes[..]
+        );
+        require_ok(result.ok && result.written <= bufs.out_bytes.length);
+        require_ok(contains (@bufs.out_bytes[..result.written], rows, 0));
+    }
 
     machine contains(
         bytes: @[u8],
