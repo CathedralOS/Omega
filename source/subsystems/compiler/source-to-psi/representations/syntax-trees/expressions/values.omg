@@ -179,6 +179,9 @@ public data ExpressionTable {
     match_field_count: u32;
     evidence: [|identifiers|::Identifier; 128];
     static_arguments: [StaticMachineArgument; STATIC_ARGUMENT_CAPACITY];
+    // The delimiter ends the complete argument, including any nested types
+    // and selected members. Rewinding static_count drops both rows.
+    static_argument_ends: [u32; STATIC_ARGUMENT_CAPACITY];
     lifetimes: [|identifiers|::Identifier; 128];
     evidence_count: u32;
     static_count: u32;

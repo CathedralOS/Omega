@@ -1,3 +1,5 @@
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/relocation.omg as rel;
 // Build::bind root-binding validation from statements/root_bindings.rs.
 
 public data CallCandidate [copy] {
@@ -77,6 +79,51 @@ public machine validate_root_binding_declaration(
                                 uses_described_impl: false
                             }
                     }
+            }
+    }
+}
+
+public machine candidate(
+    call: |expressions|::TableCallExpression,
+    target_is_bind: bool,
+    owner_is_build: bool
+) -> CallCandidate {
+    CallCandidate {
+        target_is_static: call.target_is_static,
+        has_receiver: call.receiver.arena_index != 0,
+        machine_arg_count: call.machine_arguments.count as u64,
+        evidence_arg_count: call.evidence_arguments.count as u64,
+        arg_count: call.arguments.count as u64,
+        target_is_bind: target_is_bind,
+        receiver_is_plain_build_ident: owner_is_build
+    }
+}
+
+public machine validate_operands(
+    table: @|expressions|::ExpressionTable,
+    shape: CallCandidate,
+    slot: |rel|::PageHandle,
+    implementation: |rel|::PageHandle
+) -> RootBindingValidation {
+    validate_root_binding_declaration(shape, operand(table, slot), operand(table, implementation))
+}
+
+machine operand(
+    table: @|expressions|::ExpressionTable,
+    handle: |rel|::PageHandle
+) -> u8 {
+    let at: u64 = handle.arena_index as u64;
+    transition at > 0 && at <= table.count && at <= table.nodes.length {
+        false -> 3,
+        true ->
+            match table.nodes[at - 1] {
+                |expressions|::ExpressionNode::Name { members, application,.. } ->
+                    match {
+                        |expressions|::has_application(application) || application.member.arena_index != 0 -> 3,
+                        members.count == 1 -> 0,
+                        _ -> 2
+                    },
+                _ -> 4
             }
     }
 }

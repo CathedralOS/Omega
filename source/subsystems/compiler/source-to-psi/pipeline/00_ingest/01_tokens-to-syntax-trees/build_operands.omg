@@ -1,0 +1,101 @@
+// token_input/file_qualifiers.rs::mark_build_call. Argument delimiters
+// include nested applications and types but exclude the runtime arguments.
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/root_operands.omg as roots;
+
+public machine mark(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    rows: @mutable [|uses|::Occurrence]
+) {
+    transition table.static_count > 0 && table.count <= table.nodes.length {
+        true -> visit(source, table, rows, table.count),
+        false -> {}
+    }
+
+    machine visit(
+        source: @[u8],
+        table: @|values|::ExpressionTable,
+        rows: @mutable [|uses|::Occurrence],
+        remaining: u64
+    )
+        requires remaining <= table.nodes.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            true -> {
+                let node: |values|::ExpressionNode = table.nodes[remaining - 1];
+                match node {
+                    |values|::ExpressionNode::Call { value } -> mark_call(source, table, value, rows),
+                    _ -> {}
+                };
+                visit(source, table, rows, remaining - 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine mark_call(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    call: |values|::TableCallExpression,
+    rows: @mutable [|uses|::Occurrence]
+) {
+    let span: |rel|::SyntaxSpan = call.target.source_span.span;
+    let at: u64 = call.receiver.arena_index as u64;
+    let first: u64 = call.machine_arguments.start.arena_index as u64;
+    let count: u64 = call.machine_arguments.count as u64;
+    transition {
+        count == 0 || first == 0 || first - 1 + count >(table.static_count as u64) || first - 1 + count > table.static_argument_ends.length -> {},
+        at == 0 || at > table.count || at > table.nodes.length || span.start >= span.end || span.end > source.length -> {},
+        _ -> {
+            let operation: |ops|::BuildOperationResult = |ops|::build_op_from_call_target(@source[span.start..span.end]);
+            let tests: bool = |ops|::build_op_uses_tests_facet(operation.op);
+            let receiver: bool = match table.nodes[at - 1] {
+                |values|::ExpressionNode::Member { value } -> tests && call.arguments.count == 0 && |roots|::named(source, value.member, "tests"),
+                |values|::ExpressionNode::Name { name, members, application } ->
+                    !tests && call.target_is_static && members.count == 1 && !|values|::has_application(application) && application.member.arena_index == 0
+                        && |roots|::named(source, name, "Build"),
+                _ -> false
+            };
+            match operation.found && receiver {
+                true -> arguments(operation.op, @table.static_argument_ends[first - 1..first - 1 + count], rows, span.end, 0),
+                false -> {}
+            };
+        }
+    }
+
+    machine arguments(
+        operation: u8,
+        ends: @[u32],
+        rows: @mutable [|uses|::Occurrence],
+        start: u64,
+        i: u64
+    )
+        requires i <= ends.length
+        terminates by ends.length - i
+    {
+        transition i < ends.length {
+            true -> {
+                let end: u64 = ends[i] as u64;
+                let role: |ops|::ProductOperandRoleResult = |ops|::build_op_product_operand_role(operation, i);
+                match role.found && end > start {
+                    true -> {
+                        let usage: |uses|::QualifierUse = match operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION {
+                            true -> |uses|::QualifierUse::Service,
+                            false -> |uses|::QualifierUse::Product
+                        };
+                        |uses|::mark_range(rows, start, end, usage);
+                    },
+                    false -> {}
+                };
+                arguments(operation, ends, rows, end, i + 1)
+            },
+            false -> {}
+        }
+    }
+}

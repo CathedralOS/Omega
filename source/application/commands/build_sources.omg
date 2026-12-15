@@ -1,3 +1,4 @@
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
 use arguments/build_inputs.omg as capture;
 use commands/local_build_imports.omg as local;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
@@ -190,7 +191,8 @@ machine page_imports(
                     let end: u64 = begin +| count;
                     transition {
                         begin >= end || end > roots.members.length || end >(roots.used as u64) || end - begin != count -> false,
-                        !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) -> false,
+                        !|qualifiers|::product_only(@roots.qualifiers, roots.imports[i], generation) && !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) ->
+                            false,
                         _ -> page_imports(source, roots, source_id, generation, imports, i + 1)
                     }
                 }

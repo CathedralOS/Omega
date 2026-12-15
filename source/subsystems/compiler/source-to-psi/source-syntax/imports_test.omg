@@ -1,3 +1,4 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
 use {omega_source}/source.omg as src;
 use {syntax_trees_text}/import_qualifiers.omg as page;
 use source-syntax/source_syntax.omg as syntax;
@@ -482,4 +483,73 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
             }
         }
     }
+}
+
+public machine test_root_paths_are_product_uses_only_at_their_own_offsets()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f(b: u64) { Build::bind(b, |api|::Slot, | /*c*/ app|::main); |api|::help(); } use main.omg as app; use api.omg; use idle.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 3 && file.roots.import_count == 3);
+    check(|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
+    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 2));
+    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[1], 1));
+    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[2], 1));
+    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
+    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+}
+
+public machine test_root_descriptions_and_invalid_calls_keep_host_imports()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use app.omg; machine f(b: u64) { Build::bind(b, Slot, |app|::describe()); Build::bind(b, 0, |app|::main); _ = Build::bind(b, Slot, |app|::main); }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 3);
+    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Code);
+    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+}
+
+public machine test_build_record_shadowing_precedes_product_selection()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use app.omg; machine f<const Build: Writer>(b: u64) { Build::bind(b, Slot, |app|::main); } machine g(b: u64) { Build::bind(b, Slot, |app|::main); } trait Writer { machine bind(x: u64); }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 2);
+    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
+    let local: @[u8] = "use app.omg; machine f(b: u64) { Build::bind(b, Slot, |app|::main); } trait Build { machine bind(x: u64); }";
+    check(|syntax|::parse_text(local, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 1 && file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+}
+
+public machine test_static_product_roles_cover_nested_arguments_but_not_runtime_uses()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use app.omg; use helper.omg; machine f(b: u64) { Build::select_provider::<|app|::Plan<|app|::T>, |app|::Map>(b, |helper|::choice); _ = b.tests.group::<|app|::Suite::run>(); }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 5 && file.roots.imports[0].qualifiers.count == 4);
+    check(|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
+    check(file.roots.qualifiers.rows[4].role in |page|::FileQualifierRole::Code);
+}
+
+public machine test_ordinary_generics_and_non_designated_operands_stay_host_uses()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use api.omg; machine f(b: u64) { Other::select_provider::<|api|::A>(b); Build::accept_boundary::<|api|::B, |api|::C>(b); }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 3);
+    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Product);
+    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
 }

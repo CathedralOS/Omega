@@ -1,0 +1,191 @@
+// statements/parse.rs and token_input/file_qualifiers.rs. Mark only names
+// in committed call statements. Other uses of the same alias stay host code.
+use {syntax_trees_display_and_root_bindings}/root_binding_rules.omg as grammar;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
+use {psi_tokens}/keywords.omg;
+
+public machine named(
+    source: @[u8],
+    name: |ids|::Identifier,
+    word: @[u8]
+) -> bool {
+    let start: u64 = name.source_span.span.start;
+    let end: u64 = name.source_span.span.end;
+    name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
+}
+
+public machine mark_calls(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    first: u32,
+    pending: @mutable |qualifiers|::Pending
+) -> bool {
+    let start: u64 = first as u64;
+    let end: u64 = tables.statements.count as u64;
+    let count: u64 = pending.count;
+    transition {
+        start > end || end > tables.statements.statements.length || count > pending.rows.length -> false,
+        count == 0 -> true,
+        _ -> {
+            visit(source, @tables.expressions, @tables.statements.statements[start..end], @mutable pending.rows[..count], 0);
+            true
+        }
+    }
+
+    machine visit(
+        source: @[u8],
+        table: @|values|::ExpressionTable,
+        statements: @[|flow|::StatementNode],
+        rows: @mutable [|uses|::Occurrence],
+        i: u64
+    )
+        requires i <= statements.length
+        terminates by statements.length - i
+    {
+        transition i < statements.length {
+            true -> {
+                let statement: |flow|::StatementNode = statements[i];
+                match statement {
+                    |flow|::StatementNode::Call { value } -> {
+                        let at: u64 = value.expression.arena_index as u64;
+                        match !value.discards_result && at > 0 && at <= table.count && at <= table.nodes.length {
+                            true -> {
+                                let node: |values|::ExpressionNode = table.nodes[at - 1];
+                                match node {
+                                    |values|::ExpressionNode::Call { value as call } -> mark_call(source, table, call, rows),
+                                    _ -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                visit(source, table, statements, rows, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine mark_call(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    call: |values|::TableCallExpression,
+    rows: @mutable [|uses|::Occurrence]
+) {
+    let at: u64 = call.receiver.arena_index as u64;
+    let first: u64 = call.arguments.start.arena_index as u64;
+    transition call.target_is_static && at > 0 && at <= table.count && at <= table.nodes.length && named(source, call.target, "bind") && first > 0
+            && call.arguments.count == 3 && first + 2 <= (table.handle_count as u64) && first + 2 <= table.expression_handles.length {
+        false -> {},
+        true -> {
+            let plain: bool = match table.nodes[at - 1] {
+                |values|::ExpressionNode::Name { name, members, application } ->
+                    members.count == 1 && !|values|::has_application(application) && application.member.arena_index == 0 && named(source, name, "Build"),
+                _ -> false
+            };
+            let shape: |grammar|::CallCandidate = |grammar|::candidate(call, true, plain);
+            let slot: |rel|::PageHandle = table.expression_handles[first];
+            let implementation: |rel|::PageHandle = table.expression_handles[first + 1];
+            let checked: |grammar|::RootBindingValidation = |grammar|::validate_operands(table, shape, slot, implementation);
+            match |grammar|::is_root_binding_candidate(shape) && checked.status == 0 {
+                true -> {
+                    mark(table, slot, rows);
+                    match checked.uses_path_impl {
+                        true -> mark(table, implementation, rows),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine mark(
+        table: @|values|::ExpressionTable,
+        handle: |rel|::PageHandle,
+        rows: @mutable [|uses|::Occurrence]
+    ) {
+        let at: u64 = handle.arena_index as u64;
+        transition at > 0 && at <= table.count && at <= table.nodes.length {
+            true ->
+                match table.nodes[at - 1] {
+                    |values|::ExpressionNode::Name { name,.. } ->
+                        |uses|::mark(rows, name.source_span.span.start, |uses|::QualifierUse::RootOperand { schema: |rel|::PageHandle { .. } }),
+                    _ -> {}
+                },
+            false -> {}
+        }
+    }
+}
+
+// Close inside-out, so a child binder wins over any surrounding binder.
+public machine close_machine(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    item: |machines|::Machine,
+    pending: @mutable |qualifiers|::Pending
+) {
+    let first: u64 = item.generics.type_parameters.start.arena_index as u64;
+    let count: u64 = item.generics.type_parameters.count as u64;
+    let used: u64 = pending.count;
+    transition first > 0 && count > 0 && first - 1 + count <= tables.generics.types.length && used > 0 && used <= pending.rows.length {
+        true -> bind(source, @tables.generics.types[first - 1..first - 1 + count], item.span.span, @mutable pending.rows[..used], 0),
+        false -> {}
+    }
+    machine bind(
+        source: @[u8],
+        parameters: @[|decl|::TypeParameter],
+        body: |rel|::SyntaxSpan,
+        rows: @mutable [|uses|::Occurrence],
+        i: u64
+    )
+        requires i <= parameters.length
+        terminates by parameters.length - i
+    {
+        transition {
+            i == parameters.length -> {},
+            !named(source, parameters[i].name, "Build") -> bind(source, parameters, body, rows, i + 1),
+            _ -> {
+                let parameter: |decl|::TypeParameter = parameters[i];
+                match parameter.kind {
+                    |decl|::TypeParameterKind::Const { type_reference } -> |uses|::record_build_binder(rows, body, false, type_reference),
+                    |decl|::TypeParameterKind::Type -> |uses|::record_build_binder(rows, body, true, |rel|::PageHandle { .. }),
+                    _ -> {}
+                }
+            }
+        }
+    }
+}
+
+public machine schema_name(
+    tables: @|trees|::SyntaxTreeTables,
+    schema: |rel|::PageHandle
+) -> |ids|::Identifier {
+    let at: u64 = schema.arena_index as u64;
+    transition at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length {
+        false -> |ids|::ident_missing(),
+        true -> {
+            let path: |types|::StaticName = match tables.type_references.nodes[at - 1] {
+                |types|::TypeReferenceNode::Named { name } -> name,
+                |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
+                _ -> |types|::StaticName { .. }
+            };
+            let member: u64 = path.path.start.arena_index as u64;
+            transition path.qualifier.kind == |ids|::IDENT_KIND_MISSING && path.path.count == 1 && member > 0 && member <= tables.type_references.names.length {
+                true -> tables.type_references.names[member - 1],
+                false -> |ids|::ident_missing()
+            }
+        }
+    }
+}

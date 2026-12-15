@@ -1,3 +1,4 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/root_operands.omg;
 // Publish the machine and its import uses together. A trait member
 // shares the ordinary signature, clause and body parser.
 use {source_parser_token_input}/token_input.omg as input;
@@ -65,6 +66,7 @@ public machine parse(
                 |input|::cursor_code(stream, rest) == |input|::PUNCT_RIGHT_BRACE -> {
                     mutable item: |declarations|::Machine = declaration;
                     let after: |input|::ParserCursor = close_body(stream, rest, @mutable item);
+                    |root_operands|::close_machine(source, tables, item, pending);
                     transition {
                         !stream.finished || rest.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
                         item.service_reach_is_installation_bound -> invalid_bound(stream, after, item.boundary),
@@ -165,6 +167,7 @@ machine parse_prefix(
                             },
                         !|qualifiers|::close_declaration(pending, tables, first, declaration.span.span, owner, body_span, declaration.file_qualifier) ->
                             Result::Incomplete,
+                        !|root_operands|::mark_calls(source, tables, first.statements, pending) -> Result::Incomplete,
                         _ -> Result::Parsed {
                                 declaration: declaration,
                                 rest: rest,
@@ -244,6 +247,7 @@ machine parse_children(
             let frame: Frame = stack.frames[current];
             mutable item: |declarations|::Machine = frame.item;
             let rest: |input|::ParserCursor = close_body(stream, cursor, @mutable item);
+            |root_operands|::close_machine(source, tables, item, pending);
             transition {
                 item.service_reach_is_installation_bound -> invalid_bound(stream, rest, item.boundary),
                 current > 0 && item.is_public -> refuse(stream, frame.site, |expected|::MemberError::Export),

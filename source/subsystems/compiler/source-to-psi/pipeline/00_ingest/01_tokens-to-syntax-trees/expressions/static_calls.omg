@@ -573,6 +573,7 @@ public data ArgumentList [copy] {
 
 public data Pending {
     items: [|values|::StaticMachineArgument; 128];
+    ends: [u32; 128];
     count: u64;
     parents: [ArgumentList; 128];
     depth: u64;
@@ -587,16 +588,19 @@ data ArgumentStep [copy] {
 machine copy_arguments(
     items: @[|values|::StaticMachineArgument],
     destination: @mutable [|values|::StaticMachineArgument],
+    ends: @[u32],
+    out_ends: @mutable [u32],
     index: u64
 )
-    requires index <= items.length, items.length == destination.length
+    requires index <= items.length, items.length == destination.length, ends.length == items.length, out_ends.length == items.length
     terminates by items.length - index
 {
     transition index == items.length {
         true -> {},
         false -> {
             destination[index] = items[index];
-            copy_arguments(items, destination, index + 1)
+            out_ends[index] = ends[index];
+            copy_arguments(items, destination, ends, out_ends, index + 1)
         }
     }
 }
@@ -783,6 +787,7 @@ machine store_argument(
                 slot >= pending.items.length -> ArgumentStep::Stop { result: Result::Incomplete },
                 _ -> {
                     pending.items[slot] = item;
+                    pending.ends[slot] = |tokens|::stream_span(stream, rest.pos).start;
                     pending.count = slot + 1;
                     match comma {
                         true -> ArgumentStep::Read { cursor: next, list: list },
@@ -925,6 +930,13 @@ machine argument_suffix(
                     }
                 },
                 code == |input|::PUNCT_COMMA -> {
+                    let end: u64 = pending.count;
+                    match end > 0 && end <= pending.ends.length {
+                        true -> {
+                            pending.ends[end - 1] = |tokens|::stream_span(stream, cursor.pos).start;
+                        },
+                        false -> {}
+                    };
                     mutable next: ArgumentList = list;
                     next.owner_count = 0;
                     ArgumentStep::Read { cursor: closing, list: next }
@@ -957,10 +969,18 @@ machine close_arguments(
                 false -> ArgumentStep::Stop { result: Result::Incomplete },
                 true -> {
                     match first < end {
-                        true -> copy_arguments(@pending.items[first..end], @mutable table.static_arguments[base..last_slot], 0),
+                        true ->
+                            copy_arguments(
+                                @pending.items[first..end],
+                                @mutable table.static_arguments[base..last_slot],
+                                @pending.ends[first..end],
+                                @mutable table.static_argument_ends[base..last_slot],
+                                0
+                            ),
                         false -> {}
                     };
                     table.static_arguments[last_slot] = last;
+                    table.static_argument_ends[last_slot] = |tokens|::stream_span(stream, closing.pos).start;
                     pending.count = first;
                     table.static_count = (last_slot + 1) as u32;
                     let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
