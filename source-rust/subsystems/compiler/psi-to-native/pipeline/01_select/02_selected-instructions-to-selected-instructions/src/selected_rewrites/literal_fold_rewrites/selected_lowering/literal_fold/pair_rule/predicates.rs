@@ -90,28 +90,87 @@ pub(crate) fn swapped_unit_readers_equality_only(
     consumer_index: usize,
     unit: RegisterUnitId,
 ) -> bool {
-    let mut visited_from_start = vec![false; function.blocks.len()];
-    let mut frontier = vec![(block_index, consumer_index + 1)];
-    while let Some((current, start)) = frontier.pop() {
-        if start == 0 {
-            if visited_from_start[current] {
-                continue;
-            }
-            visited_from_start[current] = true;
-        }
-        let block = &function.blocks[current];
-        let mut killed = false;
+    let scan_block = |block: &selected_instructions::SelectedBlock, start: usize| -> Option<bool> {
         for instruction in block_instructions(block).skip(start) {
             if instruction.implicit_uses.contains(&unit)
                 && !equality_sensing_reader(instruction.kind)
             {
-                return false;
+                return None;
             }
             if instruction.implicit_defs.contains(&unit) || instruction.clobbers.contains(&unit) {
-                killed = true;
-                break;
+                return Some(true);
             }
         }
+        Some(false)
+    };
+
+    // Same-block fast path: zero heap allocations whenever the consumer block kills `unit`
+    // or immediately rejects an ordering reader.
+    let first_block = &function.blocks[block_index];
+    let Some(first_killed) = scan_block(first_block, consumer_index + 1) else {
+        return false;
+    };
+    if first_killed {
+        return true;
+    }
+
+    let block_count = function.blocks.len();
+    if block_count <= 64 {
+        let mut visited_mask = 0u64;
+        let mut frontier = [0usize; 64];
+        let mut frontier_len = 0usize;
+        for successor in terminator_successors(&first_block.terminator) {
+            let Some(target) = function.block_index(successor.block) else {
+                return false;
+            };
+            let bit = 1u64 << target;
+            if (visited_mask & bit) == 0 {
+                visited_mask |= bit;
+                frontier[frontier_len] = target;
+                frontier_len += 1;
+            }
+        }
+        while frontier_len > 0 {
+            frontier_len -= 1;
+            let current = frontier[frontier_len];
+            let block = &function.blocks[current];
+            let Some(killed) = scan_block(block, 0) else {
+                return false;
+            };
+            if killed {
+                continue;
+            }
+            for successor in terminator_successors(&block.terminator) {
+                let Some(target) = function.block_index(successor.block) else {
+                    return false;
+                };
+                let bit = 1u64 << target;
+                if (visited_mask & bit) == 0 {
+                    visited_mask |= bit;
+                    frontier[frontier_len] = target;
+                    frontier_len += 1;
+                }
+            }
+        }
+        return true;
+    }
+
+    let mut visited_from_start = vec![false; block_count];
+    let mut frontier = Vec::new();
+    for successor in terminator_successors(&first_block.terminator) {
+        let Some(target) = function.block_index(successor.block) else {
+            return false;
+        };
+        if !visited_from_start[target] {
+            visited_from_start[target] = true;
+            frontier.push(target);
+        }
+    }
+    while let Some(current) = frontier.pop() {
+        let block = &function.blocks[current];
+        let Some(killed) = scan_block(block, 0) else {
+            return false;
+        };
         if killed {
             continue;
         }
@@ -120,7 +179,8 @@ pub(crate) fn swapped_unit_readers_equality_only(
                 return false;
             };
             if !visited_from_start[target] {
-                frontier.push((target, 0));
+                visited_from_start[target] = true;
+                frontier.push(target);
             }
         }
     }
