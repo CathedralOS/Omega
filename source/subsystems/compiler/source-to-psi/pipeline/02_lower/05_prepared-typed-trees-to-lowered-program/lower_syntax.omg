@@ -1194,29 +1194,17 @@ machine expand_match_expr(
     };
     let subjects: |rel|::PageHandleSpan = expression.subjects;
     let arms: |rel|::PageHandleSpan = expression.arms;
-    let subject: |rel|::PageHandle = match subjects.count == 1 {
-        true -> |rows|::captured(table, subjects.start, work.handle.generation),
-        false -> |rel|::PageHandle { .. }
-    };
     let end: u64 = (arms.start.arena_index as u64) + (arms.count as u64);
-    let row: |rows|::Row = |rows|::read(table, arms, offset);
-    let target: u32 = |rows|::head_symbol(resolved, row.comparison);
-    let variant: bool = |tside|::is_variant(typed, target);
-    let tests_value: bool = variant || (!row.destructure && row.comparison.arena_index != 0);
-    let guarded: bool = |rows|::guarded(row);
-    let tag: u8 = |rows|::boolean_pattern(table, row.comparison);
-    let last: bool = (offset as u64) + 1 == arms.count as u64 || (!tests_value && !guarded);
+    mutable row: |rows|::Row;
+    |rows|::read(table, resolved, typed, expression, offset, @mutable row);
+    let last: bool = (offset as u64) + 1 == arms.count as u64 || row.count == 0;
     transition {
-        subjects.count > 1 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, 0),
-        end >(table.arm_count as u64) + 1 || end > table.arms.length + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation || (subjects.count == 1 && subject.arena_index == 0) ->
+        end >(table.arm_count as u64) + 1 || end > table.arms.length + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
+        subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > table.subjects.length) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
         row.refusal != 0 -> |lpir|::record_refusal(program, row.refusal, span.start, span.end, 0),
-        row.destructure && row.comparison.arena_index != 0 && !variant && !(target > 0 && target as u64 <= resolved.symbol_kind.length && resolved.symbol_kind[(target -1) as u64] == |rside|::KIND_DATA) ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, target),
-        variant && !|tside|::case_matches_subject(typed, target, get_expr_type(typed, subject)) ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, target),
-        tests_value && subject.arena_index == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
-        last && (guarded || (tests_value && !|rows|::covered(table, resolved, typed, arms, target, tag))) ->
+        last && row.count != 0 && (!row.finite || !|rows|::covered(table, resolved, typed, expression)) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
         offset >= 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
         _ -> {
@@ -1250,55 +1238,99 @@ machine expand_match_expr(
             match !last {
                 true -> {
                     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, selected, 0, program);
-                    let hit: u32 = match guarded && tests_value {
-                        true -> |lpir|::append_block(program),
-                        false -> selected
-                    };
-                    // Run the case test, then field equalities, then the
-                    // authored guard. A failure always continues at the next row.
-                    let has_guard: bool = row.guard.arena_index != 0;
-                    let tested: bool = row.condition.arena_index != 0;
-                    let after_fields: u32 = match tested && has_guard {
-                        true -> |lpir|::append_block(program),
-                        false -> selected
-                    };
-                    match has_guard {
-                        true -> push_work_ext(stack, WORK_MATCH_GUARD, row.guard, empty, selected, missed, program),
-                        false -> {}
-                    };
-                    match tested && has_guard {
-                        true -> push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, after_fields, 0, program),
-                        false -> {}
-                    };
-                    match tested {
-                        true -> push_work_ext(stack, WORK_MATCH_GUARD, row.condition, empty, after_fields, missed, program),
-                        false -> {}
-                    };
-                    match tests_value && guarded {
-                        true -> push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, hit, 0, program),
-                        false -> {}
-                    };
-                    match {
-                        tag != 0 -> {
-                            let edges: |s5_cond|::DecisionArms = |s5_cond|::decision_arms(tag == 2, hit, missed);
-                            push_work_ext(stack, WORK_MATCH_BRANCH, subject, empty, edges.on_true, edges.on_false, program);
-                        },
-                        tests_value -> {
-                            push_work_ext(stack, WORK_MATCH_BRANCH, subject, row.comparison, hit, missed, program);
-                            // A case selector denotes a tag, never a constructed value.
-                            match !variant {
-                                true -> push_work(stack, WORK_EXPR_EXPAND, row.comparison, 0, program),
-                                false -> {}
-                            };
-                        },
-                        _ -> {}
-                    };
+                    let base: u32 = program.block_count;
+                    reserve_tests(program, row.count);
+                    schedule_tests(@row, row.count, base, selected, missed, stack, program);
                 },
                 false -> {}
             };
-            match first && subject.arena_index != 0 {
-                true -> push_work(stack, WORK_EXPR_EXPAND, subject, 0, program),
+            match first {
+                true -> schedule_captures(table, subjects, subjects.count, stack, program),
                 false -> {}
+            }
+        }
+    }
+}
+
+// Reverse scheduling evaluates every operand, even ignored ones, once
+// in source order before the first selector.
+machine schedule_captures(
+    table: @|exprs|::ExpressionTable,
+    subjects: |rel|::PageHandleSpan,
+    remaining: u32,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+)
+    terminates by remaining
+{
+    transition remaining > 0 && |lpir|::is_ok(program) {
+        false -> {},
+        true -> {
+            let subject: |rel|::PageHandle = |rows|::subject_at(table, subjects, remaining - 1);
+            transition subject.arena_index == 0 {
+                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                false -> {
+                    push_work(stack, WORK_EXPR_EXPAND, subject, 0, program);
+                    schedule_captures(table, subjects, remaining - 1, stack, program)
+                }
+            }
+        }
+    }
+}
+
+// The first test uses the current block. Each subsequent test starts
+// a new block, reached only by the preceding test's success edge.
+machine reserve_tests(
+    program: @mutable |lpir|::LoweredProgram,
+    remaining: u64
+)
+    terminates by remaining
+{
+    transition remaining > 1 && |lpir|::is_ok(program) {
+        true -> {
+            _ = |lpir|::append_block(program);
+            reserve_tests(program, remaining - 1)
+        },
+        false -> {}
+    }
+}
+
+machine schedule_tests(
+    row: @|rows|::Row,
+    remaining: u64,
+    base: u32,
+    selected: u32,
+    missed: u32,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+)
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || !|lpir|::is_ok(program) -> {},
+        remaining > row.selectors.length || (base as u64) > 4294967295 - remaining -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        _ -> {
+            let selector: |rows|::Selector = row.selectors[remaining - 1];
+            let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
+            match selector {
+                |rows|::Selector::Predicate { condition } -> push_work_ext(stack, WORK_MATCH_GUARD, condition, empty, selected, missed, program),
+                |rows|::Selector::Boolean { subject, tag,.. } -> {
+                    let edges: |s5_cond|::DecisionArms = |s5_cond|::decision_arms(tag == 2, selected, missed);
+                    push_work_ext(stack, WORK_MATCH_BRANCH, subject, empty, edges.on_true, edges.on_false, program);
+                },
+                |rows|::Selector::Variant { subject, head,.. } -> push_work_ext(stack, WORK_MATCH_BRANCH, subject, head, selected, missed, program),
+                |rows|::Selector::Compare { subject, expected } -> {
+                    push_work_ext(stack, WORK_MATCH_BRANCH, subject, expected, selected, missed, program);
+                    push_work(stack, WORK_EXPR_EXPAND, expected, 0, program);
+                }
+            };
+            transition remaining > 1 {
+                false -> {},
+                true -> {
+                    let entry: u32 = ((base as u64) + (remaining - 1)) as u32;
+                    push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, entry, 0, program);
+                    schedule_tests(row, remaining - 1, base, entry, missed, stack, program)
+                }
             }
         }
     }

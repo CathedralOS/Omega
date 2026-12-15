@@ -2092,3 +2092,58 @@ public machine test_match_guard_short_circuits_nested_boolean_conditions()
     require_ok(ir.blocks[5].term_target_true == 7 && ir.blocks[5].term_target_false == 3);
     require_ok(ir.blocks[6].term_target_true == 2 && ir.blocks[6].term_target_false == 3);
 }
+
+public machine test_tuple_captures_precede_every_component_test()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { match (sample(x), sample(2u64)) { (1u64, value) -> value, (value, _) -> value } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+    require_ok(ir.machine_count == 2 && ir.block_count == 5 && ir.inst_count == 10);
+    require_ok(ir.insts[4].op == |lpir|::OP_CALL && ir.insts[6].op == |lpir|::OP_CALL);
+    require_ok(ir.insts[8].op == |lpir|::OP_EQ && ir.insts[8].arg_a == 5);
+    require_ok(ir.blocks[2].term_val_a == 7 && ir.blocks[3].term_val_a == 5);
+    require_ok(ir.insts[9].op == |lpir|::OP_BLOCK_PARAM);
+}
+
+public machine test_tuple_coverage_uses_the_whole_row()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.block_count == 7 && workspace.lowered.blocks[0].term_val_a == 3);
+    require_ok(workspace.lowered.blocks[0].term_target_true == 5 && workspace.lowered.blocks[0].term_target_false == 3);
+    require_ok(workspace.lowered.blocks[4].term_val_a == 4 && workspace.lowered.blocks[4].term_target_false == 3);
+    require_ok(workspace.lowered.blocks[2].term_val_a == 3 && workspace.lowered.blocks[2].term_target_false == 6);
+    let known: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) if y -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
+    require_ok(|envelope|::parse_through_check_text(known, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let missing: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64 } }";
+    require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    // Both columns mention both values, but the off-diagonal cells have no arm.
+    let diagonal: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) -> 1u64, (false, false) -> 2u64 } }";
+    require_ok(|envelope|::parse_through_check_text(diagonal, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+}
+
+public machine test_tuple_payloads_and_guards_use_their_own_capture()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let mixed: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool) -> u64 { match (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
+    require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[4].op == |lpir|::OP_CASE_TEST && workspace.lowered.insts[4].arg_a == 3);
+    require_ok(workspace.lowered.blocks[4].term_val_a == 4);
+    require_ok(workspace.lowered.insts[5].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[5].arg_a == 3);
+    let guarded: @[u8] = "machine choose(x: u64, y: bool) -> u64 { match (x, y) { (item, true) if item > 0u64 -> item, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.blocks[0].term_val_a == 4 && workspace.lowered.blocks[1].term_val_a == 3);
+    let partial: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool) -> u64 { match (x, ok) { (State::Full { item: 2u64 }, true) -> 2u64, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
+    require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+}
