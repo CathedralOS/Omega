@@ -88,7 +88,23 @@ public data TypeAliasDefinition [copy] {
     asserted_multiplicity: MultiplicityAssertion;
 }
 
+// A quotient is a data declaration. Its carrier is empty for ordinary
+// data. Each named application keeps its own path and argument spans on
+// the type page. An empty equivalence relation means no map was selected.
+public data QuotientEquivalenceSelection [copy] {
+    relation: |spans|::PageHandle;
+    trait_reference: |spans|::PageHandle;
+    conformance: |spans|::PageHandle;
+}
+
+public data QuotientDefinition [copy] {
+    carrier: |spans|::PageHandle;
+    relation: |spans|::PageHandle;
+    equivalence: QuotientEquivalenceSelection;
+}
+
 public data DataDefinition [copy] {
+    quotient: QuotientDefinition;
     retired: |spans|::PageHandleSpan;
     // Optional static machine selection on the expression page.
     cleanup_selection: |spans|::PageHandle;

@@ -23,6 +23,7 @@ use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as memb
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/callable_aliases.omg as aliases;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/domains.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/quotients.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 const HASH: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH;
@@ -93,7 +94,7 @@ public machine parse_data_definition(
                         clauses,
                         storage
                     );
-                    finish_alias(stream, owner, target, @storage.generics)
+                    finish_carrier(source, stream, owner, target, storage)
                 },
                 code == |input|::PUNCT_LEFT_BRACE || |facts|::starts_requirement(source, stream, rest) ->
                     parse_default_domain(source, stream, rest, generation, owner, clauses.fact_count, clauses, storage, |tokens|::COMPACT_MAX_TOKENS),
@@ -270,11 +271,12 @@ machine has_some(
     }
 }
 
-machine finish_alias(
+machine finish_carrier(
+    source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     owner: |decl|::DataDefinition,
     target: |aliases|::Result,
-    page: @|decl|::GenericParameterPage
+    storage: @mutable |trees|::SyntaxTreeTables
 ) -> DataResult
     crashes? Trap
 {
@@ -285,7 +287,7 @@ machine finish_alias(
             let multiplicity: u8 = owner.properties.multiplicity;
             let code: u8 = |input|::cursor_code(stream, rest);
             transition {
-                code == |input|::PUNCT_SEMICOLON && has_some(page, owner.generics.type_parameters, 0u32) ->
+                code == |input|::PUNCT_SEMICOLON && has_some(@storage.generics, owner.generics.type_parameters, 0u32) ->
                     refused(stream, rest, |expected|::DataError::AliasSome),
                 code == |input|::PUNCT_SEMICOLON && owner.cleanup_selection.arena_index != 0 -> refused(stream, rest, |expected|::DataError::AliasCleanup),
                 code == |input|::PUNCT_SEMICOLON -> {
@@ -306,7 +308,21 @@ machine finish_alias(
                     }
                 },
                 multiplicity == |semantics|::MULTIPLICITY_LINEAR -> refused(stream, rest, |expected|::DataError::LinearQuotient),
-                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> DataResult::Incomplete,
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> {
+                    let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition |quotients|::parse(source, stream, start, handle, storage) {
+                        |quotients|::Result::Incomplete -> DataResult::Incomplete,
+                        |quotients|::Result::Refused { error } -> DataResult::Refused { error: error },
+                        |quotients|::Result::Parsed { quotient, rest as next } -> {
+                            mutable definition: |decl|::DataDefinition = owner;
+                            definition.quotient = quotient;
+                            DataResult::Parsed {
+                                item: DataItem::Definition { definition: definition },
+                                rest: next
+                            }
+                        }
+                    }
+                },
                 _ -> DataResult::Refused {
                         error: |expected|::token(stream, rest, |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT)
                     }

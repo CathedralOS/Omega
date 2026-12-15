@@ -59,6 +59,7 @@ public data DataError [copy] {
     case OpaquePredicate;
     case Property(property_error: |props|::PropertyError);
     case LinearQuotient;
+    case QuotientLifetimes;
     case MissingColon(field: |spans|::SyntaxSpan);
     case FieldDefault(field: |spans|::SyntaxSpan);
     case Mixed;
@@ -657,19 +658,18 @@ machine append_expected(
     transition reason {
         Reason::Token { code } -> {
             let kind: |tokens|::TokenKind = |tokens|::compact_decode(code);
-            transition kind {
-                |tokens|::TokenKind::Punctuation { punctuation } -> {
+            let lexeme: @[u8] = match kind {
+                |tokens|::TokenKind::Punctuation { punctuation } -> |punct|::punctuation_lexeme(punctuation),
+                |tokens|::TokenKind::Keyword { keyword } -> |keywords|::keyword_lexeme(keyword),
+                _ -> ""
+            };
+            transition lexeme.length == 0 {
+                true -> |src|::append_bytes(out, used, describe_token(kind)),
+                false -> {
                     let opening: u64 = |src|::append_bytes(out, used, "`");
-                    let spelling: u64 = |src|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
+                    let spelling: u64 = |src|::append_bytes(out, opening, lexeme);
                     |src|::append_bytes(out, spelling, "`")
-                },
-                |tokens|::TokenKind::Keyword { keyword } -> {
-                    transition keyword == |keywords|::KW_MACHINE {
-                        true -> |src|::append_bytes(out, used, "`machine`"),
-                        false -> |src|::append_bytes(out, used, describe_token(kind))
-                    }
-                },
-                _ -> |src|::append_bytes(out, used, describe_token(kind))
+                }
             }
         },
         _ -> |src|::append_bytes(out, used, expected_name(reason))
@@ -888,6 +888,8 @@ machine data_message(
 {
     transition issue {
         DataError::Property { property_error } -> property_message(source, property_error, out),
+        DataError::QuotientLifetimes ->
+            |src|::append_bytes(out, 0, "quotient equivalence selection does not yet retain lifetime arguments; the application must remain lifetime-free"),
         DataError::LinearQuotient ->
             |src|::append_bytes(out, 0, "a quotient data declaration cannot declare linear multiplicity; the initial quotient surface excludes custody"),
         DataError::OpaquePredicate -> |src|::append_bytes(out, 0, "opaque `boundary data` has no visible fields for default-domain predicates"),
