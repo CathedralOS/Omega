@@ -150,6 +150,56 @@ fn nested_match_spans_stop_before_trailing_comments() {
 }
 
 #[test]
+fn nested_tuple_subjects_preserve_order_and_enclosing_arguments() {
+    let trees = crate::tests::parse_source(
+        "machine choose() { collect(prefix, match (first, match (left, right) { _ -> middle }, last,) { _ if ready -> selected, _ -> fallback }, suffix) }",
+    );
+    let table = &trees.expressions;
+    let call = table
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call),
+            _ => None,
+        })
+        .expect("enclosing call");
+    let name = |expression| {
+        let ExpressionNode::Name { members, .. } = table.expression(expression) else {
+            panic!("expected a name");
+        };
+        table.identifier_path_members(*members)[0].as_str(&trees)
+    };
+    let [prefix, dispatch, suffix] = table.expression_handles(call.arguments) else {
+        panic!("expected the original three arguments");
+    };
+    assert_eq!(name(*prefix), "prefix");
+    assert_eq!(name(*suffix), "suffix");
+    let ExpressionNode::Match(outer) = table.expression(*dispatch) else {
+        panic!("expected a tuple match");
+    };
+    let [first, nested, last] = table.match_captures(*outer) else {
+        panic!("expected three outer subjects");
+    };
+    assert_eq!(name(table.match_subject(*first).subject), "first");
+    assert_eq!(name(table.match_subject(*last).subject), "last");
+    let ExpressionNode::Match(inner) = table.expression(table.match_subject(*nested).subject)
+    else {
+        panic!("expected a nested tuple match");
+    };
+    assert!(
+        table
+            .match_subject_values(*inner)
+            .map(name)
+            .eq(["left", "right"])
+    );
+    let [guarded, fallback] = table.match_arms(outer.arms) else {
+        panic!("expected both wildcard arms");
+    };
+    assert!(guarded.patterns.is_empty() && fallback.patterns.is_empty());
+    assert_eq!(name(guarded.guard), "ready");
+    assert!(!fallback.guard.is_valid());
+}
+
+#[test]
 fn nested_matches_leave_the_outer_delimiter_and_pending_arms_intact() {
     let source = "match (a, match b { _ -> b }) {
         (0, _) -> match c { 1 -> 1, _ -> 0 }, _ -> match { true -> 2, _ -> 3 }

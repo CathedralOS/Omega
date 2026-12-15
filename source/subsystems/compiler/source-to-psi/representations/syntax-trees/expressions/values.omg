@@ -473,12 +473,26 @@ public machine insert_transition_subjects(
     requires (used as u64) <= captures.length, subjects.length <= captures.length - (used as u64)
     requires subjects.length <= 4294967295u64 - (used as u64)
 {
-    append(@mutable captures[(used as u64)..], subjects, 0u64);
+    insert_subjects(captures, used, generation, subjects, SubjectCapturePurpose::Transition)
+}
+
+public machine insert_subjects(
+    captures: @mutable [MatchSubjectCapture],
+    used: u32,
+    generation: u32,
+    subjects: @[|rel|::PageHandle],
+    purpose: SubjectCapturePurpose
+) -> |rel|::PageHandleSpan
+    requires (used as u64) <= captures.length, subjects.length <= captures.length - (used as u64)
+    requires subjects.length <= 4294967295u64 - (used as u64)
+{
+    append(@mutable captures[(used as u64)..], subjects, purpose, 0u64);
     appended_span(used, generation, subjects.length)
 
     machine append(
         output: @mutable [MatchSubjectCapture],
         subjects: @[|rel|::PageHandle],
+        purpose: SubjectCapturePurpose,
         index: u64
     )
         requires index <= subjects.length, subjects.length <= output.length
@@ -486,11 +500,8 @@ public machine insert_transition_subjects(
     {
         transition index < subjects.length {
             true -> {
-                output[index] = MatchSubjectCapture {
-                    purpose: SubjectCapturePurpose::Transition,
-                    subject: subjects[index]
-                };
-                append(output, subjects, index + 1u64)
+                output[index] = MatchSubjectCapture { purpose: purpose, subject: subjects[index] };
+                append(output, subjects, purpose, index + 1u64)
             },
             false -> {}
         }

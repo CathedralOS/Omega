@@ -213,16 +213,28 @@ public machine capture(
     table: @mutable |values|::ExpressionTable,
     subject: |rel|::PageHandle
 ) -> |rel|::PageHandleSpan {
-    let slot: u32 = table.subject_count;
-    transition slot < 4294967295u32 && (slot as u64) < table.subjects.length {
+    let single: [|rel|::PageHandle; 1] = [subject];
+    capture_subjects(table, subject.generation, @single[..])
+}
+
+public machine capture_subjects(
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    subjects: @[|rel|::PageHandle]
+) -> |rel|::PageHandleSpan {
+    let used: u64 = table.subject_count as u64;
+    transition used <= table.subjects.length && subjects.length <= table.subjects.length - used && subjects.length <= 4294967295u64 - used {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
-            table.subjects[slot as u64] = |values|::MatchSubjectCapture {
-                purpose: |values|::SubjectCapturePurpose::Match,
-                subject: subject
-            };
-            table.subject_count = slot + 1u32;
-            |values|::appended_span(slot, subject.generation, 1)
+            let captures: |rel|::PageHandleSpan = |values|::insert_subjects(
+                @mutable table.subjects[..],
+                table.subject_count,
+                generation,
+                subjects,
+                |values|::SubjectCapturePurpose::Match
+            );
+            table.subject_count = (used + subjects.length) as u32;
+            captures
         }
     }
 }
