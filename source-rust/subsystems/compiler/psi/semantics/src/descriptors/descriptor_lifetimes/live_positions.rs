@@ -607,21 +607,14 @@ fn location_live_positions_with_scratch(
         needs_contents,
     );
     let stamp = scratch.stamp;
-    let mut live = FlatIdSet::new();
-    for &pos_idx in &scratch.touched_live_pos {
-        live.insert(index.positions[pos_idx as usize]);
-    }
-    let mut names = FlatIdMap::<DescriptorPosition, FlatIdSet<DescriptorLocation>>::new();
+    let live = scratch
+        .touched_live_pos
+        .iter()
+        .map(|&pos_idx| index.positions[pos_idx as usize])
+        .collect();
+    let mut names = LocationsByPosition::new();
     if include_demanded {
-        for (occ_id, (&pos_idx, &loc_idx)) in
-            scratch.occ_pos.iter().zip(&scratch.occ_loc).enumerate()
-        {
-            if scratch.observed[occ_id] || scratch.escaped_pos_stamp[pos_idx as usize] == stamp {
-                names
-                    .entry_or_default(index.positions[pos_idx as usize])
-                    .insert(scratch.locs[loc_idx as usize].clone());
-            }
-        }
+        names = demanded_names(scratch, &index.positions);
     } else if !has_escape
         && let Some(birth_idx) = index.position_index(birth)
         && scratch.live_pos_stamp[birth_idx as usize] == stamp
@@ -641,6 +634,34 @@ fn location_live_positions_with_scratch(
         names,
         escaped: has_escape,
     }
+}
+
+/// Discovery order can put each new position near the front of the flat
+/// map. Reuse the drained worklist to group occurrences in position order
+/// so the map only appends. Occurrence IDs and their observation bits stay
+/// paired throughout, including when several names share one position.
+fn demanded_names(
+    scratch: &mut LivePositionsScratch,
+    positions: &[DescriptorPosition],
+) -> LocationsByPosition {
+    debug_assert!(scratch.pending.is_empty());
+    for (id, &pos) in scratch.occ_pos.iter().enumerate() {
+        if scratch.observed[id] || scratch.escaped_pos_stamp[pos as usize] == scratch.stamp {
+            scratch.pending.push(id as u32);
+        }
+    }
+    scratch
+        .pending
+        .sort_unstable_by_key(|&id| scratch.occ_pos[id as usize]);
+    let mut names = LocationsByPosition::new();
+    for id in scratch.pending.drain(..) {
+        let pos = scratch.occ_pos[id as usize];
+        let loc = scratch.occ_loc[id as usize];
+        names
+            .entry_or_default(positions[pos as usize])
+            .insert(scratch.locs[loc as usize].clone());
+    }
+    names
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -869,5 +890,39 @@ fn occurrence_ids_match_first_visit_order_across_walks() {
         assert_eq!(scratch.intern_occ(7, 5), 1);
         assert_eq!(scratch.intern_occ(7, 4), 0);
         scratch.release_oversized();
+    }
+}
+
+#[test]
+fn demanded_names_match_unordered_observed_and_escaped_occurrences() {
+    use semantic_vocabulary::{BlockId, PlaceId};
+
+    let positions: Vec<_> = (0..64).map(|i| (BlockId::new(1).unwrap(), i)).collect();
+    let mut scratch = LivePositionsScratch::new();
+    for shift in [0, 13] {
+        scratch.reset(positions.len());
+        let mut expected = LocationsByPosition::new();
+        for root in [3, 1, 2] {
+            let name = DescriptorLocation::whole(PlaceId::new(root).unwrap());
+            let loc = scratch.intern_loc_ref(&name);
+            for step in 0..64 {
+                let pos = (step * 37 + shift) % 64;
+                let id = scratch.intern_occ(pos, loc);
+                let observed = (pos + root as u32).is_multiple_of(4);
+                assert_eq!(id as usize, scratch.observed.len());
+                scratch.observed.push(observed);
+                if pos.is_multiple_of(5) {
+                    scratch.escaped_pos_stamp[pos as usize] = scratch.stamp;
+                }
+                if observed || pos.is_multiple_of(5) {
+                    expected
+                        .entry_or_default(positions[pos as usize])
+                        .insert(name.clone());
+                }
+            }
+        }
+        scratch.pending.clear();
+        assert_eq!(demanded_names(&mut scratch, &positions), expected);
+        assert!(scratch.pending.is_empty());
     }
 }
