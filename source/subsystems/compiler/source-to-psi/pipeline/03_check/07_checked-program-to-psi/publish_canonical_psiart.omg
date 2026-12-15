@@ -2133,6 +2133,7 @@ machine publish_selected(
                                     @workspace.val_remap[..],
                                     @workspace.val_types[..],
                                     @workspace.value_places[..],
+                                    @verdict.moved_into_argument[..],
                                     @mutable workspace.input
                                 ),
                             _ ->
@@ -2147,6 +2148,7 @@ machine publish_selected(
                                         @workspace.val_remap[..],
                                         @workspace.val_types[..],
                                         @workspace.value_places[..],
+                                        @verdict.moved_into_argument[..],
                                         @mutable workspace.boundaries,
                                         @mutable workspace.input
                                     ),

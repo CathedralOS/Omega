@@ -71,6 +71,9 @@ public data CheckedProgramVerdict {
     ranges: [Interval; MAX_CHECKED_VALUES];
     // Definedness and a known result range are separate proof facts.
     exact_arithmetic_proved: [bool; MAX_CHECKED_VALUES];
+    // Indexed by SSA definition. Zero means no transfer. A move names
+    // the one-based argument slot that consumes the whole value.
+    moved_into_argument: [u32; MAX_CHECKED_VALUES];
     refusal: CheckRefusal;
 }
 
@@ -120,6 +123,7 @@ machine clear_bounds(
         true -> {
             verdict.ranges[index] = Interval { .. };
             verdict.exact_arithmetic_proved[index] = false;
+            verdict.moved_into_argument[index] = 0;
             clear_bounds(verdict, index + 1u64)
         },
         false -> {}
