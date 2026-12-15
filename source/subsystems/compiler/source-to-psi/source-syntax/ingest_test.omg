@@ -78,6 +78,31 @@ machine word<'text>(
     }
 }
 
+public machine test_compact_runs_cross_simd_windows()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    // The identifier and following whitespace each extend one byte past
+    // a full window. The comment must hide its internal run boundaries.
+    let source: @[u8] = "abcdefghijklmno_abcdefghijklmno_abcdefghijklmno_abcdefghijklmno_9                                                                \t/* let x */let x9";
+    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+    check(result.status == |lexer|::OK && stream.finished && stream.token_len == 6u64);
+    check(stream.kinds[0] == |tokens|::KIND_IDENTIFIER && stream.starts[0] == 0u32);
+    check(stream.kinds[1] == |tokens|::KIND_WHITESPACE && stream.starts[1] == 65u32);
+    check(stream.kinds[2] == |tokens|::KIND_COMMENT_BLOCK && stream.starts[2] == 130u32);
+    check(stream.kinds[3] == |tokens|::compact_encode_keyword(|keywords|::KW_LET) && stream.starts[3] == 141u32);
+    check(stream.kinds[4] == |tokens|::KIND_WHITESPACE && stream.starts[4] == 144u32);
+    check(stream.kinds[5] == |tokens|::KIND_IDENTIFIER && stream.starts[5] == 145u32);
+    check(stream.starts[6] == 147u32);
+
+    // r at a run boundary must still reach the raw-quote diagnostic.
+    let raw: @[u8] = "let abcdefghijklmnop = r##\"0123456789012345678901234567890123456789\"##";
+    let rejected: |lexer|::LexResult = |lexer|::lex_unit_reusing(raw, @mutable stream);
+    check(rejected.status == |lexer|::OUTSIDE_LEXICAL_PROFILE && rejected.span_start == 23 && rejected.span_end == 27);
+    check(!stream.finished && stream.token_len == 0u64);
+}
+
 public machine test_declaration_with_nested_comment_and_literals()
     satisfies IngestTests::run
     crashes? Trap
