@@ -4,6 +4,7 @@
 pub(super) mod arguments;
 mod flow;
 mod shifts;
+mod stack;
 use super::Span;
 use std::fmt::Write;
 

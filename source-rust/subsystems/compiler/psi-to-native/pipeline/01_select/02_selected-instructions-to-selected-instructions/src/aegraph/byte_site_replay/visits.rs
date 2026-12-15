@@ -5,6 +5,7 @@ use std::fmt::Write;
 #[derive(Default)]
 pub(super) struct Visits {
     pending: Vec<Visit>,
+    stack: Vec<StackCall>,
     complete: usize,
     bound: usize,
     bypassed: usize,
@@ -94,7 +95,15 @@ struct InputView {
     fixed: Option<(u32, u32)>,
 }
 
+struct StackCall {
+    position: usize,
+    site: String,
+    arguments: String,
+    expected: usize,
+}
+
 struct Contract {
+    site: String,
     instruction: u32,
     target: String,
     arguments: String,
@@ -600,6 +609,17 @@ impl Call {
 }
 
 impl Visits {
+    pub(super) fn needs_stack(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
+    pub(super) fn verify_stack(&mut self, input: &super::bindings::Input, stream: &str) {
+        for call in self.stack.drain(..) {
+            let checked = input.check_stack(stream, call.position, &call.site, &call.arguments);
+            assert_eq!(checked, call.expected, "incomplete scalar stack coverage");
+        }
+    }
+
     pub(super) fn output() -> Self {
         let mut result = Self::default();
         result.arm_inputs.final_snapshot = true;
@@ -649,6 +669,7 @@ impl Visits {
                 let parts = fields.collect::<Vec<_>>();
                 assert_eq!(parts.len(), 8);
                 visit.contracts.push(Contract {
+                    site: parts[0].to_owned(),
                     instruction: second,
                     target: selected_target(parts[3]),
                     arguments: parts[4].to_owned(),
@@ -699,6 +720,10 @@ impl Visits {
         sites: &str,
         bindings: &str,
     ) -> Vec<ScalarInput> {
+        assert!(
+            self.stack.is_empty(),
+            "previous stack calls were not verified"
+        );
         let mut scalars = Vec::new();
         let index = self
             .pending
@@ -800,6 +825,7 @@ impl Visits {
                             }
                         }
                         if architecture == "X86_64" {
+                            let prior = self.x86_inputs.stack_scalars;
                             self.x86_inputs.check_x86(
                                 call,
                                 contract,
@@ -808,6 +834,15 @@ impl Visits {
                                 &mut scalars,
                                 self.strict,
                             );
+                            let expected = self.x86_inputs.stack_scalars - prior;
+                            if expected > 0 {
+                                self.stack.push(StackCall {
+                                    position,
+                                    site: contract.site.clone(),
+                                    arguments: contract.arguments.clone(),
+                                    expected,
+                                });
+                            }
                         } else if contract.target.starts_with("Machine(") {
                             self.arm_inputs.check(
                                 call,
@@ -856,11 +891,12 @@ impl Visits {
     }
 
     pub(super) fn finish(self) {
+        assert!(self.stack.is_empty(), "unchecked stack calls");
         assert!(self.complete != 0, "missing visit inventory");
         assert!(self.pending.is_empty(), "orphan visit evidence");
         if self.x86_inputs.calls != 0 {
             eprintln!(
-                "DAG x86 direct inputs calls={} integer_views={} scalar_registers={} unchecked_stack_scalars={} stack_structural={}",
+                "DAG x86 direct inputs calls={} integer_views={} scalar_registers={} stack_scalars={} stack_structural={}",
                 self.x86_inputs.calls,
                 self.x86_inputs.checked,
                 self.x86_inputs.scalar_registers,
@@ -1051,6 +1087,7 @@ mod tests {
             arguments.push(format!("Scalar {{ placement: {stack} }}"));
             placements.push(stack);
             let contract = super::Contract {
+                site: "Operation(OperationId(7))".to_owned(),
                 instruction: call.instruction,
                 target: "Machine(MachineId(2))".to_owned(),
                 arguments: format!("[{}]", arguments.join(", ")),
@@ -1096,6 +1133,7 @@ mod tests {
             counts.check(
                 call,
                 &super::Contract {
+                    site: "Operation(OperationId(7))".to_owned(),
                     instruction: call.instruction,
                     target: "Machine(MachineId(2))".to_owned(),
                     arguments: format!("[Scalar {{ placement: {placement} }}]"),
