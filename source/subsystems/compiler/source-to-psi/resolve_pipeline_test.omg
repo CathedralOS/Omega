@@ -1943,6 +1943,41 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     }
 }
 
+public machine test_match_argument_bounds_include_every_arrival()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let bounded_case: @[u8] = "machine choose(flag: bool) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> 22u8 }; value + 1u8 }";
+    require_ok(|envelope|::parse_through_check_text(bounded_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    check_sum(@workspace, true, 23);
+    let overflow_case: @[u8] = "machine choose(flag: bool) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> 255u8 }; value + 1u8 }";
+    require_ok(|envelope|::parse_through_check_text(overflow_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let overflow_first_case: @[u8] = "machine choose(flag: bool) -> u8 { let value: u8 = match flag { true -> 255u8, _ -> 22u8 }; value + 1u8 }";
+    require_ok(|envelope|::parse_through_check_text(overflow_first_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let open_case: @[u8] = "machine choose(flag: bool, x: u8) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> x }; value + 1u8 }";
+    require_ok(|envelope|::parse_through_check_text(open_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    check_sum(@workspace, false, 23);
+    let nested_case: @[u8] = "machine choose(flag: bool, other: bool) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> match other { true -> 22u8, _ -> 33u8 } }; value + 1u8 }";
+    require_ok(|envelope|::parse_through_check_text(nested_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    check_sum(@workspace, true, 34);
+
+    machine check_sum(
+        ws: @|envelope|::Stage06Workspace,
+        proved: bool,
+        maximum: u64
+    )
+        crashes? Trap
+    {
+        let count: u64 = ws.lowered.inst_count as u64;
+        require_ok(count > 0 && count <= ws.lowered.insts.length && count <= ws.verdict.value_has_bounds.length);
+        let slot: u64 = count - 1;
+        require_ok(ws.lowered.insts[slot].op == |lpir|::OP_ADD && ws.verdict.exact_arithmetic_proved[slot] == proved);
+        require_ok(ws.verdict.value_has_bounds[slot] == proved);
+        require_ok(!proved || (ws.verdict.value_min[slot] == 12 && ws.verdict.value_max[slot] == maximum));
+    }
+}
+
 public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
     satisfies ResolvePipelineTests::run
     crashes? Trap
