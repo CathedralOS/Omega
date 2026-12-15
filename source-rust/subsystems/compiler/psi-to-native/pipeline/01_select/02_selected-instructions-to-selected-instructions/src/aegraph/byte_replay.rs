@@ -840,6 +840,7 @@ fn compare_production_traces() {
         if let Some(counts) = coverage.shift_catalog.take() {
             shifts.observed += counts.observed;
             shifts.examined += counts.examined;
+            shifts.folded_zero += counts.folded_zero;
             shifts.failed += counts.failed;
         }
         legacy_regions += coverage.legacy_regions;
@@ -898,11 +899,12 @@ fn compare_production_traces() {
     }
     if audit_shifts {
         eprintln!(
-            "DAG shift catalog x86_64 observed={} examined={} skipped={} failed={}",
+            "DAG shift catalog x86_64 observed={} examined={} skipped={} failed={} folded_zero={}",
             shifts.observed,
             shifts.examined,
             shifts.observed - shifts.examined,
-            shifts.failed
+            shifts.failed,
+            shifts.folded_zero
         );
         assert_eq!(shifts.failed, 0, "incorrect x86 shift alternatives");
         if require_shifts {
