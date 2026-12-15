@@ -1171,6 +1171,72 @@ machine append_x86_copy_i64(
     }
 }
 
+machine append_x86_lea_disp(
+    dst: u8,
+    base: u8,
+    imm_mag: u64,
+    is_neg: bool,
+    text_len: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64
+    requires dst < 16u8 && base < 16u8 && imm_mag <= 2147483647u64
+{
+    let signed_disp: u64 = match is_neg {
+        true -> 0u64 -% imm_mag,
+        false -> imm_mag
+    };
+    let rex: u8 = 72u8 | (
+        match dst >= 8u8 {
+            true -> 4u8,
+            false -> 0u8
+        }
+    ) | (
+        match base >= 8u8 {
+            true -> 1u8,
+            false -> 0u8
+        }
+    );
+    let fits_disp8: bool = match is_neg {
+        true -> imm_mag <= 128u64,
+        false -> imm_mag <= 127u64
+    };
+    let needs_sib: bool = (base & 7u8) == 4u8;
+    match fits_disp8 {
+        true -> {
+            let modrm: u8 = 64u8 | ((dst & 7u8) << 3u8) | (base & 7u8);
+            let disp8: u8 = (signed_disp & 255u64) as u8;
+            match needs_sib {
+                true -> {
+                    let seq: [u8; 5] = [rex, 141u8, modrm, 36u8, disp8];
+                    append_text_slice(@seq[..], 5u64, text_len, @mutable workspace.text_bytes)
+                },
+                false -> {
+                    let seq: [u8; 4] = [rex, 141u8, modrm, disp8];
+                    append_text_slice(@seq[..], 4u64, text_len, @mutable workspace.text_bytes)
+                }
+            }
+        },
+        false -> {
+            let modrm: u8 = 128u8 | ((dst & 7u8) << 3u8) | (base & 7u8);
+            let disp32: u32 = (signed_disp & 4294967295u64) as u32;
+            let d0: u8 = (disp32 & 255u32) as u8;
+            let d1: u8 = ((disp32 >> 8u32) & 255u32) as u8;
+            let d2: u8 = ((disp32 >> 16u32) & 255u32) as u8;
+            let d3: u8 = ((disp32 >> 24u32) & 255u32) as u8;
+            match needs_sib {
+                true -> {
+                    let seq: [u8; 8] = [rex, 141u8, modrm, 36u8, d0, d1, d2, d3];
+                    append_text_slice(@seq[..], 8u64, text_len, @mutable workspace.text_bytes)
+                },
+                false -> {
+                    let seq: [u8; 7] = [rex, 141u8, modrm, d0, d1, d2, d3];
+                    append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
+                }
+            }
+        }
+    }
+}
+
 machine append_x86_mov_imm64(
     dst: u8,
     imm: u64,
@@ -1873,78 +1939,84 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let after_copy: u64 = append_x86_copy_i64(dst, lhs, cursor.text_len, workspace);
                     let imm_val: u64 = inst.immediate_value;
-                    let ext: u8 = match op {
-                        |selected_ir|::SEL_OP_ADD_RI -> 0u8,
-                        |selected_ir|::SEL_OP_SUB_RI -> 5u8,
-                        |selected_ir|::SEL_OP_AND_RI -> 4u8,
-                        |selected_ir|::SEL_OP_AND_MASK -> 4u8,
-                        |selected_ir|::SEL_OP_OR_RI -> 1u8,
-                        _ -> 6u8
-                    };
-                    let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
-                    let next_len: u64 = match after_copy > MAX_TEXT_BYTES {
-                        true -> after_copy,
-                        false ->
-                            match {
-                                fits_imm8 -> {
-                                    let rex: u8 = 72u8 | (
-                                        match dst >= 8u8 {
-                                            true -> 1u8,
-                                            false -> 0u8
-                                        }
-                                    );
-                                    let modrm: u8 = 192u8 | (ext << 3u8) | (dst & 7u8);
-                                    let seq: [u8; 4] = [rex, 131u8, modrm, (imm_val & 255u64) as u8];
-                                    append_text_slice(@seq[..], 4u64, after_copy, @mutable workspace.text_bytes)
-                                },
-                                imm_val <= 2147483647u64 -> {
-                                    let rex: u8 = 72u8 | (
-                                        match dst >= 8u8 {
-                                            true -> 1u8,
-                                            false -> 0u8
-                                        }
-                                    );
-                                    let modrm: u8 = 192u8 | (ext << 3u8) | (dst & 7u8);
-                                    let imm32: u32 = (imm_val & 4294967295u64) as u32;
-                                    let seq: [u8; 7] = [
-                                        rex,
-                                        129u8,
-                                        modrm,
-                                        (imm32 & 255u32) as u8,
-                                        ((imm32 >> 8u32) & 255u32) as u8,
-                                        ((imm32 >> 16u32) & 255u32) as u8,
-                                        ((imm32 >> 24u32) & 255u32) as u8
-                                    ];
-                                    append_text_slice(@seq[..], 7u64, after_copy, @mutable workspace.text_bytes)
-                                },
-                                _ -> {
-                                    let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, after_copy, workspace);
-                                    match after_mov > MAX_TEXT_BYTES {
-                                        true -> after_mov,
-                                        false -> {
-                                            let rr_opc: u8 = match op {
-                                                |selected_ir|::SEL_OP_ADD_RI -> 1u8,
-                                                |selected_ir|::SEL_OP_SUB_RI -> 41u8,
-                                                |selected_ir|::SEL_OP_AND_RI -> 33u8,
-                                                |selected_ir|::SEL_OP_AND_MASK -> 33u8,
-                                                |selected_ir|::SEL_OP_OR_RI -> 9u8,
-                                                _ -> 49u8
-                                            };
-                                            let rex: u8 = 76u8 | (
+                    let use_lea_ri: bool = dst != lhs && (op == |selected_ir|::SEL_OP_ADD_RI || op == |selected_ir|::SEL_OP_SUB_RI) && imm_val <= 2147483647u64;
+                    let next_len: u64 = match use_lea_ri && imm_val <= 2147483647u64 {
+                        true -> append_x86_lea_disp(dst, lhs, imm_val, op == |selected_ir|::SEL_OP_SUB_RI, cursor.text_len, workspace),
+                        false -> {
+                            let after_copy: u64 = append_x86_copy_i64(dst, lhs, cursor.text_len, workspace);
+                            let ext: u8 = match op {
+                                |selected_ir|::SEL_OP_ADD_RI -> 0u8,
+                                |selected_ir|::SEL_OP_SUB_RI -> 5u8,
+                                |selected_ir|::SEL_OP_AND_RI -> 4u8,
+                                |selected_ir|::SEL_OP_AND_MASK -> 4u8,
+                                |selected_ir|::SEL_OP_OR_RI -> 1u8,
+                                _ -> 6u8
+                            };
+                            let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
+                            match after_copy > MAX_TEXT_BYTES {
+                                true -> after_copy,
+                                false ->
+                                    match {
+                                        fits_imm8 -> {
+                                            let rex: u8 = 72u8 | (
                                                 match dst >= 8u8 {
                                                     true -> 1u8,
                                                     false -> 0u8
                                                 }
                                             );
-                                            let modrm: u8 = 192u8 | (3u8 << 3u8) | (dst & 7u8);
-                                            let seq: [u8; 3] = [rex, rr_opc, modrm];
-                                            append_text_slice(@seq[..], 3u64, after_mov, @mutable workspace.text_bytes)
+                                            let modrm: u8 = 192u8 | (ext << 3u8) | (dst & 7u8);
+                                            let seq: [u8; 4] = [rex, 131u8, modrm, (imm_val & 255u64) as u8];
+                                            append_text_slice(@seq[..], 4u64, after_copy, @mutable workspace.text_bytes)
+                                        },
+                                        imm_val <= 2147483647u64 -> {
+                                            let rex: u8 = 72u8 | (
+                                                match dst >= 8u8 {
+                                                    true -> 1u8,
+                                                    false -> 0u8
+                                                }
+                                            );
+                                            let modrm: u8 = 192u8 | (ext << 3u8) | (dst & 7u8);
+                                            let imm32: u32 = (imm_val & 4294967295u64) as u32;
+                                            let seq: [u8; 7] = [
+                                                rex,
+                                                129u8,
+                                                modrm,
+                                                (imm32 & 255u32) as u8,
+                                                ((imm32 >> 8u32) & 255u32) as u8,
+                                                ((imm32 >> 16u32) & 255u32) as u8,
+                                                ((imm32 >> 24u32) & 255u32) as u8
+                                            ];
+                                            append_text_slice(@seq[..], 7u64, after_copy, @mutable workspace.text_bytes)
+                                        },
+                                        _ -> {
+                                            let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, after_copy, workspace);
+                                            match after_mov > MAX_TEXT_BYTES {
+                                                true -> after_mov,
+                                                false -> {
+                                                    let rr_opc: u8 = match op {
+                                                        |selected_ir|::SEL_OP_ADD_RI -> 1u8,
+                                                        |selected_ir|::SEL_OP_SUB_RI -> 41u8,
+                                                        |selected_ir|::SEL_OP_AND_RI -> 33u8,
+                                                        |selected_ir|::SEL_OP_AND_MASK -> 33u8,
+                                                        |selected_ir|::SEL_OP_OR_RI -> 9u8,
+                                                        _ -> 49u8
+                                                    };
+                                                    let rex: u8 = 76u8 | (
+                                                        match dst >= 8u8 {
+                                                            true -> 1u8,
+                                                            false -> 0u8
+                                                        }
+                                                    );
+                                                    let modrm: u8 = 192u8 | (3u8 << 3u8) | (dst & 7u8);
+                                                    let seq: [u8; 3] = [rex, rr_opc, modrm];
+                                                    append_text_slice(@seq[..], 3u64, after_mov, @mutable workspace.text_bytes)
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
+                        }
                     };
                     match next_len > MAX_TEXT_BYTES {
                         true -> EncodeCursor {
