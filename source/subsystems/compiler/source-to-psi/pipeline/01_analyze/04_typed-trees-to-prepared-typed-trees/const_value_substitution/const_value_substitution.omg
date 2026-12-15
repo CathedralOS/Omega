@@ -514,8 +514,8 @@ public machine substitute_values_and_fold_projections(
     }
 }
 
-// In-place folding of struct literal fields matching our single-buffer optimization
-// in `substitution::substituted_const_aggregate`.
+// A failed substitution must leave the source fields available for a later application.
+// Validate against the immutable operand and expression slices before publishing any indices.
 public machine fold_struct_fields_in_place(
     fields: @mutable [StructFieldRow],
     field_count: u64,
@@ -526,51 +526,85 @@ public machine fold_struct_fields_in_place(
     requires field_count <= fields.length, operand_count <= operands.length
 {
     let bindings: @[ClosedValueOperand] = @operands[..operand_count];
-    let operand_summary: OperandScanSummary = scan_operands_summary_loop(bindings, 0, false, true);
-    fold_struct_fields_loop(fields, field_count, 0, expressions, bindings, operand_summary.strictly_sorted, false)
-}
+    let summary: OperandScanSummary = scan_operands_summary_loop(bindings, 0, false, true);
+    let checked: AggregateFoldResult = fold_fields(@mutable fields[..field_count], 0, expressions, bindings, summary.strictly_sorted, false, false);
+    transition checked.all_resolved && checked.changed {
+        false -> checked,
+        true -> fold_fields(@mutable fields[..field_count], 0, expressions, bindings, summary.strictly_sorted, true, false)
+    }
 
-machine fold_struct_fields_loop(
-    fields: @mutable [StructFieldRow],
-    field_count: u64,
-    field_index: u64,
-    expressions: @[ExprNodeRow],
-    operands: @[ClosedValueOperand],
-    operands_sorted: bool,
-    changed: bool
-) -> AggregateFoldResult
-    requires field_index <= field_count, field_count <= fields.length
-    terminates by field_count - field_index
-{
-    transition field_index < field_count {
-        false -> AggregateFoldResult { all_resolved: true, changed: changed },
-        true -> {
-            let field: StructFieldRow = fields[field_index];
-            match field.value_expr_index < expressions.length {
-                false -> AggregateFoldResult { all_resolved: false, changed: false },
-                true -> {
-                    let node: ExprNodeRow = expressions[field.value_expr_index];
-                    match {
-                        node.kind == EXPR_KIND_INTEGER || node.kind == EXPR_KIND_BOOLEAN ->
-                            fold_struct_fields_loop(fields, field_count, field_index + 1u64, expressions, operands, operands_sorted, changed),
-                        node.kind == EXPR_KIND_NAME && node.symbol != 0u64 && !node.has_static_application && node.member_count == 1u64 -> {
-                            let operand_slot: u64 = find_closed_operand(operands, operands_sorted, node.symbol);
-                            match operand_slot < operands.length {
-                                false -> AggregateFoldResult { all_resolved: false, changed: false },
-                                true -> {
-                                    fields[field_index] = StructFieldRow {
-                                        field_symbol: field.field_symbol,
-                                        value_expr_index: operands[operand_slot].aggregate_offset
-                                    };
-                                    fold_struct_fields_loop(fields, field_count, field_index + 1u64, expressions, operands, operands_sorted, true)
-                                }
-                            }
-                        },
-                        _ -> AggregateFoldResult { all_resolved: false, changed: false }
+    machine fold_fields(
+        fields: @mutable [StructFieldRow],
+        index: u64,
+        expressions: @[ExprNodeRow],
+        bindings: @[ClosedValueOperand],
+        ordered: bool,
+        publish: bool,
+        changed: bool
+    ) -> AggregateFoldResult
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        transition index < fields.length {
+            false -> AggregateFoldResult { all_resolved: true, changed: changed },
+            true -> {
+                let original: u64 = fields[index].value_expr_index;
+                let replacement: u64 = field_value(expressions, original, bindings, ordered);
+                transition replacement < expressions.length {
+                    false -> AggregateFoldResult { .. },
+                    true -> {
+                        match publish && replacement != original {
+                            true -> {
+                                fields[index].value_expr_index = replacement;
+                            },
+                            false -> {}
+                        };
+                        fold_fields(fields, index + 1, expressions, bindings, ordered, publish, changed || replacement != original)
                     }
                 }
             }
         }
+    }
+}
+
+// Field offsets are zero-based. The expression count denotes an unresolved field.
+machine field_value(
+    expressions: @[ExprNodeRow],
+    original: u64,
+    bindings: @[ClosedValueOperand],
+    ordered: bool
+) -> u64 {
+    transition original < expressions.length {
+        false -> expressions.length,
+        true -> {
+            let node: ExprNodeRow = expressions[original];
+            transition {
+                node.kind == EXPR_KIND_INTEGER || node.kind == EXPR_KIND_BOOLEAN -> original,
+                node.kind != EXPR_KIND_NAME || node.symbol == 0 || node.has_static_application || node.member_count != 1 -> expressions.length,
+                _ -> {
+                    let slot: u64 = find_closed_operand(bindings, ordered, node.symbol);
+                    transition slot < bindings.length {
+                        false -> expressions.length,
+                        true -> materialized_field(expressions, bindings[slot])
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine materialized_field(
+    expressions: @[ExprNodeRow],
+    operand: ClosedValueOperand
+) -> u64 {
+    let target: u64 = operand.aggregate_offset;
+    transition {
+        target >= expressions.length -> expressions.length,
+        expressions[target].kind != operand.value_kind -> expressions.length,
+        operand.value_kind == EXPR_KIND_INTEGER && expressions[target].integer_value == operand.integer_value -> target,
+        operand.value_kind == EXPR_KIND_BOOLEAN && expressions[target].bool_value == operand.bool_value -> target,
+        operand.value_kind == EXPR_KIND_STRUCT_LITERAL || operand.value_kind == EXPR_KIND_ARRAY_LITERAL -> target,
+        _ -> expressions.length
     }
 }
 

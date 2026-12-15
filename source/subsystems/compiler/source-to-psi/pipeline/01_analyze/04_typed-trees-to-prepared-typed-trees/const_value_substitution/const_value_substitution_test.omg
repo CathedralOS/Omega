@@ -243,6 +243,58 @@ public machine test_no_projection_fast_path_and_chained_projection_folding()
     assert_true(chained[6u64].kind == |cvs|::EXPR_KIND_INTEGER && chained[6u64].integer_value == 200u64);
 }
 
+public machine test_aggregate_substitution_keeps_fields_until_every_value_resolves()
+    satisfies Stage04ConstValueSubstitutionTests::run
+    crashes? Trap
+{
+    let expressions: [|cvs|::ExprNodeRow; 4] = [
+        plain_expr(|cvs|::EXPR_KIND_INTEGER, 17),
+        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 10, member_count: 1, .. },
+        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_NAME, symbol: 20, member_count: 1, .. },
+        |cvs|::ExprNodeRow { kind: |cvs|::EXPR_KIND_BOOLEAN, bool_value: true, .. }
+    ];
+    mutable fields: [|cvs|::StructFieldRow; 3] = [
+        |cvs|::StructFieldRow { field_symbol: 7, value_expr_index: 1 },
+        |cvs|::StructFieldRow { field_symbol: 8, value_expr_index: 2 },
+        |cvs|::StructFieldRow { field_symbol: 9, value_expr_index: 4 }
+    ];
+    mutable operands: [|cvs|::ClosedValueOperand; 2] = [
+        |cvs|::ClosedValueOperand {
+            parameter_symbol: 10,
+            has_closed_value: true,
+            value_kind: |cvs|::EXPR_KIND_INTEGER,
+            integer_value: 17,
+            aggregate_offset: 0,
+            ..
+        },
+        |cvs|::ClosedValueOperand {
+            parameter_symbol: 20,
+            has_closed_value: true,
+            value_kind: |cvs|::EXPR_KIND_BOOLEAN,
+            bool_value: true,
+            aggregate_offset: 4,
+            ..
+        }
+    ];
+    let pending: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 1);
+    assert_true(!pending.all_resolved && !pending.changed && fields[0].value_expr_index == 1 && fields[1].value_expr_index == 2);
+    let missing: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 2);
+    assert_true(!missing.all_resolved && !missing.changed && fields[0].value_expr_index == 1 && fields[1].value_expr_index == 2);
+    operands[1].aggregate_offset = 0;
+    let wrong_kind: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 2);
+    assert_true(!wrong_kind.all_resolved && !wrong_kind.changed && fields[0].value_expr_index == 1);
+    operands[1].aggregate_offset = 3;
+    operands[1].bool_value = false;
+    let wrong_value: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 2);
+    assert_true(!wrong_value.all_resolved && !wrong_value.changed && fields[0].value_expr_index == 1);
+    operands[1].bool_value = true;
+    let invalid_field: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 3, @expressions[..], @operands[..], 2);
+    assert_true(!invalid_field.all_resolved && !invalid_field.changed && fields[0].value_expr_index == 1 && fields[1].value_expr_index == 2);
+    let complete: |cvs|::AggregateFoldResult = |cvs|::fold_struct_fields_in_place(@mutable fields[..], 2, @expressions[..], @operands[..], 2);
+    assert_true(complete.all_resolved && complete.changed && fields[0].value_expr_index == 0 && fields[1].value_expr_index == 3);
+    assert_true(fields[0].field_symbol == 7 && fields[1].field_symbol == 8 && fields[2].value_expr_index == 4);
+}
+
 public machine test_in_place_struct_folding_and_exact_const_binary_checks()
     satisfies Stage04ConstValueSubstitutionTests::run
     crashes? Trap
