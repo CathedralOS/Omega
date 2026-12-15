@@ -53,6 +53,7 @@ data LowerWorkItem [copy] {
 }
 
 data LowerWorkStack {
+    machine_result: u32;
     items: [LowerWorkItem; WORKLIST_CAP];
     len: u64;
 }
@@ -327,6 +328,8 @@ machine dispatch_exit(
                 _ -> 0u8
             };
             match tables.statements.targets[t - 1] {
+                // An empty block is a terminal unit exit with no expression handle.
+                |flow|::TransitionTargetNode::Terminal -> BooleanExit { selector: selector, .. },
                 |flow|::TransitionTargetNode::Value { expression } -> {
                     let index: u64 = expression.arena_index as u64;
                     match expression.generation == generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
@@ -370,6 +373,7 @@ machine expand_boolean_dispatch(
                         subject.arena_index == 0 || subject.arena_index as u64 > tables.expressions.count || subject.generation != generation || get_expr_type(typed, subject) != |tside|::TYPE_BOOL ->
                             false,
                         first.selector == 0 || second.selector == 0 || first.selector == second.selector -> false,
+                        stack.machine_result != |tside|::TYPE_UNIT && (first.target.arena_index == 0 || second.target.arena_index == 0) -> false,
                         _ -> {
                             let when_true: |rel|::PageHandle = match first.selector == 2 {
                                 true -> first.target,
@@ -399,7 +403,7 @@ machine expand_boolean_dispatch(
         stack: @mutable LowerWorkStack,
         program: @mutable |lpir|::LoweredProgram
     ) {
-        push_work(stack, WORK_RETURN_EXPR, target, 0, program);
+        push_work_ext(stack, WORK_RETURN_EXPR, target, |rel|::PageHandle { .. }, 0, 0, program);
         push_work(stack, WORK_EXPR_EXPAND, target, 0, program);
         push_work_ext(stack, WORK_SWITCH_BLOCK, |rel|::PageHandle { .. }, |rel|::PageHandle { .. }, block, 0, program);
     }
@@ -1943,6 +1947,7 @@ machine lower_single_machine(
                     zero_expr_values(@mutable val_map, 0u64);
                     mutable stack: LowerWorkStack;
                     stack.len = 0u64;
+                    stack.machine_result = ret_ty;
 
                     // If the final statement is an expression statement, emit TERM_RETURN for it.
                     let stmts: |rel|::PageHandleSpan = declaration.statements;
