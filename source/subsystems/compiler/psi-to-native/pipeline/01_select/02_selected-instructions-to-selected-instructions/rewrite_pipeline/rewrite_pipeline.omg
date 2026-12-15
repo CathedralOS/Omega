@@ -36,6 +36,369 @@ data ConstantTrackTable {
     has_const_flags: bool;
     const_cmp_lhs: u64;
     const_cmp_rhs: u64;
+    has_imm_def: [bool; 64];
+    imm_def_opcode: [u8; 64];
+    imm_def_src: [u64; 64];
+    imm_def_imm: [u64; 64];
+    imm_def_shift: [u8; 64];
+}
+
+data ImmReassocResult [copy] {
+    matched: bool;
+    opcode: u8;
+    src_vreg: u64;
+    imm: u64;
+    shift: u8;
+}
+
+machine invalidate_imm_defs_for_vreg(
+    constants: @mutable ConstantTrackTable,
+    written_vreg: u64
+) {
+    invalidate_loop(constants, written_vreg, 0u64);
+
+    machine invalidate_loop(
+        table: @mutable ConstantTrackTable,
+        target_vreg: u64,
+        vreg_index: u64
+    )
+        requires vreg_index <= MAX_REWRITE_VREGS
+        terminates by MAX_REWRITE_VREGS - vreg_index
+    {
+        transition vreg_index < MAX_REWRITE_VREGS {
+            false -> {},
+            true -> {
+                match table.has_imm_def[vreg_index] && (vreg_index == target_vreg || table.imm_def_src[vreg_index] == target_vreg) {
+                    true -> {
+                        table.has_imm_def[vreg_index] = false;
+                    },
+                    false -> {}
+                };
+                invalidate_loop(table, target_vreg, vreg_index + 1u64)
+            }
+        }
+    }
+}
+
+machine imm_fits_for_ri_opcode(
+    opcode: u8,
+    imm_val: u64,
+    is_x64: bool
+) -> bool {
+    match is_x64 {
+        true -> imm_val <= 2147483647u64,
+        false ->
+            match opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI {
+                true -> imm_val <= 4095u64,
+                false -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val).present
+            }
+    }
+}
+
+machine opcode_is_imm_def_trackable(
+    opcode: u8,
+    aux_kind: u8
+) -> bool {
+    ((opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI) && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING) || opcode == |selected_ir|::SEL_OP_AND_RI
+        || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RI
+        || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U32
+}
+
+machine try_reassociate_imm_chain(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable,
+    is_x64: bool
+) -> ImmReassocResult {
+    let no_match: ImmReassocResult = ImmReassocResult {
+        matched: false,
+        opcode: 0u8,
+        src_vreg: 0u64,
+        imm: 0u64,
+        shift: 0u8
+    };
+    let mid: u64 = inst.source_left_vreg;
+    transition mid < MAX_REWRITE_VREGS && constants.has_imm_def[mid] && !inst.writes_flags {
+        false -> no_match,
+        true -> {
+            let op1: u8 = constants.imm_def_opcode[mid];
+            let base: u64 = constants.imm_def_src[mid];
+            let c1: u64 = constants.imm_def_imm[mid];
+            let s1: u8 = constants.imm_def_shift[mid];
+            let op2: u8 = inst.opcode;
+            let c2: u64 = inst.immediate_value;
+            let s2: u8 = inst.shift_amount;
+            let wrap2: bool = inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+            let is_and1: bool = op1 == |selected_ir|::SEL_OP_AND_RI || op1 == |selected_ir|::SEL_OP_AND_MASK;
+            let is_and2: bool = op2 == |selected_ir|::SEL_OP_AND_RI || op2 == |selected_ir|::SEL_OP_AND_MASK;
+            match {
+                // 1. Wrapping ADD_RI / SUB_RI chains.
+                op1 == |selected_ir|::SEL_OP_ADD_RI && op2 == |selected_ir|::SEL_OP_ADD_RI && wrap2 -> {
+                    let sum: u64 = c1 +% c2;
+                    match {
+                        sum == 0u64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_ADD_RI, sum, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ADD_RI,
+                                src_vreg: base,
+                                imm: sum,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_SUB_RI && op2 == |selected_ir|::SEL_OP_SUB_RI && wrap2 -> {
+                    let sum: u64 = c1 +% c2;
+                    match {
+                        sum == 0u64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_SUB_RI, sum, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_SUB_RI,
+                                src_vreg: base,
+                                imm: sum,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_ADD_RI && op2 == |selected_ir|::SEL_OP_SUB_RI && wrap2 ->
+                    match {
+                        c1 == c2 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        c1 > c2 && imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_ADD_RI, c1 - c2, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ADD_RI,
+                                src_vreg: base,
+                                imm: c1 - c2,
+                                shift: 0u8
+                            },
+                        c2 > c1 && imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_SUB_RI, c2 - c1, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_SUB_RI,
+                                src_vreg: base,
+                                imm: c2 - c1,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    },
+                op1 == |selected_ir|::SEL_OP_SUB_RI && op2 == |selected_ir|::SEL_OP_ADD_RI && wrap2 ->
+                    match {
+                        c1 == c2 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        c2 > c1 && imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_ADD_RI, c2 - c1, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ADD_RI,
+                                src_vreg: base,
+                                imm: c2 - c1,
+                                shift: 0u8
+                            },
+                        c1 > c2 && imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_SUB_RI, c1 - c2, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_SUB_RI,
+                                src_vreg: base,
+                                imm: c1 - c2,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    },
+                // 2. Bitwise AND/OR/XOR chains.
+                is_and1 && is_and2 -> {
+                    let combined: u64 = c1 & c2;
+                    match {
+                        combined == 0u64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                src_vreg: 0u64,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        combined == 255u64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ZEXT_U8,
+                                src_vreg: base,
+                                imm: 255u64,
+                                shift: 0u8
+                            },
+                        combined == 65535u64 ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ZEXT_U16,
+                                src_vreg: base,
+                                imm: 65535u64,
+                                shift: 0u8
+                            },
+                        combined == 4294967295u64 ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ZEXT_U32,
+                                src_vreg: base,
+                                imm: 4294967295u64,
+                                shift: 0u8
+                            },
+                        imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_AND_RI, combined, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_AND_RI,
+                                src_vreg: base,
+                                imm: combined,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_OR_RI && op2 == |selected_ir|::SEL_OP_OR_RI -> {
+                    let combined: u64 = c1 | c2;
+                    match {
+                        combined == ALL_ONES_U64 ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                src_vreg: 0u64,
+                                imm: ALL_ONES_U64,
+                                shift: 0u8
+                            },
+                        imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_OR_RI, combined, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_OR_RI,
+                                src_vreg: base,
+                                imm: combined,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_XOR_RI && op2 == |selected_ir|::SEL_OP_XOR_RI -> {
+                    let combined: u64 = c1 ^ c2;
+                    match {
+                        combined == 0u64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_XOR_RI, combined, is_x64) ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_XOR_RI,
+                                src_vreg: base,
+                                imm: combined,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    }
+                },
+                // 3. Shift-immediate chains (SHL_RI, SHR_U_RI, SHR_S_RI).
+                op1 == |selected_ir|::SEL_OP_SHL_RI && op2 == |selected_ir|::SEL_OP_SHL_RI && s1 < 64u8 && s2 < 64u8 -> {
+                    let total_shift: u64 = (s1 as u64) + (s2 as u64);
+                    match total_shift < 64u64 {
+                        true -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_SHL_RI,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: total_shift as u8
+                            },
+                        false -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                src_vreg: 0u64,
+                                imm: 0u64,
+                                shift: 0u8
+                            }
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_SHR_U_RI && op2 == |selected_ir|::SEL_OP_SHR_U_RI && s1 < 64u8 && s2 < 64u8 -> {
+                    let total_shift: u64 = (s1 as u64) + (s2 as u64);
+                    match total_shift < 64u64 {
+                        true -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_SHR_U_RI,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: total_shift as u8
+                            },
+                        false -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                src_vreg: 0u64,
+                                imm: 0u64,
+                                shift: 0u8
+                            }
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_SHR_S_RI && op2 == |selected_ir|::SEL_OP_SHR_S_RI && s1 < 64u8 && s2 < 64u8 -> {
+                    let total_shift: u64 = (s1 as u64) + (s2 as u64);
+                    let clamped_shift: u8 = match total_shift < 64u64 {
+                        true -> total_shift as u8,
+                        false -> 63u8
+                    };
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: clamped_shift
+                    }
+                },
+                // 4. Zero-extension idempotence and redundant widening.
+                op2 == |selected_ir|::SEL_OP_ZEXT_U8 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_ZEXT_U8,
+                        src_vreg: base,
+                        imm: 255u64,
+                        shift: 0u8
+                    },
+                op2 == |selected_ir|::SEL_OP_ZEXT_U16 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        src_vreg: mid,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                op2 == |selected_ir|::SEL_OP_ZEXT_U32 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        src_vreg: mid,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                _ -> no_match
+            }
+        }
+    }
 }
 
 data LvnLookupResult [copy] {
@@ -484,6 +847,7 @@ machine clear_constant_track(
                 table.has_copy_of[vreg_index] = false;
                 table.copy_of[vreg_index] = 0u64;
                 table.lvn_valid[vreg_index] = false;
+                table.has_imm_def[vreg_index] = false;
                 clear_loop(table, vreg_index + 1u64)
             },
             false -> {}
@@ -998,6 +1362,20 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
+                    // 2f. Reassociate chained RI / shift-RI / ZEXT operations and cancel inverse pairs.
+                    let reassoc_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                    let reassoc: ImmReassocResult = try_reassociate_imm_chain(reassoc_cand, constants, addr_arch == |addr_mode|::ARCH_X86_64);
+                    match reassoc.matched {
+                        true -> {
+                            program.instructions[cursor].opcode = reassoc.opcode;
+                            program.instructions[cursor].source_left_vreg = reassoc.src_vreg;
+                            program.instructions[cursor].source_right_vreg = 0u64;
+                            program.instructions[cursor].immediate_value = reassoc.imm;
+                            program.instructions[cursor].shift_amount = reassoc.shift;
+                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                        },
+                        false -> {}
+                    };
                     // 3. Validate and fold addressing modes on memory operations (`address_mode_fold` + `address_fold`).
                     mutable mem_status: u32 = |selected_ir|::REWRITE_OK;
                     match inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM {
@@ -1080,6 +1458,18 @@ machine rewrite_block_instructions_loop(
                                 true -> {
                                     invalidate_copy_aliases_of(constants, final_inst.destination_vreg);
                                     invalidate_lvn_for_vreg(constants, final_inst.destination_vreg);
+                                    invalidate_imm_defs_for_vreg(constants, final_inst.destination_vreg);
+                                    match opcode_is_imm_def_trackable(final_inst.opcode, final_inst.auxiliary_kind) && final_inst.destination_vreg < MAX_REWRITE_VREGS
+                                            && final_inst.destination_vreg != final_inst.source_left_vreg {
+                                        true -> {
+                                            constants.has_imm_def[final_inst.destination_vreg] = true;
+                                            constants.imm_def_opcode[final_inst.destination_vreg] = final_inst.opcode;
+                                            constants.imm_def_src[final_inst.destination_vreg] = final_inst.source_left_vreg;
+                                            constants.imm_def_imm[final_inst.destination_vreg] = final_inst.immediate_value;
+                                            constants.imm_def_shift[final_inst.destination_vreg] = final_inst.shift_amount;
+                                        },
+                                        false -> {}
+                                    };
                                     match opcode_is_cse_eligible(final_inst.opcode) && !final_inst.writes_flags && constants.lvn_count < MAX_REWRITE_VREGS {
                                         true -> {
                                             let rec_comm: bool = opcode_is_commutative_rr(final_inst.opcode);
