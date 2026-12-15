@@ -117,8 +117,10 @@ machine index_roots(
                         _ -> false
                     };
                     |natural_ranking|::check_supply(source, roots, @declaration, machine_sym, installed, resolved);
-                    match resolved.demand_imported_bodies && module_scope != |rside|::ROOT_SYMBOL && !(origin in PageOrigin::BuildNamespace) && !(origin in PageOrigin::PreludeModule)
-                            && (!declaration.bodyless || declaration.boundary) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
+                    // The installed vocabulary shares the entry scope, but its
+                    // machines belong to the toolchain just like named imports.
+                    match resolved.demand_imported_bodies && (module_scope != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude) && (!declaration.bodyless
+                            || declaration.boundary) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
                         true -> {
                             resolved.machine_bodies[(machine_sym - 1) as u64] = |rside|::MachineBody::Deferred;
                         },

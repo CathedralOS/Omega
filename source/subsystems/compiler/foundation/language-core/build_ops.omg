@@ -56,6 +56,14 @@ public machine selection_protocol_requirement_name(
     }
 }
 
+public machine selection_protocol_uses_target(
+    protocol: u8
+) -> bool
+    reaches none
+{
+    protocol == SEL_PROTO_BIND_NATIVE || protocol == SEL_PROTO_EXPORT_NATIVE || protocol == SEL_PROTO_SELECT_PROVIDER
+}
+
 public machine selection_protocol_prepares(
     op: u8
 ) -> bool

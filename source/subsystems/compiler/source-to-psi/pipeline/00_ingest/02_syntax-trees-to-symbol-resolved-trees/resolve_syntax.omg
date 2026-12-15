@@ -2102,6 +2102,18 @@ machine resolve_namespace_call(
                                         !op.found || |build_ops|::build_op_uses_tests_facet(op.op) || !|build_ops|::build_op_has_designated_operands(op.op) ->
                                             record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
                                         _ -> {
+                                            // Designated calls have implicit helper edges even
+                                            // though their targets are absent from the syntax.
+                                            let receiver: u32 = resolved.selection_receiver;
+                                            request_body(resolved, receiver, false);
+                                            let recording: |build_ops|::ProductRecordingOperation = |build_ops|::build_op_product_recording_operation(op.op);
+                                            match recording.found && (call.arguments.count as u64) == recording.ordinary_operand_count && |build_ops|::selection_protocol_uses_target(recording.protocol_op) {
+                                                true -> {
+                                                    let target: u32 = resolved.selection_target;
+                                                    request_body(resolved, target, false);
+                                                },
+                                                false -> {}
+                                            };
                                             resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op.op };
                                         }
                                     };
@@ -3191,6 +3203,8 @@ machine resolve_statement_call(
                     // A bare implementation name denotes a Product path unless
                     // the running Build binds it as a value.
                     let runtime: bool = description && (!path || local_value(source, tables, implementation, scope, resolved));
+                    let receiver: u32 = resolved.selection_receiver;
+                    request_body(resolved, receiver, false);
                     resolved.call_routes[at - 1].kind = match runtime {
                         true -> |rside|::CALL_ROOT_DESCRIPTION,
                         false -> |rside|::CALL_ROOT_PATH
