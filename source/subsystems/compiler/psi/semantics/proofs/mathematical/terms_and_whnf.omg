@@ -49,6 +49,7 @@ public const KERNEL_ERR_STACK_OVERFLOW: u8 = 3u8;
 public const KERNEL_ERR_STEP_CEILING: u8 = 4u8;
 public const KERNEL_ERR_UNKNOWN_DECL: u8 = 5u8;
 public const KERNEL_ERR_OVERFLOW: u8 = 6u8;
+public const ASSUMPTION_CLOSURE_ERR: u64 = 18446744073709551615u64;
 
 public data TermNode [copy] {
     tag: u8;
@@ -262,11 +263,20 @@ public machine term_shift(
     amount: u32
 ) -> TermOpResult {
     match amount == 0u32 {
-        true -> TermOpResult {
-                status: KERNEL_OK,
-                handle: root,
-                next_len: len,
-                budget: budget_default()
+        true ->
+            match root < len && (root as u64) < nodes.length {
+                true -> TermOpResult {
+                        status: KERNEL_OK,
+                        handle: root,
+                        next_len: len,
+                        budget: budget_default()
+                    },
+                _ -> TermOpResult {
+                        status: KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: budget_default()
+                    }
             },
         _ -> {
             mutable w_kind: [u8; 64];
@@ -296,8 +306,7 @@ public machine term_shift(
                 buf[slot_index] = 0u8;
                 zero_u8(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -313,8 +322,7 @@ public machine term_shift(
                 buf[slot_index] = 0u32;
                 zero_u32(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -639,8 +647,7 @@ machine term_remap(
                 buf[slot_index] = 0u8;
                 zero_u8(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -656,8 +663,7 @@ machine term_remap(
                 buf[slot_index] = 0u32;
                 zero_u32(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -806,10 +812,10 @@ machine term_remap(
                                             TermNode {
                                                 tag: TERM_CONSTANT,
                                                 payload: node.payload + param,
-                                                c0: 0u32,
-                                                c1: 0u32,
-                                                c2: 0u32,
-                                                c3: 0u32
+                                                c0: node.c0,
+                                                c1: node.c1,
+                                                c2: node.c2,
+                                                c3: node.c3
                                             }
                                         );
                                         match pushed.status != KERNEL_OK {
@@ -1114,11 +1120,20 @@ public machine term_relocate_constants(
     offset: u32
 ) -> TermOpResult {
     match offset == 0u32 {
-        true -> TermOpResult {
-                status: KERNEL_OK,
-                handle: root,
-                next_len: len,
-                budget: budget_default()
+        true ->
+            match root < len && (root as u64) < nodes.length {
+                true -> TermOpResult {
+                        status: KERNEL_OK,
+                        handle: root,
+                        next_len: len,
+                        budget: budget_default()
+                    },
+                _ -> TermOpResult {
+                        status: KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: len,
+                        budget: budget_default()
+                    }
             },
         _ -> term_remap(nodes, len, root, 2u8, 0u32, offset)
     }
@@ -1168,8 +1183,7 @@ public machine weak_head_normalize(
                 buf[slot_index] = 0u32;
                 zero_u32(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1185,8 +1199,7 @@ public machine weak_head_normalize(
                 buf[slot_index] = 0u64;
                 zero_u64(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1502,14 +1515,19 @@ public machine assumption_closure_count(
     decls: @[Declaration],
     root_terms: @[u32]
 ) -> u64 {
-    mutable seen_terms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable seen_decls: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable t_stack: [u32; 64];
-    mutable d_stack: [u32; 64];
-    zero_u32(@mutable t_stack[..], 0u64);
-    zero_u32(@mutable d_stack[..], 0u64);
-    let tsp0: u64 = seed_roots(root_terms, @mutable t_stack, 0u64, 0u64);
-    run(nodes, len, decls, @mutable seen_terms, @mutable seen_decls, @mutable t_stack, tsp0, @mutable d_stack, 0u64, 0u64, 4096u64)
+    match root_terms.length > MAX_TERM_STACK {
+        true -> ASSUMPTION_CLOSURE_ERR,
+        _ -> {
+            mutable seen_terms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+            mutable seen_decls: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+            mutable t_stack: [u32; 64];
+            mutable d_stack: [u32; 64];
+            zero_u32(@mutable t_stack[..], 0u64);
+            zero_u32(@mutable d_stack[..], 0u64);
+            let tsp0: u64 = seed_roots(root_terms, @mutable t_stack, 0u64, 0u64);
+            run(nodes, len, decls, @mutable seen_terms, @mutable seen_decls, @mutable t_stack, tsp0, @mutable d_stack, 0u64, 0u64, 4096u64)
+        }
+    }
 
     machine zero_u32(
         buf: @mutable [u32],
@@ -1523,8 +1541,7 @@ public machine assumption_closure_count(
                 buf[slot_index] = 0u32;
                 zero_u32(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1550,18 +1567,15 @@ public machine assumption_closure_count(
     machine mark_bit256(
         bits: @mutable [u64; 4],
         idx: u64
-    ) -> bool {
-        match idx >= 256u64 {
-            true -> false,
-            _ -> {
-                let w: u64 = idx / 64u64;
-                let b: u64 = idx % 64u64;
-                let mask: u64 = 1u64 << b;
-                let fresh: bool = (bits[w] & mask) == 0u64;
-                bits[w] = bits[w] | mask;
-                fresh
-            }
-        }
+    ) -> bool
+        requires idx < 256u64
+    {
+        let w: u64 = idx / 64u64;
+        let b: u64 = idx % 64u64;
+        let mask: u64 = 1u64 << b;
+        let fresh: bool = (bits[w] & mask) == 0u64;
+        bits[w] = bits[w] | mask;
+        fresh
     }
 
     machine run(
@@ -1581,47 +1595,93 @@ public machine assumption_closure_count(
         terminates by remaining_steps
     {
         transition remaining_steps == 0u64 {
-            true -> count,
+            true -> ASSUMPTION_CLOSURE_ERR,
             _ -> {
                 transition tsp > 0u64 {
                     true -> {
                         let ntsp: u64 = tsp - 1u64;
                         let h: u32 = t_stack[ntsp];
                         let hi: u64 = h as u64;
-                        match h < len && hi < nodes.length && mark_bit256(seen_terms, hi) {
-                            true -> {
-                                let n: TermNode = nodes[hi];
-                                match n.tag == TERM_CONSTANT {
+                        match h >= len || hi >= nodes.length || hi >= 256u64 {
+                            true -> ASSUMPTION_CLOSURE_ERR,
+                            _ ->
+                                match mark_bit256(seen_terms, hi) {
                                     true -> {
-                                        let di: u64 = n.payload as u64;
-                                        match di < decls.length && dsp < MAX_TERM_STACK && mark_bit256(seen_decls, di) {
-                                            true -> {
-                                                d_stack[dsp] = n.payload;
-                                                run(
-                                                    nodes,
-                                                    len,
-                                                    decls,
-                                                    seen_terms,
-                                                    seen_decls,
-                                                    t_stack,
-                                                    ntsp,
-                                                    d_stack,
-                                                    dsp + 1u64,
-                                                    count,
-                                                    remaining_steps - 1u64
-                                                )
-                                            },
-                                            _ -> run(nodes, len, decls, seen_terms, seen_decls, t_stack, ntsp, d_stack, dsp, count, remaining_steps - 1u64)
+                                        let n: TermNode = nodes[hi];
+                                        match n.tag == TERM_DUMMY || n.tag > TERM_CONSTANT {
+                                            true -> ASSUMPTION_CLOSURE_ERR,
+                                            _ ->
+                                                match n.tag == TERM_CONSTANT {
+                                                    true -> {
+                                                        let di: u64 = n.payload as u64;
+                                                        match di >= decls.length || di >= 256u64 {
+                                                            true -> ASSUMPTION_CLOSURE_ERR,
+                                                            _ ->
+                                                                match mark_bit256(seen_decls, di) {
+                                                                    true ->
+                                                                        match dsp < MAX_TERM_STACK {
+                                                                            true -> {
+                                                                                d_stack[dsp] = n.payload;
+                                                                                run(
+                                                                                    nodes,
+                                                                                    len,
+                                                                                    decls,
+                                                                                    seen_terms,
+                                                                                    seen_decls,
+                                                                                    t_stack,
+                                                                                    ntsp,
+                                                                                    d_stack,
+                                                                                    dsp + 1u64,
+                                                                                    count,
+                                                                                    remaining_steps - 1u64
+                                                                                )
+                                                                            },
+                                                                            _ -> ASSUMPTION_CLOSURE_ERR
+                                                                        },
+                                                                    _ ->
+                                                                        run(
+                                                                            nodes,
+                                                                            len,
+                                                                            decls,
+                                                                            seen_terms,
+                                                                            seen_decls,
+                                                                            t_stack,
+                                                                            ntsp,
+                                                                            d_stack,
+                                                                            dsp,
+                                                                            count,
+                                                                            remaining_steps - 1u64
+                                                                        )
+                                                                }
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        let arity: u64 = term_child_count(n.tag);
+                                                        match ntsp + arity > MAX_TERM_STACK {
+                                                            true -> ASSUMPTION_CLOSURE_ERR,
+                                                            _ -> {
+                                                                let next_tsp: u64 = push_node_children(n, arity, 0u64, t_stack, ntsp);
+                                                                run(
+                                                                    nodes,
+                                                                    len,
+                                                                    decls,
+                                                                    seen_terms,
+                                                                    seen_decls,
+                                                                    t_stack,
+                                                                    next_tsp,
+                                                                    d_stack,
+                                                                    dsp,
+                                                                    count,
+                                                                    remaining_steps - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                         }
                                     },
-                                    _ -> {
-                                        let arity: u64 = term_child_count(n.tag);
-                                        let next_tsp: u64 = push_node_children(n, arity, 0u64, t_stack, ntsp);
-                                        run(nodes, len, decls, seen_terms, seen_decls, t_stack, next_tsp, d_stack, dsp, count, remaining_steps - 1u64)
-                                    }
+                                    _ -> run(nodes, len, decls, seen_terms, seen_decls, t_stack, ntsp, d_stack, dsp, count, remaining_steps - 1u64)
                                 }
-                            },
-                            _ -> run(nodes, len, decls, seen_terms, seen_decls, t_stack, ntsp, d_stack, dsp, count, remaining_steps - 1u64)
                         }
                     },
                     _ ->
@@ -1647,7 +1707,7 @@ public machine assumption_closure_count(
                                         };
                                         run(nodes, len, decls, seen_terms, seen_decls, t_stack, tsp2, d_stack, ndsp, next_count, remaining_steps - 1u64)
                                     },
-                                    _ -> run(nodes, len, decls, seen_terms, seen_decls, t_stack, tsp, d_stack, ndsp, count, remaining_steps - 1u64)
+                                    _ -> ASSUMPTION_CLOSURE_ERR
                                 }
                             },
                             _ -> count
