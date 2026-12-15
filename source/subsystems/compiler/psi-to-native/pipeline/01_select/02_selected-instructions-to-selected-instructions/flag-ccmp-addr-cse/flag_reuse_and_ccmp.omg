@@ -310,10 +310,11 @@ public machine fold_block_flag_reuse(
                         ),
                     false -> {
                         // 1. Try bool-compare flag-reuse fold
-                        let is_bool_cmp: bool = !row.is_protected && (row.kind == 3u8 || (row.kind == 2u8 && (row.imm_val == 0u64 || row.imm_val == 1u64)));
+                        let is_bool_cmp: bool = !row.is_protected && row.writes_nzcv && (row.kind == 3u8 || (row.kind == 2u8 && (row.imm_val == 0u64
+                            || row.imm_val == 1u64)));
                         let nonzero_is_true: bool = row.kind == 3u8 || row.imm_val == 0u64;
                         let op0_idx: u64 = row.op0 as u64;
-                        let has_bool_prod: bool = is_bool_cmp && op0_idx < bool_stamps.length && bool_stamps[op0_idx] == bool_gen;
+                        let has_bool_prod: bool = is_bool_cmp && op0_idx < bool_stamps.length && bool_stamps[op0_idx] == bool_gen && bool_conds[op0_idx] <= 9u8;
                         let can_fold_bool: bool = match has_bool_prod {
                             true -> scan_select_targets(@insts[..], pos + 1u64, term_reads_nzcv) == 1u8,
                             false -> false
@@ -364,8 +365,9 @@ public machine fold_block_flag_reuse(
                             },
                             false -> {
                                 // 2. Try duplicate consecutive compare elision
-                                let is_dup_cmp: bool = !row.is_protected && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8) && row.kind == live_cmp_kind
-                                    && row.op0 == live_cmp_op0 && (row.kind != 1u8 || row.op1 == live_cmp_op1) && (row.kind != 2u8 || row.imm_val == live_cmp_imm);
+                                let is_dup_cmp: bool = !row.is_protected && row.writes_nzcv && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8)
+                                    && row.kind == live_cmp_kind && row.op0 == live_cmp_op0 && (row.kind != 1u8 || row.op1 == live_cmp_op1) && (row.kind != 2u8
+                                    || row.imm_val == live_cmp_imm);
                                 match is_dup_cmp {
                                     true -> {
                                         insts[pos] = FlagReuseInst {
@@ -674,7 +676,8 @@ public machine plan_ccmp_chain_fold(
                 false -> q.sel_cond
             }
     };
-    match op == 0u8 || q.chain_len == 4294967295u32 {
+    match op == 0u8 || q.sel_cond > 9u8 || q.chain_head_cond > 9u8 || q.chain_out_cond > 9u8 || q.chain_uniform_op > 2u8 || q.chain_len == 0u32
+            || q.chain_len == 4294967295u32 {
         true -> empty_ccmp_plan(),
         false -> {
             // Try Case A: keep chain1 first, rewrite cmp2 -> ccmp
