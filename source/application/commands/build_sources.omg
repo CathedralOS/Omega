@@ -23,9 +23,9 @@ public data Workspace {
     files: [|custody|::SourceFile; FILE_CAPACITY];
     selection: |sources|::SourceSelection;
     prepared: |prelude|::PreparedSources;
-    typed_pages: [|typing|::TypedPage; 2];
+    typed_pages: [|typing|::TypedPage; FILE_CAPACITY];
     entry_binding: |resolver|::ResolvedPage;
-    declaration_binding: [|resolver|::ResolvedPage; 1];
+    additional_bindings: [|resolver|::ResolvedPage; |prelude|::PRELUDE_UNIT_COUNT];
     additional: [|batch|::ParsedSource; |prelude|::PRELUDE_UNIT_COUNT];
 }
 
@@ -136,8 +136,8 @@ public machine prepare(
     }
 }
 
-// Only the declaration page shares the entry module. Each named namespace
-// has its own roots and must never leak free machines into this scope.
+// Only the declaration page shares the entry module. Keep the remaining
+// pages in selection order so each import resolves in its own file scope.
 public machine resolve_entry(
     roots: @|parser|::ParsedRootItems,
     inputs: @mutable Workspace,
@@ -146,23 +146,29 @@ public machine resolve_entry(
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let units: |prelude|::PreludeSources = inputs.prepared.units;
-    let declarations: u64 = match units.count == 0 {
+    let count: u64 = units.count;
+    let import_count: u64 = inputs.prepared.import_count;
+    let declarations: u64 = match count == 0 {
         true -> 0,
         false -> 1
     };
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
-        units.has_alias || (units.count > 0 && units.source_ids[0] != 1) || declarations > inputs.additional.length ->
-            |resolver|::ModuleResult::InvalidPage { index: 1 },
+        count > inputs.additional.length || import_count > inputs.prepared.imports.length -> |resolver|::ModuleResult::Capacity,
+        inputs.prepared.file_count - 1 != count || !|prelude|::prelude_selected(@units, @inputs.selection) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
+        units.has_alias || (count > 0 && units.source_ids[0] != 1) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
+        (count == 0 && import_count != 0) || (count > 0 && import_count != inputs.prepared.imports.length) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
         _ ->
-            |resolver|::resolve_with_entry(
+            |resolver|::resolve_imported_with_entry(
                 @inputs.pool[..length],
                 0,
                 roots,
                 @inputs.pool[..used],
-                @inputs.additional[..declarations],
+                @inputs.additional[..count],
+                declarations,
+                @inputs.prepared.imports[..import_count],
                 @mutable inputs.entry_binding,
-                @mutable inputs.declaration_binding[..],
+                @mutable inputs.additional_bindings[..],
                 resolved
             )
     }
@@ -176,12 +182,9 @@ public machine type_entry(
 ) -> |typing|::ModuleResult {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
-    let declarations: u64 = match inputs.prepared.units.count == 0 {
-        true -> 0,
-        false -> 1
-    };
+    let count: u64 = inputs.prepared.units.count;
     transition {
-        length > used || used > inputs.pool.length || declarations > inputs.additional.length || declarations > inputs.declaration_binding.length ->
+        inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length || count > inputs.additional.length || count > inputs.additional_bindings.length ->
             |typing|::ModuleResult::Capacity,
         _ ->
             |typing|::type_with_entry(
@@ -189,8 +192,8 @@ public machine type_entry(
                 roots,
                 @inputs.entry_binding,
                 @inputs.pool[..used],
-                @inputs.additional[..declarations],
-                @inputs.declaration_binding[..declarations],
+                @inputs.additional[..count],
+                @inputs.additional_bindings[..count],
                 resolved,
                 typed,
                 @mutable inputs.typed_pages[..]
