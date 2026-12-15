@@ -20,8 +20,8 @@ impl Op {
     }
 }
 
-#[derive(Clone, Debug)]
-enum Tree {
+#[derive(Clone, Copy, Debug)]
+enum FlatTreeNode {
     Load {
         base: VirtualRegisterId,
         offset: u32,
@@ -30,46 +30,75 @@ enum Tree {
     },
     Binary {
         op: Op,
-        left: Box<Tree>,
-        right: Box<Tree>,
+        left: u16,
+        right: u16,
     },
 }
 
-impl Tree {
-    fn matches_lane(&self, other: &Self, displacement: u32) -> bool {
-        match (self, other) {
+#[derive(Default)]
+struct TreeArena {
+    nodes: Vec<FlatTreeNode>,
+}
+
+impl TreeArena {
+    fn clear(&mut self) {
+        self.nodes.clear();
+    }
+
+    fn push(&mut self, node: FlatTreeNode) -> Option<u16> {
+        let index = u16::try_from(self.nodes.len()).ok()?;
+        self.nodes.push(node);
+        Some(index)
+    }
+
+    fn is_binary(&self, index: u16) -> bool {
+        matches!(
+            self.nodes.get(index as usize),
+            Some(FlatTreeNode::Binary { .. })
+        )
+    }
+
+    fn matches_lane(&self, first: u16, other: u16, displacement: u32) -> bool {
+        let (Some(&first_node), Some(&other_node)) = (
+            self.nodes.get(first as usize),
+            self.nodes.get(other as usize),
+        ) else {
+            return false;
+        };
+        match (first_node, other_node) {
             (
-                Self::Load {
+                FlatTreeNode::Load {
                     base,
                     offset,
                     place,
                     origin,
                 },
-                Self::Load {
-                    base: b,
-                    offset: o,
-                    place: p,
-                    origin: event,
+                FlatTreeNode::Load {
+                    base: other_base,
+                    offset: other_offset,
+                    place: other_place,
+                    origin: other_origin,
                 },
             ) => {
-                base == b
-                    && place == p
-                    && origin == event
-                    && offset.checked_add(displacement) == Some(*o)
+                base == other_base
+                    && place == other_place
+                    && origin == other_origin
+                    && offset.checked_add(displacement) == Some(other_offset)
             }
             (
-                Self::Binary { op, left, right },
-                Self::Binary {
+                FlatTreeNode::Binary { op, left, right },
+                FlatTreeNode::Binary {
                     op: other_op,
-                    left: a,
-                    right: b,
+                    left: other_left,
+                    right: other_right,
                 },
             ) => {
                 op == other_op
-                    && ((left.matches_lane(a, displacement) && right.matches_lane(b, displacement))
+                    && ((self.matches_lane(left, other_left, displacement)
+                        && self.matches_lane(right, other_right, displacement))
                         || (op.commutative()
-                            && left.matches_lane(b, displacement)
-                            && right.matches_lane(a, displacement)))
+                            && self.matches_lane(left, other_right, displacement)
+                            && self.matches_lane(right, other_left, displacement)))
             }
             _ => false,
         }
@@ -212,7 +241,8 @@ impl Window<'_> {
         depth: usize,
         emit: bool,
         packs: &mut Vec<Pack>,
-    ) -> Option<Tree> {
+        tree_arena: &mut TreeArena,
+    ) -> Option<u16> {
         if depth > 8 || *self.facts.occurrences.get(value.0 as usize)? != 2 {
             return None;
         }
@@ -275,7 +305,7 @@ impl Window<'_> {
                     access: Some(a.clone()),
                 });
             }
-            return Some(Tree::Load {
+            return tree_arena.push(FlatTreeNode::Load {
                 base,
                 offset,
                 place: a.place,
@@ -287,7 +317,7 @@ impl Window<'_> {
             && matches!(r.kind, Kind::BitsToFloat32 | Kind::Float32ToBits)
             && r.operands.len() == 2
         {
-            let tree = self.trace(base, index, depth + 1, emit, packs)?;
+            let tree = self.trace(base, index, depth + 1, emit, packs, tree_arena)?;
             if emit {
                 packs.last_mut()?.output = Some(value);
             }
@@ -307,8 +337,8 @@ impl Window<'_> {
             return None;
         }
         let rhs = r.operands[1].virtual_register;
-        let left = self.trace(base, index, depth + 1, emit, packs)?;
-        let right = self.trace(rhs, index, depth + 1, emit, packs)?;
+        let left = self.trace(base, index, depth + 1, emit, packs, tree_arena)?;
+        let right = self.trace(rhs, index, depth + 1, emit, packs, tree_arena)?;
         if emit {
             packs.push(Pack {
                 kind,
@@ -320,11 +350,7 @@ impl Window<'_> {
                 access: None,
             });
         }
-        Some(Tree::Binary {
-            op,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
+        tree_arena.push(FlatTreeNode::Binary { op, left, right })
     }
 }
 
@@ -347,6 +373,7 @@ fn candidate(
     facts: &Facts,
     catalog: &PreparedRegisterConstraintCatalog,
     constraints: &SelectedSelectionConstraints,
+    tree_arena: &mut TreeArena,
 ) -> Option<Candidate> {
     let rows = &function.blocks[block].instructions;
     let first = &rows[store];
@@ -381,6 +408,7 @@ fn candidate(
             return None;
         }
     }
+    tree_arena.clear();
     let lower = store.saturating_sub(128);
     let window_length = store - lower;
     let mut window = Window {
@@ -395,7 +423,7 @@ fn candidate(
         used: [false; 128],
     };
     let mut packs = Vec::new();
-    let mut pattern = None;
+    let mut pattern: Option<u16> = None;
     for (lane, row) in stores.iter().enumerate() {
         let displacement = lane as u32 * width;
         let tree = window.trace(
@@ -404,13 +432,14 @@ fn candidate(
             0,
             lane == 0,
             &mut packs,
+            tree_arena,
         )?;
-        if let Some(pattern) = &pattern {
-            if !Tree::matches_lane(pattern, &tree, displacement) {
+        if let Some(pattern) = pattern {
+            if !tree_arena.matches_lane(pattern, tree, displacement) {
                 return None;
             }
         } else {
-            if !matches!(tree, Tree::Binary { .. }) {
+            if !tree_arena.is_binary(tree) {
                 return None;
             }
             pattern = Some(tree);
@@ -609,12 +638,20 @@ pub(crate) fn vectorize(
         implicit_reads,
     };
     let mut plans = Vec::new();
+    let mut tree_arena = TreeArena::default();
     for block in candidate_blocks {
         let mut store = 0;
         let mut previous_end = 0;
         while store < function.blocks[block].instructions.len() {
-            if let Some(plan) = candidate(function, block, store, &facts, catalog, constraints)
-                && plan.start >= previous_end
+            if let Some(plan) = candidate(
+                function,
+                block,
+                store,
+                &facts,
+                catalog,
+                constraints,
+                &mut tree_arena,
+            ) && plan.start >= previous_end
             {
                 previous_end = plan.end;
                 store = plan.end;
@@ -1256,5 +1293,82 @@ mod tests {
             );
         }
         assert_eq!(regs.get(VirtualRegisterId(999)), None);
+    }
+
+    #[test]
+    fn tree_arena_matches_commutative_and_rejects_float_swap_and_oob() {
+        let mut arena = TreeArena::default();
+        let place = PlaceId::new(1).unwrap();
+        let origin = SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap());
+        let l0 = arena
+            .push(FlatTreeNode::Load {
+                base: VirtualRegisterId(0),
+                offset: 0,
+                place,
+                origin,
+            })
+            .unwrap();
+        let l1 = arena
+            .push(FlatTreeNode::Load {
+                base: VirtualRegisterId(0),
+                offset: 16,
+                place,
+                origin,
+            })
+            .unwrap();
+        let add0 = arena
+            .push(FlatTreeNode::Binary {
+                op: Op::Add,
+                left: l0,
+                right: l1,
+            })
+            .unwrap();
+        let l2 = arena
+            .push(FlatTreeNode::Load {
+                base: VirtualRegisterId(0),
+                offset: 4,
+                place,
+                origin,
+            })
+            .unwrap();
+        let l3 = arena
+            .push(FlatTreeNode::Load {
+                base: VirtualRegisterId(0),
+                offset: 20,
+                place,
+                origin,
+            })
+            .unwrap();
+        let add1_swapped = arena
+            .push(FlatTreeNode::Binary {
+                op: Op::Add,
+                left: l3,
+                right: l2,
+            })
+            .unwrap();
+        assert!(arena.is_binary(add0));
+        assert!(!arena.is_binary(l0));
+        assert!(arena.matches_lane(add0, add1_swapped, 4));
+        assert!(!arena.matches_lane(add0, add1_swapped, 8));
+        assert!(!arena.matches_lane(add0, 999, 4));
+
+        let fadd0 = arena
+            .push(FlatTreeNode::Binary {
+                op: Op::FloatAdd,
+                left: l0,
+                right: l1,
+            })
+            .unwrap();
+        let fadd1_swapped = arena
+            .push(FlatTreeNode::Binary {
+                op: Op::FloatAdd,
+                left: l3,
+                right: l2,
+            })
+            .unwrap();
+        assert!(!arena.matches_lane(fadd0, fadd1_swapped, 4));
+
+        arena.clear();
+        assert!(!arena.is_binary(add0));
     }
 }
