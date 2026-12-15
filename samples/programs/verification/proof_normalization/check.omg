@@ -1,0 +1,78 @@
+use {omega}/language/core/proof/affine.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+machine single(
+) -> |nat|::Nat {
+    |nat|::Nat::Succ { prev: |nat|::Nat::Zero }
+}
+machine double(
+) -> |nat|::Nat {
+    |nat|::Nat::Succ { prev: single() }
+}
+machine variable(
+) -> |affine|::Expression {
+    |affine|::Expression::Input
+}
+machine constant(
+    value: |nat|::Nat
+) -> |affine|::Expression {
+    |affine|::Expression::Constant { value: value }
+}
+machine sum(
+    left: |affine|::Expression,
+    right: |affine|::Expression
+) -> |affine|::Expression {
+    |affine|::Expression::Sum { left: left, right: right }
+}
+machine twice(
+    operand: |affine|::Expression
+) -> |affine|::Expression {
+    |affine|::Expression::Scale { factor: double(), operand: operand }
+}
+machine expanded(
+) -> |affine|::Expression {
+    sum(sum(variable(), variable()), constant(double()))
+}
+machine factored(
+) -> |affine|::Expression {
+    twice(sum(variable(), constant(single())))
+}
+public machine distribute(
+    input: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|affine|::evaluate(factored(), input), |affine|::evaluate(expanded(), input))
+{
+    |affine|::equal(factored(), expanded(), input);
+}
+public machine bound(
+    input: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|affine|::evaluate(variable(), input), |affine|::evaluate(expanded(), input)), |nat|::Nat::Zero)
+{
+    |affine|::less_equal(variable(), expanded(), input);
+}
+
+public machine automatic_equality(
+    input: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|affine|::evaluate(factored(), input), |affine|::evaluate(expanded(), input))
+{
+    |affine|::auto(|affine|::Relation::Equal, factored(), expanded(), input);
+}
+
+public machine automatic_order(
+    input: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(input, |affine|::evaluate(expanded(), input)), |nat|::Nat::Zero)
+{
+    |affine|::auto(|affine|::Relation::AtMost, variable(), expanded(), input);
+}
+
+public machine reverse_order(
+    input: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(input, |nat|::add(|nat|::add(input, input), double())), |nat|::Nat::Zero)
+{
+    |affine|::auto(|affine|::Relation::Reverse { inner: |affine|::Relation::AtMost }, expanded(), variable(), input);
+}
