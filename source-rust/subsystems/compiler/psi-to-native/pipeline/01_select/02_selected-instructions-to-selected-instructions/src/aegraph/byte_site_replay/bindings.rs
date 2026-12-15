@@ -43,6 +43,7 @@ struct Register {
     class: u16,
     unsigned_word: bool,
     unsigned_vector: bool,
+    parameter_block: Option<usize>,
     edge_writes: usize,
     definitions: usize,
     uses: usize,
@@ -184,7 +185,8 @@ impl Input {
     pub(super) fn new(serial: usize, remaining: usize, roster: &str, stream: &str) -> Self {
         let mut parts = stream.split('!');
         let mut registers = Vec::new();
-        for entry in parts.next().unwrap().split_terminator(';') {
+        let declarations = parts.next().unwrap();
+        for entry in declarations.split_terminator(';') {
             let fields = entry.split('~').collect::<Vec<_>>();
             assert!(matches!(fields.len(), 6 | 7));
             assert_eq!(
@@ -206,6 +208,7 @@ impl Input {
                             .iter()
                             .any(|prefix| fields[3].starts_with(prefix)),
                 ),
+                parameter_block: None,
                 edge_writes: 0,
                 uses: 0,
                 literal: None,
@@ -277,7 +280,8 @@ impl Input {
             }
         }
         assert!(operands.next().is_none());
-        for edge in parts.next().unwrap().split_terminator(',') {
+        let flat = parts.next().unwrap();
+        for edge in flat.split_terminator(',') {
             let register = &mut registers[edge[1..].parse::<usize>().unwrap()];
             match edge.as_bytes()[0] {
                 b'u' => register.uses += 1,
@@ -292,6 +296,9 @@ impl Input {
             .next()
             .map(|payload| flow::Flow::parse(payload, &blocks, &rows))
             .unwrap_or_default();
+        if let Some(edges) = parts.next() {
+            flow.check_edges(edges, flat, declarations, &mut registers, &blocks, &rows);
+        }
         assert!(parts.next().is_none());
         let mut identities = rows.iter().map(|site| site.id).collect::<Vec<_>>();
         identities.sort_unstable();
@@ -650,8 +657,9 @@ impl Input {
         if site.writes.len() != 1
             || !site.reads.iter().chain(&site.writes).all(|&index| {
                 let register = &self.registers[index];
-                register.integer && register.class == 0 && register.definitions == 1
+                register.integer && register.class == 0
             })
+            || self.registers[site.writes[0]].definitions != 1
         {
             return ExactCarrier::Unknown;
         }
@@ -661,14 +669,22 @@ impl Input {
                 .starts_with("ExactSubtractI64Immediate{immediate:Unsigned(")
             && self.registers[*source].unsigned_word
             && self.registers[site.writes[0]].unsigned_word
-            && let Some(definition) = self.registers[*source].producer
+            && let Some(definition) = flow::Definition::of(&self.registers[*source])
             && let Some(floor) =
                 self.flow
                     .unsigned_floor(block, *source, flags, definition, &self.blocks)
         {
             return ExactCarrier::UnsignedWord { floor };
         }
-        ExactCarrier::Fixed
+        if site
+            .reads
+            .iter()
+            .all(|&index| self.registers[index].definitions == 1)
+        {
+            ExactCarrier::Fixed
+        } else {
+            ExactCarrier::Unknown
+        }
     }
 
     pub(super) fn consume(

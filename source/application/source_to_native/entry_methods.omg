@@ -1,0 +1,416 @@
+// service_declarations/projection.rs::collect_service_methods and
+// callable_identity.rs::signature_types_in_context for installed entry
+// declarations. Operand types keep ordinary names. The signature binds
+// package-qualified names and elided regions in declaration order.
+use entry_policy.omg as text;
+use {psi_application_identity}/encoding.omg as enc;
+use {psi_service_surface}/commitment.omg;
+use {wire}/digest_encoder.omg as digest;
+use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
+use {compiler_source_to_psi}/source-syntax/entry_storage.omg as parent;
+use {compiler_source_to_psi}/source-syntax/entry_calling.omg as calling;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {backend_target}/target_profile.omg as targets;
+
+public data Method {
+    owner: |text|::Text;
+    name: |text|::Text;
+    requirement: |text|::Text;
+    parameter_count: u64;
+    parameters: [|text|::Text; 2];
+    result: |text|::Text;
+    declared_type_signature: [u8; 32];
+}
+
+public data Entries {
+    items: [Method; 2];
+    count: u64;
+}
+
+// Only publish a complete pair. Other target shapes remain selectable,
+// but cannot lend a partial method identity to a service schema.
+public machine collect(
+    source: @[u8],
+    path: @[u8],
+    generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    surface: @|projection|::LocalSurface,
+    core: @[u8],
+    storage: @|parent|::Page,
+    entries: @mutable Entries
+) {
+    entries.count = 0;
+    let end: u64 = |text|::module_end(path, path.length);
+    transition end > 0 && end < path.length && generation != 0 {
+        false -> {},
+        true -> {
+            let prefix: @[u8] = @path[..end];
+            let complete: bool = match {
+                surface.requirement_count < 1 || surface.requirement_count > 2 -> false,
+                !project(source, prefix, generation, roots, table, surface.requirements[0], @surface.types.pool, @mutable entries.items[0]) -> false,
+                surface.requirement_count == 2 && storage.generation == 0 ->
+                    project(source, prefix, generation, roots, table, surface.requirements[1], @surface.types.pool, @mutable entries.items[1]),
+                surface.requirement_count == 1 && storage.generation == generation && storage.surface.requirement_count == 1 ->
+                    project(
+                        core,
+                        "",
+                        generation,
+                        @storage.parsed.roots,
+                        @storage.symbols,
+                        storage.surface.requirements[0],
+                        @storage.surface.types.pool,
+                        @mutable entries.items[1]
+                    ),
+                _ -> false
+            };
+            match complete {
+                true -> {
+                    entries.count = 2;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine project(
+    source: @[u8],
+    prefix: @[u8],
+    generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    row: |projection|::Requirement,
+    pool: @|typed|::TypePool,
+    method: @mutable Method
+) -> bool {
+    let symbol: u64 = row.declaring_trait as u64;
+    let index: u64 = row.signature_index;
+    transition {
+        symbol == 0 || symbol > table.symbol_count as u64 || symbol > table.symbol_decl_index.length || symbol > table.symbol_kind.length -> false,
+        table.symbol_kind[symbol - 1] != |symbols|::KIND_TRAIT || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
+        _ -> {
+            let owner: u64 = table.symbol_decl_index[symbol - 1] as u64;
+            let signature: |machines|::Machine = roots.signatures.items[index];
+            let member: u64 = signature.path.start.arena_index as u64;
+            transition owner < roots.count && owner < roots.items.length && member > 0 && member <= roots.used as u64 && member <= roots.members.length {
+                false -> false,
+                true -> {
+                    let root: |parser|::Root = roots.items[owner];
+                    let id: |ids|::Identifier = match root {
+                        |parser|::Root::Trait { declaration } -> declaration.name,
+                        _ -> |ids|::ident_missing()
+                    };
+                    let alias: @[u8] = |calling|::text(source, id);
+                    let name: @[u8] = |calling|::text(source, roots.members[member - 1]);
+                    |text|::start(@mutable method.owner, prefix);
+                    |text|::append(@mutable method.owner, alias);
+                    |text|::start(@mutable method.name, name);
+                    id.source_gen == generation && id.source_span.source_id == signature.span.source_id && name.length > 0 && alias.length > 0
+                        && method.owner.writer.ok && method.name.writer.ok && encode(
+                        prefix.length == 0,
+                        source,
+                        generation,
+                        roots,
+                        signature,
+                        pool,
+                        row.machine_type,
+                        method
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine encode(
+    from_storage: bool,
+    source: @[u8],
+    generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    signature: |machines|::Machine,
+    pool: @|typed|::TypePool,
+    machine_type: u32,
+    method: @mutable Method
+) -> bool {
+    let count: u64 = signature.parameters.count as u64;
+    let argument: u64 = |typed|::type_data_a(pool, machine_type) as u64;
+    let start: u64 = signature.parameters.start.arena_index as u64;
+    let result: u32 = |typed|::type_data_c(pool, machine_type);
+    mutable declared: |text|::Text;
+    mutable params: |text|::Text;
+    mutable spans: [|commitment|::TextSpan; 2];
+    |text|::start(@mutable declared, "");
+    |text|::start(@mutable params, "");
+    |text|::start(@mutable method.result, "");
+    transition {
+        |typed|::type_kind(pool, machine_type) != |typed|::TY_KIND_MACHINE || count != |typed|::type_data_b(pool, machine_type) as u64 -> false,
+        count == 0 || count > 2 || start == 0 || signature.parameters.start.generation != generation -> false,
+        from_storage != (count == 2) || (from_storage && signature.return_type.arena_index != 0) -> false,
+        signature.return_type.arena_index != 0 && result != |typed|::TYPE_I32 -> false,
+        !parameters(source, generation, roots, pool, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans, 0, count) -> false,
+        _ -> {
+            mutable output: |text|::Text;
+            |text|::start(@mutable output, "");
+            let valid: bool = match signature.return_type.arena_index == 0 {
+                true -> {
+                    |text|::append(@mutable output, "unit");
+                    result == |typed|::TYPE_UNIT
+                },
+                false ->
+                    normalize(
+                        source,
+                        generation,
+                        @roots.tables.type_references,
+                        signature.return_type,
+                        pool,
+                        result,
+                        @mutable method.result,
+                        @mutable output,
+                        0
+                    )
+            };
+            mutable encoder: |digest|::DomainDigestEncoder;
+            let commitment: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
+                @mutable encoder,
+                @spans[..count],
+                |text|::text(@declared),
+                |text|::text(@output)
+            );
+            method.declared_type_signature = commitment.digest;
+            method.parameter_count = count;
+            mutable path: |text|::Text;
+            |text|::start(@mutable path, |text|::text(@method.owner));
+            |text|::append(@mutable path, "::");
+            |text|::append(@mutable path, |text|::text(@method.name));
+            mutable nominal: |text|::Text;
+            |text|::nominal(@mutable nominal, |text|::text(@path));
+            |text|::start(@mutable method.requirement, "");
+            |enc|::named_callable(@mutable method.requirement.bytes[..], @mutable method.requirement.writer, |text|::text(@nominal), |text|::text(@params), "");
+            valid && commitment.ok && method.result.writer.ok && params.writer.ok && path.writer.ok && nominal.writer.ok && method.requirement.writer.ok
+        }
+    }
+}
+
+machine parameters(
+    source: @[u8],
+    generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    pool: @|typed|::TypePool,
+    start: u64,
+    argument: u64,
+    method: @mutable Method,
+    params: @mutable |text|::Text,
+    declared: @mutable |text|::Text,
+    spans: @mutable [|commitment|::TextSpan; 2],
+    index: u64,
+    count: u64
+) -> bool
+    requires index <= count && count <= 2
+    terminates by count - index
+{
+    let position: u64 = start +| index;
+    let argument_index: u64 = argument +| index;
+    transition {
+        index == count -> true,
+        position >= roots.parameters.used as u64 || position >= roots.parameters.items.length || argument_index >= pool.args_count as u64 || argument_index >= pool.args.length ->
+            false,
+        _ -> {
+            let parameter: |machines|::StateParameterNode = roots.parameters.items[position];
+            let offset: u64 = declared.writer.length;
+            |text|::start(@mutable method.parameters[index], "");
+            transition {
+                parameter.is_mutable || parameter.is_const || parameter.is_erased -> false,
+                (count == 2) != (|typed|::type_kind(pool, pool.args[argument_index]) == |typed|::TY_KIND_DATA) -> false,
+                !normalize(source, generation, @roots.tables.type_references, parameter.type_reference, pool, pool.args[argument_index], @mutable method.parameters[index], declared, 0) ->
+                    false,
+                !method.parameters[index].writer.ok || !declared.writer.ok || offset >= declared.writer.length -> false,
+                _ -> {
+                    spans[index] = |commitment|::TextSpan { start: offset, len: declared.writer.length - offset };
+                    match index > 0 {
+                        true -> |text|::append(params, ","),
+                        false -> {}
+                    };
+                    |text|::append(params, "parameter(mutable(no),const(no),");
+                    |text|::append(params, |text|::text(@method.parameters[index]));
+                    |text|::append(params, ")");
+                    parameters(source, generation, roots, pool, start, argument, method, params, declared, spans, index + 1, count)
+                }
+            }
+        }
+    }
+}
+
+machine normalize(
+    source: @[u8],
+    generation: u32,
+    table: @|types|::TypeReferenceTable,
+    reference: |rel|::PageHandle,
+    pool: @|typed|::TypePool,
+    value: u32,
+    operand: @mutable |text|::Text,
+    declared: @mutable |text|::Text,
+    depth: u64
+) -> bool
+    requires depth <= 2
+    terminates by 2 - depth
+{
+    let index: u64 = reference.arena_index as u64;
+    transition reference.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> false,
+        true -> {
+            let node: |types|::TypeReferenceNode = table.nodes[index - 1];
+            match node {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    let scalar: @[u8] = match value {
+                        |typed|::TYPE_ADDRESS -> "address",
+                        |typed|::TYPE_U64 -> "u64",
+                        |typed|::TYPE_I32 -> "i32",
+                        |typed|::TYPE_U8 -> "u8",
+                        _ -> ""
+                    };
+                    mutable builtin: |text|::Text;
+                    |text|::start(@mutable builtin, "compiler-type(");
+                    |text|::atom(@mutable builtin, "atom", scalar);
+                    |text|::append(@mutable builtin, ")");
+                    named(operand, scalar);
+                    named(declared, |text|::text(@builtin));
+                    close_slices(operand, declared, depth);
+                    scalar.length != 0 && builtin.writer.ok && matches(source, table, name, scalar)
+                },
+                |types|::TypeReferenceNode::Reference { referee, lifetime,.. } -> {
+                    let slot: u64 = referee.arena_index as u64;
+                    let slice: u32 = |typed|::type_data_a(pool, value);
+                    transition {
+                        depth == 2 || lifetime.kind != |ids|::IDENT_KIND_MISSING || referee.generation != generation -> false,
+                        |typed|::type_kind(pool, value) != |typed|::TY_KIND_REFERENCE || |typed|::type_data_b(pool, value) != |typed|::REF_ACCESS_SHARED ->
+                            false,
+                        slot == 0 || slot > table.count || slot > table.nodes.length || |typed|::type_kind(pool, slice) != |typed|::TY_KIND_SLICE -> false,
+                        _ -> {
+                            let child: |types|::TypeReferenceNode = table.nodes[slot - 1];
+                            match child {
+                                |types|::TypeReferenceNode::Slice { element_type } -> {
+                                    |text|::append(operand, "ref(slice(");
+                                    |text|::append(declared, "ref(slice(");
+                                    normalize(source, generation, table, element_type, pool, |typed|::type_data_a(pool, slice), operand, declared, depth + 1)
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                },
+                |types|::TypeReferenceNode::Constrained { base_type, constraints } ->
+                    depth == 0 && |typed|::type_kind(pool, value) == |typed|::TY_KIND_DATA && storage_type(
+                        source,
+                        table,
+                        generation,
+                        base_type,
+                        constraints,
+                        operand,
+                        declared
+                    ),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Bind elided lifetimes from the outside in and then close the nested
+// types from the inside out.
+machine close_slices(
+    operand: @mutable |text|::Text,
+    declared: @mutable |text|::Text,
+    depth: u64
+)
+    terminates by depth
+{
+    match depth > 0 {
+        true -> {
+            |text|::append(operand, "))");
+            |text|::append(declared, "),region(owner(schema),ordinal(");
+            |enc|::decimal(@mutable declared.bytes[..], @mutable declared.writer, depth - 1);
+            |text|::append(declared, ")))");
+            close_slices(operand, declared, depth - 1)
+        },
+        false -> {}
+    }
+}
+
+machine matches(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    name: |types|::StaticName,
+    expected: @[u8]
+) -> bool {
+    let index: u64 = name.path.start.arena_index as u64;
+    transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && index > 0 && index <= table.used && index <= table.names.length {
+        true -> |targets|::bytes_eq(|calling|::text(source, table.names[index - 1]), expected),
+        false -> false
+    }
+}
+
+machine named(
+    writer: @mutable |text|::Text,
+    name: @[u8]
+) {
+    |text|::append(writer, "named(");
+    |text|::atom(writer, "name", name);
+    |text|::append(writer, ")")
+}
+
+// Projection already resolved these domain references in the bundled
+// Product core file. Stage 03 erases constraints in its machine type.
+// Read each authored constraint before producing either identity.
+machine storage_type(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    generation: u32,
+    base: |rel|::PageHandle,
+    constraints: |rel|::PageHandleSpan,
+    operand: @mutable |text|::Text,
+    declared: @mutable |text|::Text
+) -> bool {
+    let index: u64 = base.arena_index as u64;
+    let first: u64 = constraints.start.arena_index as u64;
+    transition {
+        base.generation != generation || index == 0 || index > table.count || index > table.nodes.length -> false,
+        constraints.count != 1 || constraints.start.generation != generation || first == 0 || first > table.constraint_count || first > table.constraints.length ->
+            false,
+        _ -> {
+            let node: |types|::TypeReferenceNode = table.nodes[index - 1];
+            let extent: bool = match node {
+                |types|::TypeReferenceNode::Named { name } -> matches(source, table, name, "Extent"),
+                _ -> false
+            };
+            let domain: |types|::DomainConstraint = table.constraints[first - 1];
+            transition extent && domain.arguments.count == 0 && matches(source, table, domain.name, "Granted") {
+                false -> false,
+                true -> {
+                    mutable owner: |text|::Text;
+                    |text|::nominal(@mutable owner, "Extent");
+                    |text|::append(operand, "constrained(");
+                    named(operand, |text|::text(@owner));
+                    |text|::append(operand, ",declared-domain(name(toolchain:product::Extent::Granted)))");
+                    |text|::append(declared, "constrained(");
+                    named(declared, |text|::text(@owner));
+                    mutable path: |text|::Text;
+                    |text|::nominal(@mutable path, "Extent::Granted");
+                    mutable identity: |text|::Text;
+                    |text|::start(@mutable identity, "declared-domain(");
+                    |text|::atom(@mutable identity, "name", |text|::text(@path));
+                    |text|::append(@mutable identity, ")");
+                    |text|::append(declared, ",declared-domain(");
+                    |text|::atom(declared, "name", |text|::text(@identity));
+                    |text|::append(declared, "))");
+                    owner.writer.ok && path.writer.ok && identity.writer.ok
+                }
+            }
+        }
+    }
+}

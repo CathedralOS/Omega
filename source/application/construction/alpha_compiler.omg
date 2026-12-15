@@ -1055,6 +1055,7 @@ machine expr_field_ok(
     requires fi < |acor|::MAX_FIELDS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 7
 {
+    |acor|::require_scalar_field(st, fi);
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
     transition indexed_scalar(fkind) != 0 {
@@ -2012,6 +2013,7 @@ machine compile_let(
     |acor|::expect(st, |acor|::TK_COLON);
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let kind: u64 = encoded / |acor|::TYPE_STRIDE;
+    |acor|::require_owned_layout(st, kind);
     let size: u64 = encoded % |acor|::TYPE_STRIDE;
     let exclusive: bool = st.last_access == |acor|::EXCLUSIVE;
     let record: u64 = st.last_dtype;
@@ -2507,6 +2509,7 @@ machine compile_field_assign_ok(
 )
     requires fi < |acor|::MAX_FIELDS
 {
+    |acor|::require_scalar_field(st, fi);
     let foff: u64 = st.f_off[fi];
     let fkind: u64 = st.f_kind[fi];
     match indexed_scalar(fkind) == 0 {
@@ -2598,6 +2601,10 @@ machine compile_unit(
     let entry_patch: u64 = |acor|::emit_call(st, 0);
     |acor|::emit_r1(st, |acor|::OP_HALT, 0);
     compile_decls_units(st, 0);
+    match st.any_loan && st.err == 0 {
+        true -> |acor|::loan_layouts(st),
+        _ -> {}
+    };
     let elen: u64 = ((st.entry_end as + |numeric_policy|::Wrapping) - st.entry_start) as - |numeric_policy|::Wrapping;
     st.entry_idx = |acor|::find_machine_in(st, st.entry_scope, st.entry_start, elen);
     compile_code_units(st, 0);
@@ -2990,21 +2997,37 @@ machine parse_data_decl(
         _ -> {}
     };
     |acor|::expect(st, |acor|::TK_IDENT);
+    mutable linear: bool = false;
     match st.tok_kind == |acor|::TK_LBRACK {
         true -> {
             |acor|::next_tok(st);
+            linear = |acor|::tok_is6(st, 108, 105, 110, 101, 97, 114);
+            match linear || |acor|::tok_is4(st, 99, 111, 112, 121) {
+                true -> {},
+                _ -> |acor|::set_err(st, |acor|::ERR_PARSING)
+            };
             |acor|::next_tok(st);
             |acor|::expect(st, |acor|::TK_RBRACK);
         },
         _ -> {}
     };
     let di: u64 = |acor|::add_data(st, s, l, exported);
+    match linear && di < |acor|::MAX_DATAS {
+        true -> {
+            st.d_loan[di] = 1;
+            st.any_loan = true;
+        },
+        _ -> {}
+    };
     st.cur_data = di;
     st.data_size = 0;
     |acor|::expect(st, |acor|::TK_LBRACE);
     parse_data_fields(st, EXPR_FUEL);
     |acor|::expect(st, |acor|::TK_RBRACE);
-    let dsz: u64 = st.data_size;
+    let dsz: u64 = match linear {
+        true -> 0,
+        _ -> st.data_size
+    };
     |acor|::set_data_size(st, di, dsz);
 }
 
@@ -3042,6 +3065,15 @@ machine parse_data_field_one(
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
+    let field: u64 = st.f_count;
+    let start: u64 = st.tok_start;
+    let len: u64 = st.tok_len;
+    match field < |acor|::MAX_FIELDS && start < |acor|::PKT_CAP && len < |acor|::PKT_CAP {
+        true -> {
+            st.f_child[field] = start * |acor|::PKT_CAP + len;
+        },
+        _ -> |acor|::set_err(st, |acor|::ERR_CAPACITY)
+    };
     let encoded: u64 = |acor|::parse_type_and_size(st);
     let tkind: u64 = encoded / |acor|::TYPE_STRIDE;
     let size: u64 = encoded % |acor|::TYPE_STRIDE;
@@ -3118,6 +3150,7 @@ machine parse_signature(
             |acor|::next_tok(st);
             st.cur_has_ret = 1;
             let kind: u64 = |acor|::parse_type_and_size(st) / |acor|::TYPE_STRIDE;
+            |acor|::require_owned_layout(st, kind);
             st.cur_result_slot = kind;
             let result: u8 = |acor|::slot_result(kind);
             |acor|::constrain_result(st, index, result);
@@ -3142,7 +3175,7 @@ machine parse_machine_decl(
     st.cur_fn = fn_idx;
     st.cur_scope = fn_idx;
     let nparams: u64 = parse_signature(st, fn_idx);
-    skip_machine_clauses(st, EXPR_FUEL);
+    skip_machine_clauses(st, true, EXPR_FUEL);
     |acor|::expect(st, |acor|::TK_LBRACE);
     let saved_pos: u64 = st.pos;
     let saved_kind: u64 = st.tok_kind;
@@ -3289,7 +3322,7 @@ machine parse_nested_machine_decl(
     st.cur_fn = fn_idx;
     st.cur_scope = parent_fn;
     let nparams: u64 = parse_signature(st, fn_idx);
-    skip_machine_clauses(st, EXPR_FUEL);
+    skip_machine_clauses(st, true, EXPR_FUEL);
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
@@ -3385,8 +3418,26 @@ machine parse_param_one(
     }
 }
 
+// Effect keywords are contextual. A parameter or field named
+// crashes or suspends can appear wherever a predicate needs an operand.
+machine clause_can_follow(
+    st: @|acor|::CompilerState,
+    boundary: bool
+) -> bool {
+    let kind: u64 = st.tok_kind;
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
+    transition {
+        kind == |acor|::TK_IDENT ->
+            !(boundary && (|acor|::span_is(st, s, l, "requires") || |acor|::span_is(st, s, l, "ensures") || |acor|::span_is(st, s, l, "reaches")
+                || |acor|::span_is(st, s, l, "invokes") || |acor|::span_is(st, s, l, "satisfies"))),
+        _ -> kind == |acor|::TK_INT || kind == |acor|::TK_RPAREN || kind == |acor|::TK_RBRACK || kind == |acor|::TK_QUEST || kind == |acor|::TK_STR
+    }
+}
+
 machine skip_machine_clauses(
     st: @mutable |acor|::CompilerState,
+    boundary: bool,
     fuel: u64
 )
     requires fuel <= EXPR_FUEL
@@ -3395,12 +3446,13 @@ machine skip_machine_clauses(
     transition {
         st.tok_kind == |acor|::TK_LBRACE || st.tok_kind == |acor|::TK_EOF || st.err != 0 -> {},
         fuel == 0 -> |acor|::set_err(st, |acor|::ERR_CAPACITY),
-        _ -> skip_clause_tok(st, fuel)
+        _ -> skip_clause_tok(st, boundary, fuel)
     }
 }
 
 machine skip_clause_tok(
     st: @mutable |acor|::CompilerState,
+    boundary: bool,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
@@ -3432,7 +3484,17 @@ machine skip_clause_tok(
     };
     let terminating: bool = |acor|::tok_is10(st, 116, 101, 114, 109, 105, 110, 97, 116, 101, 115);
     let blocking: bool = |acor|::tok_is6(st, 98, 108, 111, 99, 107, 115);
+    let following: bool = clause_can_follow(st, boundary);
+    let crashing: bool = boundary && |acor|::tok_is7(st, 99, 114, 97, 115, 104, 101, 115);
+    match boundary && st.tok_kind == |acor|::TK_IDENT && |acor|::span_is(st, st.tok_start, st.tok_len, "suspends") {
+        true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
+        _ -> {}
+    };
     |acor|::next_tok(st);
+    match crashing {
+        true -> |acor|::crash_clause(st),
+        _ -> {}
+    };
     match terminating {
         true -> |acor|::termination_clause(st),
         _ -> {}
@@ -3448,7 +3510,7 @@ machine skip_clause_tok(
         _ -> {}
     };
     transition {
-        _ -> skip_machine_clauses(st, fuel - 1)
+        _ -> skip_machine_clauses(st, following, fuel - 1)
     }
 }
 
@@ -3579,6 +3641,13 @@ machine apply_fixup_next(
     requires i < |acor|::MAX_FIXUPS, fn_idx < |acor|::MAX_MACHINES
     terminates by 4 * (|acor|::MAX_FIXUPS - i)
 {
+    // Every machine declares its own ceiling. Enforcing it on each
+    // edge also checks chains and cycles, including tail transfers.
+    let caller: u64 = st.fx_pos[i] / |acor|::OUT_CAP % |acor|::MAX_MACHINES;
+    match (st.may_trap[fn_idx] != 0 && st.may_trap[caller] == 0) || (st.may_abort[fn_idx] != 0 && st.may_abort[caller] == 0) {
+        true -> |acor|::set_err(st, |acor|::ERR_CHECKING),
+        _ -> {}
+    };
     let taddr: u64 = st.m_addr[fn_idx];
     |acor|::patch_u64(st, ppos, taddr);
     transition {

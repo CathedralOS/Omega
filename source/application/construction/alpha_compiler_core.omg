@@ -260,6 +260,10 @@ public data CompilerState {
     d_size: [u64; 16];
     d_scope: [u64; 16];
     d_public: [u8; 16];
+    // Zero for ordinary records, one while pending, otherwise the size
+    // of an existing loan. A linear record never receives an owned size.
+    d_loan: [u64; 16];
+    any_loan: bool;
     d_count: u64;
     cur_data: u64;
     last_dtype: u64;
@@ -272,6 +276,10 @@ public data CompilerState {
     f_kind: [u64; 256];
     f_owner: [u64; 256];
     f_count: u64;
+    // During declaration scanning an unresolved field holds its packed
+    // spelling, like c_span. Before loan layout it becomes a record index
+    // or MAX_DATAS for a scalar.
+    f_child: [u64; 256];
     data_size: u64;
     m_head: [u64; 256];
     m_start: [u64; 1024];
@@ -306,6 +314,8 @@ public data CompilerState {
     termination: [u8; 1024];
     block_count: u64;
     may_block: [u8; 1024];
+    may_trap: [u8; 1024];
+    may_abort: [u8; 1024];
     must_not_block: [u8; 1024];
     acknowledged: bool;
     // One-based destination parameter when a call supplies an argument.
@@ -2389,6 +2399,16 @@ machine add_field_ok(
 )
     requires idx < MAX_FIELDS
 {
+    match find_field(st, st.cur_data, s, l) < MAX_FIELDS {
+        true -> set_err(st, ERR_RESOLUTION),
+        _ -> {}
+    };
+    match kind != 0 {
+        true -> {
+            st.f_child[idx] = st.last_dtype;
+        },
+        _ -> {}
+    };
     st.f_start[idx] = s;
     st.f_len[idx] = l;
     st.f_off[idx] = st.data_size;
@@ -2404,6 +2424,194 @@ machine add_field_ok(
         _ -> set_err(st, ERR_CAPACITY)
     };
     st.f_count = idx + 1;
+}
+
+public machine require_owned_layout(
+    st: @mutable CompilerState,
+    kind: u64
+) {
+    let record: u64 = st.last_dtype;
+    match kind == 2 && record < MAX_DATAS && st.d_loan[record] != 0 {
+        true -> set_err(st, ERR_UNSUPPORTED),
+        _ -> {}
+    };
+}
+
+// The ordinary type parser leaves some integer types
+// unclassified. They still occupy a word in a borrowed layout.
+machine word_field(
+    st: @CompilerState,
+    s: u64,
+    l: u64
+) -> bool {
+    transition {
+        span_is(st, s, l, "i8") || span_is(st, s, l, "i16") || span_is(st, s, l, "i64") -> true,
+        s < PKT_CAP && pkt_at(st, s) == 117 && (l == 2 || l == 3) -> {
+            let first: u8 = pkt_at(st, s + 1);
+            let last: u8 = pkt_at(st, s + 2);
+            first >= 49 && first <= 57 && (l == 2 || (is_digit(last) && (first < 51 || (first == 51 && last <= 49))))
+        },
+        _ -> false
+    }
+}
+
+public machine loan_layouts(
+    st: @mutable CompilerState
+) {
+    link_children(st, 0);
+    complete_layouts(st, MAX_DATAS);
+}
+
+// Bare child names can refer to later declarations in the same file.
+machine link_children(
+    st: @mutable CompilerState,
+    i: u64
+)
+    requires i <= MAX_FIELDS
+    terminates by MAX_FIELDS - i
+{
+    transition i < st.f_count && i < MAX_FIELDS && st.err == ERR_OK {
+        true -> {
+            let owner: u64 = st.f_owner[i];
+            let kind: u64 = st.f_kind[i];
+            match owner < MAX_DATAS {
+                true -> {
+                    let loan: bool = st.d_loan[owner] != 0;
+                    match kind == 0 {
+                        true -> {
+                            let span: u64 = st.f_child[i];
+                            let start: u64 = span / PKT_CAP;
+                            let len: u64 = span % PKT_CAP;
+                            let plain: bool = word_field(st, start, len);
+                            let target: u64 = match plain {
+                                true -> MAX_DATAS,
+                                _ -> find_data_loop(st, st.d_scope[owner], start, len, 0)
+                            };
+                            st.f_child[i] = target;
+                            match loan && !plain && target == MAX_DATAS {
+                                true -> set_err(st, ERR_RESOLUTION),
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                    let child: u64 = st.f_child[i];
+                    match (kind == 0 || kind == 2) && child < MAX_DATAS {
+                        true -> {
+                            match loan == (st.d_loan[child] != 0) {
+                                true -> {},
+                                _ -> set_err(st, ERR_UNSUPPORTED)
+                            };
+                        },
+                        _ -> {
+                            match loan && kind != 0 && (kind < SCALAR_U8 || kind > SCALAR_ADDRESS) {
+                                true -> set_err(st, ERR_UNSUPPORTED),
+                                _ -> {}
+                            };
+                        }
+                    };
+                },
+                _ -> set_err(st, ERR_CAPACITY)
+            };
+            link_children(st, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine complete_layouts(
+    st: @mutable CompilerState,
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition {
+        st.err != 0 -> {},
+        fuel == 0 -> set_err(st, ERR_UNSUPPORTED),
+        pending_layouts(st, 0, false) -> complete_layouts(st, fuel - 1),
+        _ -> {}
+    }
+}
+
+machine pending_layouts(
+    st: @mutable CompilerState,
+    owner: u64,
+    pending: bool
+) -> bool
+    requires owner <= MAX_DATAS
+    terminates by MAX_DATAS - owner
+{
+    transition owner < st.d_count && owner < MAX_DATAS {
+        true -> {
+            match st.d_loan[owner] == 1 {
+                true -> {
+                    let size: u64 = loan_size(st, owner, 0, 0);
+                    match size > 1 {
+                        true -> {
+                            st.d_loan[owner] = size;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            let more: bool = pending || st.d_loan[owner] == 1;
+            pending_layouts(st, owner + 1, more)
+        },
+        _ -> pending
+    }
+}
+
+machine loan_size(
+    st: @mutable CompilerState,
+    owner: u64,
+    i: u64,
+    used: u64
+) -> u64
+    requires i <= MAX_FIELDS
+    terminates by MAX_FIELDS - i
+{
+    transition i < st.f_count && i < MAX_FIELDS {
+        true -> {
+            transition st.f_owner[i] == owner {
+                true -> {
+                    let child: u64 = st.f_child[i];
+                    let size: u64 = match child < MAX_DATAS {
+                        true -> st.d_loan[child],
+                        _ -> 8
+                    };
+                    transition {
+                        size <= 1 -> 0,
+                        used <= MAX_RECORD_BYTES && size <= MAX_RECORD_BYTES - used -> {
+                            st.f_off[i] = used;
+                            loan_size(st, owner, i + 1, used + size)
+                        },
+                        _ -> {
+                            set_err(st, ERR_CAPACITY);
+                            0
+                        }
+                    }
+                },
+                _ -> loan_size(st, owner, i + 1, used)
+            }
+        },
+        _ -> used
+    }
+}
+
+// A borrowed child's offset locates its siblings. The child is not
+// an owned scalar that the ordinary single-word load or store may use.
+public machine require_scalar_field(
+    st: @mutable CompilerState,
+    field: u64
+)
+    requires field < MAX_FIELDS
+{
+    let owner: u64 = st.f_owner[field];
+    match owner < MAX_DATAS && st.d_loan[owner] != 0 && st.f_child[field] < MAX_DATAS {
+        true -> set_err(st, ERR_UNSUPPORTED),
+        _ -> {}
+    };
 }
 
 public machine find_field(
@@ -3180,6 +3388,57 @@ machine add_fixup_ok(
     st.fx_dest_lo[idx] = 0;
     st.fx_dest_hi[idx] = 0;
     st.fx_count = idx + 1;
+}
+
+// Only possible, unguarded crash causes are supported. A mandatory
+// cause requires proof that the machine never returns normally.
+public machine crash_clause(
+    st: @mutable CompilerState
+) {
+    let index: u64 = st.cur_fn;
+    let optional: bool = st.tok_kind == TK_QUEST;
+    match optional {
+        true -> next_tok(st),
+        _ -> {}
+    };
+    let trap: bool = tok_is4(st, 84, 114, 97, 112);
+    let abort: bool = tok_is5(st, 65, 98, 111, 114, 116);
+    transition {
+        !trap && !abort -> set_err(st, ERR_PARSING),
+        !optional -> set_err(st, ERR_UNSUPPORTED),
+        index < MAX_MACHINES -> {
+            match trap {
+                true -> {
+                    st.may_trap[index] = 1;
+                },
+                _ -> {
+                    st.may_abort[index] = 1;
+                }
+            };
+            next_tok(st);
+            match crash_boundary(st) {
+                true -> {},
+                _ -> set_err(st, ERR_UNSUPPORTED)
+            };
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+// A predicate immediately after the cause is a guarded route.
+// Do not silently grant an unconditional crash allowance for it.
+machine crash_boundary(
+    st: @CompilerState
+) -> bool {
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
+    st.tok_kind == TK_LBRACE || (st.tok_kind == TK_IDENT && (span_is(st, s, l, "crashes") || span_is(st, s, l, "blocks") || span_is(st, s, l, "terminates")
+        || span_is(st, s, l, "requires") || span_is(st, s, l, "ensures") || span_is(st, s, l, "reaches") || span_is(st, s, l, "suspends") || span_is(
+        st,
+        s,
+        l,
+        "satisfies"
+    ) || span_is(st, s, l, "invokes")))
 }
 
 // An omitted call marker and a "blocks false" clause both require the

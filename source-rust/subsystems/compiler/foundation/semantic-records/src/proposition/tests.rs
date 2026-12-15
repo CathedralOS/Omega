@@ -1197,6 +1197,42 @@ fn saturating_multiply_clamps_at_declared_signed_and_unsigned_bounds() {
 }
 
 #[test]
+fn wide_integer_conversions_preserve_the_mathematical_value() {
+    use bignum::BigInt;
+
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 256).unwrap();
+    let signed = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let unbounded = IntegerType::unbounded(IntegerSign::Signed);
+    let narrow = IntegerType::new(IntegerSign::Signed, 201).unwrap();
+    let power = BigInt::from_u64(1).shl_bits(200);
+    let source = ScalarTerm::integer_literal(unsigned, power.clone()).unwrap();
+    let widened = ScalarTerm::integer_widen(unsigned, signed, source).unwrap();
+    assert_eq!(widened.integer_big(), Some((signed, power.clone())));
+    let lifted = ScalarTerm::integer_widen(signed, unbounded, widened).unwrap();
+    let restored = ScalarTerm::integer_exact_cast(unbounded, unsigned, lifted.clone()).unwrap();
+    assert_eq!(restored.integer_big(), Some((unsigned, power.clone())));
+    let overflow = ScalarTerm::integer_exact_cast(unbounded, narrow, lifted).unwrap();
+    assert_eq!(overflow.integer_big(), None);
+    let negative = ScalarTerm::integer_literal(unbounded, power.negate()).unwrap();
+    let minimum = ScalarTerm::integer_exact_cast(unbounded, narrow, negative).unwrap();
+    assert_eq!(minimum.integer_big(), Some((narrow, power.negate())));
+    let underflow = ScalarTerm::integer_exact_cast(narrow, unsigned, minimum).unwrap();
+    assert_eq!(underflow.integer_big(), None);
+
+    let word = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let wider = IntegerType::new(IntegerSign::Signed, 65).unwrap();
+    let maximum = IntegerValue::Unsigned(u128::from(u64::MAX));
+    let compact = ScalarTerm::integer(word, maximum).unwrap();
+    let promoted = ScalarTerm::integer_widen(word, wider, compact).unwrap();
+    assert_eq!(
+        promoted.integer_value(),
+        Some((wider, IntegerValue::Signed(i128::from(u64::MAX))))
+    );
+    let round_trip = ScalarTerm::integer_exact_cast(wider, word, promoted).unwrap();
+    assert_eq!(round_trip.integer_value(), Some((word, maximum)));
+}
+
+#[test]
 fn wide_integer_comparisons_keep_the_mathematical_order() {
     use bignum::BigInt;
 

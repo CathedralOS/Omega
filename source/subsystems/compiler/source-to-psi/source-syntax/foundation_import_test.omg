@@ -639,7 +639,7 @@ machine check_call(
         }
     };
     mutable lowered: |lpir|::LoweredProgram;
-    |lower_batch|::lower_prepared_file(entry, @pages[0].parsed.roots, @symbols, @typed, @prepared, @mutable lowered);
+    |lower_batch|::lower_prepared_file(entry, @pages[0].parsed, @symbols, @typed, @prepared, @mutable lowered);
     check(|lpir|::is_ok(@lowered) && lowered.identity_count == identities && lowered.residual_requires[0] == residual);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |stage06_check|::check_lowered_program(@lowered, @typed, @mutable verdict);

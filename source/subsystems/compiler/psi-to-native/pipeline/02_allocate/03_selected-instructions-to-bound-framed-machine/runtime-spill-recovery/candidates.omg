@@ -99,7 +99,7 @@ public machine is_recovery_candidate(
                             let float_scratch: bool = scalar_kind == SCALAR_FLOAT && is_scalar_float_scratch_def;
                             fixed_int || float_scratch || is_frame_address_def || is_entry_register
                         },
-                        _ -> is_entry_register
+                        _ -> origin == ORIGIN_ENTRY_PARAMETER && is_entry_register
                     }
             }
     }
@@ -265,6 +265,33 @@ public machine collect_sorted_neighbors(
         }
     }
 
+    machine contains_u32_sorted(
+        buf: @[u32],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> bool
+        requires lo <= hi && hi <= buf.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u32 = buf[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> contains_u32_sorted(buf, mid + 1u64, hi, rem - 1u64, target),
+                            _ -> contains_u32_sorted(buf, lo, mid, rem - 1u64, target)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
     machine scan_pairs(
         interference: @[InterferencePair],
         i: u64,
@@ -279,20 +306,24 @@ public machine collect_sorted_neighbors(
         transition i < pair_count {
             true -> {
                 let p: InterferencePair = interference[i];
-                let hit_lower: bool = p.lower == reg_id;
-                let hit_higher: bool = !hit_lower && p.higher == reg_id;
+                let hit_lower: bool = p.lower == reg_id && p.higher != reg_id;
+                let hit_higher: bool = p.higher == reg_id && p.lower != reg_id;
                 match hit_lower || hit_higher {
                     true -> {
                         let neighbor: u32 = match hit_lower {
                             true -> p.higher,
                             _ -> p.lower
                         };
-                        match written >= out_neighbors.length {
-                            true -> |cb|::OptU64 { some: false, value: written },
-                            _ -> {
-                                insert_sorted(out_neighbors, written, neighbor);
-                                scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written + 1u64)
-                            }
+                        match contains_u32_sorted(@out_neighbors[..], 0u64, written, written, neighbor) {
+                            true -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written),
+                            false ->
+                                match written >= out_neighbors.length {
+                                    true -> |cb|::OptU64 { some: false, value: written },
+                                    _ -> {
+                                        insert_sorted(out_neighbors, written, neighbor);
+                                        scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written + 1u64)
+                                    }
+                                }
                         }
                     },
                     _ -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written)
@@ -315,10 +346,31 @@ public machine discount_conditional_cold_call_depths(
 )
     requires block_count <= 64u64 && block_count <= dom_masks.length && block_count <= depths.length
 {
-    match latch_mask == 0u64 {
-        true -> {
-        },
+    let latch_oob: bool = match block_count < 64u64 {
+        true -> (latch_mask >> block_count) != 0u64,
+        false -> false
+    };
+    match latch_mask == 0u64 || latch_oob || !dom_masks_reflexive(block_count, dom_masks, 0u64) {
+        true -> {},
         false -> scan_blocks(block_count, has_call_mask, latch_mask, dom_masks, depths, 0u64)
+    }
+
+    machine dom_masks_reflexive(
+        block_count: u64,
+        dom_masks: @[u64],
+        block_index: u64
+    ) -> bool
+        requires block_count <= 64u64 && block_count <= dom_masks.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> true,
+            true ->
+                match (dom_masks[block_index] & (1u64 << block_index)) != 0u64 {
+                    true -> dom_masks_reflexive(block_count, dom_masks, block_index + 1u64),
+                    false -> false
+                }
+        }
     }
 
     machine dominates_any_latch(
@@ -356,8 +408,7 @@ public machine discount_conditional_cold_call_depths(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let cur_depth: u32 = depths[block_index];
                 let block_has_call: bool = (has_call_mask & (1u64 << block_index)) != 0u64;
@@ -367,12 +418,10 @@ public machine discount_conditional_cold_call_depths(
                             true -> {
                                 depths[block_index] = cur_depth - 1u32;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 scan_blocks(block_count, has_call_mask, latch_mask, dom_masks, depths, block_index + 1u64)
             }

@@ -8,6 +8,7 @@ public const MAX_LOWERED_MACHINES: u64 = 128u64;
 public const MAX_LOWERED_LOCALS: u64 = 512u64;
 public const MAX_LOWERED_BLOCKS: u64 = 512u64;
 public const MAX_LOWERED_INSTS: u64 = 2048u64;
+public const MAX_LITERAL_BYTES: u64 = 262144u64;
 public const MAX_LOWERED_ARGS: u64 = 1024u64;
 
 public const VALUE_NONE: u32 = 0u32;
@@ -68,6 +69,10 @@ public const OP_CASE_INIT: u8 = 38u8;
 // Test the subject SSA value in arg_a against the variant symbol in
 // imm_u64. No payload is constructed or compared. arg_b must be zero.
 public const OP_CASE_TEST: u8 = 39u8;
+
+// arg_a is a zero-based offset into the module's immutable literal bytes.
+// arg_b is the decoded length. The type selects a shared view or owned array.
+public const OP_CONST_BYTES: u8 = 40u8;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;
@@ -157,6 +162,8 @@ public data LoweredCrashRoute [copy] {
 }
 
 public data LoweredProgram {
+    literal_bytes: [u8; MAX_LITERAL_BYTES];
+    literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
     crash_route_count: u64;
     identities: [ParameterIdentity; MAX_PARAMETER_IDENTITIES];
@@ -205,6 +212,7 @@ public machine record_refusal(
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
+    program.literal_count = 0;
     program.machine_count = 0u32;
     program.identity_count = 0;
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
@@ -339,6 +347,51 @@ public machine append_inst(
                 false -> {}
             };
             (slot + 1u64) as u32
+        }
+    }
+}
+
+// Copy only the materialized value. Syntax offsets are local to the
+// source page and may be reused by the next machine's file.
+public machine append_bytes(
+    program: @mutable LoweredProgram,
+    block: u32,
+    type_id: u32,
+    bytes: @[u8]
+) -> u32 {
+    let start: u64 = program.literal_count;
+    transition {
+        start > program.literal_bytes.length || bytes.length > program.literal_bytes.length - start -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+            VALUE_NONE
+        },
+        _ -> {
+            let id: u32 = append_inst(program, block, OP_CONST_BYTES, type_id, start as u32, bytes.length as u32, 0);
+            match id != VALUE_NONE {
+                false -> {},
+                true -> {
+                    copy_bytes(@mutable program.literal_bytes[start..], bytes, 0);
+                    program.literal_count = start + bytes.length;
+                }
+            };
+            id
+        }
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[index] = source[index];
+                copy_bytes(destination, source, index + 1)
+            }
         }
     }
 }

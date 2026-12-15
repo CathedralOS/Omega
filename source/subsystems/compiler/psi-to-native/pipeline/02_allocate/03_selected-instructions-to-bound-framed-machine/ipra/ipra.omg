@@ -717,6 +717,26 @@ public data FunctionCallFacts [copy] {
     virtual_register_count: u64;
 }
 
+machine call_edges_in_bounds(
+    node_count: u64,
+    edges: @[CallEdge],
+    idx: u64
+) -> bool
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        true -> {
+            let e: CallEdge = edges[idx];
+            match (e.caller as u64) < node_count && (e.callee as u64) < node_count {
+                false -> false,
+                true -> call_edges_in_bounds(node_count, edges, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
 public machine compute_call_graph_order(
     node_count: u64,
     edges: @[CallEdge],
@@ -726,7 +746,7 @@ public machine compute_call_graph_order(
     requires node_count <= 128u64 && node_count <= functions.length
     ensures result <= out.length
 {
-    match out.length < node_count || edges.length > 1048576u64 {
+    match out.length < node_count || edges.length > 1048576u64 || !call_edges_in_bounds(node_count, edges, 0u64) {
         true -> 0u64,
         false -> {
             mutable has_self_loop: [bool; 128];
@@ -821,7 +841,7 @@ machine accumulate_inst_clobbers_loop(
             let with_clobbers: UnitMask128 = match inst.direct_callee != NO_CALLEE {
                 true -> {
                     let pos: u64 = lookup_callee_clobbers(callee_table, inst.direct_callee, 0u64);
-                    match pos < callee_table.length {
+                    match pos < callee_table.length && lookup_callee_clobbers(callee_table, inst.direct_callee, pos + 1u64) == callee_table.length {
                         true -> {
                             let non_alloc: UnitMask128 = unit_mask_subtract(inst.raw_clobber_units, allocatable_units);
                             unit_mask_union(base, unit_mask_union(callee_table[pos].clobbers, non_alloc))
@@ -1098,11 +1118,8 @@ public machine compute_csr_sccs(
     requires node_count <= 512u64 && node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length
 {
     zero_outputs(node_count, component_root, component_size, 0u64);
-    match adj_targets.length <= 262144u64 && csr_offsets_valid(node_count, adj_offsets, adj_targets.length, 0u64) && csr_targets_valid(
-            node_count,
-            adj_targets,
-            0u64
-        ) {
+    match adj_targets.length <= 262144u64 && adj_offsets[0u64] == 0u64 && csr_offsets_valid(node_count, adj_offsets, adj_targets.length, 0u64)
+            && csr_targets_valid(node_count, adj_targets, 0u64) {
         false -> false,
         true -> {
             mutable indices: [u32; 512];

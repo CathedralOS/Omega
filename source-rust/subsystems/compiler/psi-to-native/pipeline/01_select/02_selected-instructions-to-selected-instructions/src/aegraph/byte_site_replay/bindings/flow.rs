@@ -1,7 +1,22 @@
 //! Restrict a register only on paths forced by witnessed comparisons.
 //! The independent inventory supplies the entire successor graph. An
 //! interval associated with a parameter is never a premise of this proof.
-use super::{Site, numbers};
+mod edges;
+use super::{Register, Site, numbers};
+
+pub(super) enum Definition {
+    Instruction(usize),
+    Parameter(usize),
+}
+impl Definition {
+    pub(super) fn of(register: &Register) -> Option<Self> {
+        if register.definitions == 1 {
+            register.producer.map(Self::Instruction)
+        } else {
+            register.parameter_block.map(Self::Parameter)
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Test {
@@ -218,14 +233,20 @@ impl Flow {
         consumer: usize,
         source: usize,
         flags: Option<&str>,
-        definition: usize,
+        definition: Definition,
         starts: &[usize],
     ) -> Option<u64> {
         let flags = flag_unit(flags?)?;
-        let writer = starts.partition_point(|&start| start <= definition) - 1;
-        if definition + 1 >= starts[writer + 1] {
-            return None;
-        }
+        let writer = match definition {
+            Definition::Instruction(row) => {
+                let block = starts.partition_point(|&start| start <= row) - 1;
+                if row + 1 >= starts[block + 1] {
+                    return None;
+                }
+                block
+            }
+            Definition::Parameter(block) => block,
+        };
         let mut block = consumer;
         for _ in 0..self.tests.len().min(64) {
             if block == self.entry {
@@ -238,11 +259,13 @@ impl Flow {
                 && test.source == source
                 && (ordinal == 0) != test.taken_less
                 && self.dominates(parent, consumer)
-                && (if writer == parent {
-                    definition + 2 < starts[parent + 1]
-                } else {
-                    self.dominates(writer, parent)
-                })
+                && match definition {
+                    Definition::Parameter(block) => parent == block,
+                    Definition::Instruction(row) if writer == parent => {
+                        row + 2 < starts[parent + 1]
+                    }
+                    Definition::Instruction(_) => self.dominates(writer, parent),
+                }
             {
                 return u64::try_from(test.limit).ok();
             }
@@ -423,39 +446,43 @@ mod tests {
             .replace("~lt,", "~ult,")
     }
 
-    #[test]
-    fn erased_word_decrement_needs_the_forced_unsigned_arm() {
+    fn decrement_stream() -> String {
         let word = "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})";
-        let original = unsigned(3, 100)
+        unsigned(3, 100)
             .replace("~0~u64~", &format!("~0~{word}~"))
             .replace(
                 "SignExtendI32~1,~2,~;ReturnScalar~2,~~",
                 "OP~1,~2,~o1,;ReturnScalar~~~",
-            );
-        let check = |stream: &str, amount: u64| {
-            let digest = ["7"; 32].join(",");
-            let opcode = format!(
-                "ExactSubtractI64Immediate{{immediate:Unsigned({amount}),obligation:ObligationId(1),accepted_fact:AcceptedObligationFactIdentity([{digest}])}}"
-            );
-            let witness = format!("0![]!!6~{opcode}~1.0.Use,2.0.Def,~0~4~[]~[]~[]~o1,;!!");
-            let mut input = Input::new(1, 1, ROSTER, &stream.replace("OP~", &format!("{opcode}~")));
-            let span = Span {
-                visit: 1,
-                target: 1,
-                block: 3,
-                start: 0,
-                width: 1,
-            };
-            let mut premises = Premises {
-                flags: Some("RegisterUnitId(97)"),
-                exact_origins: Some(Vec::new()),
-                ..Default::default()
-            };
-            assert!(input.consume(&span, &witness, &mut premises));
-            verify(&witness, 1, "rewrite 4 0 empty/ empty", &premises, false).unwrap()
+            )
+    }
+
+    fn check_decrement(stream: &str, amount: u64, roster: &str) -> [usize; 4] {
+        let digest = ["7"; 32].join(",");
+        let opcode = format!(
+            "ExactSubtractI64Immediate{{immediate:Unsigned({amount}),obligation:ObligationId(1),accepted_fact:AcceptedObligationFactIdentity([{digest}])}}"
+        );
+        let witness = format!("0![]!!6~{opcode}~1.0.Use,2.0.Def,~0~4~[]~[]~[]~o1,;!!");
+        let mut input = Input::new(1, 1, roster, &stream.replace("OP~", &format!("{opcode}~")));
+        let span = Span {
+            visit: 1,
+            target: 1,
+            block: 3,
+            start: 0,
+            width: 1,
         };
-        assert_eq!(check(&original, 3), [1, 0, 0, 1]);
-        assert_eq!(check(&original, 4), [1, 0, 0, 0]);
+        let mut premises = Premises {
+            flags: Some("RegisterUnitId(97)"),
+            exact_origins: Some(Vec::new()),
+            ..Default::default()
+        };
+        assert!(input.consume(&span, &witness, &mut premises));
+        verify(&witness, 1, "rewrite 4 0 empty/ empty", &premises, false).unwrap()
+    }
+    #[test]
+    fn erased_word_decrement_needs_the_forced_unsigned_arm() {
+        let original = decrement_stream();
+        assert_eq!(check_decrement(&original, 3, ROSTER), [1, 0, 0, 1]);
+        assert_eq!(check_decrement(&original, 4, ROSTER), [1, 0, 0, 0]);
         for changed in [
             original.replace("ult,2,1~2,1,", "ult,1,2~1,2,"),
             original.replace("Unsigned(3)}~1,", "Unsigned(3)}~0,"),
@@ -469,7 +496,55 @@ mod tests {
             original.replace("Bits(64)", "Bits(32)"),
             original.replace("sign:Unsigned", "sign:Signed"),
         ] {
-            assert_eq!(check(&changed, 3), [1, 0, 0, 0], "{changed}");
+            assert_eq!(
+                check_decrement(&changed, 3, ROSTER),
+                [1, 0, 0, 0],
+                "{changed}"
+            );
+        }
+    }
+    #[test]
+    fn parameter_decrement_needs_one_scalar_write_per_incoming_edge() {
+        let original = decrement_stream();
+        // Two different predecessors enter block 9 (dense index zero).
+        let roster = format!("{ROSTER}t8,t9,t10,");
+        let joined = original
+            .replacen("Scratch~None", "BlockParameter{source_value:ValueId(41),block:SelectedBlockId(9),parameter_index:0}~Some(BlockParameter{block:BlockId(13),position:0})",1)
+            .replace("CopyI64~0,~1,~", "NoOp~~~")
+            .replace("!!flow2~0;", "Branch~~~;Jump~~~;Jump~~~;!u0,d1,u0,d1,!flow2~4;")
+            + "8~pair,5,6~5,6,~~[]~[]~[]~[]~[]~[];9~jump,0~0,~~[]~[]~[]~[]~[]~[];10~jump,0~0,~~[]~[]~[]~[]~[]~[];"
+            + "!edges1;9~2~2:2:0:~1:1:0:;1~4~3:3:0:~2:2:0:;2~5;3~7;4~8~5:5:0:~6:6:0:;5~9~9:13:6:0,1,41,;6~10~9:13:6:0,1,41,;";
+        let prove = |text: &str| check_decrement(text, 3, &roster);
+        assert_eq!(prove(&joined), [1, 0, 0, 1]);
+        for changed in [
+            joined.split_once("!edges1").unwrap().0.to_owned(),
+            joined
+                .replace("!u0,d1,u0,d1,", "!u0,d1,")
+                .replacen("9:13:6:0,1,41,", "9:13:0:", 1),
+            joined.replace(
+                "9:13:6:0,1,41,;6~10~9:13:6:0,1,41,",
+                "9:13:12:0,1,41,0,1,41,;6~10~9:13:0:",
+            ),
+            joined
+                .replace("!u0,d1,", "!d1,u0,d1,")
+                .replace("1~4~3:3:0:", "1~4~3:3:3:"),
+            joined.replace("NoOp~~~", "CopyI64~0,~1,~"),
+            joined.replacen("9:13:6:", "9:12:6:", 1),
+            joined.replacen("0,1,41,", "0,1,42,", 1),
+            joined.replace("position:0", "position:1"),
+            joined.replace("SelectedBlockId(9)", "SelectedBlockId(8)"),
+            joined.replace("flow2~4", "flow2~0"),
+        ] {
+            assert_eq!(prove(&changed), [1, 0, 0, 0], "{changed}");
+        }
+        for malformed in [
+            joined.replace("6~10~9:", "6~10~3:"),
+            joined.replace("6~10~9:", "6~11~9:"),
+            joined.replace("6~10~9:", "9~10~9:"),
+            joined.replace("0,1,41,", "2,1,41,"),
+            joined.replace("6~10~9:13:6:0,1,41,;", "6~10;"),
+        ] {
+            assert!(std::panic::catch_unwind(|| prove(&malformed)).is_err());
         }
     }
 

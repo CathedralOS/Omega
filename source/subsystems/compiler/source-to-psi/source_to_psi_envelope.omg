@@ -349,7 +349,7 @@ public machine parse_through_lower_text(
                                 true -> {
                                     |lower_batch|::lower_prepared_file(
                                         source,
-                                        @workspace.parsed.roots,
+                                        @workspace.parsed,
                                         @workspace.resolved,
                                         @workspace.typed,
                                         @workspace.prepared,
@@ -441,7 +441,7 @@ public machine check_parsed_text(
                         true -> {
                             |lower_batch|::lower_prepared_file(
                                 source,
-                                @workspace.parsed.roots,
+                                @workspace.parsed,
                                 @workspace.resolved,
                                 @workspace.typed,
                                 @workspace.prepared,
@@ -513,7 +513,7 @@ public machine parse_and_publish_psi_text(
                                 true -> {
                                     |lower_batch|::lower_prepared_file(
                                         source,
-                                        @workspace.parsed.roots,
+                                        @workspace.parsed,
                                         @workspace.resolved,
                                         @workspace.typed,
                                         @workspace.prepared,

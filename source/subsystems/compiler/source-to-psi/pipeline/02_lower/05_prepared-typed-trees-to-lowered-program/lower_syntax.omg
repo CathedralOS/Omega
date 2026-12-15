@@ -796,6 +796,7 @@ machine emit_const_value(
 
 machine finish_lower_expr(
     source: @[u8],
+    decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -827,6 +828,22 @@ machine finish_lower_expr(
                             match node {
                                 |exprs|::ExpressionNode::Integer { value,.. } ->
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_UINT, expr_ty, 0u32, 0u32, value.magnitude),
+                                |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
+                                    let start: u64 = byte_start as u64;
+                                    let end: u64 = byte_end as u64;
+                                    match {
+                                        start > end || end > decoded.length -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
+                                            |lpir|::VALUE_NONE
+                                        },
+                                        |tside|::accepts_byte_literal(@typed.pool, expr_ty, end - start) ->
+                                            |lpir|::append_bytes(program, block_id, expr_ty, @decoded[start..end]),
+                                        _ -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0);
+                                            |lpir|::VALUE_NONE
+                                        }
+                                    }
+                                },
                                 |exprs|::ExpressionNode::Boolean { value } -> {
                                     let imm: u64 = match value {
                                         true -> 1u64,
@@ -1647,6 +1664,7 @@ machine fold_fact(
 
 machine drain_lower_worklist(
     source: @[u8],
+    decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1827,7 +1845,7 @@ machine drain_lower_worklist(
                             block_id
                         },
                         work.kind == WORK_EXPR_FINISH -> {
-                            finish_lower_expr(source, tables, resolved, typed, prepared, block_id, local_start, work.handle, val_map, program);
+                            finish_lower_expr(source, decoded, tables, resolved, typed, prepared, block_id, local_start, work.handle, val_map, program);
                             block_id
                         },
                         work.kind == WORK_STMT -> {
@@ -2161,7 +2179,7 @@ machine drain_lower_worklist(
                     }
                 }
             };
-            drain_lower_worklist(source, tables, resolved, typed, prepared, next_block_id, local_start, stack, val_map, program, fuel - 1u64)
+            drain_lower_worklist(source, decoded, tables, resolved, typed, prepared, next_block_id, local_start, stack, val_map, program, fuel - 1u64)
         }
     }
 }
@@ -2370,6 +2388,7 @@ machine ranking_refusal(
 
 machine lower_single_machine(
     source: @[u8],
+    decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2466,6 +2485,7 @@ machine lower_single_machine(
                     push_stmt_handles_rev(@tables.statements.handles[..], stmts, @mutable stack, program);
                     let final_block: u32 = drain_lower_worklist(
                         source,
+                        decoded,
                         tables,
                         resolved,
                         typed,
@@ -2615,6 +2635,7 @@ machine lower_single_machine(
 // Lowers a root machine and all its nested machines into `program`.
 public machine lower_machine(
     source: @[u8],
+    decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2625,14 +2646,15 @@ public machine lower_machine(
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    lower_single_machine(source, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program);
+    lower_single_machine(source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program);
     mutable nested_stack: MachineLowerStack;
     nested_stack.len = 0u64;
     enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable nested_stack, program);
-    drain_nested(source, tables, resolved, typed, prepared, parameters, clauses, @mutable nested_stack, program, 512u64);
+    drain_nested(source, decoded, tables, resolved, typed, prepared, parameters, clauses, @mutable nested_stack, program, 512u64);
 
     machine drain_nested(
         source: @[u8],
+        decoded: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -2662,7 +2684,19 @@ public machine lower_machine(
                         match mslot < tables.nested_machines.items.length {
                             true -> {
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
-                                lower_single_machine(source, tables, resolved, typed, prepared, parameters, clauses, nested_decl, item.machine_sym, program);
+                                lower_single_machine(
+                                    source,
+                                    decoded,
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    parameters,
+                                    clauses,
+                                    nested_decl,
+                                    item.machine_sym,
+                                    program
+                                );
                                 enqueue_nested_lower(tables, resolved, nested_decl.nested_machines, item.machine_sym, stack, program);
                             },
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, item.machine_sym)
@@ -2670,7 +2704,7 @@ public machine lower_machine(
                     },
                     false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
-                drain_nested(source, tables, resolved, typed, prepared, parameters, clauses, stack, program, fuel - 1u64)
+                drain_nested(source, decoded, tables, resolved, typed, prepared, parameters, clauses, stack, program, fuel - 1u64)
             }
         }
     }

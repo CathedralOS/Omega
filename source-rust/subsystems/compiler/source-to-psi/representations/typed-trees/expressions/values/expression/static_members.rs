@@ -1,7 +1,21 @@
-use super::{ExpressionTable, StaticMachineArgument};
+use super::{ExpressionTable, StaticMachineApplicationHandle, StaticMachineArgument};
 use crate::source_state::remapped;
 
 impl ExpressionTable {
+    /// Substitution rewrites member rows as well as the arguments themselves.
+    /// Detach those rows before the caller mutates the working arguments.
+    pub fn copy_static_machine_arguments_into(
+        &mut self,
+        application: StaticMachineApplicationHandle,
+        destination: &mut Vec<StaticMachineArgument>,
+    ) {
+        destination.clear();
+        destination.extend_from_slice(self.static_machine_application_arguments(application));
+        for argument in destination {
+            self.copy_static_argument_members_in_place(None, argument);
+        }
+    }
+
     pub fn copy_static_argument_from(
         &mut self,
         source: &Self,

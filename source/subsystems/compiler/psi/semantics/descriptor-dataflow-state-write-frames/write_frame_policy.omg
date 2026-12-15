@@ -134,6 +134,35 @@ machine site_key_less_than(
     left_kind < right_kind || (left_kind == right_kind && left_id < right_id)
 }
 
+machine site_entries_valid_and_sorted(
+    entries: @[SortedSiteEntry],
+    entry_count: u64,
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length && idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx < entry_count {
+        false -> true,
+        true -> {
+            let cur: SortedSiteEntry = entries[idx];
+            match cur.site_kind > SITE_KIND_CLEANUP {
+                true -> false,
+                false -> {
+                    let ordered: bool = match idx == 0u64 {
+                        true -> true,
+                        false -> site_key_less_than(entries[idx - 1u64].site_kind, entries[idx - 1u64].site_id, cur.site_kind, cur.site_id)
+                    };
+                    match ordered {
+                        false -> false,
+                        true -> site_entries_valid_and_sorted(entries, entry_count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // O(log N) binary search over sorted `(site_kind, site_id) -> earliest row_index`.
 public machine find_sorted_site_row(
     entries: @[SortedSiteEntry],
@@ -143,10 +172,15 @@ public machine find_sorted_site_row(
 ) -> u64
     requires entry_count <= entries.length && entry_count <= 1048576u64
 {
-    let pos: u64 = lower_bound_site(entries, target_kind, target_id, 0u64, entry_count, entry_count);
-    match pos < entry_count && entries[pos].site_kind == target_kind && entries[pos].site_id == target_id {
-        true -> entries[pos].row_index,
-        false -> NO_SITE_INDEX
+    transition target_kind <= SITE_KIND_CLEANUP && site_entries_valid_and_sorted(entries, entry_count, 0u64) {
+        false -> NO_SITE_INDEX,
+        true -> {
+            let pos: u64 = lower_bound_site(entries, target_kind, target_id, 0u64, entry_count, entry_count);
+            match pos < entry_count && entries[pos].site_kind == target_kind && entries[pos].site_id == target_id {
+                true -> entries[pos].row_index,
+                false -> NO_SITE_INDEX
+            }
+        }
     }
 
     machine lower_bound_site(
