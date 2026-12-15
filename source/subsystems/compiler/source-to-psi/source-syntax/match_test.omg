@@ -275,6 +275,22 @@ public machine test_bare_pattern_binds_one_saved_subject_for_guard_and_body()
     check(file.roots.tables.expressions.arms[1].value.arena_index == 6 && file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
 }
 
+public machine test_shadowed_binding_keeps_the_original_nested_match()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { match packet { selected -> match other { selected -> selected, _ -> 0 } } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.subject_count == 2 && table.arm_count == 3 && table.count == 10);
+    check(table.subjects[1].subject.arena_index == 4 && table.nodes[3] in |values|::ExpressionNode::Name);
+    check(table.arms[0].value.arena_index == 7 && saved_capture(table.nodes[6]) == 2);
+    check(table.arms[1].value.arena_index == 8 && table.nodes[7] in |values|::ExpressionNode::Integer);
+    check(table.arms[2].value.arena_index == 9 && table.nodes[8] in |values|::ExpressionNode::Match);
+    check(table.nodes[9] in |values|::ExpressionNode::Match);
+}
+
 public machine test_nested_arm_and_local_shadowing_restore_the_outer_binding()
     satisfies MatchTests::run
     crashes? Trap
