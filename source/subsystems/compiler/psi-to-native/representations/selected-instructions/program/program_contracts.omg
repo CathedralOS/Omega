@@ -143,10 +143,14 @@ machine check_entry_param_codecs(
 {
     transition i < row.param_count {
         true -> {
-            let p: EntryParamContract = row.params[i];
-            let valid: bool = match p.value_class == VALUE_CLASS_BORROWED_SCALAR_REF {
-                true -> !p.has_codec || is_valid_scalar_storage_codec_word(p.codec_word),
-                _ -> p.has_codec && p.codec_word == 0u64
+            let param: EntryParamContract = row.params[i];
+            let valid: bool = match param.value_class == VALUE_CLASS_BORROWED_SCALAR_REF {
+                true -> !param.has_codec || is_valid_scalar_storage_codec_word(param.codec_word),
+                false ->
+                    match param.value_class == VALUE_CLASS_ORDINARY {
+                        true -> param.has_codec && param.codec_word == 0u64,
+                        false -> false
+                    }
             };
             transition valid {
                 false -> false,
@@ -238,8 +242,7 @@ machine copy_abi_rows(
             dst[i] = src[i];
             copy_abi_rows(src, dst, i + 1u64, count)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

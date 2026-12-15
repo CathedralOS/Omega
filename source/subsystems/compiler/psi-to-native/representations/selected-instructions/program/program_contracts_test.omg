@@ -199,13 +199,17 @@ public machine test_all_seven_rejection_invariants(
     bufs.input.function_abis[0u64].codec_count = 1u64;
     require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_ENTRY_CODEC_COUNT_MISMATCH);
 
-    // 4. Incompatible entry conversion (ordinary non-zero, borrowed invalid word)
+    // 4. Incompatible entry conversion (ordinary non-zero, borrowed invalid word, unknown value class)
     fill_two_function_input(@mutable bufs.input);
     bufs.input.function_abis[0u64].params[0u64].codec_word = 8u64;
     require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
 
     fill_two_function_input(@mutable bufs.input);
     bufs.input.function_abis[0u64].params[1u64].codec_word = 999u64;
+    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
+
+    fill_two_function_input(@mutable bufs.input);
+    bufs.input.function_abis[0u64].params[0u64].value_class = 2u8;
     require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
 
     // Borrowed scalar ref with None codec is allowed
