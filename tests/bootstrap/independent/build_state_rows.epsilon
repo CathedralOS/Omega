@@ -28,21 +28,31 @@ machine Main::main(@mutable self) {
     assert self.parser.machine_items[4096].deferred_body.end == source.len;
     assert self.parser.machine_state_count == 4097;
 
+    // Deferred Product signatures can cross the old state limit even
+    // while the free machine table still has room for Build helpers.
+    self.parser.machine_state_count = 16384;
+    self.parser.append_unit(source, 0);
+    self.complete();
+    assert self.parser.machine_items[4097].first_state == 16384;
+    assert self.parser.machine_items[4097].deferred_body.end == source.len;
+    assert self.parser.machine_state_count == 16385;
+
     self.parser.defer_free_bodies = 0;
-    self.parser.machine_state_count = 16382;
+    self.parser.machine_state_count = 32766;
     self.parser.append_unit(nested, 0);
     self.complete();
-    assert self.parser.machine_items[4097].first_state == 16382;
-    assert self.parser.machine_items[4097].state_count == 2;
-    assert self.parser.machine_state_count == 16384;
+    assert self.parser.machine_items[4098].first_state == 32766;
+    assert self.parser.machine_items[4098].state_count == 2;
+    assert self.parser.machine_state_count == 32768;
+    assert self.parser.machine_states[32767].name.end - self.parser.machine_states[32767].name.start == 5;
     self.parser.append_unit(source, 0);
-    self.full(16384);
+    self.full(32768);
 
     self.parser.reset_syntax();
     self.parser.build_type_pool_active = 1;
-    self.parser.machine_state_count = 16383;
+    self.parser.machine_state_count = 32767;
     self.parser.append_unit(nested, 0);
-    self.full(16384);
+    self.full(32768);
 
     self.parser.reset_syntax();
     self.parser.machine_state_count = 4095;

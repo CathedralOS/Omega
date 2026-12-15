@@ -389,11 +389,12 @@ members. The [data storage controls](../../../tests/bootstrap/independent/build_
 check both limits and the source spans of declarations across file boundaries.
 Run them like the type-row control below, substituting `build_data_rows.epsilon`.
 
-Build lookup can keep up to 16,384 machine states across its demanded files
+Build lookup can keep up to 32,768 machine states across its demanded files
 and the appended Build. A deferred body still owns a state for its signature.
-Each append has the usual 4,096-state limit. Free machine rows and the Build
-call stack use the same indices, so a Build helper can follow a large Product.
-Owned machines retain their separate 4,096-row limit.
+Boundary declarations and inline implementations also contribute states,
+so the state count can exceed the number of free machines. Each append
+retains its 4,096-state limit. Free machines and the Build call stack share
+the same 16,384 indices. Owned machines retain their separate 4,096-row limit.
 [State storage controls](../../../tests/bootstrap/independent/build_state_rows.epsilon)
 
 The Build parser records each Product file's first import, free machine and
