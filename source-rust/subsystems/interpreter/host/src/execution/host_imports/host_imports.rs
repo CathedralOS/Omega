@@ -804,11 +804,11 @@ pub(super) fn bind<'host>(
                         }
                     };
                 }
-                macro_rules! bind_synchronous {
-                    ($admission:expr) => {
+                macro_rules! bind_reviewed {
+                    ($class:ident, $admission:expr) => {
                         if let Some(adapter) = $admission? {
                             instance.bind_import(*slot, adapter)?;
-                            installed.synchronous.push(*slot);
+                            installed.$class.push(*slot);
                             continue;
                         }
                     };
@@ -841,20 +841,26 @@ pub(super) fn bind<'host>(
                     layouts,
                     std::sync::Arc::clone(&linux_topology_files),
                 ));
-                bind_synchronous!(filesystem::linux::LinuxFilesystemImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
-                bind_synchronous!(filesystem::private_posix::PrivatePosixLibcImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
+                bind_reviewed!(
+                    descriptors,
+                    filesystem::linux::LinuxFilesystemImport::admit(
+                        &context.filesystem,
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
+                bind_reviewed!(
+                    descriptors,
+                    filesystem::private_posix::PrivatePosixLibcImport::admit(
+                        &context.filesystem,
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
                 bind_admitted!(io::windows_stdio::WindowsStdIoImport::admit(
                     program,
                     declaration,
@@ -865,13 +871,16 @@ pub(super) fn bind<'host>(
                     std::sync::Arc::clone(&windows_stdio_last_error),
                     false,
                 ));
-                bind_synchronous!(filesystem::WindowsFilesystemImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
+                bind_reviewed!(
+                    descriptors,
+                    filesystem::WindowsFilesystemImport::admit(
+                        &context.filesystem,
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
                 bind_admitted!(io::windows_stdio::WindowsStdIoImport::admit(
                     program,
                     declaration,
@@ -882,13 +891,16 @@ pub(super) fn bind<'host>(
                     std::sync::Arc::clone(&windows_stdio_last_error),
                     true,
                 ));
-                bind_synchronous!(filesystem::DarwinFilesystemImport::admit(
-                    &context.filesystem,
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                ));
+                bind_reviewed!(
+                    descriptors,
+                    filesystem::DarwinFilesystemImport::admit(
+                        &context.filesystem,
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                    )
+                );
                 let filesystem =
                     context
                         .filesystem
@@ -919,20 +931,26 @@ pub(super) fn bind<'host>(
                     binding,
                     application,
                 ));
-                bind_synchronous!(allocation::AllocationImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    application,
-                    std::sync::Arc::clone(allocations),
-                    emulates_allocation,
-                ));
-                bind_synchronous!(virtual_memory::VirtualMemoryImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    std::sync::Arc::clone(allocations),
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    allocation::AllocationImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        application,
+                        std::sync::Arc::clone(allocations),
+                        emulates_allocation,
+                    )
+                );
+                bind_reviewed!(
+                    synchronous,
+                    virtual_memory::VirtualMemoryImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        std::sync::Arc::clone(allocations),
+                    )
+                );
                 if let Some(adapter) = clock::ClockImport::admit(
                     program,
                     declaration,
@@ -1035,12 +1053,12 @@ pub(super) fn bind<'host>(
                     binding,
                     std::rc::Rc::clone(&wasm_state),
                 )? {
-                    let timer = adapter.is_timer_wait();
+                    let synchronization = adapter.synchronization();
                     instance.bind_import(*slot, adapter)?;
-                    if timer {
-                        installed.timers.push(*slot);
-                    } else {
-                        installed.synchronous.push(*slot);
+                    match synchronization {
+                        wasm::Synchronization::Timer => installed.timers.push(*slot),
+                        wasm::Synchronization::Descriptor => installed.descriptors.push(*slot),
+                        wasm::Synchronization::Local => installed.synchronous.push(*slot),
                     }
                     continue;
                 }
@@ -1111,7 +1129,11 @@ pub(super) fn bind<'host>(
             *slot,
             buffered_output::BufferedOutput::new(signature, kind, output.clone()),
         )?;
-        installed.synchronous.push(*slot);
+        if output.writes_host_descriptor() {
+            installed.descriptors.push(*slot);
+        } else {
+            installed.synchronous.push(*slot);
+        }
     }
     Ok(installed)
 }
