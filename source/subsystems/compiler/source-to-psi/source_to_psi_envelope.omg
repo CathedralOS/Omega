@@ -443,7 +443,7 @@ public machine prepare_typed_file(
                 let root_entry: |parser|::Root = roots.items[root_index];
                 match root_entry {
                     |parser|::Root::Domain { declaration } ->
-                        |stage04_prepare|::prepare_domain_predicates(@roots.tables, resolved, typed, declaration.requires_facts, prepared),
+                        |stage04_prepare|::prepare_domain_predicates(@roots.tables, resolved, typed, declaration, prepared),
                     |parser|::Root::Machine { declaration } -> {
                         let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
                         |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, declaration, machine_sym, prepared);

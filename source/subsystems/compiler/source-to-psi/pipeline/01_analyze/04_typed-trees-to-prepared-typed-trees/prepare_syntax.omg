@@ -1579,12 +1579,28 @@ machine prepare_call_expression(
     }
 }
 
+// An indexed predicate must be total for every index, even if no site
+// instantiates it. Until that proof is available, require these operations to fold.
+machine needs_totality_proof(
+    expression: |exprs|::TableBinaryExpression
+) -> bool {
+    let operator: |exprs|::BinaryOperator = expression.operator;
+    match {
+        operator in |exprs|::BinaryOperator::Add || operator in |exprs|::BinaryOperator::Subtract || operator in |exprs|::BinaryOperator::Multiply ->
+            expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_TRAPPING,
+        _ ->
+            operator in |exprs|::BinaryOperator::Divide || operator in |exprs|::BinaryOperator::Modulo || operator in |exprs|::BinaryOperator::ShiftLeft
+                || operator in |exprs|::BinaryOperator::ShiftRight
+    }
+}
+
 machine finish_prep_expr(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     handle: |rel|::PageHandle,
     require_const: bool,
+    indexed_predicate: bool,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     transition handle.arena_index == 0u32 {
@@ -1686,7 +1702,7 @@ machine finish_prep_expr(
                                 true -> comparison_refusal(typed, expression, left, right),
                                 false -> |pside|::PREP_REFUSAL_NONE
                             };
-                            match refusal != |pside|::PREP_REFUSAL_NONE {
+                            let folded: |pside|::ConstValue = match refusal != |pside|::PREP_REFUSAL_NONE {
                                 true -> {
                                     |pside|::record_refusal(prepared, refusal, span_start, span_end, 0);
                                     |pside|::const_none()
@@ -1703,7 +1719,12 @@ machine finish_prep_expr(
                                         require_const,
                                         prepared
                                     )
-                            }
+                            };
+                            match indexed_predicate && !require_const && folded.kind == |pside|::CONST_NONE && needs_totality_proof(expression) {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, span_start, span_end, 0),
+                                false -> {}
+                            };
+                            folded
                         },
                         |exprs|::ExpressionNode::Cast { expression } -> get_expr_const(prepared, expression.value),
                         |exprs|::ExpressionNode::Membership { expression } -> {
@@ -1852,6 +1873,7 @@ machine drain_prep_worklist(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    indexed_predicate: bool,
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     fuel: u64
@@ -1924,7 +1946,7 @@ machine drain_prep_worklist(
                                 }
                             };
                         },
-                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, typed, work.handle, work.require_const, prepared),
+                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, typed, work.handle, work.require_const, indexed_predicate, prepared),
                         work.kind == WORK_STMT -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
@@ -1985,7 +2007,7 @@ machine drain_prep_worklist(
                     };
                 }
             };
-            drain_prep_worklist(tables, resolved, typed, stack, prepared, fuel - 1u64)
+            drain_prep_worklist(tables, resolved, typed, indexed_predicate, stack, prepared, fuel - 1u64)
         }
     }
 }
@@ -2012,7 +2034,7 @@ public machine prepare_const_declaration(
                     mutable stack: PrepWorkStack;
                     stack.length = 0u64;
                     push_work(@mutable stack, WORK_EXPR_EXPAND, declaration.initializer, true, prepared);
-                    drain_prep_worklist(tables, resolved, typed, @mutable stack, prepared, WORKLIST_FUEL);
+                    drain_prep_worklist(tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
                     match |pside|::is_ok(prepared) {
                         true -> {
                             let result: |pside|::ConstValue = get_expr_const(prepared, declaration.initializer);
@@ -2964,9 +2986,10 @@ public machine prepare_domain_predicates(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    facts: |rel|::PageHandleSpan,
+    definition: |decl|::DomainDefinition,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
+    let facts: |rel|::PageHandleSpan = definition.requires_facts;
     transition {
         facts.count == 0 || !|pside|::is_ok(prepared) -> {},
         facts.start.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -2978,7 +3001,7 @@ public machine prepare_domain_predicates(
                 true -> {
                     mutable stack: PrepWorkStack;
                     stack.length = 0;
-                    prepare_facts(tables, resolved, typed, first, first + count, 0, @mutable stack, prepared);
+                    prepare_facts(tables, resolved, typed, definition.index_arguments.count > 0, first, first + count, 0, @mutable stack, prepared);
                 }
             }
         }
@@ -2988,6 +3011,7 @@ public machine prepare_domain_predicates(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        indexed_predicate: bool,
         slot: u64,
         limit: u64,
         previous: u32,
@@ -3009,8 +3033,8 @@ public machine prepare_domain_predicates(
                     value.arena_index != previous -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared),
                     _ -> {}
                 };
-                drain_prep_worklist(tables, resolved, typed, stack, prepared, WORKLIST_FUEL);
-                prepare_facts(tables, resolved, typed, slot + 1, limit, value.arena_index, stack, prepared)
+                drain_prep_worklist(tables, resolved, typed, indexed_predicate, stack, prepared, WORKLIST_FUEL);
+                prepare_facts(tables, resolved, typed, indexed_predicate, slot + 1, limit, value.arena_index, stack, prepared)
             }
         }
     }
@@ -3054,7 +3078,7 @@ public machine prepare_machine_body(
         mutable stack: PrepWorkStack;
         stack.length = 0u64;
         push_stmt_handles_rev(@tables.statements.handles[..], statements, @mutable stack, prepared);
-        drain_prep_worklist(tables, resolved, typed, @mutable stack, prepared, WORKLIST_FUEL);
+        drain_prep_worklist(tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
     }
 
     machine drain_nested_bodies(

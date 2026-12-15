@@ -129,6 +129,7 @@ public data DomainIndex [copy] {
 
 public data DomainPredicate [copy] {
     indices: |rel|::PageHandleSpan;
+    direct_const_indices: bool;
     subject: u32;
     facts: |rel|::PageHandleSpan;
 }

@@ -109,6 +109,16 @@ machine get_expr_val(
     }
 }
 
+machine predicate_value(
+    values: @ExprValueMap,
+    symbol: u32
+) -> u32 {
+    transition symbol > 0 && (symbol as u64) <= values.bindings.length {
+        true -> values.bindings[(symbol - 1) as u64],
+        false -> |lpir|::VALUE_NONE
+    }
+}
+
 machine get_sym_type(
     typed: @|tside|::TypedSyntaxSideTable,
     sym_id: u32
@@ -1091,11 +1101,11 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Name { .. } -> {
                                     let sym: u32 = resolved.expr_syms[slot];
+                                    let bound: u32 = predicate_value(val_map, sym);
                                     let sym_const: |pside|::ConstValue = |pside|::get_sym_const(prepared, sym);
                                     let next_arg: u32 = program.arg_count;
                                     match {
-                                        sym > 0 && (sym as u64) <= val_map.bindings.length && val_map.bindings[(sym - 1) as u64] != 0 ->
-                                            val_map.bindings[(sym - 1) as u64],
+                                        bound != |lpir|::VALUE_NONE -> bound,
                                         |tside|::is_variant(typed, sym) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, sym as u64),
                                         sym_const.kind != |pside|::CONST_NONE -> emit_const_value(program, block_id, expr_ty, sym_const),
@@ -1683,7 +1693,7 @@ machine begin_membership(
             let carrier: u32 = get_sym_type(typed, target);
             transition {
                 predicate.subject == 0 || carrier == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target),
-                |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM ->
+                !predicate.direct_const_indices || |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, target),
                 _ -> {
                     let actual: u32 = land_integer_destination(tables, typed, prepared, work.handle, operand, carrier, program);

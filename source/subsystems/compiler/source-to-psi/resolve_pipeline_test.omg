@@ -505,6 +505,28 @@ public machine test_indexed_domain_rejects_overflow_and_unbound_arguments()
     require_ok(|envelope|::parse_through_check_text(symbolic, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
 
+public machine test_indexed_domain_requires_parameters_in_declaration_order()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let duplicate: @[u8] = "domain<const A: u64, const B: u64> u64::D<A,A> requires self <= A; machine f() -> bool { 4u64 in D::<2,8> }";
+    let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine f() -> bool { 4u64 in D::<2,8> }";
+    require_ok(|envelope|::parse_through_check_text(duplicate, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(|envelope|::parse_through_check_text(reversed, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+}
+
+public machine test_indexed_domain_checks_arithmetic_before_substitution()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let unused: @[u8] = "domain<const N: u8> u8::Bound<N> requires self / N == 1u8; machine f() {}";
+    let applied: @[u8] = "domain<const N: u8> u8::Bound<N> requires self / N == 1u8; machine f() -> bool { 3u8 in Bound::<3> }";
+    require_ok(|envelope|::parse_through_check_text(unused, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    require_ok(|envelope|::parse_through_check_text(applied, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+}
+
 public machine test_domain_predicate_rebinds_self_for_each_membership()
     satisfies ResolvePipelineTests::run
     crashes? Trap
