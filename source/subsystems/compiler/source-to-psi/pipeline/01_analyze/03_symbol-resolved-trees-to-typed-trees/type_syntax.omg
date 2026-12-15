@@ -792,6 +792,21 @@ machine type_arguments(
     }
 }
 
+// A named use of a lifetime-only data type can elide the lifetime.
+// Its syntax keeps that distinction, but its type argument list is just
+// as empty as for the explicitly spelled application. Leave the data
+// declaration itself nominal for lookup and constructor selection.
+machine elided_lifetime_application(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let index: u64 = symbol as u64;
+    transition index > 0 && index <= resolved.data_lifetime_count.length && index <= resolved.type_parameters.length {
+        true -> resolved.data_lifetime_count[index - 1] > 0 && resolved.type_parameters[index - 1].count == 0,
+        false -> false
+    }
+}
+
 // Match the data application before the pool interns the type arguments.
 // Lifetimes stay on the syntax occurrence and do not occupy type argument slots.
 machine lifetime_instance(
@@ -1120,7 +1135,19 @@ public machine lower_type_reference(
                                                                         );
                                                                         |tside|::TYPE_NONE
                                                                     },
-                                                                    false -> sym_ty
+                                                                    false ->
+                                                                        match sym_kind == |rside|::KIND_DATA && elided_lifetime_application(resolved, sym) {
+                                                                            true ->
+                                                                                instance_type(
+                                                                                    tables,
+                                                                                    sym,
+                                                                                    |rel|::PageHandleSpan { .. },
+                                                                                    TYPE_PHASE_FINISH,
+                                                                                    stack,
+                                                                                    typed
+                                                                                ),
+                                                                            false -> sym_ty
+                                                                        }
                                                                 }
                                                         }
                                                     },
