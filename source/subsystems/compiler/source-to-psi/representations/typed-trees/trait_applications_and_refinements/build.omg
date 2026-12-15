@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use trait_applications_and_refinements_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "typed_trees_trait_applications_and_refinements" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../symbol-resolved-trees/symbol-table" }));
     _ = builder.tests.group::<|tests|::TraitApplicationsAndRefinementsTests::run>();
 }

@@ -14,6 +14,28 @@ pub struct GenericBoundRequirement<'program> {
 }
 
 impl TypedTrees {
+    // A valid path can visit at most one row per live symbol. A longer
+    // walk must have repeated a parent, so it needs no visited set.
+    fn has_lexical_inheritance_path(
+        &self,
+        mut current: SymbolHandle,
+        declared_owner: SymbolHandle,
+    ) -> bool {
+        for _ in 0..self.symbols.symbols().nodes().len() {
+            let Some(symbol) = self.symbols.try_get(current) else {
+                return false;
+            };
+            if current == declared_owner {
+                return true;
+            }
+            if symbol.parent == current {
+                return false;
+            }
+            current = symbol.parent;
+        }
+        false
+    }
+
     /// A const record retains its declared schema and original lexical binder.
     /// Naming a requirement supplies no record-construction or refinement proof.
     pub fn static_record_parameter_schema(
@@ -21,16 +43,16 @@ impl TypedTrees {
         owner: SymbolHandle,
         binder: SymbolHandle,
     ) -> Result<Option<AppliedTraitScope<'_>>, String> {
-        if !binder.is_valid() || !self.symbols.symbols().nodes().is_valid(binder) {
+        let Some(parameter_symbol) = self.symbols.try_get(binder) else {
             return Ok(None);
-        }
-        if self.symbols.get(binder).kind != symbols::SymbolKind::TypeParameter {
+        };
+        if parameter_symbol.kind != symbols::SymbolKind::TypeParameter {
             return Ok(None);
         }
         if !owner.is_valid() || !self.symbols.symbols().nodes().is_valid(owner) {
             return Err("static record caller has no current lexical owner".into());
         }
-        let declared_owner = self.symbols.get(binder).parent;
+        let declared_owner = parameter_symbol.parent;
         if !declared_owner.is_valid() || !self.symbols.symbols().nodes().is_valid(declared_owner) {
             return Err("static record binder has no current declaration owner".into());
         }
@@ -57,35 +79,8 @@ impl TypedTrees {
             if occurrences.next() != Some(parameter) || occurrences.next().is_some() {
                 return Err("static record binder is outside its exact retained telescope".into());
             }
-            let mut lexical = owner;
-            let parent = self.symbols.get(lexical).parent;
-            if parent != declared_owner {
-                if !parent.is_valid()
-                    || !self.symbols.symbols().nodes().is_valid(parent)
-                    || parent == lexical
-                {
-                    return Err(
-                        "static record binder has no actual lexical inheritance path".into(),
-                    );
-                }
-                let grandparent = self.symbols.get(parent).parent;
-                if grandparent != declared_owner {
-                    let mut visited = vec![lexical, parent];
-                    lexical = grandparent;
-                    while lexical != declared_owner {
-                        if !lexical.is_valid()
-                            || !self.symbols.symbols().nodes().is_valid(lexical)
-                            || visited.contains(&lexical)
-                        {
-                            return Err(
-                                "static record binder has no actual lexical inheritance path"
-                                    .into(),
-                            );
-                        }
-                        visited.push(lexical);
-                        lexical = self.symbols.get(lexical).parent;
-                    }
-                }
+            if !self.has_lexical_inheritance_path(owner, declared_owner) {
+                return Err("static record binder has no actual lexical inheritance path".into());
             }
         }
         Ok(Some(schema))
@@ -688,4 +683,48 @@ fn collect_requirement_namespace<'program>(
         collect_requirement_namespace(program, parent.symbol, visited, output)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn lexical_inheritance_path_requires_live_owners_on_the_same_chain() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let declarations = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("prepare")),
+                (SymbolKind::Machine, SymbolNameRef::Static("publish")),
+            ],
+        );
+        let owner = declarations.start();
+        let sibling = declarations.handle_at(1);
+        let mut nested = owner;
+        for name in ["read", "check", "convert", "write"] {
+            nested = symbols
+                .insert_children(nested, [(SymbolKind::Machine, SymbolNameRef::Static(name))])
+                .start();
+        }
+        let program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let stale = SymbolHandle::from_parts(owner.arena_index(), owner.generation() + 1);
+        assert!(program.has_lexical_inheritance_path(owner, owner));
+        assert!(program.has_lexical_inheritance_path(owner, root));
+        assert!(program.has_lexical_inheritance_path(nested, owner));
+        assert!(program.has_lexical_inheritance_path(nested, root));
+        assert!(!program.has_lexical_inheritance_path(nested, sibling));
+        assert!(!program.has_lexical_inheritance_path(owner, nested));
+        assert!(!program.has_lexical_inheritance_path(nested, stale));
+        assert!(!program.has_lexical_inheritance_path(stale, stale));
+        assert!(
+            !program.has_lexical_inheritance_path(SymbolHandle::default(), SymbolHandle::default())
+        );
+    }
 }

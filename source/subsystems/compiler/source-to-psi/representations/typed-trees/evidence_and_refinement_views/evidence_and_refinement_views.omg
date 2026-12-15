@@ -4,9 +4,6 @@
 // Mirrors:
 // - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/applications/evidence.rs`
 // - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/applications/refinement_views.rs`
-
-public const INVALID_SYMBOL: u32 = 0u32;
-
 // Symbol kind codes.
 public const SYM_STATE: u8 = 1u8;
 public const SYM_OTHER: u8 = 0u8;
@@ -24,11 +21,6 @@ public const TERM_UNCONDITIONAL: u8 = 2u8;
 public const REQ_EMPTY: u8 = 0u8;
 public const REQ_UNIQUE: u8 = 1u8;
 public const REQ_AMBIGUOUS: u8 = 2u8;
-
-public data SymbolParentRow [copy] {
-    symbol: u32;
-    parent: u32;
-}
 
 public data BinderChildRow [copy] {
     symbol: u32;
@@ -61,72 +53,6 @@ public data BoundCandidateState [copy] {
     status: u8;
     signature_symbol: u32;
     application_id: u32;
-}
-
-// 1:1 port of lexical parent-chain validation in `TypedTrees::static_record_parameter_schema`.
-// Bounded by `rows.length` steps so cycles always fail closed without allocating a visited set.
-public machine verify_lexical_inheritance_path(
-    rows: @[SymbolParentRow],
-    owner: u32,
-    declared_owner: u32
-) -> bool
-    reaches none
-{
-    match owner == INVALID_SYMBOL || declared_owner == INVALID_SYMBOL {
-        true -> false,
-        false ->
-            match owner == declared_owner {
-                true -> true,
-                false -> walk(rows, owner, declared_owner, rows.length)
-            }
-    }
-
-    machine lookup_parent(
-        table: @[SymbolParentRow],
-        sym: u32,
-        idx: u64
-    ) -> u32
-        requires idx <= table.length
-        reaches none
-        terminates by table.length - idx
-    {
-        match idx < table.length {
-            false -> INVALID_SYMBOL,
-            true -> {
-                let row: SymbolParentRow = table[idx];
-                match row.symbol == sym {
-                    true -> row.parent,
-                    false -> lookup_parent(table, sym, idx + 1u64)
-                }
-            }
-        }
-    }
-
-    machine walk(
-        table: @[SymbolParentRow],
-        current: u32,
-        target: u32,
-        rem_hops: u64
-    ) -> bool
-        requires rem_hops <= table.length
-        reaches none
-        terminates by rem_hops
-    {
-        match rem_hops == 0u64 {
-            true -> false,
-            false -> {
-                let parent: u32 = lookup_parent(table, current, 0u64);
-                match parent == INVALID_SYMBOL {
-                    true -> false,
-                    false ->
-                        match parent == target {
-                            true -> true,
-                            false -> walk(table, parent, target, rem_hops - 1u64)
-                        }
-                }
-            }
-        }
-    }
 }
 
 // 1:1 port of binder child-ordinal verification in `TypedTrees::evidence_requirement_declaration`.

@@ -1,3 +1,4 @@
+use {symbol_table}/storage.omg;
 use enclosing_and_evidence.omg as ee;
 use refinement_views.omg as rv;
 
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -79,34 +79,73 @@ public machine test_enclosing_and_evidence()
     require_true(r1.found && r1.def_idx == 2u64 && r1.arg_count == 1u64 && r1.def_lookups == 2u64);
 
     // Streaming evidence child scan finds target ordinal and rejects non-State child.
-    let syms: [|ee|::SymbolNode; 5] = [
-        |ee|::SymbolNode { kind: |ee|::SYM_OTHER, parent: 0u64 },
-        |ee|::SymbolNode { kind: |ee|::SYM_CONFORMANCE_PARAM, parent: 0u64 },
-        |ee|::SymbolNode { kind: |ee|::SYM_STATE, parent: 1u64 },
-        |ee|::SymbolNode { kind: |ee|::SYM_STATE, parent: 1u64 },
-        |ee|::SymbolNode { kind: |ee|::SYM_TYPE_PARAM, parent: 2u64 }
+    let symbol_kinds: [u8; 5] = [
+        |ee|::SYM_OTHER,
+        |ee|::SYM_CONFORMANCE_PARAM,
+        |ee|::SYM_STATE,
+        |ee|::SYM_STATE,
+        |ee|::SYM_TYPE_PARAM
     ];
     let good_children: [u64; 2] = [2u64, 3u64];
-    let c_ok: |ee|::EvidenceChildResult = |ee|::resolve_evidence_child_ordinal(@syms[..], @good_children[..], 2u64, 3u64);
-    require_true(c_ok.status == |ee|::EV_OK && c_ok.ordinal == 1u64);
+    let matched_child: |ee|::EvidenceChildResult = |ee|::resolve_evidence_child_ordinal(@symbol_kinds[..], @good_children[..], 2u64, 3u64);
+    require_true(matched_child.status == |ee|::EV_OK && matched_child.ordinal == 1u64);
 
     let bad_children: [u64; 2] = [2u64, 4u64];
-    let c_bad: |ee|::EvidenceChildResult = |ee|::resolve_evidence_child_ordinal(@syms[..], @bad_children[..], 2u64, 2u64);
-    require_true(c_bad.status == |ee|::EV_ERR_NAMESPACE_MISMATCH);
+    let invalid_child: |ee|::EvidenceChildResult = |ee|::resolve_evidence_child_ordinal(@symbol_kinds[..], @bad_children[..], 2u64, 2u64);
+    require_true(invalid_child.status == |ee|::EV_ERR_NAMESPACE_MISMATCH);
 
     // Single-pass unique bound lookup.
     let unique_bounds: [u64; 2] = [9u64, 1u64];
-    let b_ok: |ee|::EvidenceChildResult = |ee|::find_unique_receiver_bound(@syms[..], @unique_bounds[..], 1u64);
-    require_true(b_ok.status == |ee|::EV_OK && b_ok.ordinal == 1u64);
+    let matched_bound: |ee|::EvidenceChildResult = |ee|::find_unique_receiver_bound(@symbol_kinds[..], @unique_bounds[..], 1u64);
+    require_true(matched_bound.status == |ee|::EV_OK && matched_bound.ordinal == 1u64);
 
-    let dup_bounds: [u64; 2] = [1u64, 1u64];
-    let b_dup: |ee|::EvidenceChildResult = |ee|::find_unique_receiver_bound(@syms[..], @dup_bounds[..], 1u64);
-    require_true(b_dup.status == |ee|::EV_ERR_MULTIPLE_BOUNDS);
+    let duplicate_bounds: [u64; 2] = [1u64, 1u64];
+    let repeated_bound: |ee|::EvidenceChildResult = |ee|::find_unique_receiver_bound(@symbol_kinds[..], @duplicate_bounds[..], 1u64);
+    require_true(repeated_bound.status == |ee|::EV_ERR_MULTIPLE_BOUNDS);
+}
 
-    // Lexical inheritance fast path (owner == declared_owner) and multi-hop climb.
-    require_true(|ee|::check_lexical_inheritance_path(@syms[..], 2u64, 2u64) == |ee|::EV_OK);
-    require_true(|ee|::check_lexical_inheritance_path(@syms[..], 4u64, 0u64) == |ee|::EV_OK);
-    require_true(|ee|::check_lexical_inheritance_path(@syms[..], 1u64, 4u64) == |ee|::EV_ERR_NO_LEXICAL_PATH);
+machine symbol_handle(
+    index: u32
+) -> |storage|::SymbolHandle {
+    |storage|::SymbolHandle { arena_index: index, generation: 7u32 }
+}
+
+public machine test_lexical_inheritance_path_requires_live_owners_on_the_same_chain()
+    satisfies TraitApplicationsAndRefinementsTests::run
+    crashes? Trap
+{
+    let root: |storage|::SymbolHandle = symbol_handle(1u32);
+    let owner: |storage|::SymbolHandle = symbol_handle(2u32);
+    let nested: |storage|::SymbolHandle = symbol_handle(5u32);
+    let stale: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 2u32, generation: 6u32 };
+    let invalid: |storage|::SymbolHandle = |storage|::sym_handle_invalid();
+    let symbols: [|storage|::SymbolNode; 11] = [
+        |storage|::SymbolNode { .. },
+        |storage|::SymbolNode { parent: root, .. },
+        |storage|::SymbolNode { parent: owner, .. },
+        |storage|::SymbolNode { parent: symbol_handle(3u32), .. },
+        |storage|::SymbolNode { parent: symbol_handle(4u32), .. },
+        |storage|::SymbolNode { parent: root, .. },
+        |storage|::SymbolNode { parent: symbol_handle(8u32), .. },
+        |storage|::SymbolNode { parent: symbol_handle(7u32), .. },
+        |storage|::SymbolNode { parent: stale, .. },
+        |storage|::SymbolNode { parent: symbol_handle(12u32), .. },
+        |storage|::SymbolNode { parent: symbol_handle(11u32), .. }
+    ];
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, owner, owner) == |ee|::EV_OK);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, owner, root) == |ee|::EV_OK);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, nested, owner) == |ee|::EV_OK);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..5], 7u32, nested, root) == |ee|::EV_OK);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, nested, symbol_handle(6u32)) == |ee|::EV_ERR_NO_LEXICAL_PATH);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, owner, nested) == |ee|::EV_ERR_NO_LEXICAL_PATH);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, nested, stale) == |ee|::EV_ERR_INVALID_OWNER);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, stale, stale) == |ee|::EV_ERR_INVALID_OWNER);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, invalid, invalid) == |ee|::EV_ERR_INVALID_OWNER);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, nested, invalid) == |ee|::EV_ERR_INVALID_OWNER);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, symbol_handle(7u32), owner) == |ee|::EV_ERR_NO_LEXICAL_PATH);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, symbol_handle(9u32), owner) == |ee|::EV_ERR_NO_LEXICAL_PATH);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, symbol_handle(10u32), root) == |ee|::EV_ERR_NO_LEXICAL_PATH);
+    require_true(|ee|::check_lexical_inheritance_path(@symbols[..], 7u32, symbol_handle(11u32), owner) == |ee|::EV_ERR_NO_LEXICAL_PATH);
 }
 
 public machine test_refinement_views_and_ceilings()
