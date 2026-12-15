@@ -2452,3 +2452,61 @@ fn stack_copies_with_interleaved_addresses_split_both_reloads() {
         );
     }
 }
+
+#[test]
+fn x86_conditional_self_move_requires_full_width_and_equal_registers() {
+    for condition in 0x40u8..=0x4f {
+        for destination in 0u8..16 {
+            for source in 0u8..16 {
+                let rex = 0x48 | ((destination >> 3) << 2) | (source >> 3);
+                let modrm = 0xc0 | ((destination & 7) << 3) | (source & 7);
+                let bytes = [rex, 0x0f, condition, modrm];
+                let original = make_x86_single_block_fragment(&[&bytes]);
+                let optimized =
+                    replay_optimized_source(&original, Architecture::X86_64, None, None).unwrap();
+                if cfg!(feature = "elide-self-cmov") && destination == source {
+                    assert!(optimized.bytes.is_empty());
+                    assert_eq!(optimized.byte_count, 0);
+                } else {
+                    assert_eq!(optimized.bytes, bytes);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn x86_conditional_self_move_preserves_noncanonical_and_effectful_rows() {
+    for bytes in [
+        &[0x0f, 0x43, 0xc0][..],
+        &[0x45, 0x0f, 0x43, 0xc0],
+        &[0x48, 0x0f, 0x43, 0x00],
+        &[0x48, 0x0f, 0x43, 0xc0, 0x90],
+        &[0x48, 0x0f, 0x43],
+        &[0x48, 0x0f, 0xaf, 0xc0],
+    ] {
+        let original = make_x86_single_block_fragment(&[bytes]);
+        let optimized =
+            replay_optimized_source(&original, Architecture::X86_64, None, None).unwrap();
+        assert_eq!(optimized.bytes, bytes);
+    }
+}
+
+#[cfg(feature = "elide-self-cmov")]
+#[test]
+fn x86_conditional_self_move_keeps_live_flags_and_updates_offsets() {
+    let compare = [0x48, 0x83, 0xf8, 0x01];
+    let dependent = [0x48, 0x0f, 0x42, 0xc1];
+    let source = make_x86_single_block_fragment(&[&compare, &[0x4d, 0x0f, 0x43, 0xc0], &dependent]);
+    let mut fragment = source.clone();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(fragment.bytes, [compare, dependent].concat());
+    assert_eq!(fragment.blocks[0].byte_count, 8);
+    assert_eq!(fragment.blocks[0].instructions[2].offset, 4);
+    assert_eq!(
+        fragment.bytes,
+        replay_optimized_source(&source, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+}
