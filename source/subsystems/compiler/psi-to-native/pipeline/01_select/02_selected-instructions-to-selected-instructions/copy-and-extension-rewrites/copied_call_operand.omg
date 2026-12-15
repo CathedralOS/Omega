@@ -422,7 +422,8 @@ machine dest_pinned_overlaps_mask(
         true -> false,
         _ -> {
             let op: |cr|::SelectedOperand = operands[op_index];
-            let hit: bool = op.access == |cr|::ACCESS_USE && op.virtual_register == dest_vreg && op.has_fixed_view && (bit_u64(op.fixed_view) & written_mask) != 0u64;
+            let hit: bool = op.access == |cr|::ACCESS_USE && op.virtual_register == dest_vreg && op.has_fixed_view && (op.fixed_view >= 64u16
+                || (bit_u64(op.fixed_view) & written_mask) != 0u64);
             transition hit {
                 true -> true,
                 _ -> dest_pinned_overlaps_mask(operands, op_end, op_index + 1u64, dest_vreg, written_mask)

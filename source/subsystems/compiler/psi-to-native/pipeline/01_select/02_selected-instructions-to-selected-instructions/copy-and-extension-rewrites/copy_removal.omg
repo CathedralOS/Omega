@@ -424,6 +424,416 @@ machine intervening_redefinition(
     }
 }
 
+machine operand_has_any_write(
+    operands: @[SelectedOperand],
+    op_end: u64,
+    op_index: u64
+) -> bool
+    requires op_index <= op_end
+    requires op_end <= operands.length
+    terminates by op_end - op_index
+{
+    transition op_index >= op_end {
+        true -> false,
+        _ -> {
+            transition operands[op_index].access != ACCESS_USE {
+                true -> true,
+                _ -> operand_has_any_write(operands, op_end, op_index + 1u64)
+            }
+        }
+    }
+}
+
+machine has_any_intervening_def(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    block_index: u32,
+    after_pos: u32,
+    before_pos: u32,
+    inst_index: u64
+) -> bool
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
+{
+    transition inst_index >= insts.length {
+        true -> false,
+        _ -> {
+            let inst: SelectedInstruction = insts[inst_index];
+            let in_window: bool = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
+            transition !in_window {
+                true -> has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, inst_index + 1u64),
+                _ -> {
+                    let start: u64 = inst.operands_start as u64;
+                    let len: u64 = inst.operands_len as u64;
+                    transition start > operands.length || len > operands.length - start {
+                        true -> true,
+                        _ -> {
+                            transition operand_has_any_write(operands, start + len, start) {
+                                true -> true,
+                                _ -> has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, inst_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bindings_have_same_home_edge(
+    bindings: @[SuccessorBinding],
+    index: u64
+) -> bool
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    transition index >= bindings.length {
+        true -> false,
+        _ -> {
+            let b: SuccessorBinding = bindings[index];
+            transition b.has_argument && b.has_parameter {
+                true -> true,
+                _ -> bindings_have_same_home_edge(bindings, index + 1u64)
+            }
+        }
+    }
+}
+
+machine operands_have_tied_edge(
+    operands: @[SelectedOperand],
+    index: u64
+) -> bool
+    requires index <= operands.length
+    terminates by operands.length - index
+{
+    transition index >= operands.length {
+        true -> false,
+        _ -> {
+            transition operands[index].has_tied_to {
+                true -> true,
+                _ -> operands_have_tied_edge(operands, index + 1u64)
+            }
+        }
+    }
+}
+
+data SameHomePassResult [copy] {
+    failed_closed: bool;
+    changed: bool;
+}
+
+machine propagate_binding_edges(
+    vregs: @[VirtualRegister],
+    bindings: @[SuccessorBinding],
+    in_home: @mutable [bool],
+    index: u64,
+    changed: bool
+) -> SameHomePassResult
+    requires vregs.length <= in_home.length
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    transition index >= bindings.length {
+        true -> SameHomePassResult { failed_closed: false, changed: changed },
+        _ -> {
+            let b: SuccessorBinding = bindings[index];
+            transition !(b.has_argument && b.has_parameter) {
+                true -> propagate_binding_edges(vregs, bindings, in_home, index + 1u64, changed),
+                _ -> {
+                    let arg_idx: u64 = find_vreg_by_id(vregs, b.argument_vreg, 0u64);
+                    let param_idx: u64 = find_vreg_by_id(vregs, b.parameter_vreg, 0u64);
+                    transition arg_idx >= vregs.length || param_idx >= vregs.length {
+                        true -> SameHomePassResult { failed_closed: true, changed: false },
+                        _ -> {
+                            let arg_in: bool = in_home[arg_idx];
+                            let param_in: bool = in_home[param_idx];
+                            let next_changed: bool = match arg_in != param_in {
+                                true -> {
+                                    in_home[arg_idx] = true;
+                                    in_home[param_idx] = true;
+                                    true
+                                },
+                                false -> changed
+                            };
+                            propagate_binding_edges(vregs, bindings, in_home, index + 1u64, next_changed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_inst_tied_edges(
+    vregs: @[VirtualRegister],
+    inst_ops: @[SelectedOperand],
+    in_home: @mutable [bool],
+    offset: u64,
+    changed: bool
+) -> SameHomePassResult
+    requires vregs.length <= in_home.length
+    requires offset <= inst_ops.length
+    terminates by inst_ops.length - offset
+{
+    transition offset >= inst_ops.length {
+        true -> SameHomePassResult { failed_closed: false, changed: changed },
+        _ -> {
+            let op: SelectedOperand = inst_ops[offset];
+            transition !op.has_tied_to {
+                true -> propagate_inst_tied_edges(vregs, inst_ops, in_home, offset + 1u64, changed),
+                _ -> {
+                    let tied_off: u64 = op.tied_to as u64;
+                    match tied_off < inst_ops.length {
+                        false -> SameHomePassResult { failed_closed: true, changed: false },
+                        true -> {
+                            let other: SelectedOperand = inst_ops[tied_off];
+                            let a_idx: u64 = find_vreg_by_id(vregs, op.virtual_register, 0u64);
+                            let b_idx: u64 = find_vreg_by_id(vregs, other.virtual_register, 0u64);
+                            transition a_idx >= vregs.length || b_idx >= vregs.length {
+                                true -> SameHomePassResult { failed_closed: true, changed: false },
+                                _ -> {
+                                    let a_in: bool = in_home[a_idx];
+                                    let b_in: bool = in_home[b_idx];
+                                    let next_changed: bool = match a_in != b_in {
+                                        true -> {
+                                            in_home[a_idx] = true;
+                                            in_home[b_idx] = true;
+                                            true
+                                        },
+                                        false -> changed
+                                    };
+                                    propagate_inst_tied_edges(vregs, inst_ops, in_home, offset + 1u64, next_changed)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_all_tied_edges(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    in_home: @mutable [bool],
+    inst_index: u64,
+    changed: bool
+) -> SameHomePassResult
+    requires vregs.length <= in_home.length
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
+{
+    transition inst_index >= insts.length {
+        true -> SameHomePassResult { failed_closed: false, changed: changed },
+        _ -> {
+            let inst: SelectedInstruction = insts[inst_index];
+            let start: u64 = inst.operands_start as u64;
+            let len: u64 = inst.operands_len as u64;
+            transition start > operands.length || len > operands.length - start {
+                true -> SameHomePassResult { failed_closed: true, changed: false },
+                _ -> {
+                    let step: SameHomePassResult = propagate_inst_tied_edges(vregs, @operands[start..start + len], in_home, 0u64, changed);
+                    transition step.failed_closed {
+                        true -> step,
+                        _ -> propagate_all_tied_edges(insts, operands, vregs, in_home, inst_index + 1u64, step.changed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_input_home_class(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    bindings: @[SuccessorBinding],
+    in_home: @mutable [bool],
+    remaining_passes: u64
+) -> bool
+    requires vregs.length <= in_home.length
+    terminates by remaining_passes
+{
+    transition remaining_passes == 0u64 {
+        true -> false,
+        _ -> {
+            let b_res: SameHomePassResult = propagate_binding_edges(vregs, bindings, in_home, 0u64, false);
+            transition b_res.failed_closed {
+                true -> true,
+                _ -> {
+                    let t_res: SameHomePassResult = propagate_all_tied_edges(insts, operands, vregs, in_home, 0u64, b_res.changed);
+                    transition t_res.failed_closed {
+                        true -> true,
+                        _ -> {
+                            transition !t_res.changed {
+                                true -> false,
+                                _ -> expand_input_home_class(insts, operands, vregs, bindings, in_home, remaining_passes - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine operand_redefines_home(
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    in_home: @[bool],
+    op_end: u64,
+    op_index: u64
+) -> bool
+    requires vregs.length <= in_home.length
+    requires op_index <= op_end
+    requires op_end <= operands.length
+    terminates by op_end - op_index
+{
+    transition op_index >= op_end {
+        true -> false,
+        _ -> {
+            let op: SelectedOperand = operands[op_index];
+            transition op.access == ACCESS_USE {
+                true -> operand_redefines_home(operands, vregs, in_home, op_end, op_index + 1u64),
+                _ -> {
+                    let reg_idx: u64 = find_vreg_by_id(vregs, op.virtual_register, 0u64);
+                    transition reg_idx >= vregs.length {
+                        true -> true,
+                        _ -> {
+                            transition in_home[reg_idx] {
+                                true -> true,
+                                _ -> operand_redefines_home(operands, vregs, in_home, op_end, op_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine intervening_home_redefinition_scan(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    in_home: @[bool],
+    block_index: u32,
+    after_pos: u32,
+    before_pos: u32,
+    inst_index: u64
+) -> bool
+    requires vregs.length <= in_home.length
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
+{
+    transition inst_index >= insts.length {
+        true -> false,
+        _ -> {
+            let inst: SelectedInstruction = insts[inst_index];
+            let in_window: bool = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
+            transition !in_window {
+                true -> intervening_home_redefinition_scan(insts, operands, vregs, in_home, block_index, after_pos, before_pos, inst_index + 1u64),
+                _ -> {
+                    let start: u64 = inst.operands_start as u64;
+                    let len: u64 = inst.operands_len as u64;
+                    transition start > operands.length || len > operands.length - start {
+                        true -> true,
+                        _ -> {
+                            transition operand_redefines_home(operands, vregs, in_home, start + len, start) {
+                                true -> true,
+                                _ -> intervening_home_redefinition_scan(insts, operands, vregs, in_home, block_index, after_pos, before_pos, inst_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine intervening_same_home_redefinition(
+    insts: @[SelectedInstruction],
+    operands: @[SelectedOperand],
+    vregs: @[VirtualRegister],
+    successor_bindings: @[SuccessorBinding],
+    block_index: u32,
+    after_pos: u32,
+    before_pos: u32,
+    input_vreg: u32
+) -> bool {
+    transition !has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, 0u64) {
+        true -> false,
+        _ -> {
+            transition intervening_redefinition(insts, operands, block_index, after_pos, before_pos, input_vreg, 0u64) {
+                true -> true,
+                _ -> {
+                    let has_edges: bool = bindings_have_same_home_edge(successor_bindings, 0u64) || operands_have_tied_edge(operands, 0u64);
+                    transition !has_edges {
+                        true -> false,
+                        _ -> {
+                            transition vregs.length > 256u64 {
+                                true -> true,
+                                _ -> {
+                                    let input_idx: u64 = find_vreg_by_id(vregs, input_vreg, 0u64);
+                                    transition input_idx >= vregs.length {
+                                        true -> true,
+                                        _ -> {
+                                            mutable in_home: [bool; 256];
+                                            clear_home_flags(@mutable in_home[..], vregs.length, 0u64);
+                                            in_home[input_idx] = true;
+                                            let failed: bool = expand_input_home_class(
+                                                insts,
+                                                operands,
+                                                vregs,
+                                                successor_bindings,
+                                                @mutable in_home[..],
+                                                vregs.length
+                                            );
+                                            transition failed {
+                                                true -> true,
+                                                _ ->
+                                                    intervening_home_redefinition_scan(
+                                                        insts,
+                                                        operands,
+                                                        vregs,
+                                                        @in_home[..],
+                                                        block_index,
+                                                        after_pos,
+                                                        before_pos,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_home_flags(
+        flags: @mutable [bool],
+        count: u64,
+        index: u64
+    )
+        requires count <= flags.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                flags[index] = false;
+                clear_home_flags(flags, count, index + 1u64)
+            }
+        }
+    }
+}
+
 data CheckedU64 [copy] {
     ok: bool;
     value: u64;
@@ -643,14 +1053,15 @@ machine admit_copy_uses_and_budget(
             transition !collected.ok || collected.uses_len == 0u64 {
                 true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
                 _ -> {
-                    let clobbered: bool = intervening_redefinition(
+                    let clobbered: bool = intervening_same_home_redefinition(
                         insts,
                         operands,
+                        vregs,
+                        successor_bindings,
                         copy_inst.block_index,
                         copy_inst.position,
                         collected.last_position,
-                        input_vreg,
-                        0u64
+                        input_vreg
                     );
                     transition clobbered {
                         true -> copy_err(COPY_ERR_UNSUPPORTED_USE),
@@ -798,15 +1209,16 @@ public machine apply_copy_removal(
     spill_slots: @mutable [u32]
 ) -> u8 {
     let ulen: u64 = admitted.uses_len;
-    transition admitted.status != COPY_OK || ulen > uses.length {
+    let s_start: u64 = copy_op_start as u64;
+    let s_len: u64 = copy_op_len as u64;
+    transition admitted.status != COPY_OK || ulen > uses.length || s_start > operands.length || s_len > operands.length - s_start {
         true -> COPY_ERR_SOURCE_MISMATCH,
         _ -> {
             let rw_ok: bool = rewrite_copy_uses_loop(uses, ulen, admitted.input_vreg, operands, 0u64);
             transition !rw_ok {
                 true -> COPY_ERR_SOURCE_MISMATCH,
                 _ -> {
-                    let s_start: u64 = copy_op_start as u64;
-                    let s_end: u64 = s_start + (copy_op_len as u64);
+                    let s_end: u64 = s_start + s_len;
                     let ops_ok: bool = redensify_operands_loop(operands, s_start, s_end, admitted.output_vreg, 0u64);
                     let slots_ok: bool = redensify_slots_loop(spill_slots, admitted.output_vreg, 0u64);
                     transition ops_ok && slots_ok {
