@@ -3514,9 +3514,8 @@ machine apply_fixup_one(
     requires i < |acor|::MAX_FIXUPS
     terminates by 4 * (|acor|::MAX_FIXUPS - i) + 2
 {
-    let encoded: u64 = st.fx_fn[i];
-    let fn_idx: u64 = encoded % |acor|::MAX_MACHINES;
-    let destination: u64 = encoded / |acor|::MAX_MACHINES;
+    let fn_idx: u64 = |acor|::fixup_target(st.fx_pos[i]);
+    let destination: u64 = st.fx_dest_hi[i] as u64 * 256 + st.fx_dest_lo[i] as u64;
     match destination > 0 {
         true -> check_argument_result(st, fn_idx, destination - 1),
         _ -> {}

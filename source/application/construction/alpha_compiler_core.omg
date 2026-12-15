@@ -3,9 +3,9 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 // Allow multiple units and their package paths to share a larger arena
 // without increasing the maximum source handled by one lexer pass.
-public const PKT_CAP: u64 = 327680;
+public const PKT_CAP: u64 = 352256;
 // Last complete four-byte word in PKT_CAP. The bootstrap subset needs a named bound here.
-const LAST_PACKET_WORD: u64 = 327676;
+const LAST_PACKET_WORD: u64 = 352252;
 public const MAX_UNIT_BYTES: u64 = 196608;
 public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 224;
@@ -210,7 +210,7 @@ public const REG_WORD: u8 = 252;
 const LAST_OFFSET: u64 = 128;
 
 public data CompilerState {
-    pkt: [u8; 327680];
+    pkt: [u8; 352256];
     pkt_len: u64;
     src_start: u64;
     src_end: u64;
@@ -281,8 +281,9 @@ public data CompilerState {
     m_param: [u8; 49152];
     m_parent: [u64; 1024];
     m_count: u64;
-    // Each call links to the previous call of the same target. The low
-    // part of the word is still the tape offset to patch.
+    // From high to low: previous call to the same target, callee,
+    // caller, tape offset. Even with 1024 machines the product
+    // MAX_FIXUPS * MAX_MACHINES * MAX_MACHINES * OUT_CAP fits in 51 bits.
     fx_pos: [u64; 5120];
     incoming: [u64; 1024];
     // Reuse the blocking queue for the subsequent depth-first walk.
@@ -299,8 +300,10 @@ public data CompilerState {
     may_block: [u8; 1024];
     must_not_block: [u8; 1024];
     acknowledged: bool;
-    // Target machine plus an optional one-based destination parameter.
-    fx_fn: [u64; 5120];
+    // One-based destination parameter when a call supplies an argument.
+    // At most 1024 * 48 slots. Zero means no pending result constraint.
+    fx_dest_lo: [u8; 5120];
+    fx_dest_hi: [u8; 5120];
     fx_count: u64;
     u_start: [u64; 64];
     u_end: [u64; 64];
@@ -2666,7 +2669,7 @@ public machine constrain_parameter(
 
 // A direct call used as an argument always emits a non-tail fixup.
 // Attach the destination to that fixup so both signatures can follow
-// the caller. Zero above the machine index means no such dependency.
+// the caller. A zero destination means no such dependency.
 public machine bind_argument_result(
     st: @mutable CompilerState,
     target: u64,
@@ -2677,9 +2680,11 @@ public machine bind_argument_result(
     transition count > 0 && count <= MAX_FIXUPS && target < MAX_MACHINES && position < MAX_VARS && callee < MAX_MACHINES {
         true -> {
             let slot: u64 = target * MAX_VARS + position;
-            match st.fx_fn[count - 1] == callee {
+            let index: u64 = count - 1;
+            match fixup_target(st.fx_pos[index]) == callee && st.fx_dest_lo[index] == 0 && st.fx_dest_hi[index] == 0 {
                 true -> {
-                    st.fx_fn[count - 1] = (slot + 1) * MAX_MACHINES + callee;
+                    st.fx_dest_lo[index] = ((slot + 1) % 256) as u8;
+                    st.fx_dest_hi[index] = ((slot + 1) / 256) as u8;
                 },
                 _ -> set_err(st, ERR_RESOLUTION)
             };
@@ -2811,6 +2816,14 @@ machine check_prior_arguments(
     }
 }
 
+public machine fixup_target(
+    word: u64
+) -> u64
+    ensures result < MAX_MACHINES
+{
+    word / OUT_CAP / MAX_MACHINES % MAX_MACHINES
+}
+
 machine add_fixup(
     st: @mutable CompilerState,
     patch_pos: u64,
@@ -2836,12 +2849,13 @@ machine add_fixup_ok(
     let prior: u64 = st.incoming[fn_idx];
     match prior <= idx {
         true -> {
-            st.fx_pos[idx] = (prior * MAX_MACHINES + caller) * OUT_CAP + patch_pos;
+            st.fx_pos[idx] = ((prior * MAX_MACHINES + fn_idx) * MAX_MACHINES + caller) * OUT_CAP + patch_pos;
             st.incoming[fn_idx] = idx + 1;
         },
         _ -> set_err(st, ERR_CAPACITY)
     };
-    st.fx_fn[idx] = fn_idx;
+    st.fx_dest_lo[idx] = 0;
+    st.fx_dest_hi[idx] = 0;
     st.fx_count = idx + 1;
 }
 
@@ -2930,7 +2944,7 @@ machine mark_callers(
         head == 0 || st.err != ERR_OK -> {},
         head <= MAX_FIXUPS && fuel > 0 -> {
             let link: u64 = st.fx_pos[head - 1] / OUT_CAP;
-            let prior: u64 = link / MAX_MACHINES;
+            let prior: u64 = link / MAX_MACHINES / MAX_MACHINES;
             mark_blocking(st, link % MAX_MACHINES);
             transition prior < head {
                 true -> mark_callers(st, prior, fuel - 1),
@@ -3157,7 +3171,7 @@ machine helper_ranks(
     {
         transition i < st.fx_count && i < MAX_FIXUPS {
             true -> {
-                let target: u64 = st.fx_fn[i] % MAX_MACHINES;
+                let target: u64 = fixup_target(st.fx_pos[i]);
                 let caller: u64 = st.fx_pos[i] / OUT_CAP % MAX_MACHINES;
                 let pos: u64 = st.fx_pos[i] % OUT_CAP;
                 mutable again: bool = changed;
@@ -3267,7 +3281,7 @@ machine visit_vertex(
                 head == 0 -> finish_vertex(st, vertex, depth),
                 head <= MAX_FIXUPS -> {
                     let link: u64 = st.fx_pos[head - 1] / OUT_CAP;
-                    st.incoming[vertex] = link / MAX_MACHINES;
+                    st.incoming[vertex] = link / MAX_MACHINES / MAX_MACHINES;
                     follow_call(st, vertex, link % MAX_MACHINES)
                 },
                 _ -> set_err(st, ERR_CAPACITY)
