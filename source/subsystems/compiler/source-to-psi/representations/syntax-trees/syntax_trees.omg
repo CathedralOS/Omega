@@ -1,6 +1,7 @@
 // syntax_trees.rs::SyntaxTreeTables. Declarations and their nested types
 // and expressions refer to the same file's pages by one-based handles.
 use owner.omg;
+use relocation.omg as rel;
 use identifiers.omg as ids;
 use declarations.omg;
 use mathematics.omg as math;
@@ -38,6 +39,54 @@ public data SyntaxTreeTables {
     expressions: |values|::ExpressionTable;
     statements: |flow|::StatementTable;
     type_references: |types|::TypeReferenceTable;
+}
+
+// Both kinds of dispatch store the same component pattern. A transition
+// keeps its capture beside it, whereas a match owns a span of captures.
+public data PatternEntry [copy] {
+    found: bool;
+    pattern: |values|::MatchPattern;
+}
+
+public machine pattern_at(
+    tables: @SyntaxTreeTables,
+    terminal: bool,
+    slot: u64
+) -> PatternEntry {
+    transition terminal {
+        true ->
+            match slot < tables.statements.dispatches.used.patterns as u64 && slot < tables.statements.dispatches.patterns.length {
+                true -> PatternEntry {
+                        found: true,
+                        pattern: tables.statements.dispatches.patterns[slot].pattern
+                    },
+                false -> PatternEntry { .. }
+            },
+        false ->
+            match slot < tables.expressions.pattern_count as u64 && slot < tables.expressions.patterns.length {
+                true -> PatternEntry { found: true, pattern: tables.expressions.patterns[slot] },
+                false -> PatternEntry { .. }
+            }
+    }
+}
+
+public machine subject_at(
+    tables: @SyntaxTreeTables,
+    terminal: bool,
+    slot: u64
+) -> |rel|::PageHandle {
+    transition terminal {
+        true ->
+            match slot < tables.statements.dispatches.used.subjects as u64 && slot < tables.statements.dispatches.subjects.length {
+                true -> tables.statements.dispatches.subjects[slot],
+                false -> |rel|::PageHandle { .. }
+            },
+        false ->
+            match slot < tables.expressions.subject_count as u64 && slot < tables.expressions.subjects.length {
+                true -> tables.expressions.subjects[slot].subject,
+                false -> |rel|::PageHandle { .. }
+            }
+    }
 }
 
 // syntax_trees.rs::append_checkpoint, restricted to the pages an operand

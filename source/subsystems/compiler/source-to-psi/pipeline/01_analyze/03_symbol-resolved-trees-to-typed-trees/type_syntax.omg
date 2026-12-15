@@ -57,7 +57,7 @@ const TYPE_WORKLIST_CAP: u64 = 256u64;
 // expression worklist with the expressions they schedule.
 const TYPE_WORKLIST_FUEL: u64 = (|types|::TYPE_NODE_CAPACITY + |exprs|::STATIC_ARGUMENT_CAPACITY) * 2u64;
 const EXPR_WORKLIST_CAP: u64 = 512u64;
-const EXPR_WORKLIST_FUEL: u64 = (|exprs|::EXPRESSION_CAPACITY + |flow|::STATEMENT_CAPACITY) * 2u64;
+const EXPR_WORKLIST_FUEL: u64 = (|exprs|::EXPRESSION_CAPACITY + |flow|::STATEMENT_CAPACITY) * 2u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
 const LOCAL_TYPE_CAPACITY: u64 = 64u64;
 const LOWERED_EXPR_INDEX_CAPACITY: u64 = 64u64;
 const ARRAY_CARRIER_SCRATCH_CAPACITY: u64 = 64u64;
@@ -75,6 +75,9 @@ const WORK_CHECK_LOCAL: u8 = 4u8;
 const WORK_CHECK_ASSIGN: u8 = 5u8;
 const WORK_CHECK_RETURN: u8 = 6u8;
 const WORK_CHECK_BOOL: u8 = 7u8;
+const WORK_CHECK_MATCH_PATTERN: u8 = 8;
+const WORK_CHECK_DISPATCH_PATTERN: u8 = 9;
+const WORK_DISPATCH_ARM: u8 = 10;
 
 data TypeWorkItem [copy] {
     phase: u8;
@@ -90,7 +93,8 @@ data ExprWorkItem [copy] {
     kind: u8;
     handle: |rel|::PageHandle;
     expected_type: u32;
-    stmt_slot: u32;
+    // Index in the statement, arm or pattern page selected by kind.
+    index: u32;
 }
 
 data ExprWorkStack {
@@ -2188,7 +2192,7 @@ machine push_expr_work(
     kind: u8,
     handle: |rel|::PageHandle,
     expected_type: u32,
-    stmt_slot: u32,
+    index: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     transition handle.arena_index == 0u32 || !|tside|::is_ok(typed) {
@@ -2201,7 +2205,7 @@ machine push_expr_work(
                         kind: kind,
                         handle: handle,
                         expected_type: expected_type,
-                        stmt_slot: stmt_slot
+                        index: index
                     };
                     stack.len = slot + 1u64;
                 },
@@ -2347,7 +2351,7 @@ machine push_match_children(
             let abase: u64 = (arms.start.arena_index - 1u32) as u64;
             let acount: u64 = arms.count as u64;
             match abase <= tables.expressions.arms.length && acount <= tables.expressions.arms.length - abase {
-                true -> arm_loop(tables, abase, 0u64, acount, stack, typed),
+                true -> arm_loop(tables, match_expr.subjects, abase, 0u64, acount, stack, typed),
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             };
         },
@@ -2388,6 +2392,7 @@ machine push_match_children(
 
     machine arm_loop(
         tables: @|trees|::SyntaxTreeTables,
+        subjects: |rel|::PageHandleSpan,
         base: u64,
         offset: u64,
         count: u64,
@@ -2402,51 +2407,66 @@ machine push_match_children(
                 let arm: |exprs|::TableMatchArm = tables.expressions.arms[base + offset];
                 push_expr_work(stack, WORK_EXPR_EXPAND, arm.value, 0u32, 0u32, typed);
                 push_condition(arm.guard, stack, typed);
-                push_values(@tables.expressions, arm.patterns, arm.patterns.count, stack, typed);
-                arm_loop(tables, base, offset + 1u64, count, stack, typed)
+                push_patterns(tables, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
+                arm_loop(tables, subjects, base, offset + 1u64, count, stack, typed)
             },
             false -> {}
         }
     }
+}
 
-    machine push_condition(
-        handle: |rel|::PageHandle,
-        stack: @mutable ExprWorkStack,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    ) {
-        match handle.arena_index != 0 {
-            true -> {
-                push_expr_work(stack, WORK_CHECK_BOOL, handle, |tside|::TYPE_BOOL, 0, typed);
-                push_expr_work(stack, WORK_EXPR_EXPAND, handle, 0, 0, typed);
-            },
-            false -> {}
-        };
-    }
+machine push_condition(
+    handle: |rel|::PageHandle,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    match handle.arena_index != 0 {
+        true -> {
+            push_expr_work(stack, WORK_CHECK_BOOL, handle, |tside|::TYPE_BOOL, 0, typed);
+            push_expr_work(stack, WORK_EXPR_EXPAND, handle, 0, 0, typed);
+        },
+        false -> {}
+    };
+}
 
-    machine push_values(
-        table: @|exprs|::ExpressionTable,
-        patterns: |rel|::PageHandleSpan,
-        remaining: u32,
-        stack: @mutable ExprWorkStack,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        terminates by remaining
-    {
-        transition remaining > 0 && |tside|::is_ok(typed) {
-            false -> {},
-            true -> {
-                let at: u64 = |saved_subjects|::slot(patterns.start, remaining - 1);
-                transition at < table.pattern_count as u64 && at < table.patterns.length {
-                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                    true -> {
-                        let component: |exprs|::MatchPattern = table.patterns[at];
-                        match component {
-                            |exprs|::MatchPattern::Value { value } -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
-                            |exprs|::MatchPattern::Destructure { pattern } -> push_condition(pattern.condition, stack, typed),
-                            _ -> {}
-                        };
-                        push_values(table, patterns, remaining - 1, stack, typed)
-                    }
+// Check each component after its operands and before the arm body.
+// Guards attached directly to a single destructure live on the pattern.
+machine push_patterns(
+    tables: @|trees|::SyntaxTreeTables,
+    terminal: bool,
+    subjects: |rel|::PageHandleSpan,
+    patterns: |rel|::PageHandleSpan,
+    remaining: u32,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    transition remaining > 0 && |tside|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let at: u64 = |saved_subjects|::slot(patterns.start, remaining - 1);
+            let capture: u64 = |saved_subjects|::slot(subjects.start, remaining - 1);
+            let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, at);
+            let original: |rel|::PageHandle = |trees|::subject_at(tables, terminal, capture);
+            transition {
+                patterns.count != subjects.count || subjects.start.generation != patterns.start.generation || !entry.found || at > 4294967295 || original.arena_index == 0 || original.generation != subjects.start.generation ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                _ -> {
+                    let kind: u8 = match terminal {
+                        true -> WORK_CHECK_DISPATCH_PATTERN,
+                        false -> WORK_CHECK_MATCH_PATTERN
+                    };
+                    push_expr_work(stack, kind, original, 0, at as u32, typed);
+                    match entry.pattern {
+                        |exprs|::MatchPattern::Value { value } -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                        |exprs|::MatchPattern::Destructure { pattern } -> {
+                            push_condition(pattern.guard, stack, typed);
+                            push_condition(pattern.condition, stack, typed);
+                        },
+                        _ -> {}
+                    };
+                    push_patterns(tables, terminal, subjects, patterns, remaining - 1, stack, typed)
                 }
             }
         }
@@ -3167,39 +3187,53 @@ machine unify_array_elements(
 // A field still has to exist when the arm ignores its binding. Validate
 // each written pattern against its own captured subject, including the
 // pattern's explicit type arguments, before joining the arm results.
-machine check_patterns(
+machine check_pattern(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    subjects: |rel|::PageHandleSpan,
-    patterns: |rel|::PageHandleSpan,
-    span: |rel|::SyntaxSpan,
-    remaining: u32,
+    parameters: @[|machines|::StateParameterNode],
+    work: ExprWorkItem,
     typed: @mutable |tside|::TypedSyntaxSideTable
-)
-    terminates by remaining
-{
-    let offset: u32 = match remaining <= patterns.count {
-        true -> patterns.count - remaining,
-        false -> patterns.count
-    };
-    let capture: u64 = |saved_subjects|::slot(subjects.start, offset);
-    let at: u64 = |saved_subjects|::slot(patterns.start, offset);
-    transition {
-        remaining == 0 || !|tside|::is_ok(typed) -> {},
-        remaining > patterns.count || patterns.count != subjects.count || subjects.start.arena_index == 0 || patterns.start.arena_index == 0 || subjects.start.generation != patterns.start.generation ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
-        at < tables.expressions.pattern_count as u64 && at < tables.expressions.patterns.length && capture < tables.expressions.subject_count as u64 && capture < tables.expressions.subjects.length -> {
-            let component: |exprs|::MatchPattern = tables.expressions.patterns[at];
-            let original: |rel|::PageHandle = tables.expressions.subjects[capture].subject;
+) {
+    let terminal: bool = work.kind == WORK_CHECK_DISPATCH_PATTERN;
+    let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, work.index as u64);
+    let original: |rel|::PageHandle = work.handle;
+    let at: u64 = |saved_subjects|::slot(original, 0);
+    transition entry.found && at < tables.expressions.count && at < tables.expressions.spans.length {
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        true -> {
+            let span: |rel|::SyntaxSpan = tables.expressions.spans[at].span;
             let subject: u32 = deref_once_if_ref(@typed.pool, get_expr_type(typed, original));
-            match component {
+            match entry.pattern {
                 |exprs|::MatchPattern::Value { value } -> {
                     let actual: u32 = case_destination_type(tables, resolved, value, subject, typed);
                     let slot: u64 = |saved_subjects|::slot(value, 0);
                     match {
-                        value.generation != patterns.start.generation || slot >= tables.expressions.count || slot >= typed.expr_types.length ->
+                        value.generation != original.generation || slot >= tables.expressions.count || slot >= typed.expr_types.length ->
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+                        terminal && !|tside|::types_compatible(@typed.pool, subject, actual) -> {
+                            // A transition compares a saved value. Unlike a match
+                            // destination this can compare distinct fixed widths.
+                            let equality: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+                                left: original,
+                                right: value,
+                                operator: |exprs|::BinaryOperator::Equal,
+                                policy: |numeric|::ARITH_EXACT,
+                                ..
+                            };
+                            _ = comparison_result(
+                                tables,
+                                resolved,
+                                parameters,
+                                subject,
+                                actual,
+                                equality,
+                                false,
+                                expr_span_start(tables, value),
+                                expr_span_end(tables, value),
+                                typed
+                            );
+                        },
                         !|tside|::types_compatible(@typed.pool, subject, actual) ->
                             |tside|::record_refusal(
                                 typed,
@@ -3223,9 +3257,7 @@ machine check_patterns(
                 },
                 _ -> {}
             };
-            check_patterns(source, tables, resolved, subjects, patterns, span, remaining - 1, typed)
-        },
-        _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0)
+        }
     }
 }
 
@@ -3300,9 +3332,7 @@ machine check_destructure(
 }
 
 machine unify_match_arms(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
     expression: |exprs|::TableMatchExpression,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
@@ -3314,7 +3344,7 @@ machine unify_match_arms(
             let count: u64 = arms.count as u64;
             transition base < tables.expressions.arms.length && count > 0u64 && count <= tables.expressions.arms.length - base {
                 true -> {
-                    let unified_arm_ty: u32 = loop_arms(source, tables, resolved, expression.subjects, base, 0, count, |tside|::TYPE_NONE, typed);
+                    let unified_arm_ty: u32 = loop_arms(tables, base, 0, count, |tside|::TYPE_NONE, typed);
                     match |tside|::is_ok(typed) && count <= MATCH_ARM_SCRATCH_CAPACITY {
                         true -> {
                             mutable arm_rows: [|dom_queries|::MatchArmType; MATCH_ARM_SCRATCH_CAPACITY];
@@ -3365,10 +3395,7 @@ machine unify_match_arms(
     }
 
     machine loop_arms(
-        source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        subjects: |rel|::PageHandleSpan,
         base: u64,
         offset: u64,
         count: u64,
@@ -3381,7 +3408,6 @@ machine unify_match_arms(
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let arm: |exprs|::TableMatchArm = tables.expressions.arms[base + offset];
-                check_patterns(source, tables, resolved, subjects, arm.patterns, arm.source_span.span, arm.patterns.count, typed);
                 let arm_val: |rel|::PageHandle = arm.value;
                 let arm_ty: u32 = get_expr_type(typed, arm_val);
                 let unified: u32 = match offset == 0 {
@@ -3400,7 +3426,7 @@ machine unify_match_arms(
                         );
                         |tside|::TYPE_NONE
                     },
-                    false -> loop_arms(source, tables, resolved, subjects, base, offset + 1u64, count, unified, typed)
+                    false -> loop_arms(tables, base, offset + 1u64, count, unified, typed)
                 }
             },
             false -> acc_ty
@@ -4319,7 +4345,7 @@ machine finish_expression_type(
                                 true -> get_expr_type(typed, value.tail),
                                 false -> |tside|::TYPE_UNIT
                             },
-                        |exprs|::ExpressionNode::Match { value } -> unify_match_arms(source, tables, resolved, value, typed),
+                        |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value, typed),
                         |exprs|::ExpressionNode::Membership { expression } -> {
                             let selected: u32 = membership_target(
                                 source,
@@ -4612,7 +4638,7 @@ machine drain_expr_worklist(
                                                             match dslot < (tables.statements.dispatches.used.count as u64) && dslot < tables.statements.dispatches.items.length {
                                                                 true -> {
                                                                     let dispatch_item: |flow|::TableDispatch = tables.statements.dispatches.items[dslot];
-                                                                    push_dispatch_children(tables, dispatch_item, work.expected_type, stack, typed);
+                                                                    push_dispatch_children(tables, handle, dispatch_item, work.expected_type, stack, typed);
                                                                 },
                                                                 false -> {}
                                                             };
@@ -4626,6 +4652,9 @@ machine drain_expr_worklist(
                                 }
                             };
                         },
+                        work.kind == WORK_CHECK_MATCH_PATTERN || work.kind == WORK_CHECK_DISPATCH_PATTERN ->
+                            check_pattern(source, tables, resolved, parameters, work, typed),
+                        work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, stack, typed),
                         work.kind == WORK_CHECK_LOCAL -> {
                             let init_ty: u32 = destination_type(tables, resolved, work.handle, work.expected_type, typed);
                             let ann_ty: u32 = work.expected_type;
@@ -4648,7 +4677,7 @@ machine drain_expr_worklist(
                                 },
                                 false -> init_ty
                             };
-                            let local_sym: u32 = |rside|::find_symbol_by_decl_and_kind(resolved, work.stmt_slot, |rside|::KIND_LOCAL);
+                            let local_sym: u32 = |rside|::find_symbol_by_decl_and_kind(resolved, work.index, |rside|::KIND_LOCAL);
                             set_sym_type(typed, local_sym, final_ty);
                             record_local_binding(local_ctx, local_sym, final_ty, typed);
                         },
@@ -4766,21 +4795,14 @@ machine drain_expr_worklist(
 
 machine push_dispatch_children(
     tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
     dispatch_item: |flow|::TableDispatch,
     expected_return_ty: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let arms: |rel|::PageHandleSpan = dispatch_item.arms;
-    match arms.count > 0u32 && arms.start.arena_index != 0u32 {
-        true -> {
-            let abase: u64 = (arms.start.arena_index - 1u32) as u64;
-            let acount: u64 = arms.count as u64;
-            match abase <= tables.statements.dispatches.arms.length && acount <= tables.statements.dispatches.arms.length - abase {
-                true -> arm_loop(tables, abase, 0u64, acount, expected_return_ty, stack, typed),
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
-            };
-        },
+    match dispatch_item.arms.count > 0 {
+        true -> push_expr_work(stack, WORK_DISPATCH_ARM, handle, expected_return_ty, 0, typed),
         false -> {}
     };
     let subjects: |rel|::PageHandleSpan = dispatch_item.subjects;
@@ -4823,55 +4845,61 @@ machine push_dispatch_children(
             false -> {}
         }
     }
+}
 
-    machine arm_loop(
-        tables: @|trees|::SyntaxTreeTables,
-        base: u64,
-        offset: u64,
-        count: u64,
-        expected_return_ty: u32,
-        stack: @mutable ExprWorkStack,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires offset <= count && base <= tables.statements.dispatches.arms.length && count <= tables.statements.dispatches.arms.length - base
-        terminates by count - offset
-    {
-        transition offset < count && |tside|::is_ok(typed) {
-            true -> {
-                let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[base + offset];
-                match arm.target.arena_index != 0u32 {
-                    true -> {
-                        let tslot: u64 = (arm.target.arena_index - 1u32) as u64;
-                        match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
-                            true -> {
-                                let target_node: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
-                                match target_node {
-                                    |flow|::TransitionTargetNode::Value { expression } -> {
-                                        match expected_return_ty != |tside|::TYPE_NONE {
-                                            true -> push_expr_work(stack, WORK_CHECK_RETURN, expression, expected_return_ty, 0u32, typed),
-                                            false -> {}
-                                        };
-                                        push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed);
-                                    },
-                                    |flow|::TransitionTargetNode::Named { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
-                                    _ -> {}
-                                };
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                match arm.guard {
-                    |flow|::TransitionGuardNode::When { condition } -> {
-                        push_expr_work(stack, WORK_CHECK_BOOL, condition, |tside|::TYPE_BOOL, 0u32, typed);
-                        push_expr_work(stack, WORK_EXPR_EXPAND, condition, 0u32, 0u32, typed);
-                    },
-                    _ -> {}
-                };
-                arm_loop(tables, base, offset + 1u64, count, expected_return_ty, stack, typed)
-            },
-            false -> {}
+// Resume one arm at a time. A dispatch page can hold more rows than
+// there are slots on the expression worklist.
+machine expand_dispatch_arm(
+    tables: @|trees|::SyntaxTreeTables,
+    work: ExprWorkItem,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let id: u64 = |saved_subjects|::slot(work.handle, 0);
+    transition id < tables.statements.dispatches.used.count as u64 && id < tables.statements.dispatches.items.length {
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        true -> {
+            let dispatch: |flow|::TableDispatch = tables.statements.dispatches.items[id];
+            let at: u64 = |saved_subjects|::slot(dispatch.arms.start, work.index);
+            transition work.index < dispatch.arms.count && at < tables.statements.dispatches.used.arms as u64 && at < tables.statements.dispatches.arms.length {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                true -> {
+                    let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[at];
+                    match work.index + 1 < dispatch.arms.count {
+                        true -> push_expr_work(stack, WORK_DISPATCH_ARM, work.handle, work.expected_type, work.index + 1, typed),
+                        false -> {}
+                    };
+                    match arm.target.arena_index != 0u32 {
+                        true -> {
+                            let tslot: u64 = (arm.target.arena_index - 1u32) as u64;
+                            match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
+                                true -> {
+                                    let target_node: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
+                                    match target_node {
+                                        |flow|::TransitionTargetNode::Value { expression } -> {
+                                            match work.expected_type != |tside|::TYPE_NONE {
+                                                true -> push_expr_work(stack, WORK_CHECK_RETURN, expression, work.expected_type, 0u32, typed),
+                                                false -> {}
+                                            };
+                                            push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed);
+                                        },
+                                        |flow|::TransitionTargetNode::Named { expression } ->
+                                            push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
+                                        _ -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match arm.guard {
+                        |flow|::TransitionGuardNode::When { condition } -> push_condition(condition, stack, typed),
+                        _ -> {}
+                    };
+                    push_patterns(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
+                }
+            }
         }
     }
 }

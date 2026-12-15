@@ -1052,16 +1052,16 @@ machine push_dispatch(
 // A wide dispatch may contain more rows than fit on the expression
 // stack. Leave only the next row queued while visiting the current one.
 machine expand_dispatch_arm(
-    statements: @|flow|::StatementTable,
+    tables: @|trees|::SyntaxTreeTables,
     work: PrepWorkItem,
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     let id: u64 = work.handle.arena_index as u64;
-    transition id > 0 && id <= statements.dispatches.arms.length && id <= statements.dispatches.used.arms as u64 {
+    transition id > 0 && id <= tables.statements.dispatches.arms.length && id <= tables.statements.dispatches.used.arms as u64 {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            let arm: |flow|::DispatchArm = statements.dispatches.arms[id - 1];
+            let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[id - 1];
             match work.remaining_arms > 1 {
                 true -> {
                     let next: |rel|::PageHandle = |rel|::PageHandle {
@@ -1073,7 +1073,10 @@ machine expand_dispatch_arm(
                 false -> {}
             };
             match arm.target.arena_index != 0 && arm.target.generation == work.handle.generation {
-                true -> push_exit(statements, arm.guard, arm.target, stack, prepared),
+                true -> {
+                    push_exit(@tables.statements, arm.guard, arm.target, stack, prepared);
+                    push_patterns(tables, true, arm.patterns, arm.patterns.count, stack, prepared);
+                },
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
         }
@@ -2059,7 +2062,7 @@ machine push_match_children(
                             true -> push_work(stack, WORK_EXPR_EXPAND, arm.guard, false, prepared),
                             false -> {}
                         };
-                        push_patterns(@tables.expressions, arm.patterns, arm.patterns.count, stack, prepared);
+                        push_patterns(tables, false, arm.patterns, arm.patterns.count, stack, prepared);
                     },
                     false -> {}
                 };
@@ -2068,38 +2071,44 @@ machine push_match_children(
             false -> {}
         }
     }
+}
 
-    machine push_patterns(
-        table: @|exprs|::ExpressionTable,
-        patterns: |rel|::PageHandleSpan,
-        remaining: u32,
-        stack: @mutable PrepWorkStack,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
-    )
-        terminates by remaining
-    {
-        transition remaining > 0 && |pside|::is_ok(prepared) {
-            false -> {},
-            true -> {
-                let at: u64 = match patterns.start.arena_index > 0 {
-                    true -> ((patterns.start.arena_index - 1) as u64) + ((remaining - 1) as u64),
-                    false -> table.patterns.length
-                };
-                transition at < table.pattern_count as u64 && at < table.patterns.length {
-                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                    true -> {
-                        let component: |exprs|::MatchPattern = table.patterns[at];
-                        let test: |rel|::PageHandle = match component {
-                            |exprs|::MatchPattern::Value { value } -> value,
-                            |exprs|::MatchPattern::Destructure { pattern } -> pattern.condition,
-                            _ -> |rel|::PageHandle { .. }
-                        };
-                        match test.arena_index != 0 {
-                            true -> push_work(stack, WORK_EXPR_EXPAND, test, false, prepared),
-                            false -> {}
-                        };
-                        push_patterns(table, patterns, remaining - 1, stack, prepared)
-                    }
+machine push_patterns(
+    tables: @|trees|::SyntaxTreeTables,
+    terminal: bool,
+    patterns: |rel|::PageHandleSpan,
+    remaining: u32,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    terminates by remaining
+{
+    transition remaining > 0 && |pside|::is_ok(prepared) {
+        false -> {},
+        true -> {
+            let at: u64 = match patterns.start.arena_index > 0 {
+                true -> ((patterns.start.arena_index - 1) as u64) + ((remaining - 1) as u64),
+                false -> |exprs|::EXPRESSION_CAPACITY
+            };
+            let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, at);
+            transition entry.found {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> {
+                    match entry.pattern {
+                        |exprs|::MatchPattern::Value { value } -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared),
+                        |exprs|::MatchPattern::Destructure { pattern } -> {
+                            match pattern.guard.arena_index != 0 {
+                                true -> push_work(stack, WORK_EXPR_EXPAND, pattern.guard, false, prepared),
+                                false -> {}
+                            };
+                            match pattern.condition.arena_index != 0 {
+                                true -> push_work(stack, WORK_EXPR_EXPAND, pattern.condition, false, prepared),
+                                false -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                    push_patterns(tables, terminal, patterns, remaining - 1, stack, prepared)
                 }
             }
         }
@@ -2208,7 +2217,7 @@ machine drain_prep_worklist(
                             };
                         },
                         work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, typed, work, indexed_predicate, prepared),
-                        work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(@tables.statements, work, stack, prepared),
+                        work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, stack, prepared),
                         work.kind == WORK_STMT -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
