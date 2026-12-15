@@ -178,7 +178,7 @@ public machine test_first_invalid_argument_precedes_a_later_const_refusal()
     ];
     let arguments: [|ff|::FamilyCallArg; 3] = [
         |ff|::FamilyCallArg { has_static_value: true, static_value: 33u64, .. },
-        |ff|::FamilyCallArg { type_ref_valid: true, type_ref_id: 2u32, .. },
+        |ff|::FamilyCallArg { type_reference: 3u32, .. },
         |ff|::FamilyCallArg { symbol_id: 44u32, .. }
     ];
     let references: [|ff|::TypeRefEntry; 0] = [];
@@ -206,6 +206,57 @@ public machine test_first_invalid_argument_precedes_a_later_const_refusal()
         @mutable plans[..]
     );
     assert_true(invalid_tail.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && plans[0].value_or_id == 77u64);
+}
+
+public machine test_runtime_argument_requires_a_nonzero_expression_handle()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let references: [|ff|::TypeRefEntry; 2] = [
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 0u32 },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 }
+    ];
+    let parameters: [|ff|::FamilyParamSpec; 1] = [|ff|::FamilyParamSpec { .. }];
+    let arguments: [|ff|::FamilyCallArg; 3] = [
+        |ff|::FamilyCallArg { .. },
+        |ff|::FamilyCallArg { type_reference: 1u32, .. },
+        |ff|::FamilyCallArg { type_reference: 2u32, .. }
+    ];
+    let roster: [u64; 0] = [];
+    let enclosing: [|ff|::EnclosingParameter; 0] = [];
+    mutable plans: [|ff|::RuntimeArgPlan; 1];
+    plans[0] = |ff|::RuntimeArgPlan { source_kind: |ff|::ARG_SOURCE_SYMBOL, value_or_id: 41u64 };
+    let absent: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[1..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[..1],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(absent.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && plans[0].value_or_id == 41u64);
+    let invalid: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[1..2],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(invalid.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && plans[0].value_or_id == 41u64);
+    let valid: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[2..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(valid.kind == |ff|::DISPATCH_RUNTIME_VALUES && valid.runtime_arg_count == 1u64);
+    assert_true(plans[0].source_kind == |ff|::ARG_SOURCE_CONST_EXPR && plans[0].value_or_id == 77u64);
 }
 
 public machine test_classify_call_arguments_static_runtime_and_refusals()
@@ -276,7 +327,7 @@ public machine test_classify_call_arguments_static_runtime_and_refusals()
     // 4. Enclosing static param for `const` + ConstExpression for non-const lowers to runtime dispatch.
     let runtime_arguments: [|ff|::FamilyCallArg; 2] = [
         |ff|::FamilyCallArg { symbol_id: 900u32, .. },
-        |ff|::FamilyCallArg { type_ref_valid: true, .. }
+        |ff|::FamilyCallArg { type_reference: 1u32, .. }
     ];
     let runtime_result: |ff|::DispatchClassification = |ff|::classify_call_arguments(
         @type_references[..],
@@ -407,7 +458,7 @@ public machine test_call_rewrite_borrows_the_enclosing_parameters()
     // Runtime dispatch writes the callee, indices and ordinary arguments in order.
     let runtime_arguments: [|ff|::FamilyCallArg; 2] = [
         |ff|::FamilyCallArg { symbol_id: 900u32, .. },
-        |ff|::FamilyCallArg { type_ref_valid: true, .. }
+        |ff|::FamilyCallArg { type_reference: 1u32, .. }
     ];
     let short_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
         @type_references[..],
