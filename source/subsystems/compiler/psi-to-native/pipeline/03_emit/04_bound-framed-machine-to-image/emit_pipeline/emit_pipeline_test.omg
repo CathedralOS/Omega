@@ -4428,3 +4428,114 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
     );
     require_ok(!bad_x64.admitted && bad_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 }
+
+public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invalid(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. AArch64 shifted & extended CMP_RR:
+    //    CMP X1, X2, LSL #3    -> 0xEB02_0C3F = [63, 12, 2, 235] (4B)
+    //    CMP X1, X2, ASR #4    -> 0xEB82_103F = [63, 16, 130, 235] (4B)
+    //    CMP X3, W4, UXTW #2   -> 0xEB24_487F = [127, 72, 36, 235] (4B)
+    //    CMP X5, W6, SXTB      -> 0xEB26_80BF = [191, 128, 38, 235] (4B)
+    //    RET                   -> 4B => Total = 20B!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 4u64;
+    bufs.bound.blocks[0].instructions_len = 4u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: |selected_ir|::SEL_CMP_RR_SHIFTED,
+        shift_amount: 3u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: |selected_ir|::SEL_CMP_RR_SHIFTED,
+        shift_amount: 132u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        source_left_preg: 3u8,
+        source_right_preg: 4u8,
+        auxiliary_kind: |selected_ir|::SEL_CMP_RR_EXTENDED,
+        shift_amount: 18u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        source_left_preg: 5u8,
+        source_right_preg: 6u8,
+        auxiliary_kind: |selected_ir|::SEL_CMP_RR_EXTENDED,
+        shift_amount: 32u8,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_img.admitted && arm_img.text_byte_length == 20u64);
+    require_ok(bufs.workspace.text_bytes[0] == 63u8 && bufs.workspace.text_bytes[1] == 12u8 && bufs.workspace.text_bytes[2] == 2u8 && bufs.workspace.text_bytes[3] == 235u8);
+    require_ok(bufs.workspace.text_bytes[4] == 63u8 && bufs.workspace.text_bytes[5] == 16u8 && bufs.workspace.text_bytes[6] == 130u8 && bufs.workspace.text_bytes[7] == 235u8);
+    require_ok(bufs.workspace.text_bytes[8] == 127u8 && bufs.workspace.text_bytes[9] == 72u8 && bufs.workspace.text_bytes[10] == 36u8 && bufs.workspace.text_bytes[11] == 235u8);
+    require_ok(bufs.workspace.text_bytes[12] == 191u8 && bufs.workspace.text_bytes[13] == 128u8 && bufs.workspace.text_bytes[14] == 38u8 && bufs.workspace.text_bytes[15] == 235u8);
+
+    // 2. Negative AArch64: ROR shift_kind=3 refuses fail-closed.
+    bufs.bound.instructions[0].shift_amount = 193u8;
+    let bad_ror: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_ror.admitted && bad_ror.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // 3. Negative AArch64: extended imm3 == 5 (> 4) refuses fail-closed.
+    bufs.bound.instructions[0].shift_amount = 3u8;
+    bufs.bound.instructions[2].shift_amount = 5u8;
+    let bad_imm3: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_imm3.admitted && bad_imm3.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // 4. Negative x86-64: shifted CMP_RR refuses fail-closed.
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 1u64;
+    bufs.bound.blocks[0].instructions_len = 1u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: |selected_ir|::SEL_CMP_RR_SHIFTED,
+        shift_amount: 3u8,
+        writes_flags: true,
+        ..
+    };
+    let bad_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_x64.admitted && bad_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+}
