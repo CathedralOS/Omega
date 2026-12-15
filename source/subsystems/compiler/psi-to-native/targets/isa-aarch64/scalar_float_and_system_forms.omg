@@ -670,11 +670,11 @@ machine carrier_bound_base(
 ) -> u32 {
     transition {
         carrier == CARRIER_I8 && !is_min -> 2990545888u32, // 0xb240_1be0 (127)
-        carrier == CARRIER_I8 && is_min -> 2994316256u32, // 0xb279_e3e0 (-128)
+        carrier == CARRIER_I8 && is_min -> 2994332640u32, // 0xb279_e3e0 (-128)
         carrier == CARRIER_I16 && !is_min -> 2990554080u32, // 0xb240_3be0 (32767)
-        carrier == CARRIER_I16 && is_min -> 2993783776u32, // 0xb271_c3e0 (-32768)
+        carrier == CARRIER_I16 && is_min -> 2993800160u32, // 0xb271_c3e0 (-32768)
         carrier == CARRIER_I32 && !is_min -> 2990570464u32, // 0xb240_7be0 (i32::MAX)
-        carrier == CARRIER_I32 && is_min -> 2992718816u32, // 0xb261_83e0 (i32::MIN)
+        carrier == CARRIER_I32 && is_min -> 2992735200u32, // 0xb261_83e0 (i32::MIN)
         carrier == CARRIER_I64 && !is_min -> 2990603232u32, // 0xb240_fbe0 (i64::MAX)
         carrier == CARRIER_I64 && is_min -> 2990605280u32, // 0xb241_03e0 (i64::MIN)
         carrier == CARRIER_U8 -> 2990546912u32, // 0xb240_1fe0 (255)
@@ -701,7 +701,7 @@ machine clamp_narrow_op(
         realization == SAT_CLAMP_NARROW_ADD -> 2332033024u32, // 0x8b00_0000
         realization == SAT_CLAMP_NARROW_SUB -> 3405774848u32, // 0xcb00_0000
         realization == SAT_CLAMP_NARROW_DIV -> 2596277248u32, // 0x9ac0_0c00
-        _ -> 2600499200u32 // 0x9b00_7c00
+        _ -> 2600500224u32 // 0x9b00_7c00
     }
 }
 
@@ -805,8 +805,8 @@ public machine encode_saturating_form(
                             let r0: |io|::AppendBytesResult = push_w3(
                                 out,
                                 0u64,
-                                |sfe|::word_rrr(2604693504u32, scratch, left, right),
-                                |sfe|::word_rrr(2600499200u32, val, left, right),
+                                |sfe|::word_rrr(2604694528u32, scratch, left, right),
+                                |sfe|::word_rrr(2600500224u32, val, left, right),
                                 3951098911u32 | ((val as u32) << 16u32) | ((scratch as u32) << 5u32)
                             );
                             transition r0.ok && r0.next_len <= out.length {
@@ -825,8 +825,8 @@ public machine encode_saturating_form(
                             push_w4(
                                 out,
                                 0u64,
-                                |sfe|::word_rrr(2613082112u32, scratch, left, right),
-                                |sfe|::word_rrr(2600499200u32, val, left, right),
+                                |sfe|::word_rrr(2613083136u32, scratch, left, right),
+                                |sfe|::word_rrr(2600500224u32, val, left, right),
                                 |sfe|::word_cmp_imm(true, scratch, 0u16),
                                 word_rr(3667853312u32, val, val)
                             ),
@@ -995,7 +995,7 @@ machine trap_narrow_alu(
     transition {
         op == TRAP_OP_ADD -> 2332033024u32,
         op == TRAP_OP_SUB -> 3405774848u32,
-        _ -> 2600499200u32
+        _ -> 2600500224u32
     }
 }
 
@@ -1075,8 +1075,8 @@ public machine encode_trapping_integer_form(
                                 },
                                 op == TRAP_OP_MUL -> {
                                     let hi_op: u32 = match signed_c {
-                                        true -> 2604693504u32, // 0x9b40_7c00
-                                        _ -> 2613082112u32 // 0x9bc0_7c00
+                                        true -> 2604694528u32, // 0x9b40_7c00
+                                        _ -> 2613083136u32 // 0x9bc0_7c00
                                     };
                                     let check_w: u32 = match signed_c {
                                         true -> 3951098911u32 | ((r2 as u32) << 16u32) | ((r3 as u32) << 5u32),
@@ -1086,7 +1086,7 @@ public machine encode_trapping_integer_form(
                                         out,
                                         0u64,
                                         |sfe|::word_rrr(hi_op, r3, r0, r1),
-                                        |sfe|::word_rrr(2600499200u32, r2, r0, r1),
+                                        |sfe|::word_rrr(2600500224u32, r2, r0, r1),
                                         check_w
                                     );
                                     transition rm.ok && rm.next_len <= out.length {

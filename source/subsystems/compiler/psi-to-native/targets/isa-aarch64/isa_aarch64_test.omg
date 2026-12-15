@@ -706,9 +706,31 @@ machine test_saturating_forms(
         3u8,
         @mutable bufs.buf_a[..]
     );
-    assert_true(ci8.ok && ci8.next_len == 28u64);
+    assert_true(ci8.ok && ci8.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 16u64) == 2994332643u32);
+    let ci16: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
+        |sfs|::SAT_CLAMP_NARROW_MUL,
+        |sfs|::CARRIER_I16,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ci16.ok && ci16.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 0u64) == 2600565762u32 && word_at(@bufs.buf_a[0u64..28u64], 16u64) == 2993800163u32);
+    let ci32: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
+        |sfs|::SAT_CLAMP_NARROW_ADD,
+        |sfs|::CARRIER_I32,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(ci32.ok && ci32.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 16u64) == 2992735203u32);
     let smi: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_MUL_I64, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
-    assert_true(smi.ok && smi.next_len == 24u64);
+    assert_true(smi.ok && smi.next_len == 24u64 && word_at(@bufs.buf_a[0u64..24u64], 0u64) == 2604760067u32 && word_at(@bufs.buf_a[0u64..24u64], 4u64) == 2600565762u32);
+    let smu: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_MUL_U64, |sfs|::CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(smu.ok && smu.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 0u64) == 2613148675u32 && word_at(@bufs.buf_a[0u64..16u64], 4u64) == 2600565762u32);
     let sdi: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_DIV_I64, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(sdi.ok && sdi.next_len == 24u64);
     // Late scratch aliasing left -> refused.
@@ -745,7 +767,7 @@ machine test_trapping_forms(
     let ta64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_ADD, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(ta64.ok && ta64.next_len == 12u64 && word_at(@bufs.buf_a[0u64..12u64], 8u64) == |sfe|::BRK_0);
     let tm64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_MUL, |sfs|::CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
-    assert_true(tm64.ok && tm64.next_len == 20u64);
+    assert_true(tm64.ok && tm64.next_len == 20u64 && word_at(@bufs.buf_a[0u64..20u64], 0u64) == 2613148675u32 && word_at(@bufs.buf_a[0u64..20u64], 4u64) == 2600565762u32);
     let tr64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_REM, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(tr64.ok && tr64.next_len == 32u64);
     let ts64: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(|sfs|::TRAP_OP_SHL, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
