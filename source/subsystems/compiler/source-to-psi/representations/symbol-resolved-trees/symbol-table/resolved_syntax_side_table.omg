@@ -140,6 +140,20 @@ public data FileAlias [copy] {
     same_instance: bool;
 }
 
+public data MachineBody [copy] {
+    case Complete;
+    case Deferred;
+    case Requested;
+    case Resuming;
+}
+
+public machine body_deferred(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && !(resolved.machine_bodies[(symbol - 1) as u64] in MachineBody::Complete)
+}
+
 // Only ordinary free machines from the same file can share this group.
 // The first parameter slot belongs to that file's parameter page.
 public data MachineOverload [copy] {
@@ -200,6 +214,9 @@ public data ResolvedSyntaxSideTable {
     // a primitive implementation or supply a body for an ordinary call.
     installed_machine_header: [bool; MAX_SYMBOLS];
     machine_attached_data: [u32; MAX_SYMBOLS];
+    machine_bodies: [MachineBody; MAX_SYMBOLS];
+    demand_imported_bodies: bool;
+    outstanding_bodies: u64;
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
     // Preparation needs only the tag. Premises belong to the checked body.
     checked_termination_kind: [u8; MAX_SYMBOLS];
@@ -750,6 +767,7 @@ public machine insert_symbol_raw(
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
             resolved.installed_machine_header[slot] = false;
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
+            resolved.machine_bodies[slot] = MachineBody::Complete;
             resolved.machine_overloads[slot] = MachineOverload { .. };
             // The published interface and ranking witness stay on the
             // declaration. A new machine has no checked summary yet.
@@ -816,6 +834,8 @@ public machine init_side_table(
     resolved.first_fixed_core = SYMBOL_NONE;
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
+    resolved.demand_imported_bodies = false;
+    resolved.outstanding_bodies = 0;
     resolved.has_file_selection = false;
     resolved.entry_end = 0;
     resolved.shared_end = 0;

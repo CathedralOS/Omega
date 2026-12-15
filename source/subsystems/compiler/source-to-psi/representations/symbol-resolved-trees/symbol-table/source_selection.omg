@@ -35,6 +35,9 @@ public data SourceNamespace [copy] {
 }
 
 public data SourceRoots [copy] {
+    // Build owns its entry and shared prelude. Other machine bodies are
+    // completed from references to their indexed declarations.
+    demand_imported_bodies: bool;
     shared_count: u64;
     namespace_count: u64;
     namespaces: [SourceNamespace; SRC_MAX_FILES];
@@ -110,8 +113,7 @@ public machine source_map_push_file(
                     map.selection.flags[idx] = selected;
                     map.selection.flag_len = idx + 1u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         }
@@ -193,17 +195,14 @@ public machine build_selected_toolchain_identities(
                                 dst.entries[olen] = SelectedToolchainEntry { source_id: row.source_id, digest_tag: row.digest_tag };
                                 dst.len = olen + 1u64;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 scan(m, i + 1u64, n, dst)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

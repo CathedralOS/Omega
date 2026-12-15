@@ -573,6 +573,7 @@ public machine prepare_sources(
                                 false -> refused(units.status),
                                 true -> {
                                     mutable prepared: PreparedSources = PreparedSources { units: units, file_count: count, byte_count: used, .. };
+                                    prepared.roots.demand_imported_bodies = true;
                                     prepared.roots.shared_count = 1;
                                     transition retain_namespaces(@files[..count], used, @units, @mutable prepared.roots, 1) && retain_imports(
                                             entry_source_id,

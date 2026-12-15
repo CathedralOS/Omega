@@ -1856,6 +1856,59 @@ machine visible_member(
     }
 }
 
+// Resolve the whole visible group before typing selects an overload.
+// A recursive edge cannot enqueue a machine a second time.
+machine request_body(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    symbol: u32,
+    public_only: bool
+) {
+    transition {
+        !resolved.demand_imported_bodies || symbol == 0 || (symbol as u64) > MAX_SYMBOLS -> {},
+        |rside|::overloaded(resolved, symbol) -> {
+            let owner: u32 = resolved.machine_overloads[(symbol - 1) as u64].group;
+            group(resolved, owner, public_only, 0)
+        },
+        _ -> request(resolved, (symbol - 1) as u64)
+    }
+
+    machine request(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64
+    )
+        requires slot < MAX_SYMBOLS
+    {
+        transition resolved.machine_bodies[slot] in |rside|::MachineBody::Deferred {
+            true -> {
+                resolved.machine_bodies[slot] = |rside|::MachineBody::Requested;
+                resolved.outstanding_bodies = resolved.outstanding_bodies +| 1;
+            },
+            false -> {}
+        }
+    }
+
+    machine group(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        owner: u32,
+        public_only: bool,
+        slot: u64
+    )
+        requires slot <= MAX_SYMBOLS
+        terminates by MAX_SYMBOLS - slot
+    {
+        transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
+            false -> {},
+            true -> {
+                match resolved.machine_overloads[slot].group == owner && (!public_only || resolved.symbol_is_public[slot]) {
+                    true -> request(resolved, slot),
+                    false -> {}
+                };
+                group(resolved, owner, public_only, slot + 1)
+            }
+        }
+    }
+}
+
 machine record_call(
     resolved: @mutable ResolvedSyntaxSideTable,
     slot: u64,
@@ -1863,6 +1916,7 @@ machine record_call(
 )
     requires slot < MAX_EXPR_SYMS
 {
+    request_body(resolved, choice.symbol, choice.public_only);
     resolved.expr_syms[slot] = choice.symbol;
     resolved.call_routes[slot].kind = match choice.public_only {
         true -> |rside|::CALL_PUBLIC_ONLY,
@@ -3395,6 +3449,8 @@ machine drain_worklist(
                                         selected
                                     }
                                 };
+                                let target: u32 = resolved.expr_syms[slot];
+                                request_body(resolved, target, false);
                             },
                             |exprs|::ExpressionNode::Call { value } -> {
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
@@ -4138,11 +4194,31 @@ machine resolve_single_machine_body(
     clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
+    mode: |rside|::MachineBody,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    match mode {
+        |rside|::MachineBody::Resuming -> {},
+        _ -> resolve_machine_header(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved)
+    };
+    transition mode in |rside|::MachineBody::Complete || mode in |rside|::MachineBody::Resuming {
+        true -> resolve_statements(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved),
+        false -> {}
+    }
+}
+
+machine resolve_statements(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     mutable stack: WorkStack;
     stack.len = 0u64;
-    resolve_machine_header(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
     // names/bodies/statements.rs resolves ranking expressions in entry
     // scope. The range is a single expression with two child bounds.
     |declarations|::resolve_ranking_view(source, tables, declaration.ranking_view, machine_sym, resolved);
@@ -4314,11 +4390,15 @@ public machine resolve_machine_body(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolve_single_machine_body(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
+    let mode: |rside|::MachineBody = match machine_sym > 0 && (machine_sym as u64) <= MAX_SYMBOLS {
+        true -> resolved.machine_bodies[(machine_sym - 1) as u64],
+        false -> |rside|::MachineBody::Complete
+    };
+    resolve_single_machine_body(source, tables, signatures, parameters, clauses, declaration, machine_sym, mode, resolved);
     mutable work: MachineWorkStack;
     work.len = 0u64;
     push_nested_machine_span(tables, declaration.nested_machines, machine_sym, @mutable work, resolved);
-    drain_nested_bodies(source, tables, signatures, parameters, clauses, members, @mutable work, WORKLIST_FUEL, resolved);
+    drain_nested_bodies(source, tables, signatures, parameters, clauses, members, @mutable work, WORKLIST_FUEL, mode, resolved);
 
     machine drain_nested_bodies(
         source: @[u8],
@@ -4329,6 +4409,7 @@ public machine resolve_machine_body(
         members: @[|ids|::Identifier],
         work: @mutable MachineWorkStack,
         fuel: u64,
+        mode: |rside|::MachineBody,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         terminates by fuel
@@ -4349,9 +4430,9 @@ public machine resolve_machine_body(
                                 let nested_sym: u32 = find_direct_child_in_namespace(resolved, item.parent_symbol, name_id, NS_VALUE);
                                 transition nested_sym != SYMBOL_NONE {
                                     true -> {
-                                        resolve_single_machine_body(source, tables, signatures, parameters, clauses, nested, nested_sym, resolved);
+                                        resolve_single_machine_body(source, tables, signatures, parameters, clauses, nested, nested_sym, mode, resolved);
                                         push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved);
-                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, fuel - 1u64, resolved)
+                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, fuel - 1u64, mode, resolved)
                                     },
                                     false ->
                                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.source_span.span.start, leaf.source_span.span.end, 0u32, 0u32)
