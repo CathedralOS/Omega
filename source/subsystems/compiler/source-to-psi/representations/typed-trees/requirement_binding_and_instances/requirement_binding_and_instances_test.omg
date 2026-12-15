@@ -1,4 +1,5 @@
 use {symbol_table}/storage.omg;
+use machine_specializations.omg as specializations;
 use requirement_and_nominal_binding.omg as rnb;
 use machine_instance_matching.omg as mim;
 
@@ -114,10 +115,94 @@ machine symbol(
     |storage|::SymbolHandle { arena_index: index, generation: 7u32 }
 }
 
+public machine test_specializations_merge_and_lookup()
+    satisfies RequirementBindingAndInstancesTests::run
+    crashes? Trap
+{
+    let reused: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 7u32, generation: 8u32 };
+    let receipts: [|specializations|::InstantiationReceipt; 7] = [
+        |specializations|::InstantiationReceipt { instance: symbol(7u32), template: symbol(100u32), .. },
+        |specializations|::InstantiationReceipt { instance: symbol(3u32), template: symbol(101u32), .. },
+        |specializations|::InstantiationReceipt { instance: symbol(7u32), template: symbol(102u32), .. },
+        |specializations|::InstantiationReceipt { instance: symbol(9u32), template: symbol(103u32), .. },
+        |specializations|::InstantiationReceipt { instance: symbol(3u32), template: symbol(104u32), .. },
+        |specializations|::InstantiationReceipt { instance: symbol(1u32), template: symbol(105u32), .. },
+        |specializations|::InstantiationReceipt { instance: reused, template: symbol(200u32), .. }
+    ];
+    mutable runs: |specializations|::InstanceRuns;
+    mutable positions: [u64; 7];
+    mutable scratch: [u64; 3];
+    mutable matches: [u64; 7];
+    require_true(|specializations|::index_receipts(@receipts[..], @mutable positions[..], @mutable scratch[..], @mutable runs));
+    require_true(runs.row_count == 7u64 && runs.run_count == 3u64);
+    require_true(runs.lengths[0] == 4u64 && runs.lengths[1] == 2u64 && runs.lengths[2] == 1u64);
+    require_true(|specializations|::for_instance_rows(@receipts[..], @positions[..], @runs, symbol(7u32), @mutable matches[..]) == 2u64);
+    require_true(matches[0] == 0u64 && matches[1] == 2u64);
+    require_true(|specializations|::for_instance_rows(@receipts[..], @positions[..], @runs, symbol(3u32), @mutable matches[..]) == 2u64);
+    require_true(matches[0] == 1u64 && matches[1] == 4u64);
+    require_true(|specializations|::for_instance_rows(@receipts[..], @positions[..], @runs, reused, @mutable matches[..]) == 1u64);
+    require_true(matches[0] == 6u64);
+    require_true(|specializations|::for_instance_rows(@receipts[..], @positions[..], @runs, symbol(4u32), @mutable matches[..]) == 0u64);
+}
+
+machine fill_sparse_receipts(
+    receipts: @mutable [|specializations|::InstantiationReceipt; 131],
+    position: u64
+)
+    requires position <= 131u64
+    terminates by 131u64 - position
+{
+    transition position < 131u64 {
+        false -> {},
+        true -> {
+            let instance: |storage|::SymbolHandle = match position == 0u64 || position == 64u64 || position == 129u64 || position == 130u64 {
+                true -> symbol(4294967295u32),
+                false ->
+                    match position == 128u64 {
+                        true -> |storage|::SymbolHandle { arena_index: 4294967295u32, generation: 8u32 },
+                        false -> |storage|::SymbolHandle { arena_index: (131u64 - position) as u32, generation: 1u32 }
+                    }
+            };
+            receipts[position] = |specializations|::InstantiationReceipt { instance: instance, .. };
+            fill_sparse_receipts(receipts, position + 1u64)
+        }
+    }
+}
+
+public machine test_sparse_duplicates_keep_recording_order_across_run_merges()
+    satisfies RequirementBindingAndInstancesTests::run
+    crashes? Trap
+{
+    mutable receipts: [|specializations|::InstantiationReceipt; 131];
+    mutable runs: |specializations|::InstanceRuns;
+    mutable positions: [u64; 131];
+    mutable scratch: [u64; 65];
+    mutable matches: [u64; 4];
+    fill_sparse_receipts(@mutable receipts, 0u64);
+    let repeated: |storage|::SymbolHandle = symbol(4294967295u32);
+    require_true(!|specializations|::index_receipts(@receipts[..], @mutable positions[..130], @mutable scratch[..], @mutable runs));
+    require_true(!|specializations|::index_receipts(@receipts[..], @mutable positions[..], @mutable scratch[..64], @mutable runs));
+    require_true(!|specializations|::index_next_receipt(@receipts[..], @mutable positions[..], @mutable scratch[..], @mutable runs));
+    require_true(runs.row_count == 0u64);
+    let incomplete: |specializations|::ReceiptLookup = |specializations|::find_receipt(@receipts[..], @positions[..], @runs, repeated);
+    require_true(incomplete.ambiguous && incomplete.position == 131u64);
+    require_true(|specializations|::index_receipts(@receipts[..], @mutable positions[..], @mutable scratch[..], @mutable runs));
+    require_true(runs.row_count == 131u64 && runs.run_count == 3u64);
+    require_true(|specializations|::for_instance_rows(@receipts[..], @positions[..], @runs, repeated, @mutable matches[..]) == 4u64);
+    require_true(matches[0] == 0u64 && matches[1] == 64u64 && matches[2] == 129u64 && matches[3] == 130u64);
+    let duplicate: |specializations|::ReceiptLookup = |specializations|::find_receipt(@receipts[..], @positions[..], @runs, repeated);
+    require_true(duplicate.ambiguous && duplicate.position == 131u64);
+    let reused: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 4294967295u32, generation: 8u32 };
+    let unique: |specializations|::ReceiptLookup = |specializations|::find_receipt(@receipts[..], @positions[..], @runs, reused);
+    require_true(!unique.ambiguous && unique.position == 128u64);
+    require_true(|specializations|::for_instance_rows(@receipts[..], @positions[..], @runs, repeated, @mutable matches[..1]) == 1u64);
+    require_true(matches[0] == 0u64);
+}
+
 machine pair(
     start: u32
-) -> |mim|::StateSpan {
-    |mim|::StateSpan { start: start, count: 2u32 }
+) -> |specializations|::StateSpan {
+    |specializations|::StateSpan { start: start, count: 2u32 }
 }
 
 public machine test_entry_template_checks_each_receipt_and_state_generation()
@@ -138,8 +223,8 @@ public machine test_entry_template_checks_each_receipt_and_state_generation()
         entry,
         symbol(302u32)
     ];
-    let receipts: [|mim|::InstantiationReceipt; 3] = [
-        |mim|::InstantiationReceipt {
+    let receipts: [|specializations|::InstantiationReceipt; 3] = [
+        |specializations|::InstantiationReceipt {
             instance: middle,
             template: source,
             source_states: pair(1u32),
@@ -147,7 +232,7 @@ public machine test_entry_template_checks_each_receipt_and_state_generation()
             correspondence: pair(1u32),
             ..
         },
-        |mim|::InstantiationReceipt {
+        |specializations|::InstantiationReceipt {
             instance: instance,
             template: middle,
             source_states: pair(3u32),
@@ -155,7 +240,7 @@ public machine test_entry_template_checks_each_receipt_and_state_generation()
             correspondence: pair(3u32),
             ..
         },
-        |mim|::InstantiationReceipt {
+        |specializations|::InstantiationReceipt {
             instance: source,
             template: instance,
             source_states: pair(5u32),
@@ -172,22 +257,48 @@ public machine test_entry_template_checks_each_receipt_and_state_generation()
         |mim|::CapturedMachineState { template: entry, instance: states[0] },
         |mim|::CapturedMachineState { template: states[5], instance: target }
     ];
+    mutable runs: |specializations|::InstanceRuns;
+    mutable positions: [u64; 3];
+    mutable scratch: [u64; 1];
+    require_true(|specializations|::index_receipts(@receipts[..2], @mutable positions[..], @mutable scratch[..], @mutable runs));
     let resolved: |mim|::EntryTemplateResult = |mim|::entry_template(@mappings[..2], @states[..2], @states[2..4], states[2]);
     require_true(resolved.status == |mim|::ENTRY_OK && resolved.template_state.arena_index == 102u32 && resolved.template_state.generation == 7u32);
     let incomplete: |mim|::EntryTemplateResult = |mim|::entry_template(@mappings[..1], @states[..2], @states[2..4], states[2]);
     require_true(incomplete.status == |mim|::ENTRY_ERR_INCOMPLETE);
-    require_true(|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..4], instance, source, target, entry));
-    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..4], instance, source, states[0], entry));
-    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..4], instance, source, target, stale));
-    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..3], instance, source, target, entry));
-    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..], @states[..], @mappings[..], instance, symbol(40u32), target, entry));
+    require_true(|mim|::instantiated_machine_state_matches(@receipts[..2], @positions[..], @runs, @states[..], @mappings[..4], instance, source, target, entry));
+    require_true(!|mim|::instantiated_machine_state_matches(
+        @receipts[..2],
+        @positions[..],
+        @runs,
+        @states[..],
+        @mappings[..4],
+        instance,
+        source,
+        states[0],
+        entry
+    ));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @positions[..], @runs, @states[..], @mappings[..4], instance, source, target, stale));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @positions[..], @runs, @states[..], @mappings[..3], instance, source, target, entry));
+    require_true(|specializations|::index_next_receipt(@receipts[..], @mutable positions[..], @mutable scratch[..], @mutable runs));
+    require_true(!|mim|::instantiated_machine_state_matches(
+        @receipts[..],
+        @positions[..],
+        @runs,
+        @states[..],
+        @mappings[..],
+        instance,
+        symbol(40u32),
+        target,
+        entry
+    ));
+    require_true(|specializations|::index_receipts(@receipts[..2], @mutable positions[..], @mutable scratch[..], @mutable runs));
     let invalid: |storage|::SymbolHandle = |storage|::sym_handle_invalid();
-    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..0], @states[..], @mappings[..], source, source, invalid, invalid));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @positions[..], @runs, @states[..], @mappings[..], source, source, invalid, invalid));
 
     mappings[0] = |mim|::CapturedMachineState { template: entry, instance: states[2] };
     let foreign: |mim|::EntryTemplateResult = |mim|::entry_template(@mappings[..2], @states[..2], @states[2..4], states[2]);
     require_true(foreign.status == |mim|::ENTRY_ERR_FOREIGN_STATE && !|storage|::sym_handle_is_valid_shape(foreign.template_state));
-    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..4], instance, source, entry, entry));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @positions[..], @runs, @states[..], @mappings[..4], instance, source, entry, entry));
     mappings[1] = |mim|::CapturedMachineState { template: target, instance: states[2] };
     let duplicate: |mim|::EntryTemplateResult = |mim|::entry_template(@mappings[..2], @states[..2], @states[2..4], states[2]);
     require_true(duplicate.status == |mim|::ENTRY_ERR_NOT_UNIQUE);
@@ -199,22 +310,28 @@ public machine test_enclosing_frames_distinguish_missing_and_ambiguous_receipts(
 {
     let middle: |storage|::SymbolHandle = symbol(20u32);
     let instance: |storage|::SymbolHandle = symbol(30u32);
-    mutable receipts: [|mim|::InstantiationReceipt; 3] = [
-        |mim|::InstantiationReceipt { instance: instance, lexical_owner: middle, .. },
-        |mim|::InstantiationReceipt { instance: middle, lexical_owner: middle, .. },
-        |mim|::InstantiationReceipt { instance: middle, lexical_owner: instance, .. }
+    mutable receipts: [|specializations|::InstantiationReceipt; 3] = [
+        |specializations|::InstantiationReceipt { instance: instance, lexical_owner: middle, .. },
+        |specializations|::InstantiationReceipt { instance: middle, lexical_owner: middle, .. },
+        |specializations|::InstantiationReceipt { instance: middle, lexical_owner: instance, .. }
     ];
     mutable owners: [|storage|::SymbolHandle; 2];
-    let chain: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], instance, @mutable owners[..]);
+    mutable runs: |specializations|::InstanceRuns;
+    mutable positions: [u64; 3];
+    mutable scratch: [u64; 1];
+    require_true(|specializations|::index_receipts(@receipts[..2], @mutable positions[..], @mutable scratch[..], @mutable runs));
+    let chain: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], @positions[..], @runs, instance, @mutable owners[..]);
     require_true(chain.status == |mim|::FRAMES_OK && chain.count == 2u64 && owners[0].arena_index == 30u32 && owners[1].arena_index == 20u32);
-    let absent: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..], symbol(99u32), @mutable owners[..0]);
+    let absent: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], @positions[..], @runs, symbol(99u32), @mutable owners[..0]);
     require_true(absent.status == |mim|::FRAMES_OK && absent.count == 0u64);
-    let short: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], instance, @mutable owners[..1]);
+    let short: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], @positions[..], @runs, instance, @mutable owners[..1]);
     require_true(short.status == |mim|::FRAMES_OUTPUT_TOO_SMALL && short.count == 0u64);
-    let duplicate: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..], instance, @mutable owners[..]);
+    require_true(|specializations|::index_next_receipt(@receipts[..], @mutable positions[..], @mutable scratch[..], @mutable runs));
+    let duplicate: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..], @positions[..], @runs, instance, @mutable owners[..]);
     require_true(duplicate.status == |mim|::FRAMES_AMBIGUOUS && duplicate.count == 0u64);
-    receipts[1] = |mim|::InstantiationReceipt { instance: middle, lexical_owner: instance, .. };
-    let cyclic: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], instance, @mutable owners[..]);
+    receipts[1] = |specializations|::InstantiationReceipt { instance: middle, lexical_owner: instance, .. };
+    require_true(|specializations|::index_receipts(@receipts[..2], @mutable positions[..], @mutable scratch[..], @mutable runs));
+    let cyclic: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], @positions[..], @runs, instance, @mutable owners[..]);
     require_true(cyclic.status == |mim|::FRAMES_CYCLE && cyclic.count == 0u64);
 }
 
