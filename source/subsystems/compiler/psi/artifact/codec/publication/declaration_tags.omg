@@ -14,5 +14,6 @@ public const MULTIPLICITY_AFFINE: u8 = |tags|::MULTIPLICITY_AFFINE;
 public const MULTIPLICITY_LINEAR: u8 = |tags|::MULTIPLICITY_LINEAR;
 public const MULTIPLICITY_UNRESTRICTED: u8 = |tags|::MULTIPLICITY_UNRESTRICTED;
 
+public const SEG_REFERENT: u8 = |places|::SEG_REFERENT;
 public const SEG_CASE: u8 = |places|::SEG_CASE;
 public const SEG_FIELD: u8 = |places|::SEG_FIELD;

@@ -1,6 +1,9 @@
 // Machine signatures and their call sites select the same return carrier.
 // The contract owns a result place. Each edge supplies a distinct source.
 use production/storage_types.omg as storage;
+use production/returned_borrow.omg;
+use applied_storage.omg as applied;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/field_projection.omg as projection;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -11,6 +14,7 @@ use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.om
 
 public data Shape [copy] {
     source: u32;
+    referent: u64;
     carrier: |scalar|::ScalarType;
     storage: u64;
     kind: u8;
@@ -27,9 +31,43 @@ public machine describe(
 ) -> Shape {
     let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
     let plain: Shape = Shape { source: ty, carrier: carrier, .. };
-    transition |projection|::nominal(@typed.pool, ty) {
-        false -> plain,
-        true -> {
+    let target: u32 = |types|::type_data_a(@typed.pool, ty);
+    let key: u64 = (ty as u64) -| 1;
+    let reference: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
+    transition {
+        reference && (key >= map.ids.length || |types|::type_data_b(@typed.pool, ty) != |types|::REF_ACCESS_MUTABLE || !|applied|::is_record(resolved, typed, target)) ->
+            plain,
+        reference && key < map.ids.length -> {
+            let referent: u64 = match |storage|::declare(resolved, typed, program, target, true, map, input) {
+                |storage|::Declaration::Ready { id } -> id,
+                _ -> 0
+            };
+            transition referent == 0 {
+                true -> plain,
+                false -> {
+                    match map.ids[key] == 0 {
+                        true -> {
+                            map.ids[key] = |codec|::mutable_reference_type(input, referent);
+                        },
+                        false -> {}
+                    };
+                    transition map.ids[key] == 0 {
+                        true -> plain,
+                        false ->
+                            Shape {
+                                source: ty,
+                                carrier: |scalar|::unit_result_type(),
+                                storage: map.ids[key],
+                                referent: referent,
+                                kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
+                                multiplicity: |tags|::MULTIPLICITY_AFFINE
+                            }
+                    }
+                }
+            }
+        },
+        !|projection|::nominal(@typed.pool, ty) -> plain,
+        _ -> {
             let declared: |storage|::Declaration = |storage|::declare(resolved, typed, program, ty, false, map, input);
             let storage_id: u64 = match declared {
                 |storage|::Declaration::Ready { id } -> id,
@@ -49,7 +87,8 @@ public machine describe(
                                 carrier: placeholder,
                                 storage: storage_id,
                                 kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
-                                multiplicity: record.multiplicity
+                                multiplicity: record.multiplicity,
+                                ..
                             }
                     }
                 }
@@ -65,12 +104,17 @@ public machine return_place(
     places: @[|projection|::Place],
     block_slot_index: u64,
     edge: u64,
+    producer: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
     let id: u64 = value as u64;
     transition {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) || id > places.length -> false,
         program.insts[id - 1].type_id != shape.source -> false,
+        shape.referent != 0 -> {
+            let place: u64 = |returned_borrow|::establish(program, value, places[id - 1], shape.storage, shape.referent, producer, input);
+            |codec|::push_structural_return(input, block_slot_index, edge, place)
+        },
         _ -> |codec|::push_structural_return(input, block_slot_index, edge, |projection|::whole(places[id - 1]))
     }
 }

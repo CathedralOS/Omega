@@ -5,6 +5,7 @@ use production/boundary_calls.omg;
 use production/call_arguments.omg;
 use production/collection_views.omg;
 use production/machine_results.omg;
+use production/returned_borrow.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
@@ -1291,6 +1292,24 @@ machine failed_custody_result(
 // callee. The scalar wire can represent unconditional possible causes only.
 const INVALID_CRASH_MASK: u8 = 255;
 
+// A release after the call cannot discharge a loan on a crash edge.
+machine borrows_once(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    remaining: u64
+) -> bool {
+    let next: u64 = increment_u64_clamped(slot);
+    transition {
+        remaining < 2 || next >= program.insts.length || !|returned_borrow|::consumer(typed, program, next) -> false,
+        program.insts[next].op == |lowered_ir|::OP_BOUNDARY_CALL -> true,
+        _ -> {
+            let callee: u32 = |lowered_ir|::find_machine_by_spec(program, program.insts[next].arg_a);
+            callee != 0 && declared_crash_mask(program, callee as u64, 0, 0) == 0
+        }
+    }
+}
+
 machine declared_crash_mask(
     program: @|lowered_ir|::LoweredProgram,
     machine_id: u64,
@@ -1533,6 +1552,7 @@ machine publish_selected(
                 transition {
                     declared_mask == INVALID_CRASH_MASK -> CANONICAL_PUB_UNSUPPORTED_OP,
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
+                    shape.referent != 0 && (lowered_machine.param_count != 1 || lowered_machine.block_count != 1) -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     _ -> {
                         let name_result: |storage|::Name = |storage|::push_machine_name(resolved, lowered_machine.sym_id, @mutable workspace.input);
                         transition name_result.len == 0 {
@@ -1867,13 +1887,14 @@ machine publish_selected(
                                         let ty: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, source);
                                         let valid: bool = match {
                                             shape.storage != 0 ->
-                                                |machine_results|::return_place(
+                                                (shape.referent == 0 || emitted_op_count == 0) && |machine_results|::return_place(
                                                     shape,
                                                     program,
                                                     source,
                                                     @workspace.value_places[..],
                                                     output_block_slot,
                                                     edge_id,
+                                                    ops_state.next_op_id,
                                                     @mutable workspace.input
                                                 ),
                                             unit -> source == |lowered_ir|::VALUE_NONE || is_unit_scalar(ty),
@@ -1892,7 +1913,7 @@ machine publish_selected(
                                                     first_param: first_block_param,
                                                     param_count: emitted_param_count,
                                                     first_op: first_op,
-                                                    op_count: emitted_op_count,
+                                                    op_count: workspace.input.op_count -| first_op,
                                                     exit: match unit {
                                                         true -> |scalar_body|::ScalarExit::ReturnUnit { edge: edge_id },
                                                         false -> |scalar_body|::ScalarExit::Return { edge: edge_id, value: value }
@@ -2357,7 +2378,8 @@ machine publish_selected(
                             false -> state.next_value_id
                         };
                         let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: value, scalar_type: carrier };
-                        let unsupported: bool = !unit && !is_value_scalar(carrier);
+                        let unsupported: bool = (!unit && !is_value_scalar(carrier)) || (result_shape.referent != 0 && (opcode != |lowered_ir|::OP_CALL
+                            || !borrows_once(typed, program, inst_slot, inst_count - offset)));
                         let emitted: |call_arguments|::Emitted = match {
                             unsupported -> |call_arguments|::Emitted { .. },
                             opcode == |lowered_ir|::OP_CALL ->
@@ -2396,11 +2418,14 @@ machine publish_selected(
                             unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                             !emitted.ok -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             _ -> {
-                                workspace.value_places[inst_slot] = |projection|::Place {
-                                    id: emitted.place,
-                                    storage: result_shape.storage,
-                                    access: |declaration|::ACCESS_OWNED,
-                                    ..
+                                workspace.value_places[inst_slot] = match result_shape.referent != 0 {
+                                    true -> |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent),
+                                    false -> |projection|::Place {
+                                            id: emitted.place,
+                                            storage: result_shape.storage,
+                                            access: |declaration|::ACCESS_OWNED,
+                                            ..
+                                        }
                                 };
                                 workspace.val_remap[inst_slot] = value;
                                 workspace.val_types[inst_slot] = match emitted.place == 0 {
@@ -2421,13 +2446,14 @@ machine publish_selected(
                                     state.pending_views
                                 );
                                 let released: u64 = after -| next.next_op_id;
-                                transition after == 0 || released > state.pending_views || (released != 0 && |typed_table|::type_kind(
-                                        @typed.pool,
-                                        instruction.type_id
-                                    ) == |typed_table|::TY_KIND_REFERENCE) {
+                                transition (result_shape.referent != 0 && workspace.value_places[inst_slot].id == 0) || after == 0 || released > state.pending_views
+                                        || (released != 0 && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE) {
                                     true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                     false -> {
-                                        next.pending_views = state.pending_views - released;
+                                        next.pending_views = match result_shape.referent != 0 {
+                                            true -> state.pending_views +| 1,
+                                            false -> state.pending_views - released
+                                        };
                                         next.next_op_id = after;
                                         emit_block_ops(
                                             resolved,
