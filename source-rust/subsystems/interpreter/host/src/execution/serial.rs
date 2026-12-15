@@ -154,13 +154,23 @@ impl Projection {
                     Row::Atomic(_) => 9,
                     Row::CatalogCall => 10,
                     Row::Other(_) => 255,
-                    Row::BoundaryCall(_) | Row::ProcessExit(_) => {
+                    Row::BoundaryCall(boundary_id) | Row::ProcessExit(boundary_id) => {
                         let key = row.boundary_slot().expect("boundary row");
                         let Some(&(fact, target)) = self.bindings.get(&key) else {
                             complete = false;
                             return;
                         };
                         used.insert(key);
+                        if fact == 12
+                            && !module.boundary_machine(boundary_id).is_some_and(|boundary| {
+                                match &boundary.declaration {
+                                    Some(callable) => callable.execution.placement_operation().is_some(),
+                                    None => terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary_id),
+                                }
+                            })
+                        {
+                            complete = false;
+                        }
                         if !resolution(key.1, fact, target) {
                             complete = false;
                         }
@@ -323,7 +333,7 @@ impl Projection {
 fn resolution(exit: bool, fact: u8, target: u64) -> bool {
     match (exit, fact) {
         (false, 2) | (true, 3) => target != 0,
-        (false, 4 | 6 | 8 | 11 | 253) | (true, 5) => target == 0,
+        (false, 4 | 6 | 8 | 11 | 12 | 253) | (true, 5) => target == 0,
         _ => false,
     }
 }
@@ -345,6 +355,7 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
         (38, 6) => true,
         (38, 8) => true,
         (38, 11) => true,
+        (38, 12) => true,
         (38, 253) => !live,
         _ => false,
     }
@@ -415,7 +426,7 @@ mod tests {
         for fact in u8::MIN..=u8::MAX {
             assert_eq!(
                 resolution(false, fact, 0),
-                matches!(fact, 4 | 6 | 8 | 11 | 253)
+                matches!(fact, 4 | 6 | 8 | 11 | 12 | 253)
             );
             assert_eq!(resolution(true, fact, 0), fact == 5);
             assert_eq!(resolution(false, fact, u64::MAX), fact == 2);
@@ -539,7 +550,7 @@ mod tests {
     fn arithmetic_timer_and_synchronous_adapters_need_no_guest_callee() {
         let mut graph = sample();
         graph.bodies[0].calls.clear();
-        graph.bodies[0].rows = vec![(38, 6), (38, 8), (38, 11)];
+        graph.bodies[0].rows = vec![(38, 6), (38, 8), (38, 11), (38, 12)];
         graph.check().unwrap();
         graph.bodies[0].rows = vec![(38, 252)];
         assert!(matches!(

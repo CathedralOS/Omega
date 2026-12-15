@@ -286,34 +286,34 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
     );
     assert_eq!(String::from_utf8_lossy(&positive.stdout), "sync-ok");
 
+    // Live clock reads require the executing host, even before serial admission.
+    let host = target::TargetProfile::host().target_name();
     let negative_build = r#"
         use main.omg as app;
         use {omega}/build/dependency.omg;
-        use {system}/clock.omg as sys_clock;
+        use {system}/time_host.omg as sys_clock;
         machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Application { name: "clock_sleep_refused" };
+            builder.product = BuildProduct::Application { name: "clock_read_refused" };
             let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
             let allowed: [BoundaryServiceReference; 1] = [
-                Build::service::<|sys_clock|::Clock>(builder)
+                Build::service::<|sys_clock|::TimeHost>(builder)
             ];
             _ = |dependency|::add(builder, system, @allowed[..]);
-            Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry);
+            Build::bind(builder, HOST::ProgramEntry, |app|::entry);
         }
-    "#;
+    "#.replace("HOST", host);
     let negative_main = r#"
-        use {system}/clock.omg as clock;
-        public machine entry() reaches |clock|::Clock blocks? {
-            blocks? |clock|::Clock::sleep(1u32);
+        use {system}/time_host.omg as clock;
+        public machine entry() reaches |clock|::TimeHost {
+            _ = |clock|::TimeHost::monotonic_ticks();
         }
     "#;
     let negative_dir = program::project::stage(
         "omega-sync-adapter-neg",
-        &[("build.omg", negative_build), ("main.omg", negative_main)],
+        &[("build.omg", &negative_build), ("main.omg", negative_main)],
     );
-    let negative = program::project::omega(
-        negative_dir.path(),
-        &["run", "--target", "windows_x86_64", "build.omg"],
-    );
+    let negative =
+        program::project::omega(negative_dir.path(), &["run", "--target", host, "build.omg"]);
     let stderr = String::from_utf8_lossy(&negative.stderr);
     assert!(
         !negative.status.success(),

@@ -252,11 +252,33 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         && !synchronous.contains(&id)
                         && !execution.external_bindings.contains_key(&id)
                     {
-                        // A cohort can retain a host selection for a different
-                        // root. A selection without a demand or any installed
-                        // adapter is still unbound. The closed graph must also
-                        // exclude every body that uses the slot.
-                        253
+                        // Placement calls are dispatched directly by the interpreter
+                        // before provider resolution. Require the same selected plan.
+                        let placement = declaration
+                            .and_then(|boundary| boundary.declaration.as_ref())
+                            .and_then(|callable| callable.execution.placement_operation());
+                        let accessor = declaration
+                            .is_some_and(|boundary| boundary.declaration.is_none())
+                            && !self.program.program.has_provider(&id)
+                            && terminal_semantics::static_reach::is_generated_accessor_boundary(
+                                module, id,
+                            );
+                        if supply.is_none()
+                            && (accessor
+                                || placement.is_some_and(|operation| {
+                                    self.program
+                                        .program
+                                        .access_lifecycle_plans()
+                                        .iter()
+                                        .find(|plan| plan.boundary == id)
+                                        .is_some_and(|plan| plan.operation == operation)
+                                }))
+                        {
+                            12
+                        } else {
+                            // Unbound imports remain legal only in dormant bodies.
+                            253
+                        }
                     } else {
                         // Keep conflicting origins and non-host supplies
                         // distinct from a bound but unreviewed host adapter.

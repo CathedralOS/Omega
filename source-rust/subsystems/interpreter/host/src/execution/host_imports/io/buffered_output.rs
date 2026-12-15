@@ -41,13 +41,17 @@ impl BufferedStreams {
         self.stream_to_host_stdio = enabled;
     }
 
+    pub(in crate::execution::host_imports) fn writes_host_descriptor(&self) -> bool {
+        self.stream_to_host_stdio && self.limits.is_none()
+    }
+
     /// Check all bytes of one write before either stream can change.
     pub(in crate::execution::host_imports) fn append(
         &self,
         descriptor: i128,
         parts: &[&[u8]],
     ) -> Result<(), TerminalEffectRejection> {
-        if self.stream_to_host_stdio && self.limits.is_none() {
+        if self.writes_host_descriptor() {
             let write_result = match descriptor {
                 1 => {
                     let mut out = std::io::stdout().lock();
@@ -226,6 +230,14 @@ mod tests {
         BoundaryMachineId, IntegerSign, IntegerType, OperationId, ScalarType,
     };
     use terminal_psi::{BoundaryCompletion, BoundaryMachineResult};
+
+    #[test]
+    fn streamed_output_uses_the_descriptor_contract() {
+        let mut output = BufferedStreams::new(None);
+        assert!(!output.writes_host_descriptor());
+        output.set_stream_to_host_stdio(true);
+        assert!(output.writes_host_descriptor());
+    }
 
     #[test]
     fn byte_output_truncates_i32_without_accepting_malformed_operands() {

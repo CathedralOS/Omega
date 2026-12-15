@@ -23,11 +23,16 @@ from that entry even when another test used the same bytes earlier.
 
 The gate checks every row against the installed provider graph. It
 accepts neutral computation, declarations of possible blocking, local
-providers, bound descriptor adapters, built-in numeric imports,
-finite timer polls/waits, reviewed synchronous host adapters (buffered
-output, invocation-owned allocation/virtual memory, synchronous
-filesystem adapters, WASI preview1/preview2 synchronous operations, and
-`WasmMemory::grow_pages`), and isolated process exit. A timer poll
+providers, built-in numeric imports, finite timer polls/waits and isolated
+process exit. Descriptor operations (fact `4`) include filesystem access,
+streamed output and WASI preview1/preview2 I/O. These may wait on the
+external environment. Both versions of WASI can read host stdin.
+Fact `11` covers captured output, invocation-owned allocation and virtual
+memory, local WASI operations and `WasmMemory::grow_pages`. Fact `12`
+requires a generated field accessor in a checked access-view plan or a
+placement operation with a matching resolved lifecycle plan. Neither can
+have an installed provider or host binding. Other unbound slots retain
+fact `253` and cannot occur in a live body. A timer poll
 or wait requires zero descriptors and a nonnegative duration
 representable in nanoseconds. It refuses a busy clock.
 Other clock operations, `WasmThreads` wait/notify intrinsics, process
