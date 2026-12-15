@@ -2041,7 +2041,142 @@ machine test_target_providers_fail_closed_guards(
         @mutable inv_slot_count,
         @mutable inv_entry_count
     );
-    require_true(st_stack_ov == |comp|::COMP_ERR_CAPACITY);
+    require_true(st_stack_ov == |comp|::COMP_ERR_CAPACITY && inv_slot_count == 0u64 && inv_entry_count == 0u64);
+
+    // 7. derive_provider_realization_inventory resets slot/entry counts to 0 when a later machine fails.
+    let partial_boundaries: [|comp|::BoundaryDeclSpec; 1] = [|comp|::BoundaryDeclSpec { boundary_id: 1u64, identity_id: 777u64, sync_entries_start: 0u64, sync_entries_len: 0u64 }];
+    let partial_bcalls: [u64; 1] = [1u64];
+    let partial_callees: [u64; 1] = [11u64];
+    let partial_machines: [|comp|::MachineCallNode; 2] = [
+        |comp|::MachineCallNode {
+            machine_id: 10u64,
+            callees_start: 0u64,
+            callees_len: 1u64,
+            boundaries_start: 0u64,
+            boundaries_len: 1u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        },
+        |comp|::MachineCallNode {
+            machine_id: 11u64,
+            callees_start: 9u64,
+            callees_len: 1u64,
+            boundaries_start: 0u64,
+            boundaries_len: 0u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        }
+    ];
+    let st_partial_inv: u8 = |comp|::derive_provider_realization_inventory(
+        10u64,
+        @partial_machines[..],
+        0u64,
+        2u64,
+        @partial_callees[..],
+        @partial_bcalls[..],
+        @empty_u64[..],
+        @partial_boundaries[..],
+        0u64,
+        1u64,
+        @empty_s[..],
+        0u64,
+        0u64,
+        @empty_schemas[..],
+        0u64,
+        0u64,
+        @valid_receivers[..],
+        @mutable bufs.tp_scratch.comp_scratch.inv_scratch,
+        @mutable inv_slot_count,
+        @mutable inv_entry_count
+    );
+    require_true(st_partial_inv == |comp|::COMP_ERR_CAPACITY && inv_slot_count == 0u64 && inv_entry_count == 0u64);
+
+    // 8. validate_selected_synchronous_composition fails closed on unknown target.kind and unknown row.binding_kind.
+    let one_method: [|si|::ServiceMethodSpec; 1] = [|si|::ServiceMethodSpec { name_id: ID_READ, requirement_owner_id: ID_PARENT, requirement_identity: ID_PARENT_READ, parameter_count: 0u64, invocations_start: 0u64, invocations_len: 0u64 }];
+    let sync_plan: [|si|::ProviderPlanSpec; 1] = [|si|::ProviderPlanSpec { name_id: plan_ok.name_id, target_id: plan_ok.target_id, provider_type_id: plan_ok.provider_type_id, has_provider_declaration: plan_ok.has_provider_declaration, provider_declaration_id: plan_ok.provider_declaration_id, has_provider_type_package: plan_ok.has_provider_type_package, provider_type_package_key: plan_ok.provider_type_package_key, has_application_identity: plan_ok.has_application_identity, application_identity: plan_ok.application_identity, has_origin_package: plan_ok.has_origin_package, origin_package_key: plan_ok.origin_package_key, plan_digest: plan_ok.plan_digest, report_fingerprint: plan_ok.report_fingerprint, plan_identity_preimage: plan_ok.plan_identity_preimage, schema_trait_name_id: plan_ok.schema_trait_name_id, has_schema_trait_package: plan_ok.has_schema_trait_package, schema_trait_package_key: plan_ok.schema_trait_package_key, schema_slot_digest: plan_ok.schema_slot_digest, schema_surface_digest: plan_ok.schema_surface_digest, receivers_start: 0u64, receivers_len: 1u64, methods_start: 0u64, methods_len: 1u64, rows_start: 0u64, rows_len: 1u64 }];
+    let bad_binding_rows: [|si|::PlanRowSpec; 1] = [|si|::PlanRowSpec { method_name_id: ID_READ, requirement_identity: ID_PARENT_READ, declared_requirement_identity: ID_PARENT_READ, binding_kind: 99u8, machine_identity: ID_SHARED_READ, has_machine_package: false, machine_package_key: |si|::digest_zero() }];
+    let empty_facts: [|si|::RowFactsSlice; 0] = [];
+    let empty_targets: [|si|::SynchronousBoundaryTarget; 0] = [];
+    let empty_entries: [|si|::SynchronousEntryIdentity; 0] = [];
+    let bad_bind_res: |si|::SyncValidationResult = |si|::validate_selected_synchronous_composition(
+        @sync_plan[..],
+        @valid_receivers[..],
+        @one_method[..],
+        @empty_inv[..],
+        @bad_binding_rows[..],
+        @empty_facts[..],
+        @empty_targets[..],
+        @empty_entries[..],
+        @mutable bufs.tp_scratch.comp_scratch.sync_scratch
+    );
+    require_true(bad_bind_res.status == |si|::SYNC_ERR_ROW_APPLICATION_INVALID);
+
+    let one_fact: [|si|::RowFactsSlice; 1] = [|si|::RowFactsSlice { targets_start: 0u64, targets_len: 1u64, entries_start: 0u64, entries_len: 0u64 }];
+    let bad_target: [|si|::SynchronousBoundaryTarget; 1] = [|si|::SynchronousBoundaryTarget { kind: 99u8, declaration_id: 0u64, has_package: false, package_key: |si|::digest_zero(), has_application: false, application_id: 0u64, plan_digest: |si|::digest_zero(), has_requirement: false, requirement_id: 0u64, label_id: 0u64 }];
+    let bad_tgt_res: |si|::SyncValidationResult = |si|::validate_selected_synchronous_composition(
+        @sync_plan[..],
+        @valid_receivers[..],
+        @one_method[..],
+        @empty_inv[..],
+        @rows[..],
+        @one_fact[..],
+        @bad_target[..],
+        @empty_entries[..],
+        @mutable bufs.tp_scratch.comp_scratch.sync_scratch
+    );
+    require_true(bad_tgt_res.status == |si|::SYNC_ERR_INVALID_INVOCATION_ENTRY);
+
+    // 9. matching_folded_constant_dependencies rejects non-empty deps when !closure_has_target and resets out_count on error.
+    let two_folded: [|comp|::FoldedConstantDependencySpec; 2] = [
+        |comp|::FoldedConstantDependencySpec {
+            target_id: TGT_MACOS_ARM64,
+            requirement_id: ID_PARENT_READ,
+            plan_digest: sync_plan[0u64].plan_digest,
+            has_candidate: true,
+            boundary_id: 1u64,
+            machine_id: 1u64,
+            provider_declaration_id: ID_FIRST_MAP
+        },
+        |comp|::FoldedConstantDependencySpec {
+            target_id: TGT_MACOS_ARM64,
+            requirement_id: 0u64,
+            plan_digest: sync_plan[0u64].plan_digest,
+            has_candidate: true,
+            boundary_id: 1u64,
+            machine_id: 1u64,
+            provider_declaration_id: ID_FIRST_MAP
+        }
+    ];
+    mutable pre_cnt: u64 = 77u64;
+    let st_no_closure_tgt: u8 = |comp|::matching_folded_constant_dependencies(
+        TGT_MACOS_ARM64,
+        false,
+        0u64,
+        @two_folded[..],
+        @sync_plan[..],
+        @rows[..],
+        @unparam_cands[..],
+        @mutable bufs.preimages[..],
+        @mutable pre_cnt
+    );
+    require_true(st_no_closure_tgt == |comp|::COMP_ERR_FOLDED_TARGET_MISMATCH && pre_cnt == 0u64);
+
+    let st_second_fail: u8 = |comp|::matching_folded_constant_dependencies(
+        TGT_MACOS_ARM64,
+        true,
+        TGT_MACOS_ARM64,
+        @two_folded[..],
+        @sync_plan[..],
+        @rows[..],
+        @unparam_cands[..],
+        @mutable bufs.preimages[..],
+        @mutable pre_cnt
+    );
+    require_true(st_second_fail == |comp|::COMP_ERR_FOLDED_REQ_ABSENT && pre_cnt == 0u64);
 }
 
 machine fill_u64_val(
