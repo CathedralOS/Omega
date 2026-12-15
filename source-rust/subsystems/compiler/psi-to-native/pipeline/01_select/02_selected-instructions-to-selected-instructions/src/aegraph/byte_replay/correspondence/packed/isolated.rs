@@ -51,6 +51,7 @@ pub(in super::super) fn read<'row>(
             || kind.starts_with("WrappingMultiplyI64Immediate{")
             || kind.starts_with("BitwiseAndI64Mask{")
             || kind.starts_with("ShiftRightU64Immediate{")
+            || kind.starts_with("ShiftRightI64Immediate{")
             || kind.starts_with("ShiftLeftI64Immediate{");
         if !packed
             && !scalar_clobber
@@ -301,7 +302,7 @@ fn scalar_flags_cannot_change_a_neighboring_zero_or_its_class() {
             );
             assert!(matches!(
                 check(&wrong_price, graph),
-                Err(Invalid("mixed instruction price"))
+                Err(Invalid("shift price or effects"))
             ));
             let wrong_unused = graph.replace("ShlImm(_,2)~1@7", "ShlImm(_,2)~1@4");
             assert!(matches!(

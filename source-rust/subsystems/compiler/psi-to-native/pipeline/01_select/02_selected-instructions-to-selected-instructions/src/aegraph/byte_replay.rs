@@ -1071,7 +1071,20 @@ fn prism_placements() {
             emitted[7],
             format!("rewrite {original} {placed} {} {}", fields[9], fields[10])
         );
-        correspondence::check_evidence(emitted[6], fields[5].parse().unwrap(), emitted[7]).unwrap();
+        assert_eq!(emitted[1], "X86_64");
+        let premises = correspondence::Premises {
+            legacy_movabs: true,
+            flags: Some("RegisterUnitId(96)"),
+            ..Default::default()
+        };
+        correspondence::verify(
+            emitted[6],
+            fields[5].parse().unwrap(),
+            emitted[7],
+            &premises,
+            false,
+        )
+        .unwrap();
         assert_eq!(fields[8].parse::<u64>().unwrap(), previous);
         assert_eq!(additive.bytes, extraction);
         assert_eq!(verify(&raw, &solution.plan), Ok(extraction));

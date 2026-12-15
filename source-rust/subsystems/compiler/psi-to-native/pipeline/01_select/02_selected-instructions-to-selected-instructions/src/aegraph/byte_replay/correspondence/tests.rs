@@ -377,9 +377,12 @@ fn singleton_extensions_need_the_same_independent_operation() {
 
 #[test]
 fn a_shift_needs_a_proved_entry_range_to_remove_an_extension() {
-    let witness = "3![]!!1~ShiftLeftI64Immediate{shift:8}~0.3.Use,1.3.Def,~1~7~[]~[]~[]~;2~ZeroExtendU16~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!0,!2~ShiftLeftI64Immediate{shift:8}~0.3.Use,2.3.Def,~0~7~[]~[]~[]~;";
+    let witness = "3![]!!1~ShiftLeftI64Immediate{shift:8}~0.3.Use,1.3.Def,~1~7~[]~[]~[RegisterUnitId(96)]~;2~ZeroExtendU16~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!0,!2~ShiftLeftI64Immediate{shift:8}~0.3.Use,2.3.Def,~0~7~[]~[]~[RegisterUnitId(96)]~;";
     let graph = "rewrite 10 7 0,0/,0 0 ShlImm(_,8)~1@7,1|input~0@0";
-    let mut premises = super::Premises::default();
+    let mut premises = super::Premises {
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
     premises.entries.push((0, 0, 255));
     assert!(super::verify(witness, 2, graph, &premises, false).is_err());
     assert!(super::verify(witness, 2, graph, &premises, true).is_ok());
@@ -419,6 +422,19 @@ fn compare_the_flags_predicate_and_both_select_inputs() {
 
 #[test]
 fn unsigned_extraction_checks_shift_width_and_alternatives() {
+    let check = |text: &str, width, plan: &str| {
+        super::verify(
+            text,
+            width,
+            plan,
+            &super::Premises {
+                flags: Some("RegisterUnitId(97)"),
+                ..Default::default()
+            },
+            false,
+        )
+        .map(|_| ())
+    };
     let witness = "0![]!!0~ShiftRightU64Immediate{shift:8}~3.0.Use,8.0.Def,~1~4~[]~[]~[]~;1~ZeroExtendU8~8.0.Use,9.0.Def,~1~4~[]~[]~[]~;!3,!1~ExtractBitsU64{shift:8,width:8}~3.0.Use,9.0.Def,~0~4~[]~[]~[]~;";
     let graph = "rewrite 8 4 0,0,-/,0 0 ExtractBits(_,8,8)~1@4,1;Zext(_,8)~1@4,2|input~0@0|ShrUImm(_,8)~1@4,1";
     assert_eq!(check(witness, 2, graph), Ok(()));
@@ -745,7 +761,20 @@ fn output_positions_and_copy_aliases_survive_folding() {
 
 #[test]
 fn rewritten_wrapping_product_matches_shift_for_every_word() {
-    let witness = "3![]!!0~WrappingMultiplyI64Immediate{immediate:8}~1.3.Use,7.3.Def,~1~7~[]~[]~[]~;!1,!1~ShiftLeftI64Immediate{shift:3}~1.3.Use,7.3.Def,~0~7~[]~[]~[]~;";
+    let check = |text: &str, width, plan: &str| {
+        super::verify(
+            text,
+            width,
+            plan,
+            &super::Premises {
+                flags: Some("RegisterUnitId(96)"),
+                ..Default::default()
+            },
+            false,
+        )
+        .map(|_| ())
+    };
+    let witness = "3![]!!0~WrappingMultiplyI64Immediate{immediate:8}~1.3.Use,7.3.Def,~1~7~[]~[]~[RegisterUnitId(96)]~;!1,!1~ShiftLeftI64Immediate{shift:3}~1.3.Use,7.3.Def,~0~7~[]~[]~[RegisterUnitId(96)]~;";
     let graph = "rewrite 7 7 0,0/,0 0 ShlImm(_,3)~1@7,1;MulImm(_,8)~3@7,1|input~0@0";
     assert_eq!(check(witness, 1, graph), Ok(()));
     assert_eq!(
@@ -1694,4 +1723,18 @@ fn binary_result_can_share_an_input_only_with_an_independent_identity() {
         .replace("!1,2,!", "!1,!");
     assert!(super::verify(&single, 1, collapsed, &shared, false).is_err());
     assert!(super::verify(SUBTRACT, 1, GRAPH, &shared, false).is_err());
+}
+
+#[test]
+fn legacy_signed_literal_price_is_exclusive_to_the_old_model() {
+    let flags = Some("RegisterUnitId(96)");
+    let kind = "MaterializeI64{value:Signed(-3196)}";
+    for (legacy, price, wrong) in [(true, 10, 7), (false, 7, 10)] {
+        let witness = |bytes| format!("0~{kind}~1.0.Def,~1~{bytes}~[]~[]~[]~;");
+        assert!(super::priced_rows(&witness(price), "0", "[]", flags, legacy).is_ok());
+        assert!(matches!(
+            super::priced_rows(&witness(wrong), "0", "[]", flags, legacy),
+            Err(Invalid("literal instruction cost"))
+        ));
+    }
 }

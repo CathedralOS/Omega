@@ -92,8 +92,10 @@ fn cost(kind: &str, arm: bool) -> Check<(u32, u32)> {
     }
     if let Some(amount) = number(kind, "ShlImm(_,", ')')
         .or_else(|| number(kind, "ShrUImm(_,", ')'))
+        .or_else(|| number(kind, "ShrSImm(_,", ')'))
         .or_else(|| number(kind, "ShiftLeftI64Immediate{shift:", '}'))
         .or_else(|| number(kind, "ShiftRightU64Immediate{shift:", '}'))
+        .or_else(|| number(kind, "ShiftRightI64Immediate{shift:", '}'))
         && (1..64).contains(&amount)
     {
         return normal(if amount == 1 { 6 } else { 7 });
