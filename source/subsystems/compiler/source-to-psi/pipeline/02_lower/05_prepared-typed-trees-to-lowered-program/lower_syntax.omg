@@ -1279,6 +1279,47 @@ machine expand_condition(
     }
 }
 
+// A machine's final value is an ordinary Always transition. As in
+// read/bodies/machine/body_reading.rs, an earlier unconditional arm
+// shadows this completion. Block tails and other statements stay live.
+machine pending_completion(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    stack: @LowerWorkStack,
+    generation: u32
+) -> bool {
+    let pending: LowerWorkItem = stack.items[0];
+    let index: u64 = pending.handle.arena_index as u64;
+    transition {
+        stack.len != 1 || pending.kind != WORK_STMT || pending.handle.generation != generation -> false,
+        index == 0 || index > tables.statements.count as u64 || index > tables.statements.statements.length -> false,
+        _ -> {
+            let statement: |flow|::StatementNode = tables.statements.statements[index - 1];
+            transition statement {
+                |flow|::StatementNode::Transition { value } -> {
+                    let target: u64 = value.target.arena_index as u64;
+                    transition {
+                        !value.ends_dispatch || !(value.guard in |flow|::TransitionGuardNode::Always) || !(value.exit in |flow|::TransitionExit::Ordinary) ->
+                            false,
+                        value.subject_count != 0 || value.patterns.count != 0 || value.continuation.arena_index != 0 || value.proof_selectors.count != 0 ->
+                            false,
+                        value.target.generation != generation || target == 0 || target > tables.statements.target_count as u64 || target > tables.statements.targets.length ->
+                            false,
+                        _ -> {
+                            let node: |flow|::TransitionTargetNode = tables.statements.targets[target -1];
+                            let expression: |rel|::PageHandle = |flow|::target_expression(node);
+                            let slot: u64 = expression.arena_index as u64;
+                            (node in |flow|::TransitionTargetNode::Value) && expression.generation == generation && slot > 0 && slot <= tables.expressions.count
+                                && slot <= tables.expressions.nodes.length && get_expr_type(typed, expression) != |tside|::TYPE_NONE
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 // Schedule one authored row at a time over the same completed captures.
 // Terminal dispatches exit directly. Match expressions share one join.
 machine expand_row(
@@ -1304,6 +1345,7 @@ machine expand_row(
     mutable row: |rows|::Row;
     |rows|::read(tables, resolved, typed, expression, offset, @mutable row);
     let last: bool = (offset as u64) + 1 == arms.count as u64 || row.count == 0;
+    let followed: bool = work.kind == WORK_STMT && stack.len != 0;
     let limit: u64 = match terminal {
         true -> tables.statements.dispatches.used.arms as u64,
         false -> tables.expressions.arm_count as u64
@@ -1316,10 +1358,19 @@ machine expand_row(
         terminal && (row.refusal != 0 || (row.value.arena_index == 0 && result != |tside|::TYPE_UNIT)) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
         row.refusal != 0 -> |lpir|::record_refusal(program, row.refusal, span.start, span.end, 0),
+        followed && last && row.count != 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
         last && row.count != 0 && (!row.finite || !|rows|::covered(tables, resolved, typed, expression)) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
         offset >= 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
         _ -> {
+            // Only a row without tests shadows the pending completion.
+            // Exhaustive finite coverage alone does not make a row unconditional.
+            match followed && last {
+                true -> {
+                    stack.len = 0;
+                },
+                false -> {}
+            };
             let yes: u32 = match last {
                 true -> 0,
                 false -> |lpir|::append_block(program)
@@ -2137,8 +2188,13 @@ machine drain_lower_worklist(
                                                 |flow|::StatementNode::Dispatch { handle } -> {
                                                     let id: u64 = handle.arena_index as u64;
                                                     let open: bool = block_id > 0 && block_id as u64 <= program.blocks.length && program.blocks[(block_id - 1) as u64].terminator_kind == |lpir|::TERM_NONE;
-                                                    match open && (stack.len == 0 || work.kind == WORK_NESTED_DISPATCH) && handle.generation == work.handle.generation
-                                                            && id > 0 && id <= tables.statements.dispatches.used.count as u64 && id <= tables.statements.dispatches.items.length {
+                                                    match open && (stack.len == 0 || work.kind == WORK_NESTED_DISPATCH || pending_completion(
+                                                            tables,
+                                                            typed,
+                                                            stack,
+                                                            handle.generation
+                                                        )) && handle.generation == work.handle.generation && id > 0 && id <= tables.statements.dispatches.used.count as u64
+                                                            && id <= tables.statements.dispatches.items.length {
                                                         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, 0, 0, 0),
                                                         true -> {
                                                             let dispatch: |flow|::TableDispatch = tables.statements.dispatches.items[id - 1];

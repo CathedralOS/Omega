@@ -879,6 +879,38 @@ public machine test_lower_terminal_boolean_dispatch()
     require_ok(program.blocks[1].terminator_kind == |lpir|::TERM_RETURN && program.blocks[1].term_val_a == |lpir|::VALUE_NONE);
     require_ok(program.blocks[2].terminator_kind == |lpir|::TERM_CRASH && program.blocks[2].term_val_a == 2);
 
+    // A machine completion after '_' is shadowed. Its crash block must
+    // not replace the wildcard's return or emit another instruction.
+    let followed: |machines|::Machine = |machines|::Machine { statements: make_span(0, 2), .. };
+    tables.statements.statements[2] = |flow|::StatementNode::Transition {
+        value: |flow|::TableTransition {
+            target: make_handle(1),
+            guard: |flow|::TransitionGuardNode::Always,
+            exit: |flow|::TransitionExit::Ordinary,
+            ends_dispatch: true,
+            ..
+        }
+    };
+    tables.statements.count = 3;
+    tables.statements.handles[1] = make_handle(2);
+    tables.statements.handle_count = 2;
+    // The complete false/true pair alone has no unconditional row.
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, followed, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    tables.statements.dispatches.patterns[1].pattern = |exprs|::MatchPattern::Wildcard;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, followed, sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.block_count == 3 && program.inst_count == 1);
+    require_ok(program.blocks[1].terminator_kind == |lpir|::TERM_RETURN && program.blocks[2].terminator_kind == |lpir|::TERM_CRASH);
+
+    // An ordinary statement in the same position is not a completion.
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, followed, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    tables.statements.dispatches.patterns[1].pattern = |exprs|::MatchPattern::Value { value: make_handle(1) };
+
     // A repeated true row covers the literal true subject only.
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
     |lowerer|::init_lowered_program(@mutable program);
