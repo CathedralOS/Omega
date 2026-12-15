@@ -504,4 +504,195 @@ public machine test_stage04_negative_twins_fail_closed(
         @mutable test_state.output_image[..]
     );
     require_true(bad_slot_outcome.status == |emit_stage|::EMIT_ERR_FRAME_ENCODING);
+
+    // 6. Negative twin: duplicate register view_id in frame save slots fails closed.
+    let dup_view_slots: [|emit_stage|::BoundFrameSlotSpec; 2] = [
+        |emit_stage|::BoundFrameSlotSpec {
+            view_id: |frame_code|::X86_VIEW_RBX,
+            offset_bytes: 0u64,
+            size_bytes: 8u64
+        },
+        |emit_stage|::BoundFrameSlotSpec {
+            view_id: |frame_code|::X86_VIEW_RBX,
+            offset_bytes: 8u64,
+            size_bytes: 8u64
+        }
+    ];
+    let dup_view_outcome: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image(
+        good_elf_request,
+        @empty_activations[..],
+        @dup_view_slots[..],
+        @x86_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(dup_view_outcome.status == |emit_stage|::EMIT_ERR_FRAME_ENCODING);
+    require_true(dup_view_outcome.detail_code == (|frame_code|::FRAME_CODE_ERR_NON_CANONICAL_SLOTS as u32));
+
+    // 7. Negative twin: committed_frame_bytes exceeding sealed bound_body.program.max_frame_bytes fails closed.
+    let over_frame_request: |emit_stage|::Stage04EmitRequest = |emit_stage|::Stage04EmitRequest {
+        target_architecture: |target_profile|::ARCH_X86_64,
+        object_format: |target_profile|::FMT_ELF,
+        bound_body: sealed_bound_body(24u32, 1u32),
+        model_identity: model_id,
+        canonical_model_identity: model_id,
+        committed_frame_bytes: 40u64,
+        probe_interval_bytes: 4096u64,
+        probe_touches: 0u32,
+        bss_size: 0u64,
+        bss_alignment: 16u64,
+        evidence_scope_tag: |artifact_emission|::SCOPE_UNOPTIMIZED_COMPLETE,
+        pe_subsystem: |emit_stage|::PE_SUBSYSTEM_CONSOLE,
+        pe_stack_reserve: |image_pe|::WINDOWS_LOADER_STACK_RESERVE
+    };
+    let over_frame_outcome: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image(
+        over_frame_request,
+        @empty_activations[..],
+        @x86_slots[..],
+        @x86_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(over_frame_outcome.status == |emit_stage|::EMIT_ERR_FRAME_ENCODING);
+    require_true(over_frame_outcome.detail_code == (|frame_code|::FRAME_CODE_ERR_INVALID_FRAME_SIZE as u32));
+
+    // 8. Negative twins: unknown register view vs undersized prologue buffer return distinct error codes.
+    let unknown_x86_slots: [|frame_code|::FrameSlotSpec; 1] = [|frame_code|::FrameSlotSpec { view_id: 999u16, offset_bytes: 16u64, size_bytes: 8u64 }];
+    let unknown_x86: |frame_code|::EncodedFramePair = |frame_code|::encode_x86_frame_protocol(
+        @model_id,
+        @model_id,
+        24u64,
+        4096u64,
+        0u32,
+        @unknown_x86_slots[..],
+        @mutable test_state.emit_workspace.prologue_bytes[..],
+        @mutable test_state.emit_workspace.epilogue_bytes[..]
+    );
+    require_true(unknown_x86.error == |frame_code|::FRAME_CODE_ERR_UNKNOWN_VIEW);
+
+    let valid_x86_slots: [|frame_code|::FrameSlotSpec; 1] = [|frame_code|::FrameSlotSpec { view_id: |frame_code|::X86_VIEW_RBX, offset_bytes: 16u64, size_bytes: 8u64 }];
+    let short_buf_x86: |frame_code|::EncodedFramePair = |frame_code|::encode_x86_frame_protocol(
+        @model_id,
+        @model_id,
+        24u64,
+        4096u64,
+        0u32,
+        @valid_x86_slots[..],
+        @mutable test_state.emit_workspace.prologue_bytes[0u64..4u64],
+        @mutable test_state.emit_workspace.epilogue_bytes[..]
+    );
+    require_true(short_buf_x86.error == |frame_code|::FRAME_CODE_ERR_BUFFER_TOO_SMALL);
+}
+
+public machine test_stage04_aarch64_probed_multipage_frame(
+    test_state: @mutable EmitTestWorkspace
+)
+    satisfies EmitImageTests::run
+    crashes? Trap
+{
+    let model_id: [u8; 32] = sample_digest(0x33u8);
+    let empty_activations: [|bound_entries|::BoundFixedActivationCall; 0] = [];
+    let empty_homes: [|structural_validation|::IncomingHomeRow; 0] = [];
+    let empty_data: [u8; 0] = [];
+    let arm_slots: [|emit_stage|::BoundFrameSlotSpec; 2] = [
+        |emit_stage|::BoundFrameSlotSpec {
+            view_id: |frame_code|::ARM_VIEW_X19,
+            offset_bytes: 0u64,
+            size_bytes: 8u64
+        },
+        |emit_stage|::BoundFrameSlotSpec {
+            view_id: |frame_code|::ARM_VIEW_X20,
+            offset_bytes: 8u64,
+            size_bytes: 8u64
+        }
+    ];
+    let arm_body: [|emit_stage|::BoundBodyInstruction; 2] = [
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_LOAD_CONST_U64,
+            destination_view_id: |frame_code|::ARM_VIEW_X0,
+            immediate_value: 7u64
+        },
+        |emit_stage|::BoundBodyInstruction {
+            opcode: |emit_stage|::BODY_OP_RETURN,
+            destination_view_id: 0u16,
+            immediate_value: 0u64
+        }
+    ];
+    // 8192-byte frame with 4096-byte probe interval requires 2 probe touches:
+    // prologue: (`sub sp, sp, #1, lsl #12`; `ldr xzr, [sp]`) x 2 + `stp x19, x20, [sp, #0]` = 20 bytes
+    // epilogue: `ldp x19, x20, [sp, #0]` + `add sp, sp, #2, lsl #12` = 8 bytes
+    let probed_request: |emit_stage|::Stage04EmitRequest = |emit_stage|::Stage04EmitRequest {
+        target_architecture: |target_profile|::ARCH_AARCH64,
+        object_format: |target_profile|::FMT_ELF,
+        bound_body: sealed_bound_body(8192u32, 2u32),
+        model_identity: model_id,
+        canonical_model_identity: model_id,
+        committed_frame_bytes: 8192u64,
+        probe_interval_bytes: 4096u64,
+        probe_touches: 2u32,
+        bss_size: 0u64,
+        bss_alignment: 16u64,
+        evidence_scope_tag: |artifact_emission|::SCOPE_UNOPTIMIZED_COMPLETE,
+        pe_subsystem: |emit_stage|::PE_SUBSYSTEM_CONSOLE,
+        pe_stack_reserve: |image_pe|::WINDOWS_LOADER_STACK_RESERVE
+    };
+    let outcome: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image(
+        probed_request,
+        @empty_activations[..],
+        @arm_slots[..],
+        @arm_body[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @mutable test_state.emit_workspace,
+        @mutable test_state.output_image[..]
+    );
+    require_true(outcome.status == |emit_stage|::EMIT_OK);
+    require_true(outcome.prologue_byte_count == 20u64);
+    require_true(outcome.epilogue_byte_count == 8u64);
+    require_true(outcome.prologue_step_count == 5u64);
+    require_true(outcome.epilogue_step_count == 2u64);
+
+    let text_off: u64 = outcome.text_file_offset;
+    let w0: u32 = |codec_bytes|::u32_from_le_bytes(
+        byte_at(@test_state.output_image[..], text_off, 0u64),
+        byte_at(@test_state.output_image[..], text_off, 1u64),
+        byte_at(@test_state.output_image[..], text_off, 2u64),
+        byte_at(@test_state.output_image[..], text_off, 3u64)
+    );
+    let w1: u32 = |codec_bytes|::u32_from_le_bytes(
+        byte_at(@test_state.output_image[..], text_off, 4u64),
+        byte_at(@test_state.output_image[..], text_off, 5u64),
+        byte_at(@test_state.output_image[..], text_off, 6u64),
+        byte_at(@test_state.output_image[..], text_off, 7u64)
+    );
+    let w2: u32 = |codec_bytes|::u32_from_le_bytes(
+        byte_at(@test_state.output_image[..], text_off, 8u64),
+        byte_at(@test_state.output_image[..], text_off, 9u64),
+        byte_at(@test_state.output_image[..], text_off, 10u64),
+        byte_at(@test_state.output_image[..], text_off, 11u64)
+    );
+    let w3: u32 = |codec_bytes|::u32_from_le_bytes(
+        byte_at(@test_state.output_image[..], text_off, 12u64),
+        byte_at(@test_state.output_image[..], text_off, 13u64),
+        byte_at(@test_state.output_image[..], text_off, 14u64),
+        byte_at(@test_state.output_image[..], text_off, 15u64)
+    );
+    // `sub sp, sp, #1, lsl #12` = 0xd14007ff; `ldr xzr, [sp]` = 0xf94003ff.
+    require_true(w0 == 0xd14007ffu32);
+    require_true(w1 == 0xf94003ffu32);
+    require_true(w2 == 0xd14007ffu32);
+    require_true(w3 == 0xf94003ffu32);
+
+    // Epilogue `add sp, sp, #2, lsl #12` = 0x91400bff at offset 20 (prologue) + 4 (movz) + 4 (ldp) = 28.
+    let epilogue_add: u32 = |codec_bytes|::u32_from_le_bytes(
+        byte_at(@test_state.output_image[..], text_off, 28u64),
+        byte_at(@test_state.output_image[..], text_off, 29u64),
+        byte_at(@test_state.output_image[..], text_off, 30u64),
+        byte_at(@test_state.output_image[..], text_off, 31u64)
+    );
+    require_true(epilogue_add == 0x91400bffu32);
 }
