@@ -668,3 +668,408 @@ public machine collect_resolved_subst_targets_mask(
         }
     }
 }
+
+// ============================================================================
+// Guarded Return-Input Simplification (#18160)
+// Mirrors `if_convert.rs::return_source_on_path` and
+// `if_convert_diamonds_with_ranges` return-select simplification.
+// ============================================================================
+
+public const RET_OP_OTHER: u8 = 0u8;
+public const RET_OP_COPY_I64: u8 = 1u8;
+public const RET_OP_BITWISE_OR_I64: u8 = 2u8;
+public const RET_OP_BITWISE_XOR_I64: u8 = 3u8;
+public const RET_OP_BITWISE_AND_I64: u8 = 4u8;
+public const RET_OP_SHIFTED_ALU_AND_LEFT: u8 = 5u8;
+public const RET_OP_SHL_I64_IMM: u8 = 6u8;
+public const RET_OP_SHR_U64_IMM: u8 = 7u8;
+public const RET_OP_BITWISE_AND_I64_IMM: u8 = 8u8;
+
+public data ReturnArmOp [copy] {
+    kind: u8;
+    operand_count: u8;
+    left_vreg: u32;
+    right_vreg: u32;
+    output_vreg: u32;
+    shift: u8;
+    mask: i64;
+}
+
+public data BlockRangeEntry [copy] {
+    block_id: u32;
+    vreg_id: u32;
+    has_range: bool;
+    min_v: i64;
+    max_v: i64;
+}
+
+public data VregCompatibility [copy] {
+    vreg_id: u32;
+    matches_gpr64_and_type: bool;
+    is_multi_def: bool;
+}
+
+public data GuardedReturnSelectResult [copy] {
+    has_common: bool;
+    common_source: u32;
+    selected_true: u32;
+    selected_false: u32;
+}
+
+machine trailing_zeros_u64(
+    value: u64
+) -> u64
+    requires value > 0u64
+    ensures result < 64u64
+{
+    scan(value, 0u64)
+
+    machine scan(
+        cur: u64,
+        tz: u64
+    ) -> u64
+        requires cur > 0u64 && tz < 64u64
+        ensures result < 64u64
+        terminates by 64u64 - tz
+    {
+        transition (cur & 1u64) == 1u64 {
+            true -> tz,
+            false -> {
+                transition tz + 1u64 < 64u64 && (cur >> 1u64) > 0u64 {
+                    true -> scan(cur >> 1u64, tz + 1u64),
+                    false -> tz
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `operation_evidence::ValueRange::masked_bits_are_zero`.
+public machine range_masked_bits_are_zero(
+    min_v: i64,
+    max_v: i64,
+    mask: i64
+) -> bool {
+    match min_v < 0i64 || max_v < min_v || mask < 0i64 {
+        true -> false,
+        false ->
+            match mask == 0i64 {
+                true -> true,
+                false -> {
+                    let mask_u: u64 = mask as u64;
+                    let min_u: u64 = min_v as u64;
+                    let max_u: u64 = max_v as u64;
+                    let shift: u64 = trailing_zeros_u64(mask_u);
+                    (max_u & mask_u) == 0u64 && (min_u >> shift) == (max_u >> shift)
+                }
+            }
+    }
+}
+
+machine find_arm_definition(
+    instructions: @[ReturnArmOp],
+    target_vreg: u32
+) -> u64
+    ensures result <= instructions.length
+{
+    scan_rev(instructions, instructions.length, target_vreg)
+
+    machine scan_rev(
+        instructions: @[ReturnArmOp],
+        remaining: u64,
+        target_vreg: u32
+    ) -> u64
+        requires remaining <= instructions.length
+        ensures result <= instructions.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let row: ReturnArmOp = instructions[idx];
+                match row.operand_count >= 2u8 && row.output_vreg == target_vreg {
+                    true -> idx,
+                    false -> scan_rev(instructions, idx, target_vreg)
+                }
+            },
+            false -> instructions.length
+        }
+    }
+}
+
+machine lookup_block_range(
+    block_ranges: @[BlockRangeEntry],
+    block_id: u32,
+    vreg_id: u32
+) -> BlockRangeEntry {
+    scan(block_ranges, 0u64, block_id, vreg_id)
+
+    machine scan(
+        block_ranges: @[BlockRangeEntry],
+        entry_index: u64,
+        block_id: u32,
+        vreg_id: u32
+    ) -> BlockRangeEntry
+        requires entry_index <= block_ranges.length
+        terminates by block_ranges.length - entry_index
+    {
+        transition entry_index < block_ranges.length {
+            true -> {
+                let entry: BlockRangeEntry = block_ranges[entry_index];
+                match entry.block_id == block_id && entry.vreg_id == vreg_id {
+                    true -> entry,
+                    false -> scan(block_ranges, entry_index + 1u64, block_id, vreg_id)
+                }
+            },
+            false -> BlockRangeEntry {
+                    block_id: block_id,
+                    vreg_id: vreg_id,
+                    has_range: false,
+                    min_v: 0i64,
+                    max_v: 0i64
+                }
+        }
+    }
+}
+
+machine live_in_fits_below_shift(
+    instructions: @[ReturnArmOp],
+    word_vreg: u32,
+    shift: u8,
+    path_block_id: u32,
+    block_ranges: @[BlockRangeEntry]
+) -> bool {
+    match shift < 64u8 && find_arm_definition(instructions, word_vreg) == instructions.length {
+        false -> false,
+        true -> {
+            let bound: BlockRangeEntry = lookup_block_range(block_ranges, path_block_id, word_vreg);
+            match bound.has_range && bound.min_v >= 0i64 && bound.max_v >= bound.min_v {
+                false -> false,
+                true ->
+                    match shift == 63u8 {
+                        true -> true,
+                        false -> (bound.max_v as u64) < (1u64 << (shift as u64))
+                    }
+            }
+        }
+    }
+}
+
+machine bitwise_and_side_is_disjoint_shift(
+    instructions: @[ReturnArmOp],
+    word_vreg: u32,
+    shifted_vreg: u32,
+    path_block_id: u32,
+    block_ranges: @[BlockRangeEntry]
+) -> bool {
+    let prod_idx: u64 = find_arm_definition(instructions, shifted_vreg);
+    match prod_idx < instructions.length {
+        false -> false,
+        true -> {
+            let producer: ReturnArmOp = instructions[prod_idx];
+            producer.kind == RET_OP_SHL_I64_IMM && producer.operand_count == 2u8 && live_in_fits_below_shift(
+                instructions,
+                word_vreg,
+                producer.shift,
+                path_block_id,
+                block_ranges
+            )
+        }
+    }
+}
+
+machine reg_is_zero_on_path(
+    instructions: @[ReturnArmOp],
+    register: u32,
+    path_block_id: u32,
+    block_ranges: @[BlockRangeEntry]
+) -> bool {
+    let def_idx: u64 = find_arm_definition(instructions, register);
+    match def_idx < instructions.length {
+        false -> {
+            let bound: BlockRangeEntry = lookup_block_range(block_ranges, path_block_id, register);
+            bound.has_range && bound.min_v == 0i64 && bound.max_v == 0i64
+        },
+        true -> {
+            let row: ReturnArmOp = instructions[def_idx];
+            match row.operand_count == 3u8 && row.output_vreg == register {
+                true ->
+                    match row.kind == RET_OP_SHIFTED_ALU_AND_LEFT {
+                        true -> live_in_fits_below_shift(instructions, row.left_vreg, row.shift, path_block_id, block_ranges),
+                        false ->
+                            match row.kind == RET_OP_BITWISE_AND_I64 {
+                                true ->
+                                    bitwise_and_side_is_disjoint_shift(instructions, row.left_vreg, row.right_vreg, path_block_id, block_ranges)
+                                        || bitwise_and_side_is_disjoint_shift(instructions, row.right_vreg, row.left_vreg, path_block_id, block_ranges),
+                                false -> false
+                            }
+                    },
+                false ->
+                    match row.operand_count == 2u8 && row.output_vreg == register && find_arm_definition(instructions, row.left_vreg) == instructions.length {
+                        false -> false,
+                        true ->
+                            match row.kind == RET_OP_SHR_U64_IMM {
+                                true -> live_in_fits_below_shift(instructions, row.left_vreg, row.shift, path_block_id, block_ranges),
+                                false ->
+                                    match row.kind == RET_OP_BITWISE_AND_I64_IMM {
+                                        true -> {
+                                            let bound: BlockRangeEntry = lookup_block_range(block_ranges, path_block_id, row.left_vreg);
+                                            bound.has_range && range_masked_bits_are_zero(bound.min_v, bound.max_v, row.mask)
+                                        },
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `if_convert.rs::return_source_on_path`: evaluates a speculatable
+// return arm under a given block's guard ranges, using block ranges only for
+// live-ins (never arm-local definitions).
+public machine return_source_on_path(
+    instructions: @[ReturnArmOp],
+    initial_result: u32,
+    path_block_id: u32,
+    block_ranges: @[BlockRangeEntry]
+) -> u32 {
+    walk_rev(instructions, instructions.length, initial_result, path_block_id, block_ranges)
+
+    machine walk_rev(
+        instructions: @[ReturnArmOp],
+        remaining: u64,
+        cur_result: u32,
+        path_block_id: u32,
+        block_ranges: @[BlockRangeEntry]
+    ) -> u32
+        requires remaining <= instructions.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let row: ReturnArmOp = instructions[idx];
+                let next_result: u32 = match row.kind == RET_OP_COPY_I64 && row.operand_count == 2u8 && row.output_vreg == cur_result {
+                    true -> row.left_vreg,
+                    false ->
+                        match (row.kind == RET_OP_BITWISE_OR_I64 || row.kind == RET_OP_BITWISE_XOR_I64) && row.operand_count == 3u8 && row.output_vreg == cur_result {
+                            false -> cur_result,
+                            true ->
+                                match reg_is_zero_on_path(instructions, row.left_vreg, path_block_id, block_ranges) {
+                                    true -> row.right_vreg,
+                                    false ->
+                                        match reg_is_zero_on_path(instructions, row.right_vreg, path_block_id, block_ranges) {
+                                            true -> row.left_vreg,
+                                            false -> cur_result
+                                        }
+                                }
+                        }
+                };
+                walk_rev(instructions, idx, next_result, path_block_id, block_ranges)
+            },
+            false -> cur_result
+        }
+    }
+}
+
+machine vreg_is_select_input_compatible(
+    compat: @[VregCompatibility],
+    vreg_id: u32
+) -> bool {
+    scan(compat, 0u64, vreg_id)
+
+    machine scan(
+        compat: @[VregCompatibility],
+        idx: u64,
+        vreg_id: u32
+    ) -> bool
+        requires idx <= compat.length
+        terminates by compat.length - idx
+    {
+        transition idx < compat.length {
+            true -> {
+                let row: VregCompatibility = compat[idx];
+                match row.vreg_id == vreg_id {
+                    true -> row.matches_gpr64_and_type && !row.is_multi_def,
+                    false -> scan(compat, idx + 1u64, vreg_id)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+// Mirrors `if_convert_diamonds_with_ranges` guarded return-select simplification (#18160):
+// if the opposite result agrees on a path, eliminate the entire select; otherwise
+// simplify each select input under its own guard if type/class/single-def checks pass.
+public machine simplify_guarded_return_select(
+    changed: bool,
+    true_path: u32,
+    then_arm: @[ReturnArmOp],
+    true_arg: u32,
+    false_path: u32,
+    else_arm: @[ReturnArmOp],
+    false_arg: u32,
+    block_ranges: @[BlockRangeEntry],
+    vreg_compat: @[VregCompatibility]
+) -> GuardedReturnSelectResult {
+    match true_arg == false_arg {
+        true -> GuardedReturnSelectResult {
+                has_common: true,
+                common_source: true_arg,
+                selected_true: true_arg,
+                selected_false: false_arg
+            },
+        false ->
+            match changed || block_ranges.length == 0u64 {
+                true -> GuardedReturnSelectResult {
+                        has_common: false,
+                        common_source: 0u32,
+                        selected_true: true_arg,
+                        selected_false: false_arg
+                    },
+                false -> {
+                    let src_true: u32 = return_source_on_path(then_arm, true_arg, true_path, block_ranges);
+                    let other_on_true: u32 = return_source_on_path(else_arm, false_arg, true_path, block_ranges);
+                    match src_true == other_on_true {
+                        true -> GuardedReturnSelectResult {
+                                has_common: true,
+                                common_source: false_arg,
+                                selected_true: true_arg,
+                                selected_false: false_arg
+                            },
+                        false -> {
+                            let next_true: u32 = match vreg_is_select_input_compatible(vreg_compat, src_true) {
+                                true -> src_true,
+                                false -> true_arg
+                            };
+                            let src_false: u32 = return_source_on_path(else_arm, false_arg, false_path, block_ranges);
+                            let other_on_false: u32 = return_source_on_path(then_arm, true_arg, false_path, block_ranges);
+                            match src_false == other_on_false {
+                                true ->
+                                    GuardedReturnSelectResult {
+                                        has_common: true,
+                                        common_source: true_arg,
+                                        selected_true: next_true,
+                                        selected_false: false_arg
+                                    },
+                                false -> {
+                                    let next_false: u32 = match vreg_is_select_input_compatible(vreg_compat, src_false) {
+                                        true -> src_false,
+                                        false -> false_arg
+                                    };
+                                    GuardedReturnSelectResult {
+                                        has_common: false,
+                                        common_source: 0u32,
+                                        selected_true: next_true,
+                                        selected_false: next_false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
