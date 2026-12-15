@@ -23,6 +23,7 @@ struct Input {
     decoded: bool,
     bytes: Vec<u8>,
     scopes: Vec<Scope>,
+    main: Option<ReachableCallableInvocations>,
     calls: usize,
     slots: usize,
     unresolved: usize,
@@ -162,6 +163,7 @@ impl Input {
             decoded: false,
             bytes: Vec::new(),
             scopes: Vec::new(),
+            main: None,
             calls: 0,
             slots: 0,
             unresolved: 0,
@@ -264,7 +266,10 @@ impl Input {
                     self.calls += 1;
                 }
                 if scope.next == rows.len() {
-                    self.scopes.pop();
+                    let scope = self.scopes.pop().unwrap();
+                    if scope.name == "main" {
+                        self.main = Some(scope.invocations);
+                    }
                 }
             }
             _ => panic!("unknown execution row"),
@@ -298,6 +303,22 @@ impl Audit {
             .find(|input| input.serial == serial)
             .expect("foreign execution owner")
             .record(tag, fields, columns);
+    }
+    pub(super) fn main(&self, serial: usize) -> &ReachableCallableInvocations {
+        let input = self
+            .inputs
+            .iter()
+            .find(|input| input.serial == serial)
+            .unwrap();
+        assert_eq!(
+            input.header.as_ref().unwrap().entries,
+            0,
+            "independent entry needs separate call coverage"
+        );
+        input
+            .main
+            .as_ref()
+            .expect("missing main invocation inventory")
     }
     pub(super) fn finish(self) {
         if !self.enabled {

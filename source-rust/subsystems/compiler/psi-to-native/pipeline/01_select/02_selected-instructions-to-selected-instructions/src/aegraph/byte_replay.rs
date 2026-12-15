@@ -768,6 +768,9 @@ fn compare_production_traces() {
         if std::env::var_os("OMEGA_DAG_REQUIRE_FINAL_OPERANDS").is_some_and(|value| value == "1") {
             coverage.require_final_operands();
         }
+        if std::env::var_os("OMEGA_DAG_REQUIRE_CALLS").is_some_and(|value| value == "1") {
+            coverage.require_retained_calls();
+        }
         if audit_shifts {
             coverage.shift_catalog = Some(Default::default());
         }

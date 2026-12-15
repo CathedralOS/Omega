@@ -20,7 +20,8 @@ fn record_opcode(site: u8, kind: &SelectedInstructionKind, calls: bool) -> bool 
                 || kind.indexed_load_bytes().is_some()
                 || matches!(
                     kind,
-                    SelectedInstructionKind::LoadIndexed { .. }
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                        | SelectedInstructionKind::LoadIndexed { .. }
                         | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
                         | SelectedInstructionKind::Load8 { .. }
                         | SelectedInstructionKind::Load16 { .. }
