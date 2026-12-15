@@ -61,8 +61,7 @@ machine zero_offsets_loop(
             offsets[idx] = 0u32;
             zero_offsets_loop(offsets, len, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -81,12 +80,10 @@ machine maybe_bump_count(
                 true -> {
                     offsets[d64 + 1u64] = c + 1u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -113,8 +110,7 @@ machine count_affinities_loop(
             maybe_bump_count(offsets, domain_count, dd_distinct);
             count_affinities_loop(affinities, domain_of, domain_count, idx + 1u64, offsets)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -130,8 +126,7 @@ machine maybe_add_prefix(
         true -> {
             offsets[slot] = cur + prev;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -149,8 +144,7 @@ machine prefix_sum_loop(
             maybe_add_prefix(offsets, idx + 1u64, prev);
             prefix_sum_loop(offsets, domain_count, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -178,12 +172,10 @@ machine maybe_scatter_entry(
                     };
                     offsets[d64] = wpos + 1u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -211,8 +203,7 @@ machine scatter_affinities_loop(
             maybe_scatter_entry(offsets, entries, domain_count, dd_distinct, aff.source, sd);
             scatter_affinities_loop(affinities, domain_of, domain_count, idx + 1u64, offsets, entries)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -252,8 +243,11 @@ public machine build_prepared_affinities(
             count_affinities_loop(affinities, domain_of, domain_count, 0u64, offsets);
             prefix_sum_loop(offsets, domain_count, 0u64);
             let total: u64 = offsets[domain_count] as u64;
-            match total == 0u64 {
-                true -> 0u64,
+            match total == 0u64 || total > entries.length {
+                true -> {
+                    zero_offsets_loop(offsets, domain_count + 1u64, 0u64);
+                    0u64
+                },
                 _ -> {
                     scatter_affinities_loop(affinities, domain_of, domain_count, 0u64, offsets, entries);
                     shift_right_loop(offsets, domain_count);
