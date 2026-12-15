@@ -1,0 +1,194 @@
+use prepare_syntax.omg as prep;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+
+public trait PrepareSyntaxTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_handle(
+    slot: u64
+) -> |rel|::PageHandle
+    requires slot < 4096u64
+{
+    |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
+}
+
+machine make_span(
+    slot: u64,
+    count: u64
+) -> |rel|::PageHandleSpan
+    requires slot < 4096u64 && count < 4096u64
+{
+    |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
+}
+
+machine make_uint_node(
+    magnitude: u64
+) -> |exprs|::ExpressionNode {
+    |exprs|::ExpressionNode::Integer {
+        value: |numbers|::IntegerLiteral {
+            magnitude: magnitude,
+            landing: |numbers|::IntegerLanding { .. },
+            is_large: false,
+            radix: 10u8,
+            negative: false,
+            has_landing: false
+        },
+        digits: |rel|::SyntaxSpan { .. },
+        spelling_end: 0u64
+    }
+}
+
+public machine test_const_eval_arithmetic_and_chaining()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name_a: u32 = |rside|::intern_name(@mutable resolved.names, "A");
+    let name_b: u32 = |rside|::intern_name(@mutable resolved.names, "B");
+    let sym_a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_a, true, 0u32, 0u64, 1u64);
+    let sym_b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_b, true, 1u32, 2u64, 3u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // Expr 0: 10, Expr 1: Name(A), Expr 2: 3, Expr 3: A * 3, Expr 4: 12, Expr 5: (A * 3) + 12
+    tables.expressions.nodes[0] = make_uint_node(10u64);
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[1] = sym_a;
+    tables.expressions.nodes[2] = make_uint_node(3u64);
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(1u64),
+            operator: |exprs|::BinaryOperator::Multiply,
+            right: make_handle(2u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    tables.expressions.nodes[4] = make_uint_node(12u64);
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(3u64),
+            operator: |exprs|::BinaryOperator::Add,
+            right: make_handle(4u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    tables.expressions.count = 6u64;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+
+    let const_a: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
+    let const_b: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5u64), .. };
+    |prep|::prepare_const_declaration(@tables, @resolved, const_a, sym_a, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, const_b, sym_b, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+
+    let val_b: |pside|::ConstValue = |pside|::get_sym_const(@prepared, sym_b);
+    require_ok(val_b.kind == |pside|::CONST_UINT && val_b.u64_val == 42u64);
+}
+
+public machine test_const_eval_refuses_div_by_zero_and_overflow()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name_c: u32 = |rside|::intern_name(@mutable resolved.names, "C");
+    let sym_c: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_c, true, 0u32, 0u64, 1u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // 10 / 0
+    tables.expressions.nodes[0] = make_uint_node(10u64);
+    tables.expressions.nodes[1] = make_uint_node(0u64);
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0u64),
+            operator: |exprs|::BinaryOperator::Divide,
+            right: make_handle(1u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    // MAX_U64 + 1
+    tables.expressions.nodes[3] = make_uint_node(18446744073709551615u64);
+    tables.expressions.nodes[4] = make_uint_node(1u64);
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(3u64),
+            operator: |exprs|::BinaryOperator::Add,
+            right: make_handle(4u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    tables.expressions.count = 6u64;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(2u64),.. }, sym_c, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
+
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_c, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+}
+
+public machine test_prepare_data_layout_and_specs()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let p_name: u32 = |rside|::intern_name(@mutable resolved.names, "Point");
+    let x_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let y_name: u32 = |rside|::intern_name(@mutable resolved.names, "y");
+    let p_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, p_name, true, 0u32, 0u64, 5u64);
+    let x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, p_sym, x_name, true, 0u32, 6u64, 7u64);
+    let y_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, p_sym, y_name, true, 1u32, 8u64, 9u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.data_members[0] = |decl|::DataMember::Field { value: |decl|::DataField { .. } };
+    tables.data_members[1] = |decl|::DataMember::Field { value: |decl|::DataField { .. } };
+    tables.data_member_count = 2u64;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_data_layout(@tables, @resolved, |decl|::DataDefinition { members: make_span(0u64, 2u64),.. }, p_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::get_sym_field_count(@prepared, p_sym) == 2u32);
+    require_ok(|pside|::get_sym_field_offset(@prepared, x_sym) == 0u32);
+    require_ok(|pside|::get_sym_field_offset(@prepared, y_sym) == 1u32);
+}

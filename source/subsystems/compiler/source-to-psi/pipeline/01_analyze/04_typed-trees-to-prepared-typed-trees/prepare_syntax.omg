@@ -1,0 +1,929 @@
+// Stage 04 additive zero-copy preparation pass over `SyntaxTreeTables` +
+// `ResolvedSyntaxSideTable` + `TypedSyntaxSideTable`.
+//
+// Follows `wiki/drafts/designs/compiler_pipeline_architecture.md`:
+// - Reads frozen syntax, symbol, and type side-tables by immutable reference.
+// - Evaluates compile-time `const` expressions via a flat post-order worklist
+//   with exact overflow and division-by-zero checks (failing closed).
+// - Computes deterministic flat struct field offsets (`sym_field_offset` / `sym_field_count`).
+// - Registers concrete machine specializations (`SpecializationTable`) and binds
+//   direct call sites in `call_spec_ids` for Stage 05 lowering.
+
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+
+const WORKLIST_CAP: u64 = 512u64;
+const WORKLIST_FUEL: u64 = 8192u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+const WORK_STMT: u8 = 1u8;
+const WORK_EXPR_EXPAND: u8 = 2u8;
+const WORK_EXPR_FINISH: u8 = 3u8;
+
+data PrepWorkItem [copy] {
+    kind: u8;
+    handle: |rel|::PageHandle;
+    require_const: bool;
+}
+
+data PrepWorkStack {
+    items: [PrepWorkItem; WORKLIST_CAP];
+    len: u64;
+}
+
+data MachinePrepItem [copy] {
+    machine_slot: u32;
+    machine_sym: u32;
+}
+
+data MachinePrepStack {
+    items: [MachinePrepItem; 256];
+    len: u64;
+}
+
+public machine is_ok(
+    prepared: @|pside|::PreparedSyntaxSideTable
+) -> bool {
+    |pside|::is_ok(prepared)
+}
+
+public machine init_prepared_side_table(
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    |pside|::init_prepared_side_table(prepared);
+}
+
+machine get_expr_const(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> |pside|::ConstValue {
+    transition handle.arena_index == 0u32 {
+        true -> |pside|::const_none(),
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < |pside|::MAX_PREPARED_EXPRS {
+                true -> prepared.expr_const[slot],
+                false -> |pside|::const_none()
+            }
+        }
+    }
+}
+
+// Assigns contiguous 0-based field slot indices for a `DataDefinition`.
+public machine prepare_data_layout(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    definition: |decl|::DataDefinition,
+    data_sym: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition !|pside|::is_ok(prepared) || data_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            let members: |rel|::PageHandleSpan = definition.members;
+            match members.count > 0u32 && members.start.arena_index != 0u32 {
+                true -> {
+                    let base: u64 = (members.start.arena_index - 1u32) as u64;
+                    let count: u64 = members.count as u64;
+                    match base <= tables.data_members.length && count <= tables.data_members.length - base {
+                        true -> {
+                            let field_count: u32 = assign_fields(tables, resolved, data_sym, base, 0u64, count, 0u32, prepared);
+                            let dslot: u64 = (data_sym - 1u32) as u64;
+                            match dslot < |pside|::MAX_PREPARED_SYMS {
+                                true -> {
+                                    prepared.sym_field_count[dslot] = field_count;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, data_sym)
+                    };
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine assign_fields(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        data_sym: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        next_field_idx: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> u32
+        requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |pside|::is_ok(prepared) {
+            true -> {
+                let member_slot: u64 = base + offset;
+                let member: |decl|::DataMember = tables.data_members[member_slot];
+                let updated_idx: u32 = match member {
+                    |decl|::DataMember::Field { .. } -> {
+                        let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_FIELD);
+                        match field_sym != |rside|::SYMBOL_NONE {
+                            true -> {
+                                let fslot: u64 = (field_sym - 1u32) as u64;
+                                match fslot < |pside|::MAX_PREPARED_SYMS {
+                                    true -> {
+                                        prepared.sym_field_offset[fslot] = next_field_idx;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        match next_field_idx < 4294967295u32 {
+                            true -> next_field_idx + 1u32,
+                            false -> next_field_idx
+                        }
+                    },
+                    _ -> next_field_idx
+                };
+                assign_fields(tables, resolved, data_sym, base, offset + 1u64, count, updated_idx, prepared)
+            },
+            false -> next_field_idx
+        }
+    }
+}
+
+machine enqueue_nested_specs(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    span: |rel|::PageHandleSpan,
+    parent_sym: u32,
+    stack: @mutable MachinePrepStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - base {
+                true -> loop (resolved, parent_sym, base, 0u64, count, stack, prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_sym)
+            }
+        }
+    }
+
+    machine loop(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parent_sym: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable MachinePrepStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires offset <= count && base <= 128u64 && count <= 128u64 - base
+        terminates by count - offset
+    {
+        transition offset < count && |pside|::is_ok(prepared) {
+            true -> {
+                let mslot: u32 = (base + offset) as u32;
+                let state_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, parent_sym, mslot, |rside|::KIND_STATE);
+                let found_sym: u32 = match state_sym != |rside|::SYMBOL_NONE {
+                    true -> state_sym,
+                    false -> |rside|::find_child_by_decl_and_kind(resolved, parent_sym, mslot, |rside|::KIND_MACHINE)
+                };
+                match found_sym != |rside|::SYMBOL_NONE {
+                    true -> {
+                        let idx: u64 = stack.len;
+                        match idx < 256u64 {
+                            true -> {
+                                stack.items[idx] = MachinePrepItem { machine_slot: mslot, machine_sym: found_sym };
+                                stack.len = idx + 1u64;
+                            },
+                            false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, found_sym)
+                        };
+                    },
+                    false -> {}
+                };
+                loop (resolved, parent_sym, base, offset + 1u64, count, stack, prepared)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Registers concrete specializations for a machine and all its nested machines.
+public machine prepare_machine_spec(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    decl_index: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition !|pside|::is_ok(prepared) || machine_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            match declaration.generics.type_parameters.count == 0u32 {
+                true -> {
+                    _ = |pside|::register_monomorphic_spec(prepared, machine_sym, decl_index, false);
+                },
+                false -> {}
+            };
+            mutable stack: MachinePrepStack;
+            stack.len = 0u64;
+            enqueue_nested_specs(tables, resolved, declaration.nested_machines, machine_sym, @mutable stack, prepared);
+            drain_nested(tables, resolved, @mutable stack, prepared, 512u64);
+        }
+    }
+
+    machine drain_nested(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        stack: @mutable MachinePrepStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        fuel: u64
+    )
+        terminates by fuel
+    {
+        transition fuel == 0u64 || stack.len == 0u64 || !|pside|::is_ok(prepared) {
+            true -> {},
+            false -> {
+                let top_idx: u64 = stack.len - 1u64;
+                stack.len = top_idx;
+                match top_idx < 256u64 {
+                    true -> {
+                        let item: MachinePrepItem = stack.items[top_idx];
+                        let mslot: u64 = item.machine_slot as u64;
+                        match mslot < tables.nested_machines.items.length {
+                            true -> {
+                                let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
+                                match nested_decl.generics.type_parameters.count == 0u32 {
+                                    true -> {
+                                        _ = |pside|::register_monomorphic_spec(prepared, item.machine_sym, item.machine_slot, true);
+                                    },
+                                    false -> {}
+                                };
+                                enqueue_nested_specs(tables, resolved, nested_decl.nested_machines, item.machine_sym, stack, prepared);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                drain_nested(tables, resolved, stack, prepared, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine push_work(
+    stack: @mutable PrepWorkStack,
+    kind: u8,
+    handle: |rel|::PageHandle,
+    require_const: bool,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition handle.arena_index == 0u32 || !|pside|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            let slot: u64 = stack.len;
+            transition slot < WORKLIST_CAP {
+                true -> {
+                    stack.items[slot] = PrepWorkItem { kind: kind, handle: handle, require_const: require_const };
+                    stack.len = slot + 1u64;
+                },
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
+            }
+        }
+    }
+}
+
+machine push_expr_handles(
+    tables: @|trees|::SyntaxTreeTables,
+    span: |rel|::PageHandleSpan,
+    require_const: bool,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
+                true -> loop (tables, base, 0u64, count, require_const, stack, prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            }
+        }
+    }
+
+    machine loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        require_const: bool,
+        stack: @mutable PrepWorkStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |pside|::is_ok(prepared) {
+            true -> {
+                push_work(stack, WORK_EXPR_EXPAND, tables.expressions.expression_handles[base + offset], require_const, prepared);
+                loop (tables, base, offset + 1u64, count, require_const, stack, prepared)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine push_stmt_handles_rev(
+    handles: @[|rel|::PageHandle],
+    span: |rel|::PageHandleSpan,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= handles.length && count <= handles.length - base {
+                true -> loop (handles, base, count, stack, prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            }
+        }
+    }
+
+    machine loop(
+        handles: @[|rel|::PageHandle],
+        base: u64,
+        remaining: u64,
+        stack: @mutable PrepWorkStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires base <= handles.length && remaining <= handles.length - base
+        terminates by remaining
+    {
+        transition remaining > 0u64 && |pside|::is_ok(prepared) {
+            true -> {
+                let idx: u64 = base + (remaining - 1u64);
+                match idx < handles.length {
+                    true -> push_work(stack, WORK_STMT, handles[idx], false, prepared),
+                    false -> {}
+                };
+                loop (handles, base, remaining - 1u64, stack, prepared)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine checked_mul_u64(
+    lhs: u64,
+    rhs: u64,
+    span_start: u64,
+    span_end: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue {
+    step(lhs, rhs, 0u64, 64u64, span_start, span_end, prepared)
+
+    machine step(
+        base: u64,
+        mult: u64,
+        acc: u64,
+        fuel: u64,
+        span_start: u64,
+        span_end: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> |pside|::ConstValue
+        terminates by fuel
+    {
+        transition fuel == 0u64 || mult == 0u64 {
+            true -> |pside|::const_uint(acc),
+            false -> {
+                let odd: bool = (mult & 1u64) != 0u64;
+                let next_mult: u64 = mult >> 1u64;
+                transition odd && base > MAX_U64 - acc {
+                    true -> {
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+                        |pside|::const_none()
+                    },
+                    false -> {
+                        let next_acc: u64 = match odd {
+                            true -> acc + base,
+                            false -> acc
+                        };
+                        transition next_mult == 0u64 {
+                            true -> |pside|::const_uint(next_acc),
+                            false -> {
+                                transition base > MAX_U64 - base {
+                                    true -> {
+                                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+                                        |pside|::const_none()
+                                    },
+                                    false -> step(base + base, next_mult, next_acc, fuel - 1u64, span_start, span_end, prepared)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_shl_u64(
+    lhs: u64,
+    shift: u64,
+    span_start: u64,
+    span_end: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue {
+    transition shift >= 64u64 {
+        true -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+            |pside|::const_none()
+        },
+        false -> step(lhs, shift, span_start, span_end, prepared)
+    }
+
+    machine step(
+        acc: u64,
+        remaining: u64,
+        span_start: u64,
+        span_end: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> |pside|::ConstValue
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |pside|::const_uint(acc),
+            false -> {
+                transition acc > MAX_U64 - acc {
+                    true -> {
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+                        |pside|::const_none()
+                    },
+                    false -> step(acc + acc, remaining - 1u64, span_start, span_end, prepared)
+                }
+            }
+        }
+    }
+}
+
+machine eval_binary_const(
+    operator: |exprs|::BinaryOperator,
+    left: |pside|::ConstValue,
+    right: |pside|::ConstValue,
+    span_start: u64,
+    span_end: u64,
+    require_const: bool,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue {
+    transition left.kind == |pside|::CONST_NONE || right.kind == |pside|::CONST_NONE {
+        true -> {
+            match require_const {
+                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                false -> {}
+            };
+            |pside|::const_none()
+        },
+        false -> {
+            transition left.kind == |pside|::CONST_BOOL && right.kind == |pside|::CONST_BOOL {
+                true ->
+                    match operator {
+                        |exprs|::BinaryOperator::And -> |pside|::const_bool(left.bool_val && right.bool_val),
+                        |exprs|::BinaryOperator::Or -> |pside|::const_bool(left.bool_val || right.bool_val),
+                        |exprs|::BinaryOperator::Equal -> |pside|::const_bool(left.bool_val == right.bool_val),
+                        |exprs|::BinaryOperator::NotEqual -> |pside|::const_bool(left.bool_val != right.bool_val),
+                        _ -> |pside|::const_none()
+                    },
+                false -> {
+                    transition left.kind == |pside|::CONST_UINT && right.kind == |pside|::CONST_UINT {
+                        true -> {
+                            let lhs: u64 = left.u64_val;
+                            let rhs: u64 = right.u64_val;
+                            match operator {
+                                |exprs|::BinaryOperator::Add ->
+                                    match rhs <= MAX_U64 - lhs {
+                                        true -> |pside|::const_uint(lhs + rhs),
+                                        false -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+                                            |pside|::const_none()
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::Subtract ->
+                                    match lhs >= rhs {
+                                        true -> |pside|::const_uint(lhs - rhs),
+                                        false -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+                                            |pside|::const_none()
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::Multiply -> checked_mul_u64(lhs, rhs, span_start, span_end, prepared),
+                                |exprs|::BinaryOperator::Divide ->
+                                    match rhs == 0u64 {
+                                        true -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DIV_BY_ZERO, span_start, span_end, 0u32);
+                                            |pside|::const_none()
+                                        },
+                                        false -> |pside|::const_uint(lhs / rhs)
+                                    },
+                                |exprs|::BinaryOperator::Modulo ->
+                                    match rhs == 0u64 {
+                                        true -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DIV_BY_ZERO, span_start, span_end, 0u32);
+                                            |pside|::const_none()
+                                        },
+                                        false -> |pside|::const_uint(lhs % rhs)
+                                    },
+                                |exprs|::BinaryOperator::BitwiseAnd -> |pside|::const_uint(lhs & rhs),
+                                |exprs|::BinaryOperator::BitwiseOr -> |pside|::const_uint(lhs | rhs),
+                                |exprs|::BinaryOperator::BitwiseXor -> |pside|::const_uint(lhs ^ rhs),
+                                |exprs|::BinaryOperator::ShiftLeft -> checked_shl_u64(lhs, rhs, span_start, span_end, prepared),
+                                |exprs|::BinaryOperator::ShiftRight ->
+                                    match rhs < 64u64 {
+                                        true -> |pside|::const_uint(lhs >> rhs),
+                                        false -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+                                            |pside|::const_none()
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::Equal -> |pside|::const_bool(lhs == rhs),
+                                |exprs|::BinaryOperator::NotEqual -> |pside|::const_bool(lhs != rhs),
+                                |exprs|::BinaryOperator::Less -> |pside|::const_bool(lhs < rhs),
+                                |exprs|::BinaryOperator::LessOrEqual -> |pside|::const_bool(lhs <= rhs),
+                                |exprs|::BinaryOperator::Greater -> |pside|::const_bool(lhs > rhs),
+                                |exprs|::BinaryOperator::GreaterOrEqual -> |pside|::const_bool(lhs >= rhs),
+                                _ -> |pside|::const_none()
+                            }
+                        },
+                        false -> |pside|::const_none()
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_prep_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    require_const: bool,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition handle.arena_index == 0u32 {
+        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                true -> {
+                    let span_start: u64 = tables.expressions.spans[slot].span.start;
+                    let span_end: u64 = tables.expressions.spans[slot].span.end;
+                    let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                    let evaluated: |pside|::ConstValue = match node {
+                        |exprs|::ExpressionNode::Integer { value,.. } ->
+                            match value.negative {
+                                false -> |pside|::const_uint(value.magnitude),
+                                true ->
+                                    match value.magnitude <= 9223372036854775807u64 {
+                                        true -> |pside|::const_int(0i64 - (value.magnitude as i64)),
+                                        false -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
+                                            |pside|::const_none()
+                                        }
+                                    }
+                            },
+                        |exprs|::ExpressionNode::Boolean { value } -> |pside|::const_bool(value),
+                        |exprs|::ExpressionNode::Name { .. } -> {
+                            let sym: u32 = resolved.expr_syms[slot];
+                            let sym_val: |pside|::ConstValue = |pside|::get_sym_const(prepared, sym);
+                            match sym_val.kind == |pside|::CONST_NONE && require_const {
+                                true -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, sym);
+                                    |pside|::const_none()
+                                },
+                                false -> sym_val
+                            }
+                        },
+                        |exprs|::ExpressionNode::Unary { expression } -> {
+                            let operand: |pside|::ConstValue = get_expr_const(prepared, expression.operand);
+                            match expression.operator {
+                                |exprs|::UnaryOperator::LogicalNot ->
+                                    match operand.kind == |pside|::CONST_BOOL {
+                                        true -> |pside|::const_bool(!operand.bool_val),
+                                        false -> {
+                                            match require_const {
+                                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                                false -> {}
+                                            };
+                                            |pside|::const_none()
+                                        }
+                                    },
+                                |exprs|::UnaryOperator::BitwiseNot ->
+                                    match operand.kind == |pside|::CONST_UINT {
+                                        true -> |pside|::const_uint(~operand.u64_val),
+                                        false -> {
+                                            match require_const {
+                                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                                false -> {}
+                                            };
+                                            |pside|::const_none()
+                                        }
+                                    },
+                                _ -> |pside|::const_none()
+                            }
+                        },
+                        |exprs|::ExpressionNode::Binary { expression } -> {
+                            let left: |pside|::ConstValue = get_expr_const(prepared, expression.left);
+                            let right: |pside|::ConstValue = get_expr_const(prepared, expression.right);
+                            eval_binary_const(expression.operator, left, right, span_start, span_end, require_const, prepared)
+                        },
+                        |exprs|::ExpressionNode::Cast { expression } -> get_expr_const(prepared, expression.value),
+                        |exprs|::ExpressionNode::Call { value } -> {
+                            match require_const {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                false -> {
+                                    // Bind direct machine call target to its concrete SpecId.
+                                    let callee_sym: u32 = match value.callee.arena_index != 0u32 {
+                                        true -> {
+                                            let cslot: u64 = (value.callee.arena_index - 1u32) as u64;
+                                            match cslot < |rside|::MAX_EXPR_SYMS {
+                                                true -> resolved.expr_syms[cslot],
+                                                false -> |rside|::SYMBOL_NONE
+                                            }
+                                        },
+                                        false -> resolved.expr_syms[slot]
+                                    };
+                                    match callee_sym != |rside|::SYMBOL_NONE {
+                                        true -> {
+                                            let spec_id: u32 = |pside|::find_monomorphic_spec(@prepared.specs, callee_sym);
+                                            match spec_id != |pside|::SPEC_NONE {
+                                                true -> {
+                                                    prepared.call_spec_ids[slot] = spec_id;
+                                                },
+                                                false ->
+                                                    |pside|::record_refusal(
+                                                        prepared,
+                                                        |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                                        span_start,
+                                                        span_end,
+                                                        callee_sym
+                                                    )
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                            |pside|::const_none()
+                        },
+                        _ -> {
+                            match require_const {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                false -> {}
+                            };
+                            |pside|::const_none()
+                        }
+                    };
+                    prepared.expr_const[slot] = evaluated;
+                }
+            }
+        }
+    }
+}
+
+machine drain_prep_worklist(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition fuel == 0u64 || stack.len == 0u64 || !|pside|::is_ok(prepared) {
+        true -> {
+            match fuel == 0u64 && stack.len > 0u64 && |pside|::is_ok(prepared) {
+                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+                false -> {}
+            };
+        },
+        false -> {
+            let top_idx: u64 = stack.len - 1u64;
+            stack.len = top_idx;
+            match top_idx < WORKLIST_CAP {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+                true -> {
+                    let work: PrepWorkItem = stack.items[top_idx];
+                    match {
+                        work.kind == WORK_EXPR_EXPAND -> {
+                            match work.handle.arena_index > 0u32 {
+                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                                true -> {
+                                    let slot: u64 = (work.handle.arena_index - 1u32) as u64;
+                                    match slot < tables.expressions.count && slot < tables.expressions.nodes.length {
+                                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                                        true -> {
+                                            push_work(stack, WORK_EXPR_FINISH, work.handle, work.require_const, prepared);
+                                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                                            match node {
+                                                |exprs|::ExpressionNode::Unary { expression } ->
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.operand, work.require_const, prepared),
+                                                |exprs|::ExpressionNode::Borrow { expression } ->
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.target, work.require_const, prepared),
+                                                |exprs|::ExpressionNode::Binary { expression } -> {
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.right, work.require_const, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.left, work.require_const, prepared);
+                                                },
+                                                |exprs|::ExpressionNode::Cast { expression } ->
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.value, work.require_const, prepared),
+                                                |exprs|::ExpressionNode::Call { value } -> {
+                                                    push_expr_handles(tables, value.arguments, false, stack, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, value.callee, false, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, value.receiver, false, prepared);
+                                                },
+                                                |exprs|::ExpressionNode::Member { value } ->
+                                                    push_work(stack, WORK_EXPR_EXPAND, value.receiver, work.require_const, prepared),
+                                                |exprs|::ExpressionNode::Indexed { expression } -> {
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.index, false, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.collection, false, prepared);
+                                                },
+                                                |exprs|::ExpressionNode::ArrayLiteral { elements } ->
+                                                    push_expr_handles(tables, elements, work.require_const, stack, prepared),
+                                                |exprs|::ExpressionNode::Block { value } -> {
+                                                    push_work(stack, WORK_EXPR_EXPAND, value.tail, false, prepared);
+                                                    push_stmt_handles_rev(@tables.statements.block_statements[..], value.statements, stack, prepared);
+                                                },
+                                                _ -> {}
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, work.handle, work.require_const, prepared),
+                        work.kind == WORK_STMT -> {
+                            match work.handle.arena_index > 0u32 {
+                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                                true -> {
+                                    let stmt_slot: u64 = (work.handle.arena_index - 1u32) as u64;
+                                    match stmt_slot < (tables.statements.count as u64) && stmt_slot < tables.statements.statements.length {
+                                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                                        true -> {
+                                            let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
+                                            match stmt {
+                                                |flow|::StatementNode::LocalData { value } ->
+                                                    push_work(stack, WORK_EXPR_EXPAND, value.initial_value, false, prepared),
+                                                |flow|::StatementNode::Assignment { value } -> {
+                                                    push_work(stack, WORK_EXPR_EXPAND, value.value, false, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, value.target, false, prepared);
+                                                },
+                                                |flow|::StatementNode::Call { value } -> push_work(stack, WORK_EXPR_EXPAND, value.expression, false, prepared),
+                                                |flow|::StatementNode::Expression { expression } ->
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
+                                                |flow|::StatementNode::ProofOutputBindingStatement { value } ->
+                                                    push_work(stack, WORK_EXPR_EXPAND, value.call, false, prepared),
+                                                |flow|::StatementNode::Transition { value } -> {
+                                                    match value.guard {
+                                                        |flow|::TransitionGuardNode::When { condition } ->
+                                                            push_work(stack, WORK_EXPR_EXPAND, condition, false, prepared),
+                                                        _ -> {}
+                                                    };
+                                                    match value.target.arena_index != 0u32 {
+                                                        true -> {
+                                                            let tslot: u64 = (value.target.arena_index - 1u32) as u64;
+                                                            match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
+                                                                true -> {
+                                                                    let tnode: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
+                                                                    match tnode {
+                                                                        |flow|::TransitionTargetNode::Value { expression } ->
+                                                                            push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
+                                                                        |flow|::TransitionTargetNode::Named { expression } ->
+                                                                            push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
+                                                                        _ -> {}
+                                                                    };
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            };
+            drain_prep_worklist(tables, resolved, stack, prepared, fuel - 1u64)
+        }
+    }
+}
+
+// Evaluates a `const` declaration's initializer and stores it in `prepared.sym_const`.
+public machine prepare_const_declaration(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |decl|::ConstSyntax,
+    const_sym: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition !|pside|::is_ok(prepared) || const_sym == |rside|::SYMBOL_NONE || declaration.initializer.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            mutable stack: PrepWorkStack;
+            stack.len = 0u64;
+            push_work(@mutable stack, WORK_EXPR_EXPAND, declaration.initializer, true, prepared);
+            drain_prep_worklist(tables, resolved, @mutable stack, prepared, WORKLIST_FUEL);
+            match |pside|::is_ok(prepared) {
+                true -> {
+                    let result: |pside|::ConstValue = get_expr_const(prepared, declaration.initializer);
+                    |pside|::set_sym_const(prepared, const_sym, result);
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
+// Binds call specializations and folds constant subexpressions in a machine and its nested machines.
+public machine prepare_machine_body(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition !|pside|::is_ok(prepared) || machine_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            prep_stmts(tables, resolved, declaration.statements, prepared);
+            mutable body_stack: MachinePrepStack;
+            body_stack.len = 0u64;
+            enqueue_nested_specs(tables, resolved, declaration.nested_machines, machine_sym, @mutable body_stack, prepared);
+            drain_nested_bodies(tables, resolved, @mutable body_stack, prepared, 512u64);
+        }
+    }
+
+    machine prep_stmts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        statements: |rel|::PageHandleSpan,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) {
+        mutable stack: PrepWorkStack;
+        stack.len = 0u64;
+        push_stmt_handles_rev(@tables.statements.handles[..], statements, @mutable stack, prepared);
+        drain_prep_worklist(tables, resolved, @mutable stack, prepared, WORKLIST_FUEL);
+    }
+
+    machine drain_nested_bodies(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        body_stack: @mutable MachinePrepStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        fuel: u64
+    )
+        terminates by fuel
+    {
+        transition fuel == 0u64 || body_stack.len == 0u64 || !|pside|::is_ok(prepared) {
+            true -> {},
+            false -> {
+                let top_idx: u64 = body_stack.len - 1u64;
+                body_stack.len = top_idx;
+                match top_idx < 256u64 {
+                    true -> {
+                        let item: MachinePrepItem = body_stack.items[top_idx];
+                        let mslot: u64 = item.machine_slot as u64;
+                        match mslot < tables.nested_machines.items.length {
+                            true -> {
+                                let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
+                                prep_stmts(tables, resolved, nested_decl.statements, prepared);
+                                enqueue_nested_specs(tables, resolved, nested_decl.nested_machines, item.machine_sym, body_stack, prepared);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                drain_nested_bodies(tables, resolved, body_stack, prepared, fuel - 1u64)
+            }
+        }
+    }
+}

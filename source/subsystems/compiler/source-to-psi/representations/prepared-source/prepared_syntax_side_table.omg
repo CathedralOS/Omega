@@ -1,0 +1,341 @@
+// Additive zero-copy Stage 04 prepared side-table representation.
+//
+// Shared across Stage 04 (writer) and Stage 05+ (immutable readers) via the
+// `prepared_source` leaf representation package so numbered pipeline stages
+// never import each other (`check-boundary`).
+
+public const MAX_PREPARED_SYMS: u64 = 512u64;
+public const MAX_PREPARED_EXPRS: u64 = 2048u64;
+public const MAX_SPECS: u64 = 256u64;
+public const MAX_SPEC_ARGS: u64 = 512u64;
+
+public const SPEC_NONE: u32 = 0u32;
+
+// Evaluated compile-time constant kinds.
+public const CONST_NONE: u8 = 0u8;
+public const CONST_UINT: u8 = 1u8;
+public const CONST_INT: u8 = 2u8;
+public const CONST_BOOL: u8 = 3u8;
+
+// Fail-closed Stage 04 refusal kinds.
+public const PREP_REFUSAL_NONE: u8 = 0u8;
+public const PREP_REFUSAL_NON_CONST_EXPR: u8 = 1u8;
+public const PREP_REFUSAL_CONST_OVERFLOW: u8 = 2u8;
+public const PREP_REFUSAL_DIV_BY_ZERO: u8 = 3u8;
+public const PREP_REFUSAL_UNRESOLVED_CALL_TARGET: u8 = 4u8;
+public const PREP_REFUSAL_CAPACITY: u8 = 5u8;
+public const PREP_REFUSAL_INVALID_HANDLE: u8 = 6u8;
+
+public data ConstValue [copy] {
+    kind: u8;
+    u64_val: u64;
+    i64_val: i64;
+    bool_val: bool;
+}
+
+public data PrepareRefusal [copy] {
+    kind: u8;
+    span_start: u64;
+    span_end: u64;
+    related_symbol: u32;
+}
+
+public data SpecializationTable {
+    count: u32;
+    template_sym: [u32; MAX_SPECS];
+    decl_index: [u32; MAX_SPECS];
+    is_nested: [bool; MAX_SPECS];
+    arg_start: [u32; MAX_SPECS];
+    arg_count: [u32; MAX_SPECS];
+    type_args: [u32; MAX_SPEC_ARGS];
+    type_args_count: u32;
+}
+
+public data PreparedSyntaxSideTable {
+    sym_const: [ConstValue; MAX_PREPARED_SYMS];
+    expr_const: [ConstValue; MAX_PREPARED_EXPRS];
+    sym_field_offset: [u32; MAX_PREPARED_SYMS];
+    sym_field_count: [u32; MAX_PREPARED_SYMS];
+    call_spec_ids: [u32; MAX_PREPARED_EXPRS];
+    specs: SpecializationTable;
+    refusal: PrepareRefusal;
+}
+
+public machine const_none(
+) -> ConstValue {
+    ConstValue {
+        kind: CONST_NONE,
+        u64_val: 0u64,
+        i64_val: 0i64,
+        bool_val: false
+    }
+}
+
+public machine const_uint(
+    value: u64
+) -> ConstValue {
+    ConstValue {
+        kind: CONST_UINT,
+        u64_val: value,
+        i64_val: 0i64,
+        bool_val: false
+    }
+}
+
+public machine const_int(
+    value: i64
+) -> ConstValue {
+    ConstValue {
+        kind: CONST_INT,
+        u64_val: 0u64,
+        i64_val: value,
+        bool_val: false
+    }
+}
+
+public machine const_bool(
+    value: bool
+) -> ConstValue {
+    ConstValue {
+        kind: CONST_BOOL,
+        u64_val: 0u64,
+        i64_val: 0i64,
+        bool_val: value
+    }
+}
+
+public machine is_ok(
+    prepared: @PreparedSyntaxSideTable
+) -> bool {
+    prepared.refusal.kind == PREP_REFUSAL_NONE
+}
+
+public machine record_refusal(
+    prepared: @mutable PreparedSyntaxSideTable,
+    kind: u8,
+    span_start: u64,
+    span_end: u64,
+    related_symbol: u32
+) {
+    transition prepared.refusal.kind == PREP_REFUSAL_NONE {
+        true -> {
+            prepared.refusal = PrepareRefusal {
+                kind: kind,
+                span_start: span_start,
+                span_end: span_end,
+                related_symbol: related_symbol
+            };
+        },
+        false -> {}
+    }
+}
+
+machine zero_consts_512(
+    table: @mutable [ConstValue; 512],
+    index: u64
+)
+    requires index <= 512u64
+    terminates by 512u64 - index
+{
+    transition index < 512u64 {
+        true -> {
+            table[index] = const_none();
+            zero_consts_512(table, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine zero_consts_2048(
+    table: @mutable [ConstValue; 2048],
+    index: u64
+)
+    requires index <= 2048u64
+    terminates by 2048u64 - index
+{
+    transition index < 2048u64 {
+        true -> {
+            table[index] = const_none();
+            zero_consts_2048(table, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine zero_u32_512(
+    table: @mutable [u32; 512],
+    index: u64
+)
+    requires index <= 512u64
+    terminates by 512u64 - index
+{
+    transition index < 512u64 {
+        true -> {
+            table[index] = 0u32;
+            zero_u32_512(table, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine zero_u32_2048(
+    table: @mutable [u32; 2048],
+    index: u64
+)
+    requires index <= 2048u64
+    terminates by 2048u64 - index
+{
+    transition index < 2048u64 {
+        true -> {
+            table[index] = SPEC_NONE;
+            zero_u32_2048(table, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine init_prepared_side_table(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    zero_consts_512(@mutable prepared.sym_const, 0u64);
+    zero_consts_2048(@mutable prepared.expr_const, 0u64);
+    zero_u32_512(@mutable prepared.sym_field_offset, 0u64);
+    zero_u32_512(@mutable prepared.sym_field_count, 0u64);
+    zero_u32_2048(@mutable prepared.call_spec_ids, 0u64);
+    prepared.specs.count = 0u32;
+    prepared.specs.type_args_count = 0u32;
+    prepared.refusal = PrepareRefusal {
+        kind: PREP_REFUSAL_NONE,
+        span_start: 0u64,
+        span_end: 0u64,
+        related_symbol: 0u32
+    };
+}
+
+public machine find_monomorphic_spec(
+    specs: @SpecializationTable,
+    template_sym: u32
+) -> u32 {
+    let limit: u64 = specs.count as u64;
+    transition limit <= MAX_SPECS && template_sym != 0u32 {
+        true -> scan(specs, template_sym, 0u64, limit),
+        false -> SPEC_NONE
+    }
+
+    machine scan(
+        specs: @SpecializationTable,
+        template_sym: u32,
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= MAX_SPECS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                transition specs.template_sym[slot] == template_sym && specs.arg_count[slot] == 0u32 {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan(specs, template_sym, slot + 1u64, limit)
+                }
+            },
+            false -> SPEC_NONE
+        }
+    }
+}
+
+public machine register_monomorphic_spec(
+    prepared: @mutable PreparedSyntaxSideTable,
+    template_sym: u32,
+    decl_index: u32,
+    is_nested: bool
+) -> u32 {
+    let existing: u32 = find_monomorphic_spec(@prepared.specs, template_sym);
+    transition existing != SPEC_NONE {
+        true -> existing,
+        false -> {
+            let slot: u64 = prepared.specs.count as u64;
+            transition slot < MAX_SPECS {
+                false -> {
+                    record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, template_sym);
+                    SPEC_NONE
+                },
+                true -> {
+                    prepared.specs.template_sym[slot] = template_sym;
+                    prepared.specs.decl_index[slot] = decl_index;
+                    prepared.specs.is_nested[slot] = is_nested;
+                    prepared.specs.arg_start[slot] = 0u32;
+                    prepared.specs.arg_count[slot] = 0u32;
+                    prepared.specs.count = (slot + 1u64) as u32;
+                    (slot + 1u64) as u32
+                }
+            }
+        }
+    }
+}
+
+public machine get_sym_const(
+    prepared: @PreparedSyntaxSideTable,
+    sym_id: u32
+) -> ConstValue {
+    transition sym_id == 0u32 {
+        true -> const_none(),
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < MAX_PREPARED_SYMS {
+                true -> prepared.sym_const[slot],
+                false -> const_none()
+            }
+        }
+    }
+}
+
+public machine set_sym_const(
+    prepared: @mutable PreparedSyntaxSideTable,
+    sym_id: u32,
+    value: ConstValue
+) {
+    transition sym_id == 0u32 {
+        true -> {},
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < MAX_PREPARED_SYMS {
+                true -> {
+                    prepared.sym_const[slot] = value;
+                },
+                false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
+            }
+        }
+    }
+}
+
+public machine get_sym_field_count(
+    prepared: @PreparedSyntaxSideTable,
+    sym_id: u32
+) -> u32 {
+    transition sym_id == 0u32 {
+        true -> 0u32,
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < MAX_PREPARED_SYMS {
+                true -> prepared.sym_field_count[slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
+public machine get_sym_field_offset(
+    prepared: @PreparedSyntaxSideTable,
+    sym_id: u32
+) -> u32 {
+    transition sym_id == 0u32 {
+        true -> 0u32,
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < MAX_PREPARED_SYMS {
+                true -> prepared.sym_field_offset[slot],
+                false -> 0u32
+            }
+        }
+    }
+}
