@@ -229,12 +229,8 @@ machine failed_image(
 machine is_supported_executable_profile(
     selected_profile: u8
 ) -> bool {
-    selected_profile == |target_profile_mod|::PROFILE_LINUX_X64
-        || selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64
-        || selected_profile == |target_profile_mod|::PROFILE_MACOS_ARM64
-        || selected_profile == |target_profile_mod|::PROFILE_MACOS_X64
-        || selected_profile == |target_profile_mod|::PROFILE_WINDOWS_X64
-        || selected_profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64
+    selected_profile == |target_profile_mod|::PROFILE_LINUX_X64 || selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64 || selected_profile == |target_profile_mod|::PROFILE_MACOS_ARM64
+        || selected_profile == |target_profile_mod|::PROFILE_MACOS_X64 || selected_profile == |target_profile_mod|::PROFILE_WINDOWS_X64 || selected_profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64
 }
 
 // Restricts `ret`-returning entries (`Windows x64`, `macOS x64`) to ABI-volatile
@@ -536,10 +532,7 @@ machine value_used_in_other_block(
         target: u64,
         idx: u64
     ) -> bool
-        requires base <= |scalar_body|::MAX_BLOCKS
-            && count <= |scalar_body|::MAX_BLOCKS - base
-            && op_base <= MAX_OPERATIONS
-            && idx <= count
+        requires base <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - base && op_base <= MAX_OPERATIONS && idx <= count
         terminates by count - idx
     {
         transition idx >= count {
@@ -595,9 +588,16 @@ machine compute_value_last_use(
         && operation_count <= MAX_OPERATIONS - first_operation
         && defined_offset < operation_count
 {
-    transition block_count > 1u64
-        && value_used_in_other_block(blocks, first_block, block_count, current_block_offset, machine_first_op, operations, arguments, wanted_id)
-    {
+    transition block_count > 1u64 && value_used_in_other_block(
+            blocks,
+            first_block,
+            block_count,
+            current_block_offset,
+            machine_first_op,
+            operations,
+            arguments,
+            wanted_id
+        ) {
         true -> MACHINE_LIVE_FOREVER,
         false -> {
             let used_by_exit: bool = exit_reads_value(arguments, exit_kind, wanted_id);
@@ -617,9 +617,7 @@ machine compute_value_last_use(
         target_id: u64,
         best_use: u64
     ) -> u64
-        requires first_op <= MAX_OPERATIONS
-            && op_count <= MAX_OPERATIONS - first_op
-            && scan_offset <= op_count
+        requires first_op <= MAX_OPERATIONS && op_count <= MAX_OPERATIONS - first_op && scan_offset <= op_count
         terminates by op_count - scan_offset
     {
         transition scan_offset >= op_count {
@@ -684,9 +682,7 @@ machine find_local_block(
     block_count: u64,
     wanted_id: u64
 ) -> BlockLookup
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && block_count <= MAX_BLOCKS_PER_MACHINE
+    requires first_block <= |scalar_body|::MAX_BLOCKS && block_count <= |scalar_body|::MAX_BLOCKS - first_block && block_count <= MAX_BLOCKS_PER_MACHINE
     ensures !result.found || result.local_index < block_count
 {
     scan(blocks, first_block, block_count, wanted_id, 0u64)
@@ -698,10 +694,7 @@ machine find_local_block(
         target: u64,
         idx: u64
     ) -> BlockLookup
-        requires base <= |scalar_body|::MAX_BLOCKS
-            && count <= |scalar_body|::MAX_BLOCKS - base
-            && count <= MAX_BLOCKS_PER_MACHINE
-            && idx <= count
+        requires base <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - base && count <= MAX_BLOCKS_PER_MACHINE && idx <= count
         ensures !result.found || result.local_index < count
         terminates by count - idx
     {
@@ -722,18 +715,14 @@ machine validate_successor_edge(
     block_count: u64,
     succ: |scalar_body|::ScalarSuccessor
 ) -> bool
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && block_count <= MAX_BLOCKS_PER_MACHINE
+    requires first_block <= |scalar_body|::MAX_BLOCKS && block_count <= |scalar_body|::MAX_BLOCKS - first_block && block_count <= MAX_BLOCKS_PER_MACHINE
 {
     let target_lookup: BlockLookup = find_local_block(blocks, first_block, block_count, succ.target);
     transition !target_lookup.found {
         true -> false,
         false -> {
             let target_row: |scalar_body|::ScalarBlock = blocks.rows[first_block + target_lookup.local_index];
-            succ.argument_count == target_row.param_count
-                && succ.argument_start <= 256u64
-                && succ.argument_count <= 256u64 - succ.argument_start
+            succ.argument_count == target_row.param_count && succ.argument_start <= 256u64 && succ.argument_count <= 256u64 - succ.argument_start
         }
     }
 }
@@ -786,22 +775,21 @@ machine validate_machine_cfg(
         count: u64,
         idx: u64
     ) -> bool
-        requires base <= |scalar_body|::MAX_BLOCKS
-            && count <= |scalar_body|::MAX_BLOCKS - base
-            && count <= MAX_BLOCKS_PER_MACHINE
-            && idx <= count
+        requires base <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - base && count <= MAX_BLOCKS_PER_MACHINE && idx <= count
         terminates by count - idx
     {
         transition idx >= count {
             true -> true,
             false -> {
                 let row: |scalar_body|::ScalarBlock = blks.rows[base + idx];
-                let ranges_ok: bool = row.first_op <= MAX_OPERATIONS
-                    && row.op_count <= MAX_OPERATIONS - row.first_op
-                    && row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS
-                    && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param
-                    && row.param_count <= MAX_LIVE_VALUES
-                    && !has_duplicate_id_before(blks, base, idx, row.id, 0u64);
+                let ranges_ok: bool = row.first_op <= MAX_OPERATIONS && row.op_count <= MAX_OPERATIONS - row.first_op && row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS
+                    && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param && row.param_count <= MAX_LIVE_VALUES && !has_duplicate_id_before(
+                    blks,
+                    base,
+                    idx,
+                    row.id,
+                    0u64
+                );
                 transition !ranges_ok {
                     true -> false,
                     false -> {
@@ -901,10 +889,7 @@ machine pin_machine_block_params(
         x86: bool,
         ws: @mutable SavedPsiCompileWorkspace
     ) -> u8
-        requires base <= |scalar_body|::MAX_BLOCKS
-            && count <= |scalar_body|::MAX_BLOCKS - base
-            && idx <= count
-            && limit <= MAX_LIVE_VALUES
+        requires base <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - base && idx <= count && limit <= MAX_LIVE_VALUES
         terminates by count - idx
     {
         transition idx >= count {
@@ -947,13 +932,8 @@ machine resolve_successor_moves(
             let param_count: u64 = target_row.param_count;
             let arg_base: u64 = successor.argument_start;
             let arg_count: u64 = successor.argument_count;
-            transition param_count != arg_count
-                || param_count > MAX_LIVE_VALUES
-                || param_base > |scalar_body|::MAX_BLOCK_PARAMS
-                || param_count > |scalar_body|::MAX_BLOCK_PARAMS - param_base
-                || arg_base > 256u64
-                || param_count > 256u64 - arg_base
-            {
+            transition param_count != arg_count || param_count > MAX_LIVE_VALUES || param_base > |scalar_body|::MAX_BLOCK_PARAMS || param_count > |scalar_body|::MAX_BLOCK_PARAMS - param_base
+                    || arg_base > 256u64 || param_count > 256u64 - arg_base {
                 true -> COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
                 false -> fill_moves(blocks, param_base, arg_base, param_count, 0u64, slot_limit, max_reg_code, workspace)
             }
@@ -1199,11 +1179,7 @@ machine pin_machine_entry_params(
     requires slot_limit <= MAX_LIVE_VALUES
 {
     let max_args: u64 = abi_max_arg_count(selected_profile);
-    transition param_count > max_args
-        || param_count > slot_limit
-        || first_parameter > 64u64
-        || param_count > 64u64 - first_parameter
-    {
+    transition param_count > max_args || param_count > slot_limit || first_parameter > 64u64 || param_count > 64u64 - first_parameter {
         true -> COMPILE_ERR_UNSUPPORTED_OPERATION,
         false -> pin_loop(selected_profile, first_parameter, param_count, 0u64, slot_limit, is_x86_64, workspace)
     }
@@ -1217,12 +1193,7 @@ machine pin_machine_entry_params(
         x86: bool,
         ws: @mutable SavedPsiCompileWorkspace
     ) -> u8
-        requires first_param <= 64u64
-            && count <= 64u64 - first_param
-            && count <= 8u64
-            && count <= limit
-            && limit <= MAX_LIVE_VALUES
-            && idx <= count
+        requires first_param <= 64u64 && count <= 64u64 - first_param && count <= 8u64 && count <= limit && limit <= MAX_LIVE_VALUES && idx <= count
         terminates by count - idx
     {
         transition idx >= count {
@@ -1318,12 +1289,7 @@ machine resolve_call_arguments(
     requires slot_limit <= MAX_LIVE_VALUES
 {
     let max_args: u64 = abi_max_arg_count(selected_profile);
-    transition arg_count > max_args
-        || callee_first_param > 64u64
-        || arg_count > 64u64 - callee_first_param
-        || arg_start > 256u64
-        || arg_count > 256u64 - arg_start
-    {
+    transition arg_count > max_args || callee_first_param > 64u64 || arg_count > 64u64 - callee_first_param || arg_start > 256u64 || arg_count > 256u64 - arg_start {
         true -> COMPILE_ERR_UNSUPPORTED_OPERATION,
         false -> fill_args(selected_profile, callee_first_param, arg_start, arg_count, 0u64, slot_limit, is_x86_64, max_reg_code, workspace)
     }
@@ -1684,6 +1650,315 @@ machine is_fixed_integer(
     }
 }
 
+machine scalar_type_to_carrier(
+    ty: |scalar_body|::ScalarType
+) -> u8 {
+    transition ty.tag != |scalar_body|::unsigned_type(64u16).tag {
+        true -> 255u8,
+        false ->
+            match ty.signed {
+                false ->
+                    match ty.width {
+                        8u16 -> |arm64_scalar|::CARRIER_U8,
+                        16u16 -> |arm64_scalar|::CARRIER_U16,
+                        32u16 -> |arm64_scalar|::CARRIER_U32,
+                        64u16 -> |arm64_scalar|::CARRIER_U64,
+                        _ -> 255u8
+                    },
+                true ->
+                    match ty.width {
+                        8u16 -> |arm64_scalar|::CARRIER_I8,
+                        16u16 -> |arm64_scalar|::CARRIER_I16,
+                        32u16 -> |arm64_scalar|::CARRIER_I32,
+                        64u16 -> |arm64_scalar|::CARRIER_I64,
+                        _ -> 255u8
+                    }
+            }
+    }
+}
+
+machine saturating_types_carrier(
+    left_ty: |scalar_body|::ScalarType,
+    right_ty: |scalar_body|::ScalarType,
+    result_ty: |scalar_body|::ScalarType
+) -> u8 {
+    let same: bool = left_ty.tag == right_ty.tag && left_ty.tag == result_ty.tag && left_ty.width == right_ty.width && left_ty.width == result_ty.width
+        && left_ty.signed == right_ty.signed && left_ty.signed == result_ty.signed;
+    match same {
+        true -> scalar_type_to_carrier(left_ty),
+        false -> 255u8
+    }
+}
+
+machine carrier_max_bound(
+    carrier: u8
+) -> u64 {
+    match carrier {
+        |arm64_scalar|::CARRIER_U8 -> 255u64,
+        |arm64_scalar|::CARRIER_U16 -> 65535u64,
+        |arm64_scalar|::CARRIER_U32 -> 4294967295u64,
+        |arm64_scalar|::CARRIER_I8 -> 127u64,
+        |arm64_scalar|::CARRIER_I16 -> 32767u64,
+        |arm64_scalar|::CARRIER_I32 -> 2147483647u64,
+        |arm64_scalar|::CARRIER_I64 -> 9223372036854775807u64,
+        _ -> 18446744073709551615u64
+    }
+}
+
+machine carrier_min_bound(
+    carrier: u8
+) -> u64 {
+    match carrier {
+        |arm64_scalar|::CARRIER_I8 -> 18446744073709551488u64, // -128i64 as u64
+        |arm64_scalar|::CARRIER_I16 -> 18446744073709518848u64, // -32768i64 as u64
+        |arm64_scalar|::CARRIER_I32 -> 18446744071562067968u64, // -2147483648i64 as u64
+        |arm64_scalar|::CARRIER_I64 -> 9223372036854775808u64, // i64::MIN as u64
+        _ -> 0u64
+    }
+}
+
+machine x86_rex64(
+    reg: u8,
+    rm: u8
+) -> u8
+    requires reg < 16u8 && rm < 16u8
+{
+    72u8 | ((reg >> 3u8) << 2u8) | (rm >> 3u8)
+}
+
+machine x86_modrm_reg(
+    reg: u8,
+    rm: u8
+) -> u8
+    requires reg < 16u8 && rm < 16u8
+{
+    192u8 | ((reg & 7u8) << 3u8) | (rm & 7u8)
+}
+
+machine append_x86_rr64_at(
+    scratch: @mutable [u8; 64],
+    pos: u64,
+    opcode: u8,
+    reg: u8,
+    rm: u8
+) -> u64
+    requires pos <= 61u64 && reg < 16u8 && rm < 16u8
+    ensures result == pos + 3u64
+{
+    scratch[pos] = x86_rex64(reg, rm);
+    scratch[pos + 1u64] = opcode;
+    scratch[pos + 2u64] = x86_modrm_reg(reg, rm);
+    pos + 3u64
+}
+
+machine append_x86_0f_rr64_at(
+    scratch: @mutable [u8; 64],
+    pos: u64,
+    op2: u8,
+    reg: u8,
+    rm: u8
+) -> u64
+    requires pos <= 60u64 && reg < 16u8 && rm < 16u8
+    ensures result == pos + 4u64
+{
+    scratch[pos] = x86_rex64(reg, rm);
+    scratch[pos + 1u64] = 15u8;
+    scratch[pos + 2u64] = op2;
+    scratch[pos + 3u64] = x86_modrm_reg(reg, rm);
+    pos + 4u64
+}
+
+machine append_x86_not64_at(
+    scratch: @mutable [u8; 64],
+    pos: u64,
+    reg: u8
+) -> u64
+    requires pos <= 61u64 && reg < 16u8
+    ensures result == pos + 3u64
+{
+    scratch[pos] = x86_rex64(0u8, reg);
+    scratch[pos + 1u64] = 247u8; // 0xF7 /2
+    scratch[pos + 2u64] = x86_modrm_reg(2u8, reg);
+    pos + 3u64
+}
+
+machine append_x86_r15_clamp_at(
+    scratch: @mutable [u8; 64],
+    pos: u64,
+    val: u8,
+    bound: u64,
+    cmov_op2: u8
+) -> u64
+    requires pos <= 47u64 && val < 16u8
+    ensures result == pos + 17u64
+{
+    scratch[pos] = 73u8; // REX.W|B (0x49)
+    scratch[pos + 1u64] = 191u8; // movabs r15, imm64 (0xBF)
+    scratch[pos + 2u64] = (bound & 255u64) as u8;
+    scratch[pos + 3u64] = ((bound >> 8u64) & 255u64) as u8;
+    scratch[pos + 4u64] = ((bound >> 16u64) & 255u64) as u8;
+    scratch[pos + 5u64] = ((bound >> 24u64) & 255u64) as u8;
+    scratch[pos + 6u64] = ((bound >> 32u64) & 255u64) as u8;
+    scratch[pos + 7u64] = ((bound >> 40u64) & 255u64) as u8;
+    scratch[pos + 8u64] = ((bound >> 48u64) & 255u64) as u8;
+    scratch[pos + 9u64] = ((bound >> 56u64) & 255u64) as u8;
+    let p1: u64 = append_x86_rr64_at(scratch, pos + 10u64, 57u8, 15u8, val); // cmp val, r15
+    append_x86_0f_rr64_at(scratch, p1, cmov_op2, val, 15u8) // cmov<cc> val, r15
+}
+
+// Replaces r15 with `i64::MAX` when bit 63 is 0 or `i64::MIN` when bit 63 is 1.
+machine append_x86_sign_bound_r15(
+    scratch: @mutable [u8; 64],
+    pos: u64
+) -> u64
+    requires pos <= 52u64
+    ensures result == pos + 12u64
+{
+    // not r15 (49 F7 D7)
+    scratch[pos] = 73u8;
+    scratch[pos + 1u64] = 247u8;
+    scratch[pos + 2u64] = 215u8;
+    // sar r15, 63 (49 C1 FF 3F)
+    scratch[pos + 3u64] = 73u8;
+    scratch[pos + 4u64] = 193u8;
+    scratch[pos + 5u64] = 255u8;
+    scratch[pos + 6u64] = 63u8;
+    // btc r15, 63 (49 0F BA FF 3F)
+    scratch[pos + 7u64] = 73u8;
+    scratch[pos + 8u64] = 15u8;
+    scratch[pos + 9u64] = 186u8;
+    scratch[pos + 10u64] = 255u8;
+    scratch[pos + 11u64] = 63u8;
+    pos + 12u64
+}
+
+// Encodes branchless saturating add/sub/mul across u8..u64 and i8..i64 without
+// clobbering any register other than `dst` (saving/restoring r15 and rax/rdx as needed).
+machine encode_x86_saturating_op(
+    kind: u8,
+    carrier: u8,
+    left: u8,
+    right: u8,
+    dst: u8,
+    scratch: @mutable [u8; 64]
+) -> |x86_selected|::AppendResult
+    requires left < 16u8
+        && right < 16u8
+        && dst < 16u8
+        && left != 15u8
+        && right != 15u8
+        && dst != 15u8
+        && dst != left
+        && dst != right
+        && carrier <= |arm64_scalar|::CARRIER_I64
+    ensures result.next_len <= 64u64
+{
+    let is_signed: bool = carrier >= |arm64_scalar|::CARRIER_I8;
+    let is_narrow: bool = carrier != |arm64_scalar|::CARRIER_U64 && carrier != |arm64_scalar|::CARRIER_I64;
+    transition {
+        kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT && !is_signed -> {
+            let p1: u64 = append_x86_rr64_at(scratch, 0u64, 57u8, right, left); // cmp left, right
+            let p2: u64 = append_x86_rr64_at(scratch, p1, 137u8, left, dst); // mov dst, left
+            let p3: u64 = append_x86_0f_rr64_at(scratch, p2, 66u8, dst, right); // cmovb dst, right
+            let p4: u64 = append_x86_rr64_at(scratch, p3, 41u8, right, dst); // sub dst, right
+            |x86_selected|::AppendResult { ok: true, next_len: p4 }
+        },
+        kind == |scalar_body|::SATURATING_INTEGER_ADD && carrier == |arm64_scalar|::CARRIER_U64 -> {
+            let p1: u64 = append_x86_rr64_at(scratch, 0u64, 137u8, left, dst); // mov dst, left
+            let p2: u64 = append_x86_not64_at(scratch, p1, dst); // not dst
+            let p3: u64 = append_x86_rr64_at(scratch, p2, 57u8, right, dst); // cmp dst, right
+            let p4: u64 = append_x86_0f_rr64_at(scratch, p3, 66u8, dst, right); // cmovb dst, right
+            let p5: u64 = append_x86_rr64_at(scratch, p4, 41u8, right, dst); // sub dst, right
+            let p6: u64 = append_x86_not64_at(scratch, p5, dst); // not dst
+            |x86_selected|::AppendResult { ok: true, next_len: p6 }
+        },
+        (kind == |scalar_body|::SATURATING_INTEGER_ADD || kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT) && carrier == |arm64_scalar|::CARRIER_I64 -> {
+            let p1: u64 = append_x86_push(scratch, 0u64, 15u8);
+            let p2: u64 = append_x86_rr64_at(scratch, p1, 137u8, left, 15u8); // mov r15, left
+            let p3: u64 = append_x86_sign_bound_r15(scratch, p2);
+            let p4: u64 = append_x86_rr64_at(scratch, p3, 137u8, left, dst); // mov dst, left
+            let alu_opc: u8 = match kind == |scalar_body|::SATURATING_INTEGER_ADD {
+                true -> 1u8, // add
+                false -> 41u8 // sub
+            };
+            let p5: u64 = append_x86_rr64_at(scratch, p4, alu_opc, right, dst);
+            let p6: u64 = append_x86_0f_rr64_at(scratch, p5, 64u8, dst, 15u8); // cmovo dst, r15
+            let p7: u64 = append_x86_pop(scratch, p6, 15u8);
+            |x86_selected|::AppendResult { ok: true, next_len: p7 }
+        },
+        kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY && carrier == |arm64_scalar|::CARRIER_I64 -> {
+            let p1: u64 = append_x86_push(scratch, 0u64, 15u8);
+            let p2: u64 = append_x86_rr64_at(scratch, p1, 137u8, left, 15u8); // mov r15, left
+            let p3: u64 = append_x86_rr64_at(scratch, p2, 49u8, right, 15u8); // xor r15, right
+            let p4: u64 = append_x86_sign_bound_r15(scratch, p3);
+            let p5: u64 = append_x86_rr64_at(scratch, p4, 137u8, left, dst); // mov dst, left
+            let p6: u64 = append_x86_0f_rr64_at(scratch, p5, 175u8, dst, right); // imul dst, right
+            let p7: u64 = append_x86_0f_rr64_at(scratch, p6, 64u8, dst, 15u8); // cmovo dst, r15
+            let p8: u64 = append_x86_pop(scratch, p7, 15u8);
+            |x86_selected|::AppendResult { ok: true, next_len: p8 }
+        },
+        kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY && carrier == |arm64_scalar|::CARRIER_U64 -> {
+            let save_rdx: bool = dst != 2u8;
+            let save_rax: bool = dst != 0u8;
+            let p1: u64 = append_x86_push(scratch, 0u64, 15u8);
+            let p2: u64 = match save_rdx {
+                true -> append_x86_push(scratch, p1, 2u8),
+                false -> p1
+            };
+            let p3: u64 = match save_rax {
+                true -> append_x86_push(scratch, p2, 0u8),
+                false -> p2
+            };
+            let p4: u64 = append_x86_rr64_at(scratch, p3, 137u8, right, 15u8); // mov r15, right
+            let p5: u64 = match left != 0u8 {
+                true -> append_x86_rr64_at(scratch, p4, 137u8, left, 0u8), // mov rax, left
+                false -> p4
+            };
+            // mul r15 (49 F7 E7) -> rdx:rax = rax * r15, CF = (rdx != 0)
+            scratch[p5] = 73u8;
+            scratch[p5 + 1u64] = 247u8;
+            scratch[p5 + 2u64] = 231u8;
+            let p6: u64 = append_x86_rr64_at(scratch, p5 + 3u64, 25u8, 2u8, 2u8); // sbb rdx, rdx
+            let p7: u64 = append_x86_rr64_at(scratch, p6, 9u8, 2u8, 0u8); // or rax, rdx
+            let p8: u64 = match save_rax {
+                true -> append_x86_rr64_at(scratch, p7, 137u8, 0u8, dst), // mov dst, rax
+                false -> p7
+            };
+            let p9: u64 = match save_rax {
+                true -> append_x86_pop(scratch, p8, 0u8),
+                false -> p8
+            };
+            let p10: u64 = match save_rdx {
+                true -> append_x86_pop(scratch, p9, 2u8),
+                false -> p9
+            };
+            let p11: u64 = append_x86_pop(scratch, p10, 15u8);
+            |x86_selected|::AppendResult { ok: true, next_len: p11 }
+        },
+        is_narrow -> {
+            let p1: u64 = append_x86_push(scratch, 0u64, 15u8);
+            let p2: u64 = append_x86_rr64_at(scratch, p1, 137u8, left, dst); // mov dst, left
+            let p3: u64 = match kind {
+                |scalar_body|::SATURATING_INTEGER_ADD -> append_x86_rr64_at(scratch, p2, 1u8, right, dst), // add dst, right
+                |scalar_body|::SATURATING_INTEGER_SUBTRACT -> append_x86_rr64_at(scratch, p2, 41u8, right, dst), // sub dst, right
+                _ -> append_x86_0f_rr64_at(scratch, p2, 175u8, dst, right) // imul dst, right
+            };
+            let upper_cmov: u8 = match is_signed {
+                true -> 79u8, // cmovg (0x4F)
+                false -> 71u8 // cmova (0x47)
+            };
+            let p4: u64 = append_x86_r15_clamp_at(scratch, p3, dst, carrier_max_bound(carrier), upper_cmov);
+            let p5: u64 = match is_signed {
+                true -> append_x86_r15_clamp_at(scratch, p4, dst, carrier_min_bound(carrier), 76u8), // cmovl (0x4C)
+                false -> p4
+            };
+            let p6: u64 = append_x86_pop(scratch, p5, 15u8);
+            |x86_selected|::AppendResult { ok: true, next_len: p6 }
+        },
+        _ -> |x86_selected|::AppendResult { ok: false, next_len: 0u64 }
+    }
+}
+
 machine lower_x86_64_operation(
     operation: |scalar_body|::ScalarOperation,
     destination_register: u8,
@@ -1819,10 +2094,8 @@ machine lower_x86_64_operation(
                 true -> {
                     let src_ty: |scalar_body|::ScalarType = source_lookup.scalar_type;
                     let dst_ty: |scalar_body|::ScalarType = operation.result.scalar_type;
-                    let valid_widen: bool = is_fixed_integer(src_ty)
-                        && is_fixed_integer(dst_ty)
-                        && dst_ty.width >= src_ty.width
-                        && (src_ty.signed == dst_ty.signed || (!src_ty.signed && dst_ty.width > src_ty.width));
+                    let valid_widen: bool = is_fixed_integer(src_ty) && is_fixed_integer(dst_ty) && dst_ty.width >= src_ty.width && (src_ty.signed == dst_ty.signed
+                        || (!src_ty.signed && dst_ty.width > src_ty.width));
                     transition valid_widen && src_ty.width >= 1u16 && src_ty.width <= 64u16 {
                         false -> CodegenResult {
                                 status: COMPILE_ERR_UNSUPPORTED_OPERATION,
@@ -1871,13 +2144,10 @@ machine lower_x86_64_operation(
                     let left_ty: |scalar_body|::ScalarType = left_lookup.scalar_type;
                     let right_ty: |scalar_body|::ScalarType = right_lookup.scalar_type;
                     let types_ok: bool = match kind == |scalar_body|::BOOLEAN_EQUAL {
-                        true -> |scalar_body|::is_boolean(left_ty) && |scalar_body|::is_boolean(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type),
+                        true ->
+                            |scalar_body|::is_boolean(left_ty) && |scalar_body|::is_boolean(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type),
                         false ->
-                            is_fixed_integer(left_ty)
-                                && is_fixed_integer(right_ty)
-                                && left_ty.width == 64u16
-                                && right_ty.width == 64u16
-                                && left_ty.signed == right_ty.signed
+                            is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.width == 64u16 && right_ty.width == 64u16 && left_ty.signed == right_ty.signed
                                 && |scalar_body|::is_boolean(operation.result.scalar_type)
                     };
                     transition types_ok {
@@ -1954,13 +2224,8 @@ machine lower_x86_64_operation(
                     let left_ty: |scalar_body|::ScalarType = left_lookup.scalar_type;
                     let right_ty: |scalar_body|::ScalarType = right_lookup.scalar_type;
                     let result_ty: |scalar_body|::ScalarType = operation.result.scalar_type;
-                    let shift_ok: bool = is_fixed_integer(left_ty)
-                        && is_fixed_integer(right_ty)
-                        && is_fixed_integer(result_ty)
-                        && left_ty.width == 64u16
-                        && result_ty.width == 64u16
-                        && left_ty.signed == result_ty.signed
-                        && right_ty.width >= 8u16;
+                    let shift_ok: bool = is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && is_fixed_integer(result_ty) && left_ty.width == 64u16
+                        && result_ty.width == 64u16 && left_ty.signed == result_ty.signed && right_ty.width >= 8u16;
                     transition shift_ok {
                         false -> CodegenResult {
                                 status: COMPILE_ERR_UNSUPPORTED_OPERATION,
@@ -2048,6 +2313,51 @@ machine lower_x86_64_operation(
                                 text_length: 0u64,
                                 lowered_operation_count: 0u64
                             }
+                    }
+                }
+            }
+        },
+        kind == |scalar_body|::SATURATING_INTEGER_ADD || kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY -> {
+            let left_lookup: RegisterLookup = lookup_value_register(value_ids, value_registers, value_types, value_live, slot_limit, operation.left);
+            let right_lookup: RegisterLookup = lookup_value_register(value_ids, value_registers, value_types, value_live, slot_limit, operation.right);
+            transition left_lookup.found && right_lookup.found && left_lookup.register_code < 16u8 && right_lookup.register_code < 16u8 {
+                false -> CodegenResult {
+                        status: COMPILE_ERR_UNRESOLVED_VALUE,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
+                true -> {
+                    let carrier: u8 = saturating_types_carrier(left_lookup.scalar_type, right_lookup.scalar_type, operation.result.scalar_type);
+                    let regs_ok: bool = left_lookup.register_code != 15u8 && right_lookup.register_code != 15u8 && destination_register != 15u8
+                        && destination_register != left_lookup.register_code && destination_register != right_lookup.register_code;
+                    transition carrier <= |arm64_scalar|::CARRIER_I64 && regs_ok {
+                        false -> CodegenResult {
+                                status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            },
+                        true -> {
+                            let encoded: |x86_selected|::AppendResult = encode_x86_saturating_op(
+                                kind,
+                                carrier,
+                                left_lookup.register_code,
+                                right_lookup.register_code,
+                                destination_register,
+                                scratch
+                            );
+                            match encoded.ok {
+                                true -> CodegenResult {
+                                        status: COMPILE_OK,
+                                        text_length: encoded.next_len,
+                                        lowered_operation_count: 1u64
+                                    },
+                                false -> CodegenResult {
+                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                        text_length: 0u64,
+                                        lowered_operation_count: 0u64
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -2268,14 +2578,16 @@ machine emit_x86_64_direct_call(
                                             let call_placeholder: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8]; // call rel32 (0xE8)
                                             let after_call: u64 = append_bytes_to_text(@mutable workspace.text_bytes, call_pos, @call_placeholder[..]);
                                             transition after_call > MAX_TEXT_BYTES {
-                                                true -> CodegenResult {
+                                                true ->
+                                                    CodegenResult {
                                                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                         text_length: 0u64,
                                                         lowered_operation_count: 0u64
                                                     },
                                                 false -> {
                                                     transition !record_call_patch(workspace, call_pos, callee_lookup.machine_index, PATCH_X86_CALL32) {
-                                                        true -> CodegenResult {
+                                                        true ->
+                                                            CodegenResult {
                                                                 status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                 text_length: 0u64,
                                                                 lowered_operation_count: 0u64
@@ -2536,8 +2848,7 @@ machine lower_x86_64_operations_loop(
                                                 @workspace.instruction_scratch[0u64..lowered.text_length]
                                             );
                                             match next_len <= MAX_TEXT_BYTES {
-                                                true ->
-                                                    CodegenResult {
+                                                true -> CodegenResult {
                                                         status: COMPILE_OK,
                                                         text_length: next_len,
                                                         lowered_operation_count: 1u64
@@ -2673,7 +2984,8 @@ machine lower_x86_64_machine(
                                         false -> {
                                             transition patch_all_branches(workspace, block_count) {
                                                 true -> lowered,
-                                                false -> CodegenResult {
+                                                false ->
+                                                    CodegenResult {
                                                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                         text_length: 0u64,
                                                         lowered_operation_count: lowered.lowered_operation_count
@@ -2866,19 +3178,22 @@ machine lower_x86_64_machine(
                                                 let jmp_placeholder: [u8; 5] = [233u8, 0u8, 0u8, 0u8, 0u8]; // jmp rel32
                                                 let next_len: u64 = append_bytes_to_text(@mutable state.text_bytes, jmp_pos, @jmp_placeholder[..]);
                                                 transition next_len > MAX_TEXT_BYTES {
-                                                    true -> CodegenResult {
+                                                    true ->
+                                                        CodegenResult {
                                                             status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                             text_length: 0u64,
                                                             lowered_operation_count: lowered_count
                                                         },
                                                     false -> {
                                                         transition record_branch_patch(state, jmp_pos, target_lookup.local_index, PATCH_X86_JMP32, 0u8) {
-                                                            true -> CodegenResult {
+                                                            true ->
+                                                                CodegenResult {
                                                                     status: COMPILE_OK,
                                                                     text_length: next_len,
                                                                     lowered_operation_count: lowered_count
                                                                 },
-                                                            false -> CodegenResult {
+                                                            false ->
+                                                                CodegenResult {
                                                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                     text_length: 0u64,
                                                                     lowered_operation_count: lowered_count
@@ -3009,7 +3324,8 @@ machine lower_x86_64_machine(
                                     cond_lookup.register_code
                                 );
                                 transition !test_enc.ok || test_enc.next_len > 64u64 {
-                                    true -> CodegenResult {
+                                    true ->
+                                        CodegenResult {
                                             status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                             text_length: 0u64,
                                             lowered_operation_count: lowered_count
@@ -3021,7 +3337,8 @@ machine lower_x86_64_machine(
                                             @state.instruction_scratch[0u64..test_enc.next_len]
                                         );
                                         transition after_test > MAX_TEXT_BYTES {
-                                            true -> CodegenResult {
+                                            true ->
+                                                CodegenResult {
                                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                     text_length: 0u64,
                                                     lowered_operation_count: lowered_count
@@ -3031,7 +3348,8 @@ machine lower_x86_64_machine(
                                                     true -> {
                                                         let true_lookup: BlockLookup = find_local_block(blks, base, count, when_true.target);
                                                         transition !true_lookup.found {
-                                                            true -> CodegenResult {
+                                                            true ->
+                                                                CodegenResult {
                                                                     status: COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
                                                                     text_length: 0u64,
                                                                     lowered_operation_count: lowered_count
@@ -3040,14 +3358,22 @@ machine lower_x86_64_machine(
                                                                 let jnz_bytes: [u8; 6] = [15u8, 133u8, 0u8, 0u8, 0u8, 0u8]; // jnz rel32
                                                                 let after_jnz: u64 = append_bytes_to_text(@mutable state.text_bytes, after_test, @jnz_bytes[..]);
                                                                 transition after_jnz > MAX_TEXT_BYTES {
-                                                                    true -> CodegenResult {
+                                                                    true ->
+                                                                        CodegenResult {
                                                                             status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                             text_length: 0u64,
                                                                             lowered_operation_count: lowered_count
                                                                         },
                                                                     false -> {
-                                                                        transition !record_branch_patch(state, after_test, true_lookup.local_index, PATCH_X86_JNZ32, 0u8) {
-                                                                            true -> CodegenResult {
+                                                                        transition !record_branch_patch(
+                                                                                state,
+                                                                                after_test,
+                                                                                true_lookup.local_index,
+                                                                                PATCH_X86_JNZ32,
+                                                                                0u8
+                                                                            ) {
+                                                                            true ->
+                                                                                CodegenResult {
                                                                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                                     text_length: 0u64,
                                                                                     lowered_operation_count: lowered_count
@@ -3076,7 +3402,8 @@ machine lower_x86_64_machine(
                                                         let jz_bytes: [u8; 6] = [15u8, 132u8, 0u8, 0u8, 0u8, 0u8]; // jz rel32
                                                         let after_jz: u64 = append_bytes_to_text(@mutable state.text_bytes, after_test, @jz_bytes[..]);
                                                         transition after_jz > MAX_TEXT_BYTES || after_test > MAX_TEXT_BYTES - 6u64 {
-                                                            true -> CodegenResult {
+                                                            true ->
+                                                                CodegenResult {
                                                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                     text_length: 0u64,
                                                                     lowered_operation_count: lowered_count
@@ -3094,7 +3421,8 @@ machine lower_x86_64_machine(
                                                                     after_jz,
                                                                     state
                                                                 );
-                                                                transition true_res.status != COMPILE_OK || true_res.text_length > MAX_TEXT_BYTES || true_res.text_length < after_jz {
+                                                                transition true_res.status != COMPILE_OK || true_res.text_length > MAX_TEXT_BYTES
+                                                                        || true_res.text_length < after_jz {
                                                                     true -> true_res,
                                                                     false -> {
                                                                         let skip_disp: u32 = (true_res.text_length - after_jz) as u32;
@@ -3355,10 +3683,8 @@ machine lower_aarch64_operation(
                 true -> {
                     let src_ty: |scalar_body|::ScalarType = source_lookup.scalar_type;
                     let dst_ty: |scalar_body|::ScalarType = operation.result.scalar_type;
-                    let valid_widen: bool = is_fixed_integer(src_ty)
-                        && is_fixed_integer(dst_ty)
-                        && dst_ty.width >= src_ty.width
-                        && (src_ty.signed == dst_ty.signed || (!src_ty.signed && dst_ty.width > src_ty.width));
+                    let valid_widen: bool = is_fixed_integer(src_ty) && is_fixed_integer(dst_ty) && dst_ty.width >= src_ty.width && (src_ty.signed == dst_ty.signed
+                        || (!src_ty.signed && dst_ty.width > src_ty.width));
                     transition valid_widen && src_ty.width >= 1u16 && src_ty.width <= 64u16 {
                         false -> CodegenResult {
                                 status: COMPILE_ERR_UNSUPPORTED_OPERATION,
@@ -3430,13 +3756,10 @@ machine lower_aarch64_operation(
                     let left_ty: |scalar_body|::ScalarType = left_lookup.scalar_type;
                     let right_ty: |scalar_body|::ScalarType = right_lookup.scalar_type;
                     let types_ok: bool = match kind == |scalar_body|::BOOLEAN_EQUAL {
-                        true -> |scalar_body|::is_boolean(left_ty) && |scalar_body|::is_boolean(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type),
+                        true ->
+                            |scalar_body|::is_boolean(left_ty) && |scalar_body|::is_boolean(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type),
                         false ->
-                            is_fixed_integer(left_ty)
-                                && is_fixed_integer(right_ty)
-                                && left_ty.width == 64u16
-                                && right_ty.width == 64u16
-                                && left_ty.signed == right_ty.signed
+                            is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.width == 64u16 && right_ty.width == 64u16 && left_ty.signed == right_ty.signed
                                 && |scalar_body|::is_boolean(operation.result.scalar_type)
                     };
                     transition types_ok {
@@ -3523,13 +3846,8 @@ machine lower_aarch64_operation(
                     let left_ty: |scalar_body|::ScalarType = left_lookup.scalar_type;
                     let right_ty: |scalar_body|::ScalarType = right_lookup.scalar_type;
                     let result_ty: |scalar_body|::ScalarType = operation.result.scalar_type;
-                    let shift_ok: bool = is_fixed_integer(left_ty)
-                        && is_fixed_integer(right_ty)
-                        && is_fixed_integer(result_ty)
-                        && left_ty.width == 64u16
-                        && result_ty.width == 64u16
-                        && left_ty.signed == result_ty.signed
-                        && right_ty.width >= 8u16;
+                    let shift_ok: bool = is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && is_fixed_integer(result_ty) && left_ty.width == 64u16
+                        && result_ty.width == 64u16 && left_ty.signed == result_ty.signed && right_ty.width >= 8u16;
                     transition shift_ok {
                         false -> CodegenResult {
                                 status: COMPILE_ERR_UNSUPPORTED_OPERATION,
@@ -3615,6 +3933,75 @@ machine lower_aarch64_operation(
                                 text_length: 0u64,
                                 lowered_operation_count: 0u64
                             }
+                    }
+                }
+            }
+        },
+        kind == |scalar_body|::SATURATING_INTEGER_ADD || kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY -> {
+            let left_lookup: RegisterLookup = lookup_value_register(value_ids, value_registers, value_types, value_live, slot_limit, operation.left);
+            let right_lookup: RegisterLookup = lookup_value_register(value_ids, value_registers, value_types, value_live, slot_limit, operation.right);
+            transition left_lookup.found && right_lookup.found && left_lookup.register_code < 16u8 && right_lookup.register_code < 16u8 {
+                false -> CodegenResult {
+                        status: COMPILE_ERR_UNRESOLVED_VALUE,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
+                true -> {
+                    let carrier: u8 = saturating_types_carrier(left_lookup.scalar_type, right_lookup.scalar_type, operation.result.scalar_type);
+                    let regs_ok: bool = destination_register < 16u8 && destination_register != left_lookup.register_code && destination_register != right_lookup.register_code;
+                    transition carrier <= |arm64_scalar|::CARRIER_I64 && regs_ok {
+                        false -> CodegenResult {
+                                status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            },
+                        true -> {
+                            let is_signed: bool = carrier >= |arm64_scalar|::CARRIER_I8;
+                            let realization: u8 = match kind {
+                                |scalar_body|::SATURATING_INTEGER_SUBTRACT ->
+                                    match is_signed {
+                                        false -> |arm64_scalar|::SAT_SUB_UNSIGNED,
+                                        true ->
+                                            match carrier == |arm64_scalar|::CARRIER_I64 {
+                                                true -> |arm64_scalar|::SAT_OVERFLOW_I64_SUB,
+                                                false -> |arm64_scalar|::SAT_CLAMP_NARROW_SUB
+                                            }
+                                    },
+                                |scalar_body|::SATURATING_INTEGER_ADD ->
+                                    match carrier {
+                                        |arm64_scalar|::CARRIER_U64 -> |arm64_scalar|::SAT_ADD_U64,
+                                        |arm64_scalar|::CARRIER_I64 -> |arm64_scalar|::SAT_OVERFLOW_I64_ADD,
+                                        _ -> |arm64_scalar|::SAT_CLAMP_NARROW_ADD
+                                    },
+                                _ ->
+                                    match carrier {
+                                        |arm64_scalar|::CARRIER_U64 -> |arm64_scalar|::SAT_MUL_U64,
+                                        |arm64_scalar|::CARRIER_I64 -> |arm64_scalar|::SAT_MUL_I64,
+                                        _ -> |arm64_scalar|::SAT_CLAMP_NARROW_MUL
+                                    }
+                            };
+                            let encoded: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_saturating_form(
+                                realization,
+                                carrier,
+                                left_lookup.register_code,
+                                right_lookup.register_code,
+                                destination_register,
+                                17u8,
+                                @mutable scratch[..]
+                            );
+                            match encoded.ok {
+                                true -> CodegenResult {
+                                        status: COMPILE_OK,
+                                        text_length: encoded.next_len,
+                                        lowered_operation_count: 1u64
+                                    },
+                                false -> CodegenResult {
+                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                        text_length: 0u64,
+                                        lowered_operation_count: 0u64
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -3884,11 +4271,7 @@ machine emit_aarch64_direct_call(
                                         lowered_operation_count: 0u64
                                     },
                                 false -> {
-                                    let after_lr_str: u64 = emit_u32_le_to_text(
-                                        @mutable workspace.text_bytes,
-                                        after_sub,
-                                        ARM64_OPC_STR_SP_X | 30u32
-                                    );
+                                    let after_lr_str: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes, after_sub, ARM64_OPC_STR_SP_X | 30u32);
                                     transition after_lr_str > MAX_TEXT_BYTES {
                                         true -> CodegenResult {
                                                 status: COMPILE_ERR_CODE_ENCODING_FAILED,
@@ -3907,19 +4290,21 @@ machine emit_aarch64_direct_call(
                                                             let bl_pos: u64 = marshaled.text_length;
                                                             let after_bl: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes, bl_pos, ARM64_OPC_BL);
                                                             transition after_bl > MAX_TEXT_BYTES {
-                                                                true -> CodegenResult {
+                                                                true ->
+                                                                    CodegenResult {
                                                                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                         text_length: 0u64,
                                                                         lowered_operation_count: 0u64
                                                                     },
                                                                 false -> {
                                                                     transition !record_call_patch(
-                                                                        workspace,
-                                                                        bl_pos,
-                                                                        callee_lookup.machine_index,
-                                                                        PATCH_ARM64_BL26
-                                                                    ) {
-                                                                        true -> CodegenResult {
+                                                                            workspace,
+                                                                            bl_pos,
+                                                                            callee_lookup.machine_index,
+                                                                            PATCH_ARM64_BL26
+                                                                        ) {
+                                                                        true ->
+                                                                            CodegenResult {
                                                                                 status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                                 text_length: 0u64,
                                                                                 lowered_operation_count: 0u64
@@ -3933,19 +4318,18 @@ machine emit_aarch64_direct_call(
                                                                                         lowered_operation_count: 1u64
                                                                                     },
                                                                                 true -> {
-                                                                                    let copy_enc: |arm64_offset|::AppendBytesResult =
-                                                                                        |arm64_scalar|::encode_simple_scalar_form(
-                                                                                            |arm64_scalar|::SIMPLE_COPY,
-                                                                                            0u32,
-                                                                                            0u32,
-                                                                                            0u32,
-                                                                                            0u8,
-                                                                                            0u8,
-                                                                                            destination_register,
-                                                                                            0u8,
-                                                                                            0u8,
-                                                                                            @mutable workspace.instruction_scratch[..]
-                                                                                        );
+                                                                                    let copy_enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                                                                                        |arm64_scalar|::SIMPLE_COPY,
+                                                                                        0u32,
+                                                                                        0u32,
+                                                                                        0u32,
+                                                                                        0u8,
+                                                                                        0u8,
+                                                                                        destination_register,
+                                                                                        0u8,
+                                                                                        0u8,
+                                                                                        @mutable workspace.instruction_scratch[..]
+                                                                                    );
                                                                                     match copy_enc.ok && copy_enc.next_len <= 64u64 {
                                                                                         false ->
                                                                                             CodegenResult {
@@ -4233,8 +4617,7 @@ machine lower_aarch64_operations_loop(
                                                 @workspace.instruction_scratch[0u64..lowered.text_length]
                                             );
                                             match next_len <= MAX_TEXT_BYTES {
-                                                true ->
-                                                    CodegenResult {
+                                                true -> CodegenResult {
                                                         status: COMPILE_OK,
                                                         text_length: next_len,
                                                         lowered_operation_count: 1u64
@@ -4328,14 +4711,7 @@ machine lower_aarch64_machine(
         false -> {
             clear_live_slots(@mutable workspace.value_live);
             workspace.patch_count = 0u64;
-            let entry_pin: u8 = pin_machine_entry_params(
-                selected_profile,
-                machine_spec.first_parameter,
-                param_count,
-                ARM64_ALLOCATABLE_COUNT,
-                false,
-                workspace
-            );
+            let entry_pin: u8 = pin_machine_entry_params(selected_profile, machine_spec.first_parameter, param_count, ARM64_ALLOCATABLE_COUNT, false, workspace);
             transition entry_pin != COMPILE_OK {
                 true -> CodegenResult {
                         status: entry_pin,
@@ -4347,14 +4723,7 @@ machine lower_aarch64_machine(
                     transition prologue_res.status != COMPILE_OK || prologue_res.text_length > MAX_TEXT_BYTES {
                         true -> prologue_res,
                         false -> {
-                            let pin_status: u8 = pin_machine_block_params(
-                                @summary.blocks,
-                                first_block,
-                                block_count,
-                                ARM64_ALLOCATABLE_COUNT,
-                                false,
-                                workspace
-                            );
+                            let pin_status: u8 = pin_machine_block_params(@summary.blocks, first_block, block_count, ARM64_ALLOCATABLE_COUNT, false, workspace);
                             transition pin_status != COMPILE_OK {
                                 true -> CodegenResult {
                                         status: pin_status,
@@ -4379,7 +4748,8 @@ machine lower_aarch64_machine(
                                         false -> {
                                             transition patch_all_branches(workspace, block_count) {
                                                 true -> lowered,
-                                                false -> CodegenResult {
+                                                false ->
+                                                    CodegenResult {
                                                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                         text_length: 0u64,
                                                         lowered_operation_count: lowered.lowered_operation_count
@@ -4564,19 +4934,22 @@ machine lower_aarch64_machine(
                                                 let b_pos: u64 = moved.text_length;
                                                 let next_len: u64 = emit_u32_le_to_text(@mutable state.text_bytes, b_pos, ARM64_OPC_B);
                                                 transition next_len > MAX_TEXT_BYTES {
-                                                    true -> CodegenResult {
+                                                    true ->
+                                                        CodegenResult {
                                                             status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                             text_length: 0u64,
                                                             lowered_operation_count: lowered_count
                                                         },
                                                     false -> {
                                                         transition record_branch_patch(state, b_pos, target_lookup.local_index, PATCH_ARM64_B26, 0u8) {
-                                                            true -> CodegenResult {
+                                                            true ->
+                                                                CodegenResult {
                                                                     status: COMPILE_OK,
                                                                     text_length: next_len,
                                                                     lowered_operation_count: lowered_count
                                                                 },
-                                                            false -> CodegenResult {
+                                                            false ->
+                                                                CodegenResult {
                                                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                     text_length: 0u64,
                                                                     lowered_operation_count: lowered_count
@@ -4703,7 +5076,8 @@ machine lower_aarch64_machine(
                                     true -> {
                                         let true_lookup: BlockLookup = find_local_block(blks, base, count, when_true.target);
                                         transition !true_lookup.found {
-                                            true -> CodegenResult {
+                                            true ->
+                                                CodegenResult {
                                                     status: COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
                                                     text_length: 0u64,
                                                     lowered_operation_count: lowered_count
@@ -4712,20 +5086,22 @@ machine lower_aarch64_machine(
                                                 let cbnz_word: u32 = ARM64_OPC_CBNZ_X | (cond_lookup.register_code as u32);
                                                 let after_cbnz: u64 = emit_u32_le_to_text(@mutable state.text_bytes, text_length, cbnz_word);
                                                 transition after_cbnz > MAX_TEXT_BYTES {
-                                                    true -> CodegenResult {
+                                                    true ->
+                                                        CodegenResult {
                                                             status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                             text_length: 0u64,
                                                             lowered_operation_count: lowered_count
                                                         },
                                                     false -> {
                                                         transition !record_branch_patch(
-                                                            state,
-                                                            text_length,
-                                                            true_lookup.local_index,
-                                                            PATCH_ARM64_CBNZ19,
-                                                            cond_lookup.register_code
-                                                        ) {
-                                                            true -> CodegenResult {
+                                                                state,
+                                                                text_length,
+                                                                true_lookup.local_index,
+                                                                PATCH_ARM64_CBNZ19,
+                                                                cond_lookup.register_code
+                                                            ) {
+                                                            true ->
+                                                                CodegenResult {
                                                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                                     text_length: 0u64,
                                                                     lowered_operation_count: lowered_count
@@ -4753,7 +5129,8 @@ machine lower_aarch64_machine(
                                         let cbz_placeholder: u32 = ARM64_OPC_CBZ_X | (cond_lookup.register_code as u32);
                                         let after_cbz: u64 = emit_u32_le_to_text(@mutable state.text_bytes, text_length, cbz_placeholder);
                                         transition after_cbz > MAX_TEXT_BYTES || text_length > MAX_TEXT_BYTES - 4u64 {
-                                            true -> CodegenResult {
+                                            true ->
+                                                CodegenResult {
                                                     status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                     text_length: 0u64,
                                                     lowered_operation_count: lowered_count
@@ -4770,17 +5147,12 @@ machine lower_aarch64_machine(
                                                     after_cbz,
                                                     state
                                                 );
-                                                transition true_res.status != COMPILE_OK
-                                                    || true_res.text_length > MAX_TEXT_BYTES
-                                                    || true_res.text_length < text_length
-                                                    || ((true_res.text_length - text_length) & 3u64) != 0u64
-                                                {
+                                                transition true_res.status != COMPILE_OK || true_res.text_length > MAX_TEXT_BYTES || true_res.text_length < text_length
+                                                        || ((true_res.text_length - text_length) & 3u64) != 0u64 {
                                                     true -> true_res,
                                                     false -> {
                                                         let skip_words: u32 = ((true_res.text_length - text_length) >> 2u64) as u32;
-                                                        let cbz_word: u32 = ARM64_OPC_CBZ_X
-                                                            | ((skip_words & 524287u32) << 5u32)
-                                                            | (cond_lookup.register_code as u32);
+                                                        let cbz_word: u32 = ARM64_OPC_CBZ_X | ((skip_words & 524287u32) << 5u32) | (cond_lookup.register_code as u32);
                                                         write_u32_le_at(@mutable state.text_bytes, text_length, cbz_word);
                                                         emit_aarch64_edge_transfer(
                                                             blks,
@@ -5070,22 +5442,12 @@ machine lower_module_machines(
     entry_index: u64,
     workspace: @mutable SavedPsiCompileWorkspace
 ) -> CodegenResult
-    requires summary.count >= 1u64
-        && summary.count <= MAX_MACHINES_PER_MODULE
-        && entry_index < summary.count
+    requires summary.count >= 1u64 && summary.count <= MAX_MACHINES_PER_MODULE && entry_index < summary.count
 {
     workspace.call_patch_count = 0u64;
     workspace.machine_offsets[entry_index] = 0u64;
     let entry_machine: |scalar_inspection|::MachineSummary = summary.machines[entry_index];
-    let entry_res: CodegenResult = lower_one_machine(
-        selected_profile,
-        native_target,
-        summary,
-        entry_machine,
-        true,
-        0u64,
-        workspace
-    );
+    let entry_res: CodegenResult = lower_one_machine(selected_profile, native_target, summary, entry_machine, true, 0u64, workspace);
     transition entry_res.status != COMPILE_OK || entry_res.text_length == 0u64 || entry_res.text_length > MAX_TEXT_BYTES {
         true -> entry_res,
         false -> {
@@ -5105,7 +5467,8 @@ machine lower_module_machines(
                 false -> {
                     transition patch_all_calls(workspace, summary.count) {
                         true -> helpers_res,
-                        false -> CodegenResult {
+                        false ->
+                            CodegenResult {
                                 status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                 text_length: 0u64,
                                 lowered_operation_count: helpers_res.lowered_operation_count
@@ -5137,11 +5500,7 @@ machine lower_module_machines(
                     lowered_operation_count: 0u64
                 },
             false -> {
-                transition block_count == 0u64
-                    || block_count > MAX_BLOCKS_PER_MACHINE
-                    || first_block >= |scalar_body|::MAX_BLOCKS
-                    || block_count > |scalar_body|::MAX_BLOCKS - first_block
-                {
+                transition block_count == 0u64 || block_count > MAX_BLOCKS_PER_MACHINE || first_block >= |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
                     true -> CodegenResult {
                             status: COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
                             text_length: 0u64,
@@ -5156,25 +5515,8 @@ machine lower_module_machines(
                                 },
                             false ->
                                 match target.architecture == |target_profile_mod|::ARCH_X86_64 {
-                                    true ->
-                                        lower_x86_64_machine(
-                                            profile,
-                                            target,
-                                            prog,
-                                            spec,
-                                            is_entry,
-                                            start_text_length,
-                                            ws
-                                        ),
-                                    false ->
-                                        lower_aarch64_machine(
-                                            profile,
-                                            prog,
-                                            spec,
-                                            is_entry,
-                                            start_text_length,
-                                            ws
-                                        )
+                                    true -> lower_x86_64_machine(profile, target, prog, spec, is_entry, start_text_length, ws),
+                                    false -> lower_aarch64_machine(profile, prog, spec, is_entry, start_text_length, ws)
                                 }
                         }
                     }
@@ -5194,9 +5536,7 @@ machine lower_module_machines(
         text_length: u64,
         ws: @mutable SavedPsiCompileWorkspace
     ) -> CodegenResult
-        requires machine_count <= MAX_MACHINES_PER_MODULE
-            && idx <= machine_count
-            && text_length <= MAX_TEXT_BYTES
+        requires machine_count <= MAX_MACHINES_PER_MODULE && idx <= machine_count && text_length <= MAX_TEXT_BYTES
         terminates by machine_count - idx
     {
         transition idx >= machine_count {
@@ -5211,15 +5551,7 @@ machine lower_module_machines(
                     false -> {
                         ws.machine_offsets[idx] = text_length;
                         let helper: |scalar_inspection|::MachineSummary = prog.machines[idx];
-                        let helper_res: CodegenResult = lower_one_machine(
-                            profile,
-                            target,
-                            prog,
-                            helper,
-                            false,
-                            text_length,
-                            ws
-                        );
+                        let helper_res: CodegenResult = lower_one_machine(profile, target, prog, helper, false, text_length, ws);
                         transition helper_res.status != COMPILE_OK || helper_res.text_length > MAX_TEXT_BYTES {
                             true -> helper_res,
                             false ->
@@ -5288,11 +5620,7 @@ public machine compile_saved_psi_to_native_executable(
                                 |semantic_prefix|::CallableEntry::Machine { id } -> {
                                     let entry_lookup: MachineLookup = find_entry_machine(@summary, id);
                                     let total_machines: u64 = summary.count;
-                                    transition total_machines == 0u64
-                                        || total_machines > MAX_MACHINES_PER_MODULE
-                                        || !entry_lookup.found
-                                        || entry_lookup.machine_index >= total_machines
-                                    {
+                                    transition total_machines == 0u64 || total_machines > MAX_MACHINES_PER_MODULE || !entry_lookup.found || entry_lookup.machine_index >= total_machines {
                                         true -> failed_image(COMPILE_ERR_MISSING_ENTRY_MACHINE, selected_profile),
                                         false -> {
                                             let entry_machine: |scalar_inspection|::MachineSummary = summary.machines[entry_lookup.machine_index];
