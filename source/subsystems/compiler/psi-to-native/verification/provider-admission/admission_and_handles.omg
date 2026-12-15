@@ -27,9 +27,13 @@ public machine join_handle_state(
     a: u8,
     b: u8
 ) -> u8 {
-    match a == b {
-        true -> a,
-        _ -> HANDLE_UNKNOWN
+    match a > HANDLE_UNKNOWN || b > HANDLE_UNKNOWN {
+        true -> HANDLE_UNKNOWN,
+        _ ->
+            match a == b {
+                true -> a,
+                _ -> HANDLE_UNKNOWN
+            }
     }
 }
 

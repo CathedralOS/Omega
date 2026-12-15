@@ -102,9 +102,10 @@ impl StructuralRewrite {
                 );
                 model.search = policy.resolved();
                 for function in functions {
+                    // Each preceding stage invalidates register ranges for changed bodies.
+                    // The surviving intervals name this exact input until we rewrite it.
                     let ranges =
-                        crate::aegraph::EntryRanges::for_machine(contracts, function.machine)
-                            .and_then(crate::aegraph::EntryRanges::without_selected);
+                        crate::aegraph::EntryRanges::for_machine(contracts, function.machine);
                     if crate::aegraph::optimize_function_aegraph_with_model(
                         function,
                         environment,
@@ -266,38 +267,7 @@ fn execute(
     if !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
-    let mut contracts = Arc::clone(&input.contracts);
-    if !contracts.all_selected_value_ranges().is_empty() {
-        let mut changed_machines = Vec::new();
-        if functions.len() != input.functions.len() {
-            for before in input.functions.iter() {
-                if functions
-                    .binary_search_by_key(&before.machine, |function| function.machine)
-                    .is_err()
-                {
-                    changed_machines.push(before.machine);
-                }
-            }
-        }
-        for function in &functions {
-            if input.function(function.machine) != Some(function) {
-                changed_machines.push(function.machine);
-            }
-        }
-        if !changed_machines.is_empty() {
-            changed_machines.sort_unstable();
-            changed_machines.dedup();
-            contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed_machines));
-        }
-    }
-    Ok(SelectedInstructionPlan {
-        contracts,
-        psi: input.psi,
-        work_schedule: input.work_schedule,
-        target: input.target,
-        entry: input.entry,
-        functions: functions.into(),
-    })
+    Ok(crate::rewritten_plan(input, functions))
 }
 
 /// Build one instruction from a target constraint row, which must describe

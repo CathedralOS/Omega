@@ -196,26 +196,31 @@ public machine pack_window(
             let width: u32 = first.width;
             transition {
                 width != 2u32 && width != 4u32 && width != 8u32 -> 0u64,
-                stores.length != (16u32 / width) as u64 || !encodable_offset(first.offset) -> 0u64,
+                stores.length > 8u64 || stores.length != (16u32 / width) as u64 || !encodable_offset(first.offset) -> 0u64,
                 _ -> {
                     clear_used(used, 0u64);
                     let plan: u64 = check_lanes(nodes, facts, stores, first, used, packed, 0u64, 0u64);
                     let closed: bool = all_used(used, 0u64);
-                    transition plan == 0u64 || plan >= packed.length || plan +% 1u64 >= nodes.length +% stores.length || !closed {
+                    transition plan == 0u64 || plan >= packed.length || !closed {
                         true -> 0u64,
                         _ -> {
-                            packed[plan] = PackedRow {
-                                result: 18446744073709551615u64,
-                                op: STORE,
-                                width: width,
-                                left: first.root,
-                                right: 0u64,
-                                base: first.base,
-                                place: first.place,
-                                origin: first.origin,
-                                offset: first.offset
-                            };
-                            plan + 1u64
+                            transition plan + 1u64 >= nodes.length + stores.length {
+                                true -> 0u64,
+                                _ -> {
+                                    packed[plan] = PackedRow {
+                                        result: 18446744073709551615u64,
+                                        op: STORE,
+                                        width: width,
+                                        left: first.root,
+                                        right: 0u64,
+                                        base: first.base,
+                                        place: first.place,
+                                        origin: first.origin,
+                                        offset: first.offset
+                                    };
+                                    plan + 1u64
+                                }
+                            }
                         }
                     }
                 }
@@ -236,8 +241,7 @@ machine clear_used(
             used[i] = false;
             clear_used(used, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -279,7 +283,10 @@ machine check_lanes(
             let row: Store = stores[lane];
             let displacement: u32 = (lane as u32) * first.width;
             let binary: bool = binary_root(nodes, row.root, 0u64);
-            let same: bool = matches_lane(nodes, first.root, row.root, displacement);
+            let same: bool = match lane == 0u64 {
+                true -> true,
+                _ -> matches_lane(nodes, first.root, row.root, displacement)
+            };
             transition !row.effects_preserved || !row.memory_contract || !row.stable_base || row.base != first.base || row.place != first.place
                     || row.origin != first.origin || row.width != first.width || (row.offset as u64) != (first.offset as u64) + (displacement as u64)
                     || !binary || !same {
@@ -466,6 +473,6 @@ machine safe_load(
         true ->
             (node.place == store.place && input + (store.width as u64) <= 4294967295u64 && output + 16u64 <= 4294967295u64 && (input + (store.width as u64) <= output
                 || output + 16u64 <= input)),
-        _ -> facts.disjoint_place
+        _ -> node.place != store.place && facts.disjoint_place
     }
 }

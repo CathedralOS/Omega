@@ -31,72 +31,72 @@ pub(super) fn substitute_widths(
     if type_start >= program.type_reference_table.type_reference_count() {
         return Ok(());
     }
-    let integer_operands: Vec<_> = operands
-        .iter()
-        .filter_map(|operand| {
-            operand
-                .closed_value
-                .as_ref()
-                .and_then(Value::integer_literal)
-                .map(|literal| (operand, literal))
-        })
-        .collect();
-    if integer_operands.is_empty() {
+    if !operands.iter().any(|operand| {
+        operand
+            .closed_value
+            .as_ref()
+            .and_then(Value::integer_literal)
+            .is_some()
+    }) {
         return Ok(());
     }
+
+    // Validate all matched widths before installing symbols or rewriting copied types.
     let table = &program.type_reference_table;
-    let occurrences = table
-        .type_reference_rows_from(type_start)
-        .filter_map(|(handle, node)| {
-            let TypeReferenceNode::Generic {
-                base_symbol,
-                arguments,
-                ..
-            } = node
-            else {
+    let mut substitutions = Vec::new();
+    for (occurrence, node) in table.type_reference_rows_from(type_start) {
+        let TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            ..
+        } = node
+        else {
+            continue;
+        };
+        let &[argument] = table.type_reference_handles(*arguments) else {
+            continue;
+        };
+        let Some(sign) = program.symbols.integer_family(*base_symbol) else {
+            continue;
+        };
+        if !argument.is_valid() {
+            continue;
+        }
+        let argument_symbol = match table.type_reference(argument) {
+            TypeReferenceNode::Named { symbol, .. } => *symbol,
+            _ => SymbolHandle::invalid(),
+        };
+        // Signature copying may already have replaced the parameter with its
+        // const reference. Preserve binding order across both forms.
+        let Some((parameter, literal)) = operands.iter().find_map(|operand| {
+            let copied = matches!(
+                operand.value,
+                StaticMachineBindingValue::Const(actual) if actual == argument
+            );
+            let named = argument_symbol.is_valid() && argument_symbol == operand.parameter;
+            if !copied && !named {
                 return None;
-            };
-            let [argument] = table.type_reference_handles(*arguments) else {
-                return None;
-            };
-            let sign = program.symbols.integer_family(*base_symbol)?;
-            let argument_symbol = match table.type_reference(*argument) {
-                TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
-                _ => None,
-            };
-            let (operand_index, _) =
-                integer_operands
-                    .iter()
-                    .enumerate()
-                    .find(|(_, (operand, _))| {
-                        // Signature copying (`apply_copied_callable_interface`) may have
-                        // already replaced the parameter with this operand's const reference.
-                        matches!(
-                            operand.value,
-                            StaticMachineBindingValue::Const(actual) if actual == *argument
-                        ) || argument_symbol == Some(operand.parameter)
-                    })?;
-            Some((handle, *base_symbol, sign, *argument, operand_index))
-        })
-        .collect::<Vec<_>>();
-    for (occurrence, family, sign, argument, operand_index) in occurrences {
-        let (operand, literal) = integer_operands[operand_index];
-        let letter = match sign {
-            numerics::integer_carrier::IntegerSign::Unsigned => 'u',
-            numerics::integer_carrier::IntegerSign::Signed => 'i',
+            }
+            let literal = operand.closed_value.as_ref()?.integer_literal()?;
+            Some((operand.parameter, literal))
+        }) else {
+            continue;
         };
         let Some(carrier) = literal
             .value_u64()
-            .filter(|width| *width > 0)
             .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
         else {
+            let family_name = program.symbols.name(*base_symbol);
             let width = literal.canonical_spelling();
             return Err(Stop::Rejected(format!(
-                "this application gives `{letter}<{}>` the width {width}: an integer width \
+                "this application gives `{family_name}<{}>` the width {width}: an integer width \
                  is a positive `u64`",
-                program.symbols.name(operand.parameter),
+                program.symbols.name(parameter),
             )));
         };
+        substitutions.push((occurrence, *base_symbol, argument, carrier));
+    }
+    for (occurrence, family, argument, carrier) in substitutions {
         let replacement = program
             .fixed_integer_reference(carrier)
             .map_err(Stop::Defect)?;
@@ -112,27 +112,76 @@ pub(super) fn substitute_widths(
     Ok(())
 }
 
+/// Declaration copying, call forwarding and value substitution share one lookup.
+/// Repeated parameters keep their first binding, even when its value is open.
+pub(super) struct ParameterBindings<'application> {
+    operands: &'application [Operand],
+    strictly_ordered: bool,
+    has_machine_parameters: bool,
+}
+
+impl<'application> ParameterBindings<'application> {
+    pub(super) fn new(operands: &'application [Operand]) -> Self {
+        let strictly_ordered = operands
+            .windows(2)
+            .all(|pair| symbol_order(pair[0].parameter) < symbol_order(pair[1].parameter));
+        Self {
+            operands,
+            strictly_ordered,
+            has_machine_parameters: operands
+                .iter()
+                .any(|operand| matches!(operand.value, StaticMachineBindingValue::Machine(_))),
+        }
+    }
+
+    fn selected_machine(&self, parameter: SymbolHandle) -> Option<SymbolHandle> {
+        if !self.has_machine_parameters {
+            return None;
+        }
+        match &self.get(parameter)?.value {
+            StaticMachineBindingValue::Machine(machine) => Some(machine.symbol),
+            _ => None,
+        }
+    }
+
+    pub(super) fn get(&self, symbol: SymbolHandle) -> Option<&'application Operand> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        if let [single] = self.operands {
+            return (single.parameter == symbol).then_some(single);
+        }
+        if self.strictly_ordered {
+            let index = self
+                .operands
+                .binary_search_by_key(&symbol_order(symbol), |operand| {
+                    symbol_order(operand.parameter)
+                })
+                .ok()?;
+            return Some(&self.operands[index]);
+        }
+        self.operands
+            .iter()
+            .find(|operand| operand.parameter == symbol)
+    }
+}
+
 /// Substitutes closed static values for value parameters in expressions written
 /// since `expression_start` (contracts and body). Bare parameter names become
 /// typed literals; struct and array projections over materialized literals are folded.
 pub(super) fn substitute_values(
     program: &mut TypedTrees,
     expression_start: usize,
-    operands: &[Operand],
+    bindings: &ParameterBindings<'_>,
 ) -> Served<()> {
     if expression_start > program.expression_table.expression_count()
-        || operands
+        || bindings
+            .operands
             .iter()
             .all(|operand| operand.closed_value.is_none())
     {
         return Ok(());
     }
-    let value_of = |symbol: SymbolHandle| {
-        operands
-            .iter()
-            .find(|operand| operand.parameter == symbol)
-            .and_then(|operand| operand.closed_value.as_ref())
-    };
     let mut named = Vec::new();
     let mut projection_candidates = Vec::new();
     for (handle, node) in program
@@ -141,11 +190,12 @@ pub(super) fn substitute_values(
     {
         match node {
             ExpressionNode::Name(path)
-                if path.symbol.is_valid()
-                    && !path.static_application.is_valid()
-                    && path.members.count() == 1 =>
+                if !path.static_application.is_valid() && path.members.count() == 1 =>
             {
-                if let Some(value) = value_of(path.symbol) {
+                if let Some(value) = bindings
+                    .get(path.symbol)
+                    .and_then(|operand| operand.closed_value.as_ref())
+                {
                     named.push((handle, value));
                 }
             }
@@ -158,71 +208,19 @@ pub(super) fn substitute_values(
     for (handle, value) in named {
         value.materialize_into(program, handle)?;
     }
-    if projection_candidates.is_empty() {
-        return Ok(());
-    }
-    // Fold field (`Setting.minimum`) and index (`Setting[1]`) projections over
-    // materialized literals so contracts and bodies see projected values directly.
-    let mut projections = Vec::new();
-    loop {
-        projections.clear();
-        for (slot, &handle) in projection_candidates.iter().enumerate() {
-            let projected = match program.expression_table.expression(handle) {
-                ExpressionNode::Member(member) => {
-                    let ExpressionNode::StructLiteral(literal) =
-                        program.expression_table.expression(member.receiver)
-                    else {
-                        continue;
-                    };
-                    if literal.case_symbol.is_some() {
-                        continue;
-                    }
-                    let field_symbol = member.selection.field_symbol();
-                    let field_name = member.member.as_str();
-                    program
-                        .expression_table
-                        .struct_fields(literal.fields)
-                        .iter()
-                        .find(|field| {
-                            (field_symbol.is_valid() && field.field_symbol == field_symbol)
-                                || (!field_name.is_empty() && field.name.as_str() == field_name)
-                        })
-                        .map(|field| field.value)
-                }
-                ExpressionNode::Indexed(indexed) => {
-                    let ExpressionNode::ArrayLiteral(elements) =
-                        program.expression_table.expression(indexed.collection)
-                    else {
-                        continue;
-                    };
-                    let ExpressionNode::Integer(literal) =
-                        program.expression_table.expression(indexed.index)
-                    else {
-                        continue;
-                    };
-                    literal
-                        .value_u64()
-                        .and_then(|value| usize::try_from(value).ok())
-                        .and_then(|index| {
-                            program
-                                .expression_table
-                                .expression_handles(*elements)
-                                .get(index)
-                                .copied()
-                        })
-                }
-                _ => None,
+    // A field or element can itself be a projection. Keep only the handles
+    // that still need another pass, including receivers waiting on a later row.
+    while !projection_candidates.is_empty() {
+        let mut changed = false;
+        projection_candidates.retain(|&handle| {
+            let Some(projected) = literal_projection(program, handle) else {
+                return true;
             };
-            if let Some(projected_value) = projected {
-                projections.push((slot, handle, projected_value));
+            if projected == handle {
+                return true;
             }
-        }
-        if projections.is_empty() {
-            break;
-        }
-        for &(slot, handle, projected_value) in &projections {
             program.finalize_folded_builtin_index(handle);
-            let copied = program.expression_table.copy_graph(None, projected_value);
+            let copied = program.expression_table.copy_graph(None, projected);
             let plan = program
                 .expression_table
                 .resolved_domain_cast(copied.root)
@@ -236,16 +234,54 @@ pub(super) fn substitute_values(
                     .expression_table
                     .set_resolved_domain_cast(handle, plan);
             }
-            if !remains_projection {
-                projection_candidates[slot] = ExpressionHandle::invalid();
-            }
-        }
-        projection_candidates.retain(|handle| handle.is_valid());
-        if projection_candidates.is_empty() {
+            changed = true;
+            remains_projection
+        });
+        if !changed {
             break;
         }
     }
     Ok(())
+}
+
+fn literal_projection(program: &TypedTrees, handle: ExpressionHandle) -> Option<ExpressionHandle> {
+    use crate::source_state::expression::MemberSelection;
+
+    let table = &program.expression_table;
+    match table.expression(handle) {
+        ExpressionNode::Member(member) => {
+            let ExpressionNode::StructLiteral(literal) = table.expression(member.receiver) else {
+                return None;
+            };
+            if literal.case_symbol.is_some() {
+                return None;
+            }
+            let fields = table.struct_fields(literal.fields);
+            // Only an unresolved member can still use its written name.
+            let field = match member.selection {
+                MemberSelection::Field(symbol) if symbol.is_valid() => {
+                    fields.iter().find(|field| field.field_symbol == symbol)
+                }
+                MemberSelection::Unresolved if !member.member.as_str().is_empty() => fields
+                    .iter()
+                    .find(|field| field.name.as_str() == member.member.as_str()),
+                _ => None,
+            };
+            field.map(|field| field.value)
+        }
+        ExpressionNode::Indexed(indexed) => {
+            let ExpressionNode::ArrayLiteral(elements) = table.expression(indexed.collection)
+            else {
+                return None;
+            };
+            let ExpressionNode::Integer(literal) = table.expression(indexed.index) else {
+                return None;
+            };
+            let index = usize::try_from(literal.value_u64()?).ok()?;
+            table.expression_handles(*elements).get(index).copied()
+        }
+        _ => None,
+    }
 }
 
 /// Evaluates closed `ConstExpression` type references written since `type_start`
@@ -560,7 +596,7 @@ fn substituted_const_element(
     program: &mut TypedTrees,
     expression: ExpressionHandle,
     operands: &[Operand],
-) -> Served<Option<(ExpressionHandle, bool)>> {
+) -> Served<Option<ExpressionHandle>> {
     if !program.expression_table.expression_is_valid(expression) {
         return Ok(None);
     }
@@ -570,27 +606,27 @@ fn substituted_const_element(
             ExpressionNode::Integer(existing) if existing == &integer
         );
         if already_same {
-            return Ok(Some((expression, false)));
+            return Ok(Some(expression));
         }
         let inserted = program
             .expression_table
             .insert(ExpressionNode::Integer(integer));
-        return Ok(Some((inserted, true)));
+        return Ok(Some(inserted));
     }
     if let Some(flag) = substituted_const_bool(program, expression, operands) {
         if matches!(
             program.expression_table.expression(expression),
             ExpressionNode::Boolean(_)
         ) {
-            return Ok(Some((expression, false)));
+            return Ok(Some(expression));
         }
         let inserted = program
             .expression_table
             .insert(ExpressionNode::Boolean(flag));
-        return Ok(Some((inserted, true)));
+        return Ok(Some(inserted));
     }
     if let Some(nested) = substituted_const_aggregate(program, expression, operands)? {
-        return Ok(Some((nested, true)));
+        return Ok(Some(nested));
     }
     if let ExpressionNode::Name(path) = program.expression_table.expression(expression)
         && path.symbol.is_valid()
@@ -602,11 +638,10 @@ fn substituted_const_element(
             .find(|operand| operand.parameter == path.symbol)
             .and_then(|operand| operand.closed_value.as_ref())
         {
-            let inserted = value.materialize_inserted(program)?;
-            return Ok(Some((inserted, true)));
+            return value.materialize_inserted(program).map(Some);
         }
         if program.const_declaration_by_symbol(path.symbol).is_some() {
-            return Ok(Some((expression, false)));
+            return Ok(Some(expression));
         }
     }
     Ok(None)
@@ -633,25 +668,29 @@ pub(super) fn substituted_const_aggregate(
         ExpressionNode::ArrayLiteral(elements) => AggregateKind::Array(*elements),
         _ => return Ok(None),
     };
+    // Substitution can append nested literals to the same arenas. Keep only
+    // handles across calls and copy the source span on the first change.
     match kind {
         AggregateKind::Struct(fields_span) => {
-            if fields_span.is_empty() {
-                return Ok(None);
-            }
-            let mut fields = program.expression_table.struct_fields(fields_span).to_vec();
-            let mut changed = false;
-            for field in &mut fields {
-                let Some((value, field_changed)) =
-                    substituted_const_element(program, field.value, operands)?
-                else {
+            let mut fields = None;
+            for offset in 0..fields_span.count() {
+                let original = program
+                    .expression_table
+                    .struct_field_at_offset(fields_span, offset)
+                    .value;
+                let Some(value) = substituted_const_element(program, original, operands)? else {
                     return Ok(None);
                 };
-                changed |= field_changed;
-                field.value = value;
+                if value != original {
+                    let updated = fields.get_or_insert_with(|| {
+                        program.expression_table.struct_fields(fields_span).to_vec()
+                    });
+                    updated[offset as usize].value = value;
+                }
             }
-            if !changed {
+            let Some(fields) = fields else {
                 return Ok(None);
-            }
+            };
             let ExpressionNode::StructLiteral(literal) =
                 program.expression_table.expression(expression)
             else {
@@ -666,26 +705,27 @@ pub(super) fn substituted_const_aggregate(
             ))
         }
         AggregateKind::Array(elements) => {
-            if elements.is_empty() {
-                return Ok(None);
-            }
-            let mut folded_elements = program
-                .expression_table
-                .expression_handles(elements)
-                .to_vec();
-            let mut changed = false;
-            for element in &mut folded_elements {
-                let Some((value, element_changed)) =
-                    substituted_const_element(program, *element, operands)?
-                else {
+            let mut folded_elements = None;
+            for offset in 0..elements.count() {
+                let original = program
+                    .expression_table
+                    .expression_handle_at_offset(elements, offset);
+                let Some(value) = substituted_const_element(program, original, operands)? else {
                     return Ok(None);
                 };
-                changed |= element_changed;
-                *element = value;
+                if value != original {
+                    let updated = folded_elements.get_or_insert_with(|| {
+                        program
+                            .expression_table
+                            .expression_handles(elements)
+                            .to_vec()
+                    });
+                    updated[offset as usize] = value;
+                }
             }
-            if !changed {
+            let Some(folded_elements) = folded_elements else {
                 return Ok(None);
-            }
+            };
             let span = program
                 .expression_table
                 .insert_expression_handles(folded_elements);
@@ -709,46 +749,34 @@ pub(super) fn select_requirements(
     if selections.is_empty() {
         return;
     }
-    let selected_index = |target: SymbolHandle| {
+    let selected_dispatch = |target: SymbolHandle| {
         if !target.is_valid() {
             return None;
         }
-        if selections.len() == 1 {
-            return (selections[0].placeholder == target).then_some(0);
-        }
         selections
             .iter()
-            .position(|selection| selection.placeholder == target)
+            .find(|selection| selection.placeholder == target)
+            .map(|selection| &selection.dispatch)
     };
-    let calls = program
-        .expression_table
-        .iter_expressions_from(body.first_expression)
-        .take(body.expression_count)
-        .filter_map(|(handle, node)| match node {
-            ExpressionNode::Call(call) => {
-                selected_index(call.target_symbol).map(|index| (handle, index))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    for (handle, selection_index) in calls {
-        if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle) {
-            let dispatch = selections[selection_index].dispatch.clone();
+    program.expression_table.update_selected_calls_in_range(
+        body.first_expression,
+        body.expression_count,
+        selected_dispatch,
+        |call, dispatch| {
             call.target_symbol = dispatch.realization_state;
             call.receiver = ExpressionHandle::invalid();
-            call.static_requirement_dispatch = Some(dispatch);
-        }
-    }
+            call.static_requirement_dispatch = Some(dispatch.clone());
+        },
+    );
     for &handle in &body.statements {
         if let Some(call) = program.statement_table.call_mut(handle)
-            && let Some(selection_index) = selected_index(call.target_symbol)
+            && let Some(dispatch) = selected_dispatch(call.target_symbol)
         {
-            let dispatch = selections[selection_index].dispatch.clone();
             call.target_symbol = dispatch.realization_state;
             call.receiver_root_symbol = SymbolHandle::invalid();
             call.receiver_symbol = SymbolHandle::invalid();
             call.receiver = HandleSpan::empty();
-            call.static_requirement_dispatch = Some(dispatch);
+            call.static_requirement_dispatch = Some(dispatch.clone());
         }
     }
 }
@@ -836,8 +864,7 @@ pub(super) fn copied_record_receivers<'a>(
         receivers.extend(
             program
                 .expression_table
-                .iter_expressions_from(body.first_expression)
-                .take(body.expression_count)
+                .iter_expressions_in_range(body.first_expression, body.expression_count)
                 .filter_map(|(handle, node)| match node {
                     ExpressionNode::Call(call) if !call.build_selection.is_valid() => program
                         .expression_table
@@ -1047,13 +1074,11 @@ pub(super) fn substitute_record_receivers(
 fn static_arguments_need_replacement(
     program: &TypedTrees,
     arguments: &[StaticMachineArgument],
-    operands: &[Operand],
+    bindings: &ParameterBindings<'_>,
 ) -> bool {
     arguments.iter().any(|argument| {
         argument.authored_machine_application.is_valid()
-            || operands
-                .iter()
-                .any(|operand| operand.parameter == argument.symbol)
+            || bindings.get(argument.symbol).is_some()
             || (argument.type_reference.is_valid()
                 && matches!(
                     program
@@ -1077,15 +1102,12 @@ fn static_arguments_need_replacement(
 fn replace_static_arguments(
     program: &mut TypedTrees,
     arguments: &mut [StaticMachineArgument],
-    operands: &[Operand],
+    bindings: &ParameterBindings<'_>,
     substitutions: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Served<()> {
     for argument in arguments {
         argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
-        if let Some(operand) = operands
-            .iter()
-            .find(|operand| operand.parameter == argument.symbol)
-        {
+        if let Some(operand) = bindings.get(argument.symbol) {
             if matches!(
                 operand.value,
                 StaticMachineBindingValue::RuntimeValue { .. }
@@ -1130,7 +1152,7 @@ fn replace_static_arguments(
                 .type_reference_table
                 .type_reference(argument.type_reference)
         {
-            if let Some(literal) = substituted_const_int(program, expression, operands)? {
+            if let Some(literal) = substituted_const_int(program, expression, bindings.operands)? {
                 argument.type_reference = TypeReferenceHandle::invalid();
                 argument.const_literal = Some(literal);
                 argument.symbol = SymbolHandle::invalid();
@@ -1140,7 +1162,9 @@ fn replace_static_arguments(
                     .map_err(Stop::Defect)?;
                 continue;
             }
-            if let Some(folded) = substituted_const_aggregate(program, expression, operands)? {
+            if let Some(folded) =
+                substituted_const_aggregate(program, expression, bindings.operands)?
+            {
                 argument.symbol = SymbolHandle::invalid();
                 argument.path = Box::default();
                 argument.const_literal = None;
@@ -1151,7 +1175,7 @@ fn replace_static_arguments(
             }
         }
         if let Some(application) = &mut argument.application {
-            replace_static_arguments(program, &mut application.arguments, operands, substitutions)?;
+            replace_static_arguments(program, &mut application.arguments, bindings, substitutions)?;
             if application.member.is_valid() {
                 let mut member = std::mem::take(
                     program
@@ -1164,7 +1188,7 @@ fn replace_static_arguments(
                 let result = replace_static_arguments(
                     program,
                     std::slice::from_mut(&mut member),
-                    operands,
+                    bindings,
                     substitutions,
                 );
                 *program
@@ -1192,39 +1216,15 @@ pub(super) fn substitute_arguments(
     program: &mut TypedTrees,
     body: &CopiedCallableBody,
     holder: SymbolHandle,
-    operands: &[Operand],
+    bindings: &ParameterBindings<'_>,
     substitutions: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Served<()> {
-    let mut callables = operands
-        .iter()
-        .filter_map(|operand| match &operand.value {
-            StaticMachineBindingValue::Machine(argument) => {
-                Some((operand.parameter, argument.symbol))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    if callables.len() > 1 && !callables.is_sorted_by_key(|(binder, _)| symbol_order(*binder)) {
-        callables.sort_unstable_by_key(|(binder, _)| symbol_order(*binder));
-    }
-    let selected_callable = |target| {
-        if callables.is_empty() {
-            return None;
-        }
-        if callables.len() == 1 {
-            return (callables[0].0 == target).then_some(callables[0].1);
-        }
-        callables
-            .binary_search_by_key(&symbol_order(target), |(binder, _)| symbol_order(*binder))
-            .ok()
-            .map(|position| callables[position].1)
-    };
     let mut applications = Vec::new();
     let mut substitute_call = |program: &mut TypedTrees, site: Site| -> Served<()> {
         let Some(call) = site.call(program) else {
             return Ok(());
         };
-        let (orig_target, call_application, raw_arguments, has_interrupt, callback_relation) =
+        let (original_target, call_application, raw_arguments, has_interrupt, callback_relation) =
             match call {
                 StaticArgumentCall::Expression(_, call) => (
                     call.target_symbol,
@@ -1241,21 +1241,20 @@ pub(super) fn substitute_arguments(
                     SymbolHandle::invalid(),
                 ),
             };
-        let replaced_arguments = if !raw_arguments.is_empty()
-            && static_arguments_need_replacement(program, raw_arguments, operands)
-        {
-            let mut arguments = raw_arguments.to_vec().into_boxed_slice();
-            replace_static_arguments(program, &mut arguments, operands, substitutions)?;
-            Some(arguments)
-        } else {
-            None
-        };
-        let target = if orig_target.is_valid() {
+        let replaced_arguments =
+            if static_arguments_need_replacement(program, raw_arguments, bindings) {
+                let mut arguments = raw_arguments.to_vec().into_boxed_slice();
+                replace_static_arguments(program, &mut arguments, bindings, substitutions)?;
+                Some(arguments)
+            } else {
+                None
+            };
+        let target = if original_target.is_valid() {
             program
-                .closed_requirement_application(orig_target)
-                .map_or(orig_target, |closed| closed.template)
+                .closed_requirement_application(original_target)
+                .map_or(original_target, |closed| closed.template)
         } else {
-            orig_target
+            original_target
         };
         let mut interrupt = if has_interrupt {
             match site {
@@ -1277,20 +1276,20 @@ pub(super) fn substitute_arguments(
             replace_static_arguments(
                 program,
                 std::slice::from_mut(&mut request.registrar),
-                operands,
+                bindings,
                 substitutions,
             )?;
             replace_static_arguments(
                 program,
                 std::slice::from_mut(&mut request.timer_slot),
-                operands,
+                bindings,
                 substitutions,
             )?;
         }
         if let Site::Expression(handle) = site
             && callback_relation.is_valid()
         {
-            if let Some(selected) = selected_callable(callback_relation) {
+            if let Some(selected) = bindings.selected_machine(callback_relation) {
                 let declaration = program
                     .unique_machine_by_entry_state_symbol(selected)
                     .map_or(selected, |(machine, _)| machine.symbol);
@@ -1302,8 +1301,8 @@ pub(super) fn substitute_arguments(
             }
             return Ok(());
         }
-        let rebound = selected_callable(target);
-        if replaced_arguments.is_some() || target != orig_target || rebound.is_some() {
+        let rebound = bindings.selected_machine(target);
+        if replaced_arguments.is_some() || target != original_target || rebound.is_some() {
             let call = site
                 .static_fields_mut(program)
                 .ok_or(Stop::Defect("a copied call lost its source occurrence"))?;
@@ -1340,8 +1339,7 @@ pub(super) fn substitute_arguments(
     };
     let calls = program
         .expression_table
-        .iter_expressions_from(body.first_expression)
-        .take(body.expression_count)
+        .iter_expressions_in_range(body.first_expression, body.expression_count)
         .filter_map(|(handle, node)| match node {
             ExpressionNode::Call(call) if !call.build_selection.is_valid() => {
                 Some(Site::Expression(handle))
@@ -1363,7 +1361,7 @@ pub(super) fn substitute_arguments(
                         static_machine_parameter,
                         ..
                     } = program.statement_table.transition_target_mut(handle)
-                        && let Some(target) = selected_callable(path.symbol)
+                        && let Some(target) = bindings.selected_machine(path.symbol)
                     {
                         *static_machine_parameter = path.symbol;
                         path.symbol = target;
@@ -1374,35 +1372,30 @@ pub(super) fn substitute_arguments(
         }
     }
     for (application, rebound) in applications {
-        let app_args = program
+        let original_arguments = program
             .expression_table
             .static_machine_application_arguments(application);
-        let forwarded = if app_args.is_empty() {
-            Box::default()
+        // Save the caller's binder and position before replacing the arguments.
+        let forwarded = if bindings.has_machine_parameters {
+            original_arguments
+                .iter()
+                .enumerate()
+                .filter_map(|(position, argument)| {
+                    bindings.selected_machine(argument.symbol)?;
+                    Some((u32::try_from(position).ok()?, argument.symbol))
+                })
+                .collect::<Box<[_]>>()
         } else {
-            let forwarded = if callables.is_empty() {
-                Box::default()
-            } else {
-                app_args
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(position, argument)| {
-                        selected_callable(argument.symbol)?;
-                        Some((u32::try_from(position).ok()?, argument.symbol))
-                    })
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice()
-            };
-            if static_arguments_need_replacement(program, app_args, operands) {
-                let mut arguments = app_args.to_vec();
-                replace_static_arguments(program, &mut arguments, operands, substitutions)?;
-                program
-                    .expression_table
-                    .static_machine_application_arguments_mut(application)
-                    .swap_with_slice(&mut arguments);
-            }
-            forwarded
+            Box::default()
         };
+        if static_arguments_need_replacement(program, original_arguments, bindings) {
+            let mut arguments = original_arguments.to_vec();
+            replace_static_arguments(program, &mut arguments, bindings, substitutions)?;
+            program
+                .expression_table
+                .static_machine_application_arguments_mut(application)
+                .swap_with_slice(&mut arguments);
+        }
         let table = &mut program.expression_table;
         table.set_static_machine_application_bindings(application, &[]);
         let entry = table.static_machine_application_mut(application);
@@ -1461,45 +1454,39 @@ pub(super) fn select_closed_overloads(
         return Ok(());
     };
     let result_type = state.return_type;
-    let formals = program
-        .state_parameters(state)
-        .iter()
-        .map(|formal| (formal.symbol, formal.type_reference))
-        .collect::<Vec<_>>();
-    let operand_type = |program: &TypedTrees, operand: ExpressionHandle| {
-        let ExpressionNode::Name(path) = program.expression_table.expression(operand) else {
-            return None;
-        };
-        if path.members.count() != 1 || path.static_application.is_valid() {
-            return None;
-        }
-        if path.reserved_result_of.is_valid() {
-            return Some(result_type);
-        }
-        formals
-            .iter()
-            .find(|(symbol, _)| *symbol == path.symbol)
-            .map(|(_, type_reference)| *type_reference)
-    };
+    let formal_span = state.parameters;
     let mut actuals = Vec::new();
-    for handle in pending {
+    'calls: for handle in pending {
         let ExpressionNode::Call(call) = program.expression_table.expression(handle) else {
             continue;
         };
         actuals.clear();
-        let mut all_valid = true;
+        let formals = program.state_parameters.span_or_empty(formal_span);
         for &argument in program.expression_table.expression_handles(call.arguments) {
-            let Some(identity) = operand_type(program, argument)
-                .map(|actual| program.normalized_type_identity(actual))
-                .filter(|identity| identity.is_valid())
-            else {
-                all_valid = false;
-                break;
+            let Some(path) = program.expression_table.name_path_node(argument) else {
+                continue 'calls;
             };
+            if path.members.count() != 1 || path.static_application.is_valid() {
+                continue 'calls;
+            }
+            // A reserved result carries its owner even when its name symbol is invalid.
+            let actual = if path.reserved_result_of.is_valid() {
+                result_type
+            } else if path.symbol.is_valid()
+                && let Some(formal) = formals.iter().find(|formal| formal.symbol == path.symbol)
+            {
+                formal.type_reference
+            } else {
+                continue 'calls;
+            };
+            if !actual.is_valid() {
+                continue 'calls;
+            }
+            let identity = program.normalized_type_identity(actual);
+            if !identity.is_valid() {
+                continue 'calls;
+            }
             actuals.push(identity);
-        }
-        if !all_valid {
-            continue;
         }
         // The same visible family typing searched: lexical declarations
         // first, then the source file's top-level declarations.
@@ -1515,8 +1502,7 @@ pub(super) fn select_closed_overloads(
                 program.expression_table.source_span(handle),
             );
         }
-        let mut selected = None;
-        let mut ambiguous = false;
+        let mut target = SymbolHandle::invalid();
         for candidate in candidates {
             let Some(machine) = program.machine_by_symbol(candidate) else {
                 continue;
@@ -1533,22 +1519,20 @@ pub(super) fn select_closed_overloads(
             let parameters = program.state_parameters(state);
             if parameters.len() != actuals.len()
                 || !parameters.iter().zip(&actuals).all(|(formal, actual)| {
-                    program.normalized_type_identity(formal.type_reference) == *actual
+                    formal.type_reference.is_valid()
+                        && program.normalized_type_identity(formal.type_reference) == *actual
                 })
             {
                 continue;
             }
-            if selected.replace(candidate).is_some() {
-                ambiguous = true;
-                break;
+            if target.is_valid() {
+                continue 'calls;
             }
+            target = candidate;
         }
-        if ambiguous {
+        if !target.is_valid() {
             continue;
         }
-        let Some(target) = selected else {
-            continue;
-        };
         // The template's late-bound selection is shared by every
         // specialization, and each copy selects its own member here, where
         // its operand types close. The copy records that choice as its own

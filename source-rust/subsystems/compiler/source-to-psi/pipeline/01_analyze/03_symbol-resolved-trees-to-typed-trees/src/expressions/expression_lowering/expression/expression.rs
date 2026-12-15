@@ -29,6 +29,7 @@ operators for it.
 
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure as SelectionExposure;
 use crate::lowerer::Lowerer;
+use crate::signatures::lexical_context::{application_arguments, captured_arguments};
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::resolved_expressions;
@@ -225,24 +226,14 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
                             .collect::<Vec<_>>()
                             .into_boxed_slice()
                     },
-                    arguments: if application.arguments.is_empty() {
-                        Box::default()
-                    } else {
-                        application
-                            .arguments
-                            .iter()
-                            .map(|argument| {
-                                lower_static_machine_argument_with_occurrences(
-                                    program,
-                                    target,
-                                    exposure,
-                                    argument,
-                                    occurrences,
-                                )
-                            })
-                            .collect::<Result<Vec<_>, Diagnostic>>()?
-                            .into_boxed_slice()
-                    },
+                    arguments: application_arguments(
+                        program,
+                        target,
+                        exposure,
+                        argument.symbol,
+                        &application.arguments,
+                        occurrences,
+                    )?,
                 }))
             })
             .transpose()?,
@@ -281,19 +272,14 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
         )?;
         return Ok(unwrapped);
     }
-    if selected.symbol.is_valid() {
-        let mut captured =
-            crate::signatures::lexical_context::captured_arguments(program, selected.symbol);
-        if !captured.is_empty() {
-            let application = selected.application.get_or_insert_with(|| {
-                Box::new(typed::expression::StaticSymbolApplication {
-                    member: arena::Handle::invalid(),
-                    lifetime_arguments: Box::default(),
-                    arguments: Box::default(),
-                })
-            });
-            captured.extend(std::mem::take(&mut application.arguments));
-            application.arguments = captured.into_boxed_slice();
+    if selected.application.is_none() && selected.symbol.is_valid() {
+        let arguments = captured_arguments(program, selected.symbol, 0);
+        if !arguments.is_empty() {
+            selected.application = Some(Box::new(typed::expression::StaticSymbolApplication {
+                member: arena::Handle::invalid(),
+                lifetime_arguments: Box::default(),
+                arguments: arguments.into_boxed_slice(),
+            }));
         }
     }
     // Keep the applied type on the operand so every receiving binder reads the same reference.

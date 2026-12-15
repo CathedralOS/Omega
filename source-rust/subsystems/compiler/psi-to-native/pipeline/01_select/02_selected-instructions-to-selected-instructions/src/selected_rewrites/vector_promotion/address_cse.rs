@@ -51,17 +51,17 @@ struct ProtectedSets {
     foreign_ops: Vec<semantic_vocabulary::OperationId>,
     structural_obs_insts: Vec<SelectedInstructionId>,
     abi_transport_vregs: Vec<VirtualRegisterId>,
-    is_multi_def: Vec<bool>,
+    def_counts: Vec<u8>,
     max_vreg: usize,
 }
 
 impl ProtectedSets {
     #[inline]
     fn is_multi_def(&self, v: VirtualRegisterId) -> bool {
-        self.is_multi_def
+        self.def_counts
             .get(v.0 as usize)
             .copied()
-            .unwrap_or(false)
+            .is_none_or(|count| count > 1)
     }
 }
 
@@ -161,13 +161,12 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
             }
         }
     }
-    let is_multi_def: Vec<bool> = def_counts.into_iter().map(|c| c > 1).collect();
 
     ProtectedSets {
         foreign_ops,
         structural_obs_insts,
         abi_transport_vregs,
-        is_multi_def,
+        def_counts,
         max_vreg,
     }
 }
@@ -254,7 +253,7 @@ struct SplitCandidate {
     off1: u32,
     disqualified: bool,
     target_hi: Option<u32>,
-    users: Vec<(usize, usize, u32)>,
+    user_count: u32,
 }
 
 /// Splits AArch64 large `AddressOffset { byte_offset: hi + lo }` instructions
@@ -291,11 +290,15 @@ pub(super) fn split_aarch64_large_address_offsets(
     // avoiding O(max_vreg) allocations and final scans when only a few offsets exist.
     let mut cand_by_vreg: StampMap<usize> = StampMap::new();
     let mut candidates: Vec<SplitCandidate> = Vec::new();
+    let mut users: Vec<(usize, usize, usize, u32)> = Vec::new();
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
             if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
                 && inst.operands.len() == 2
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Def
+                && inst.operands[0].virtual_register != inst.operands[1].virtual_register
                 && (byte_offset & !0xFFF) > 0
                 && (byte_offset & 0xFFF) > 0
                 && is_inst_unprotected(inst, &protected)
@@ -309,7 +312,7 @@ pub(super) fn split_aarch64_large_address_offsets(
                         off1: byte_offset,
                         disqualified: false,
                         target_hi: None,
-                        users: Vec::new(),
+                        user_count: 0,
                     });
                     cand_by_vreg.insert(dst.0, slot);
                 }
@@ -325,7 +328,6 @@ pub(super) fn split_aarch64_large_address_offsets(
         |by_vreg: &StampMap<usize>, cands: &mut [SplitCandidate], v: VirtualRegisterId| {
             if let Some(&slot) = by_vreg.get(v.0) {
                 cands[slot].disqualified = true;
-                cands[slot].users.clear();
             }
         };
 
@@ -350,7 +352,8 @@ pub(super) fn split_aarch64_large_address_offsets(
                         inst.operands.len() == 2 && is_inst_unprotected(inst, &protected)
                     })
                 });
-                if op_pos == 0
+                if op.access == RegisterOperandAccess::Use
+                    && op_pos == 0
                     && let Some((off2, scale)) = mem_ok
                     && let Some(combined) = off1.checked_add(off2)
                 {
@@ -361,11 +364,13 @@ pub(super) fn split_aarch64_large_address_offsets(
                         match entry.target_hi {
                             None => {
                                 entry.target_hi = Some(hi);
-                                entry.users.push((b_idx, i_idx, lo));
+                                entry.user_count = entry.user_count.saturating_add(1);
+                                users.push((slot, b_idx, i_idx, lo));
                                 continue;
                             }
                             Some(prev_hi) if prev_hi == hi => {
-                                entry.users.push((b_idx, i_idx, lo));
+                                entry.user_count = entry.user_count.saturating_add(1);
+                                users.push((slot, b_idx, i_idx, lo));
                                 continue;
                             }
                             Some(_) => {}
@@ -373,7 +378,6 @@ pub(super) fn split_aarch64_large_address_offsets(
                     }
                 }
                 candidates[slot].disqualified = true;
-                candidates[slot].users.clear();
             }
         }
 
@@ -392,8 +396,8 @@ pub(super) fn split_aarch64_large_address_offsets(
     }
 
     let mut changed = false;
-    for cand in candidates {
-        if cand.disqualified || cand.users.is_empty() {
+    for cand in &candidates {
+        if cand.disqualified || cand.user_count == 0 {
             continue;
         }
         let Some(hi) = cand.target_hi else {
@@ -401,15 +405,24 @@ pub(super) fn split_aarch64_large_address_offsets(
         };
         function.blocks[cand.def_b].instructions[cand.def_i].kind =
             SelectedInstructionKind::AddressOffset { byte_offset: hi };
-        for (ub, ui, lo) in cand.users {
+        changed = true;
+    }
+    if changed {
+        for &(slot, ub, ui, lo) in &users {
+            let cand = &candidates[slot];
+            if cand.disqualified || cand.target_hi.is_none() {
+                continue;
+            }
             let inst = &mut function.blocks[ub].instructions[ui];
             inst.kind = set_scalar_mem_offset(inst.kind, lo);
         }
-        changed = true;
     }
 
     changed
 }
+
+const USE_SCOPE_UNUSED: u32 = u32::MAX;
+const USE_SCOPE_NONLOCAL: u32 = u32::MAX - 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum PureKey {
@@ -485,55 +498,52 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         }
     }
 
-    // Track per-vreg usage scope:
-    // - `None` = unused
-    // - `Some(Some(block_idx))` = used only in ordinary instruction/terminator operands of `block_idx`
-    // - `Some(None)` = used in multiple blocks or in a successor edge argument (ineligible)
-    let mut use_scope: Vec<Option<Option<usize>>> = vec![None; max_vreg + 1];
-    let mut use_counts: Vec<usize> = vec![0; max_vreg + 1];
+    // Track per-vreg usage scope in one compact 4-byte-per-vreg table:
+    // - `USE_SCOPE_UNUSED` = unused
+    // - `b_idx as u32` (< USE_SCOPE_NONLOCAL) = used only in ordinary instruction/terminator operands of `b_idx`
+    // - `USE_SCOPE_NONLOCAL` = used in multiple blocks or in a successor edge argument (ineligible)
+    let mut use_scope: Vec<u32> = vec![USE_SCOPE_UNUSED; max_vreg + 1];
 
-    let record_block_use = |scope: &mut [Option<Option<usize>>],
-                            counts: &mut [usize],
-                            v: VirtualRegisterId,
-                            b_idx: usize| {
+    let record_block_use = |scope: &mut [u32], v: VirtualRegisterId, b_idx: usize| {
         let idx = v.0 as usize;
         if idx >= scope.len() {
             return;
         }
-        counts[idx] += 1;
+        let encoded_block = if b_idx < USE_SCOPE_NONLOCAL as usize {
+            b_idx as u32
+        } else {
+            USE_SCOPE_NONLOCAL
+        };
         scope[idx] = match scope[idx] {
-            None => Some(Some(b_idx)),
-            Some(Some(prev)) if prev == b_idx => Some(Some(b_idx)),
-            _ => Some(None),
+            USE_SCOPE_UNUSED => encoded_block,
+            prev if prev == encoded_block && encoded_block != USE_SCOPE_NONLOCAL => encoded_block,
+            _ => USE_SCOPE_NONLOCAL,
         };
     };
-    let mark_nonlocal =
-        |scope: &mut [Option<Option<usize>>], counts: &mut [usize], v: VirtualRegisterId| {
-            let idx = v.0 as usize;
-            if idx >= scope.len() {
-                return;
-            }
-            counts[idx] += 1;
-            scope[idx] = Some(None);
-        };
+    let mark_nonlocal = |scope: &mut [u32], v: VirtualRegisterId| {
+        let idx = v.0 as usize;
+        if idx < scope.len() {
+            scope[idx] = USE_SCOPE_NONLOCAL;
+        }
+    };
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
-                    record_block_use(&mut use_scope, &mut use_counts, op.virtual_register, b_idx);
+                    record_block_use(&mut use_scope, op.virtual_register, b_idx);
                 }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
-                record_block_use(&mut use_scope, &mut use_counts, op.virtual_register, b_idx);
+                record_block_use(&mut use_scope, op.virtual_register, b_idx);
             }
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, reg| {
                 if matches!(role, EdgeRegister::Argument) {
-                    mark_nonlocal(&mut use_scope, &mut use_counts, reg);
+                    mark_nonlocal(&mut use_scope, reg);
                 }
             });
         }
@@ -546,7 +556,13 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                 if id != inst_id {
                     break;
                 }
-                if reg != allowed && use_counts.get(reg.0 as usize).copied().unwrap_or(0) > 0 {
+                if reg != allowed
+                    && use_scope
+                        .get(reg.0 as usize)
+                        .copied()
+                        .unwrap_or(USE_SCOPE_NONLOCAL)
+                        != USE_SCOPE_UNUSED
+                {
                     return true;
                 }
             }
@@ -641,10 +657,8 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
 
                 if let (Some(k), Some(dst)) = (key, dst) {
                     if let Some(entry) = seen.get_mut(&k) {
-                        let local_only = matches!(
-                            use_scope.get(dst.0 as usize).copied().flatten(),
-                            Some(Some(ub)) if ub == b_idx
-                        );
+                        let local_only = b_idx < USE_SCOPE_NONLOCAL as usize
+                            && use_scope.get(dst.0 as usize).copied() == Some(b_idx as u32);
                         if local_only
                             && (dst.0 as usize) <= max_vreg
                             && i - entry.1 <= max_dist
@@ -679,7 +693,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                 continue;
             }
             for op in &mut inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
+                if matches!(op.access, RegisterOperandAccess::Use)
                     && let Some(&mapped) = repl_map.get(op.virtual_register.0)
                 {
                     op.virtual_register = mapped;
@@ -689,7 +703,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         for op in
             &mut selected_instructions::terminator_instruction_mut(&mut block.terminator).operands
         {
-            if !matches!(op.access, RegisterOperandAccess::Def)
+            if matches!(op.access, RegisterOperandAccess::Use)
                 && let Some(&mapped) = repl_map.get(op.virtual_register.0)
             {
                 op.virtual_register = mapped;

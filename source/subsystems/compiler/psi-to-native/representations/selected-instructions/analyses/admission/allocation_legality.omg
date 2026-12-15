@@ -1379,12 +1379,17 @@ machine diff_frags_loop(
             transition (left.frags_len == right.frags_len) {
                 true -> limit,
                 false -> {
-                    transition (idx < left.frags_len && left.frags_start <= left_frags.length && idx < left_frags.length - left.frags_start) {
-                        true -> min_u32(limit, left_frags[left.frags_start + idx].start),
+                    transition (idx < left.frags_len) {
+                        true -> {
+                            transition (left.frags_start <= left_frags.length && idx < left_frags.length - left.frags_start) {
+                                true -> min_u32(limit, left_frags[left.frags_start + idx].start),
+                                false -> 0u32
+                            }
+                        },
                         false -> {
                             transition (idx < right.frags_len && right.frags_start <= right_frags.length && idx < right_frags.length - right.frags_start) {
                                 true -> min_u32(limit, right_frags[right.frags_start + idx].start),
-                                false -> limit
+                                false -> 0u32
                             }
                         }
                     }
@@ -1394,7 +1399,7 @@ machine diff_frags_loop(
         false -> {
             transition (left.frags_start > left_frags.length || idx >= left_frags.length - left.frags_start || right.frags_start > right_frags.length
                     || idx >= right_frags.length - right.frags_start) {
-                true -> limit,
+                true -> 0u32,
                 false -> {
                     let a: UnitFragment = left_frags[left.frags_start + idx];
                     let b: UnitFragment = right_frags[right.frags_start + idx];
@@ -1429,12 +1434,17 @@ machine diff_actions_loop(
             transition (left.actions_len == right.actions_len) {
                 true -> limit,
                 false -> {
-                    transition (idx < left.actions_len && left.actions_start <= left_actions.length && idx < left_actions.length - left.actions_start) {
-                        true -> min_u32(limit, left_actions[left.actions_start + idx].point),
+                    transition (idx < left.actions_len) {
+                        true -> {
+                            transition (left.actions_start <= left_actions.length && idx < left_actions.length - left.actions_start) {
+                                true -> min_u32(limit, left_actions[left.actions_start + idx].point),
+                                false -> 0u32
+                            }
+                        },
                         false -> {
                             transition (idx < right.actions_len && right.actions_start <= right_actions.length && idx < right_actions.length - right.actions_start) {
                                 true -> min_u32(limit, right_actions[right.actions_start + idx].point),
-                                false -> limit
+                                false -> 0u32
                             }
                         }
                     }
@@ -1444,7 +1454,7 @@ machine diff_actions_loop(
         false -> {
             transition (left.actions_start > left_actions.length || idx >= left_actions.length - left.actions_start || right.actions_start > right_actions.length
                     || idx >= right_actions.length - right.actions_start) {
-                true -> limit,
+                true -> 0u32,
                 false -> {
                     let a: UnitAction = left_actions[left.actions_start + idx];
                     let b: UnitAction = right_actions[right.actions_start + idx];
@@ -1506,8 +1516,13 @@ machine row_earliest_frag_point(
     frags: @[UnitFragment],
     limit: u32
 ) -> u32 {
-    transition (row.frags_len > 0u64 && row.frags_start < frags.length) {
-        true -> min_u32(limit, frags[row.frags_start].start),
+    transition (row.frags_len > 0u64) {
+        true -> {
+            transition (row.frags_start < frags.length) {
+                true -> min_u32(limit, frags[row.frags_start].start),
+                false -> 0u32
+            }
+        },
         false -> limit
     }
 }
@@ -1519,8 +1534,13 @@ machine row_earliest_point(
     limit: u32
 ) -> u32 {
     let lim1: u32 = row_earliest_frag_point(row, frags, limit);
-    transition (row.actions_len > 0u64 && row.actions_start < actions.length) {
-        true -> min_u32(lim1, actions[row.actions_start].point),
+    transition (row.actions_len > 0u64) {
+        true -> {
+            transition (row.actions_start < actions.length) {
+                true -> min_u32(lim1, actions[row.actions_start].point),
+                false -> 0u32
+            }
+        },
         false -> lim1
     }
 }
@@ -1659,10 +1679,16 @@ public machine unchanged_point_limit(
     curr_frags: @[UnitFragment],
     curr_actions: @[UnitAction]
 ) -> u32 {
-    let base: u32 = block_domains_limit(prev_domains, prev_dlen, curr_domains, curr_dlen, 0u64);
-    transition (base == 0u32) {
+    transition (prev_dlen > prev_domains.length || curr_dlen > curr_domains.length || prev_ulen > prev_units.length || curr_ulen > curr_units.length) {
         true -> 0u32,
-        false -> merge_arch_diff_loop(prev_units, prev_ulen, prev_frags, prev_actions, curr_units, curr_ulen, curr_frags, curr_actions, 0u64, 0u64, base)
+        false -> {
+            let base: u32 = block_domains_limit(prev_domains, prev_dlen, curr_domains, curr_dlen, 0u64);
+            transition (base == 0u32) {
+                true -> 0u32,
+                false ->
+                    merge_arch_diff_loop(prev_units, prev_ulen, prev_frags, prev_actions, curr_units, curr_ulen, curr_frags, curr_actions, 0u64, 0u64, base)
+            }
+        }
     }
 }
 

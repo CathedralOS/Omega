@@ -13,8 +13,14 @@ pub(crate) mod content_transformations;
 pub(crate) mod native_code_layouts;
 pub(crate) mod scalar_operations;
 
+mod cursor;
+mod dispatch;
 mod processor_state;
+mod projected;
 mod startup;
+
+#[cfg(test)]
+mod cursor_tests;
 
 use crate::boundary::effects::original_storage::{OriginalByteCell, OriginalStorageAllocation};
 use crate::boundary::effects::{TerminalEffect, TerminalEffectHandler, TerminalRuntimeSupplies};
@@ -157,6 +163,23 @@ impl<'artifact> TerminalExecution<'artifact> {
         outcome
     }
 
+    // A slot locates a grant. Only its owner can authorize this exact
+    // program, simulated process domain, public requirement and outcome.
+    pub(crate) fn admits_external_completion(
+        &self,
+        demand: crate::engine::capabilities::TerminalExternalCompletionDemand,
+    ) -> bool {
+        self.external_bindings
+            .get(&demand.boundary)
+            .is_some_and(|admission| {
+                admission.answers(
+                    self.program.identity.semantic(),
+                    self.process_domain.as_ref(),
+                    demand,
+                )
+            })
+    }
+
     fn resume_operations(
         &mut self,
         meter: &mut dyn ExecutionMeter,
@@ -182,18 +205,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 .external_demands
                 .iter()
                 .copied()
-                .filter(|demand| {
-                    !self
-                        .external_bindings
-                        .get(&demand.boundary)
-                        .is_some_and(|admission| {
-                            admission.answers(
-                                self.program.identity.semantic(),
-                                self.process_domain.as_ref(),
-                                *demand,
-                            )
-                        })
-                })
+                .filter(|demand| !self.admits_external_completion(*demand))
                 .collect::<Vec<_>>();
             if !missing.is_empty() {
                 return Err(TerminalInterpretError::UnboundExternalCompletions { missing });
@@ -201,58 +213,30 @@ impl<'artifact> TerminalExecution<'artifact> {
         }
 
         let program = std::sync::Arc::clone(&self.program);
-        let compiled = program.compiled();
-        let resolve_block = |machine_id: MachineId,
-                             block_id: BlockId|
-         -> Result<
-            (
-                Option<(
-                    &terminal_psi::TerminalMachine,
-                    &crate::instructions::vm::CompiledMachine,
-                )>,
-                &terminal_psi::Block,
-                Option<&crate::instructions::vm::CompiledBlock>,
-            ),
-            TerminalInterpretError,
-        > {
-            if let Some(cp) = compiled
-                && let Some(m_idx) = cp.machine_index(machine_id)
-                && let Some(machine) = program.catalogs.machines.get(m_idx)
-                && machine.id == machine_id
-            {
-                let compiled_machine = program.compiled_machine(m_idx)?;
-                if let Some(b_idx) = compiled_machine.block_index(machine, block_id) {
-                    return Ok((
-                        Some((machine, compiled_machine)),
-                        &machine.blocks[b_idx],
-                        Some(&compiled_machine.blocks[b_idx]),
-                    ));
-                }
-            }
-            Ok((None, program.verified_block(machine_id, block_id)?, None))
+        let resolve_block = |execution: &Self| {
+            dispatch::DispatchBlock::resolve(&program, execution.current_machine, execution.current)
         };
-        let (mut active_machine, mut block, mut compiled_block) =
-            resolve_block(self.current_machine, self.current)?;
+        let mut block = resolve_block(self)?;
         let mut needs_resolve = false;
         loop {
             if needs_resolve {
                 self.reclaim_orphan_scalar_records();
-                let resolved = resolve_block(self.current_machine, self.current)?;
-                active_machine = resolved.0;
-                block = resolved.1;
-                compiled_block = resolved.2;
+                block = resolve_block(self)?;
                 needs_resolve = false;
             }
-            while let Some(operation) = block.operations.get(self.next_operation) {
+            while let Some(dispatch::DispatchOperation {
+                original: operation,
+                compiled,
+            }) = block.operation(self)?
+            {
                 let mut already_charged = false;
-                if let Some(cb) = compiled_block
+                if let Some(compiled_op) = compiled
                     && !self.retired_storage_dirty
                     && self.account.is_none()
                     && self.awaiting_effect.is_none()
                     && self.owned_step.is_none()
                     && self.call_observations.is_none()
                     && self.entry_results.is_none()
-                    && let Some(compiled_op) = cb.ops.get(self.next_operation)
                     && !matches!(compiled_op, crate::instructions::vm::CompiledOp::Generic)
                 {
                     if let Err(error) = meter.charge_operation(operation) {
@@ -263,10 +247,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         match flow {
                             OperationFlow::Advance => {}
                             OperationFlow::Redispatch => {
-                                let resolved = resolve_block(self.current_machine, self.current)?;
-                                active_machine = resolved.0;
-                                block = resolved.1;
-                                compiled_block = resolved.2;
+                                block = resolve_block(self)?;
                                 continue;
                             }
                             OperationFlow::Yield(status) => {
@@ -291,32 +272,19 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 .get(boundary)
                                 .is_some_and(|binding| binding.pending_at(operation.id))
                     );
-                    let pending_effect = self.awaiting_effect.as_ref().is_some_and(|pending| {
-                        pending.site.operation == operation.id
-                            && pending.site.machine == self.current_machine
-                            && pending.site.block == self.current
-                    });
-                    let pending_reply = self
+                    // The block fetch validated both pending sites before any charge.
+                    if self
                         .owned_step
                         .as_ref()
-                        .and_then(|control| control.stopped_at());
-                    if let Some(site) = pending_reply
-                        && (site.operation != operation.id
-                            || site.block != self.current
-                            || site.machine != self.current_machine
-                            || site.program != program.identity)
-                    {
-                        return Err(malformed());
-                    }
-                    if pending_reply.is_none()
+                        .and_then(|control| control.stopped_at())
+                        .is_none()
                         && !pending_component
-                        && !pending_effect
+                        && self.awaiting_effect.is_none()
                         && let Err(error) = meter.charge_operation(operation)
                     {
                         return meter_status(error);
                     }
-                    if let Some(cb) = compiled_block
-                        && let Some(compiled_op) = cb.ops.get(self.next_operation)
+                    if let Some(compiled_op) = compiled
                         && self.call_observations.is_none()
                         && self.awaiting_effect.is_none()
                         && self.owned_step.is_none()
@@ -331,10 +299,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 }
                             }
                             OperationFlow::Redispatch => {
-                                let resolved = resolve_block(self.current_machine, self.current)?;
-                                active_machine = resolved.0;
-                                block = resolved.1;
-                                compiled_block = resolved.2;
+                                block = resolve_block(self)?;
                                 continue;
                             }
                             OperationFlow::Yield(status) => {
@@ -349,6 +314,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     }
                 }
                 let selected = self.select_operation_projections(operation)?;
+                projected::validate(operation, selected.as_ref())?;
                 let operation = selected.as_ref();
                 if self.call_observations.is_some()
                     && let Some(call) = terminal_psi::direct_call_parts(&operation.kind)
@@ -670,10 +636,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         }
                     }
                     OperationFlow::Redispatch => {
-                        let resolved = resolve_block(self.current_machine, self.current)?;
-                        active_machine = resolved.0;
-                        block = resolved.1;
-                        compiled_block = resolved.2;
+                        block = resolve_block(self)?;
                         continue;
                     }
                     OperationFlow::Yield(status) => {
@@ -688,12 +651,12 @@ impl<'artifact> TerminalExecution<'artifact> {
             if self.retired_storage_dirty || self.account.is_some() {
                 self.collect_retired_descriptor_storage(None);
             }
-            let terminator = &block.terminator;
-            if let Some(cb) = compiled_block {
-                let mut fast_target_block_idx = None;
-                let fast_flow = match &cb.terminator {
+            let (terminator, compiled) = block.terminator();
+            if let Some(compiled) = compiled {
+                let mut successor = None;
+                let fast_flow = match compiled {
                     crate::instructions::vm::CompiledTerminator::FastJump(edge) => {
-                        fast_target_block_idx = Some(edge.target_block_idx);
+                        successor = Some(block.successor(edge)?);
                         self.try_execute_fast_edge(edge, terminator, meter)?
                     }
                     crate::instructions::vm::CompiledTerminator::FastConditional {
@@ -705,7 +668,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                             self.values.get_dense(*cond_slot)
                         {
                             let selected = if *cond { when_true } else { when_false };
-                            fast_target_block_idx = Some(selected.target_block_idx);
+                            successor = Some(block.successor(selected)?);
                             self.try_execute_fast_edge(selected, terminator, meter)?
                         } else {
                             None
@@ -733,11 +696,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                 if let Some(flow) = fast_flow {
                     match flow {
                         TerminatorFlow::Continue => {
-                            if let (Some((machine, compiled_machine)), Some(target_idx)) =
-                                (active_machine, fast_target_block_idx)
-                            {
-                                block = &machine.blocks[target_idx];
-                                compiled_block = Some(&compiled_machine.blocks[target_idx]);
+                            if let Some(target) = successor {
+                                block = target;
                             } else {
                                 needs_resolve = true;
                             }

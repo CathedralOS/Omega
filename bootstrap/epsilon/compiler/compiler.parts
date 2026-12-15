@@ -1,20 +1,20 @@
 representations.delta
-../interpreter/representations/source.delta
-../interpreter/representations/diagnostics.delta
-../interpreter/representations/execution.delta
-../interpreter/representations/scalar_outcomes.delta
-../interpreter/representations/execution_values.delta
-../interpreter/representations/syntax.delta
-../interpreter/representations/binary_operators.delta
-../interpreter/representations/expressions.delta
-../interpreter/representations/parsing.delta
-../interpreter/representations/declarations.delta
-../interpreter/representations/formed_types.delta
-../interpreter/representations/catalog.delta
-../interpreter/representations/references.delta
-../interpreter/representations/control.delta
-../interpreter/representations/expression_facts.delta
-../interpreter/representations/checked_program.delta
+../interpreter/representations/syntax/source.delta
+../interpreter/representations/checking/diagnostics.delta
+../interpreter/representations/execution/execution.delta
+../interpreter/representations/execution/scalar_outcomes.delta
+../interpreter/representations/execution/execution_values.delta
+../interpreter/representations/syntax/syntax.delta
+../interpreter/representations/syntax/binary_operators.delta
+../interpreter/representations/syntax/expressions.delta
+../interpreter/representations/syntax/parsing.delta
+../interpreter/representations/syntax/declarations.delta
+../interpreter/representations/checking/formed_types.delta
+../interpreter/representations/checking/catalog.delta
+../interpreter/representations/checking/references.delta
+../interpreter/representations/checking/control.delta
+../interpreter/representations/checking/expression_facts.delta
+../interpreter/representations/checking/checked_program.delta
 ../interpreter/lexical/validation.delta
 ../interpreter/lexical/tokens.delta
 ../interpreter/parsing/expressions.delta
@@ -58,46 +58,46 @@ representations.delta
 ../interpreter/checking/expressions/value_uses.delta
 ../interpreter/source.delta
 
-emission.delta
+emission/emission.delta
 
-text.delta
+emission/text.delta
 
-pool.delta
+emission/pool.delta
 
 compilation.delta
 
-locals.delta
+pure/locals.delta
 
-binary.delta
+pure/binary.delta
 
-expressions.delta
+pure/expressions.delta
 
-calls.delta
+pure/calls.delta
 
-machines.delta
+pure/machines.delta
 
-control.delta
+pure/control.delta
 
-enums.delta
+enums/enums.delta
 
-enum_values.delta
+enums/enum_values.delta
 
-enum_control.delta
+enums/enum_control.delta
 
-binding_writes.delta
+storage/binding_writes.delta
 
-storage_places.delta
+storage/storage_places.delta
 
-storage_text.delta
+storage/storage_text.delta
 
-storage_expressions.delta
+storage/storage_expressions.delta
 
-storage_calls.delta
+storage/storage_calls.delta
 
-storage_machines.delta
+storage/storage_machines.delta
 
-storage_control.delta
+storage/storage_control.delta
 
-storage_blocks.delta
+storage/storage_blocks.delta
 
 entry.delta

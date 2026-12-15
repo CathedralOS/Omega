@@ -1,0 +1,740 @@
+use capabilities.omg as cap;
+use rewrite_rules.omg as rw;
+
+public data TestBufs {
+    nodes: [|cap|::ENode; 24];
+    class_head: [u64; 16];
+    node_next: [u64; 24];
+    const_has: [bool; 16];
+    const_val: [u64; 16];
+    is_vec_zero: [bool; 16];
+    ranges: [|cap|::ValueRange; 16];
+    equivs: [|cap|::PendingEquiv; 24];
+    unions: [|cap|::PendingUnion; 16];
+}
+
+public trait AegraphRewritesTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reset_u64(
+    buf: @mutable [u64],
+    val: u64,
+    elem_index: u64
+) -> u64
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
+{
+    transition elem_index >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[elem_index] = val;
+            reset_u64(buf, val, elem_index + 1u64)
+        }
+    }
+}
+
+machine reset_bool(
+    buf: @mutable [bool],
+    elem_index: u64
+) -> u64
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
+{
+    transition elem_index >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[elem_index] = false;
+            reset_bool(buf, elem_index + 1u64)
+        }
+    }
+}
+
+machine reset_ranges(
+    buf: @mutable [|cap|::ValueRange],
+    elem_index: u64
+) -> u64
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
+{
+    transition elem_index >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[elem_index] = |cap|::range_none();
+            reset_ranges(buf, elem_index + 1u64)
+        }
+    }
+}
+
+machine reset_all(
+    bufs: @mutable TestBufs
+) -> u64 {
+    _ = reset_u64(@mutable bufs.class_head[..], |cap|::EMPTY_ID, 0u64);
+    _ = reset_u64(@mutable bufs.node_next[..], |cap|::EMPTY_ID, 0u64);
+    _ = reset_bool(@mutable bufs.const_has[..], 0u64);
+    _ = reset_u64(@mutable bufs.const_val[..], 0u64, 0u64);
+    _ = reset_bool(@mutable bufs.is_vec_zero[..], 0u64);
+    reset_ranges(@mutable bufs.ranges[..], 0u64)
+}
+
+public machine test_flags_mul_strength_and_add_fusion(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    // Verify signed vs unsigned KnownFlagOutcome (-1 < 1 signed, but MAX > 1 unsigned).
+    let neg1: u64 = 18446744073709551615u64;
+    let fl: |cap|::KnownFlagOutcome = |cap|::known_flags_some(neg1, 1u64);
+    require_true(|cap|::known_flags_eval(fl, |cap|::COND_ILT));
+    require_true(!|cap|::known_flags_eval(fl, |cap|::COND_ULT));
+    require_true(|cap|::known_flags_eval(fl, |cap|::COND_UGT));
+    require_true(|cap|::known_flags_eval(fl, |cap|::COND_NE));
+
+    _ = reset_all(bufs);
+    let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(fl);
+
+    // c0 = External(x), c1 = Const(9), c2 = ShlImm(c0, 3), c3 = Mul(c0, c1)
+    bufs.nodes[0u64] = |cap|::enode_unary(|cap|::ENODE_EXTERNAL, 0u64, 1u64);
+    bufs.class_head[0u64] = 0u64;
+    bufs.const_has[1u64] = true;
+    bufs.const_val[1u64] = 9u64;
+    bufs.nodes[1u64] = |cap|::enode_const(9u64);
+    bufs.class_head[1u64] = 1u64;
+    bufs.nodes[2u64] = |cap|::enode_unary(|cap|::ENODE_SHL_IMM, 0u64, 3u64);
+    bufs.class_head[2u64] = 2u64;
+    bufs.nodes[3u64] = |cap|::enode_binary(|cap|::ENODE_MUL, 0u64, 1u64);
+    bufs.class_head[3u64] = 3u64;
+
+    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+    // x * 9 -> AddShiftedLeft(x, x, 3)
+    let c1: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        bufs.nodes[3u64],
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c1.equiv_len == 1u64);
+    require_true(bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD_SHIFTED_LEFT && bufs.equivs[0u64].node.imm == 3u64);
+
+    // x * -7 = x - (x << 3). Keep both reads on the same input.
+    let factor: u64 = |cap|::wrap_sub_u64(1u64, 8u64);
+    bufs.const_val[1u64] = factor;
+    bufs.nodes[1u64] = |cap|::enode_const(factor);
+    let negative: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        bufs.nodes[3u64],
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(negative.equiv_len == 1u64);
+    let subtract: |cap|::ENode = bufs.equivs[0u64].node;
+    require_true(subtract.kind == |cap|::ENODE_SHIFTED_ALU && subtract.aux == |cap|::SALU_SUB);
+    require_true(subtract.aux2 == |cap|::SHIFT_LEFT && subtract.imm == 3u64);
+    require_true(subtract.a == 0u64 && subtract.b == 0u64);
+    bufs.const_val[1u64] = 9u64;
+    bufs.nodes[1u64] = |cap|::enode_const(9u64);
+
+    // Add(c0, c2) fuses to AddShiftedLeft(c0, c0, 3); Add(c0, c3) fuses to Madd(c0, c1, c0).
+    let c2: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        4u64,
+        |cap|::enode_binary(|cap|::ENODE_ADD, 0u64, 2u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c2.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD_SHIFTED_LEFT);
+
+    let c3: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        5u64,
+        |cap|::enode_binary(|cap|::ENODE_ADD, 0u64, 3u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c3.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_MADD && bufs.equivs[0u64].node.c == 0u64);
+}
+
+public machine test_bitwise_shifts_ranges_and_select(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    let fl: |cap|::KnownFlagOutcome = |cap|::known_flags_some(5u64, 5u64);
+    let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(fl);
+
+    // c0 has proved range [0, 200] (fits u8 & positive i64); c1 = Const(255); c2 = ShlImm(c0, 2); c3 = Not(c0)
+    bufs.ranges[0u64] = |cap|::range_new(0i64, 200i64);
+    bufs.const_has[1u64] = true;
+    bufs.const_val[1u64] = 255u64;
+    bufs.nodes[2u64] = |cap|::enode_unary(|cap|::ENODE_SHL_IMM, 0u64, 2u64);
+    bufs.class_head[2u64] = 2u64;
+    bufs.nodes[3u64] = |cap|::enode_unary(|cap|::ENODE_NOT, 0u64, 0u64);
+    bufs.class_head[3u64] = 3u64;
+
+    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+
+    // And(c0, 255) -> AndMask(c0, 8)
+    let c1: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        4u64,
+        |cap|::enode_binary(|cap|::ENODE_AND, 0u64, 1u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c1.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_AND_MASK && bufs.equivs[0u64].node.imm == 8u64);
+
+    // Zext(c0, 8) elided because [0, 200] fits in 8 unsigned bits!
+    let c2: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        5u64,
+        |cap|::enode_unary(|cap|::ENODE_ZEXT, 0u64, 8u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c2.union_len == 1u64 && bufs.unions[0u64].rhs == 0u64);
+
+    // ShrSImm(c0, 3) -> ShrUImm(c0, 3) because c0 >= 0; ShlImm(ShlImm(c0, 2), 4) -> ShlImm(c0, 6)
+    let c3: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        6u64,
+        |cap|::enode_unary(|cap|::ENODE_SHR_S_IMM, 0u64, 3u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c3.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_SHR_U_IMM && bufs.equivs[0u64].node.imm == 3u64);
+
+    let c4: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        7u64,
+        |cap|::enode_unary(|cap|::ENODE_SHL_IMM, 2u64, 4u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c4.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_SHL_IMM && bufs.equivs[0u64].node.imm == 6u64);
+
+    // Double negation Not(Not(c0)) -> union with c0; Select(EQ, c0, c1) with 5==5 -> union with c0
+    let c5: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        8u64,
+        |cap|::enode_unary(|cap|::ENODE_NOT, 3u64, 0u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c5.union_len == 1u64 && bufs.unions[0u64].rhs == 0u64);
+
+    let sel: |cap|::ENode = |cap|::ENode {
+        kind: |cap|::ENODE_SELECT,
+        a: 0u64,
+        b: 1u64,
+        c: 0u64,
+        imm: 0u64,
+        aux: |cap|::COND_EQ,
+        aux2: 0u8
+    };
+    let c6: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        9u64,
+        sel,
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c6.union_len == 1u64 && bufs.unions[0u64].rhs == 0u64);
+}
+
+public machine test_vector_fusion_and_range_narrowing(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
+    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+
+    // c0 = vA (i16x8), c1 = vB (i16x8), both in [0, 255]
+    bufs.ranges[0u64] = |cap|::range_new(0i64, 255i64);
+    bufs.ranges[1u64] = |cap|::range_new(0i64, 255i64);
+    // c2 = VecWidenLow(c0), c3 = VecWidenHigh(c0), c4 = VecWidenLow(c1), c5 = VecWidenHigh(c1)
+    bufs.nodes[2u64] = |cap|::enode_unary(|cap|::ENODE_VEC_WIDEN_LOW_I16X8_I32X4, 0u64, 0u64);
+    bufs.class_head[2u64] = 2u64;
+    bufs.nodes[3u64] = |cap|::enode_unary(|cap|::ENODE_VEC_WIDEN_HIGH_I16X8_I32X4, 0u64, 0u64);
+    bufs.class_head[3u64] = 3u64;
+    bufs.nodes[4u64] = |cap|::enode_unary(|cap|::ENODE_VEC_WIDEN_LOW_I16X8_I32X4, 1u64, 0u64);
+    bufs.class_head[4u64] = 4u64;
+    bufs.nodes[5u64] = |cap|::enode_unary(|cap|::ENODE_VEC_WIDEN_HIGH_I16X8_I32X4, 1u64, 0u64);
+    bufs.class_head[5u64] = 5u64;
+
+    // c6 = VecAddU32x4(c2, c4) [0, 510], c7 = VecAddU32x4(c3, c5) [0, 510]
+    bufs.nodes[6u64] = |cap|::enode_binary(|cap|::ENODE_VEC_ADD_U32X4, 2u64, 4u64);
+    bufs.class_head[6u64] = 6u64;
+    bufs.ranges[6u64] = |cap|::range_new(0i64, 510i64);
+    bufs.nodes[7u64] = |cap|::enode_binary(|cap|::ENODE_VEC_ADD_U32X4, 3u64, 5u64);
+    bufs.class_head[7u64] = 7u64;
+    bufs.ranges[7u64] = |cap|::range_new(0i64, 510i64);
+
+    // Pack(WidenLow(c0), WidenHigh(c0)) -> union with c0
+    let c1: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        8u64,
+        |cap|::enode_binary(|cap|::ENODE_VEC_PACK_I32X4_PAIR_I16X8_SAT, 2u64, 3u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c1.union_len == 1u64 && bufs.unions[0u64].rhs == 0u64);
+
+    // Range-proven SIMD width narrowing: Pack(VecAddU32x4(lo), VecAddU32x4(hi)) -> VecAddI16x8(c0, c1)!
+    let c2: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        9u64,
+        |cap|::enode_binary(|cap|::ENODE_VEC_PACK_I32X4_PAIR_I16X8_SAT, 6u64, 7u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c2.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_ADD_I16X8);
+    require_true(bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.b == 1u64);
+
+    // Range-proven VecSatAddI16x8(c0, c1) -> exact VecAddI16x8(c0, c1)
+    let c3: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        10u64,
+        |cap|::enode_binary(|cap|::ENODE_VEC_SAT_ADD_I16X8, 0u64, 1u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c3.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_ADD_I16X8);
+
+    // VecNarrow(VecSraI16x8(c0, 4)) -> VecSraNarrowI16x8ToU8x8Sat(c0, 4)
+    bufs.nodes[11u64] = |cap|::enode_unary(|cap|::ENODE_VEC_SRA_I16X8, 0u64, 4u64);
+    bufs.class_head[11u64] = 11u64;
+    let c4: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        12u64,
+        |cap|::enode_unary(|cap|::ENODE_VEC_NARROW_I16X8_U8X8_SAT, 11u64, 0u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c4.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_SRA_NARROW_I16X8_U8X8_SAT && bufs.equivs[0u64].node.imm == 4u64);
+}
+
+public machine test_mul_imm_extract_bits_and_and_mask_zext(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
+    let x64: |cap|::TargetRewriteCaps = |cap|::caps_x86_64(|cap|::known_flags_none());
+    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+
+    // 1. x86-64 Mul(x, 12) emits MulImm(x, 12).
+    bufs.nodes[0u64] = |cap|::enode_unary(|cap|::ENODE_EXTERNAL, 0u64, 1u64);
+    bufs.class_head[0u64] = 0u64;
+    bufs.const_has[1u64] = true;
+    bufs.const_val[1u64] = 12u64;
+    bufs.nodes[1u64] = |cap|::enode_const(12u64);
+    bufs.class_head[1u64] = 1u64;
+    let c_mul: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        2u64,
+        |cap|::enode_binary(|cap|::ENODE_MUL, 0u64, 1u64),
+        x64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_mul.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_MUL_IMM && bufs.equivs[0u64].node.imm == 12u64);
+
+    // 2. x86-64 ShlImm(x, 1) emits Add(x, x) and MulImm(x, 2); ShlImm(x, 31) skips MulImm.
+    let c_shl1: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        |cap|::enode_unary(|cap|::ENODE_SHL_IMM, 0u64, 1u64),
+        x64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_shl1.equiv_len == 2u64);
+    require_true(bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.b == 0u64);
+    require_true(bufs.equivs[1u64].node.kind == |cap|::ENODE_MUL_IMM && bufs.equivs[1u64].node.imm == 2u64);
+
+    let c_shl31: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        |cap|::enode_unary(|cap|::ENODE_SHL_IMM, 0u64, 31u64),
+        x64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_shl31.equiv_len == 0u64);
+
+    // 3. AArch64 AndMask(ShrUImm(x, 8), 8) -> ExtractBits(x, 8, 8) + Zext(a, 8).
+    bufs.nodes[4u64] = |cap|::enode_unary(|cap|::ENODE_SHR_U_IMM, 0u64, 8u64);
+    bufs.class_head[4u64] = 4u64;
+    let c_ext: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        5u64,
+        |cap|::enode_unary(|cap|::ENODE_AND_MASK, 4u64, 8u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_ext.equiv_len == 2u64);
+    require_true(bufs.equivs[0u64].node.kind == |cap|::ENODE_EXTRACT_BITS && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.aux == 8u8
+        && bufs.equivs[0u64].node.aux2 == 8u8);
+    require_true(bufs.equivs[1u64].node.kind == |cap|::ENODE_ZEXT && bufs.equivs[1u64].node.a == 4u64 && bufs.equivs[1u64].node.imm == 8u64);
+
+    // 4. AArch64 Zext(ShrSImm(x, 16), 16) -> ExtractBits(x, 16, 16).
+    bufs.nodes[6u64] = |cap|::enode_unary(|cap|::ENODE_SHR_S_IMM, 0u64, 16u64);
+    bufs.class_head[6u64] = 6u64;
+    let c_zext: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        7u64,
+        |cap|::enode_unary(|cap|::ENODE_ZEXT, 6u64, 16u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_zext.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_EXTRACT_BITS && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.aux == 16u8
+        && bufs.equivs[0u64].node.aux2 == 16u8);
+
+    // 5. ExtractBits constant fold: (0x1234 >> 4) & 0xff == 0x23 == 35.
+    bufs.const_has[8u64] = true;
+    bufs.const_val[8u64] = 4660u64;
+    let c_fold: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        9u64,
+        |cap|::enode_extract_bits(8u64, 4u8, 8u8),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_fold.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 35u64);
+}
+
+public machine test_aegraph_rewrites_parity_and_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    let z: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
+
+    // 1. known_flags_eval rejects !has and invalid condition tags; rewrite_select refuses unknown cond.
+    let no_flags: |cap|::KnownFlagOutcome = |cap|::known_flags_none();
+    let some_flags: |cap|::KnownFlagOutcome = |cap|::known_flags_some(10u64, 5u64);
+    require_true(!|cap|::known_flags_eval(no_flags, |cap|::COND_EQ));
+    require_true(|cap|::known_flags_eval(some_flags, |cap|::COND_IGT));
+    require_true(!|cap|::known_flags_eval(some_flags, 10u8));
+    require_true(!|cap|::known_flags_eval(some_flags, 255u8));
+    let caps_flags: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(some_flags);
+    let bad_select: |cap|::ENode = |cap|::ENode {
+        a: 1u64,
+        b: 2u64,
+        c: 0u64,
+        imm: 0u64,
+        kind: |cap|::ENODE_SELECT,
+        aux: 99u8,
+        aux2: 0u8
+    };
+    let c_bad_sel: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        bad_select,
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_bad_sel.union_len == 0u64);
+
+    // 2. Inverted ValueRange (min_v > max_v) fails closed across all range helpers and ShrSImm.
+    let inverted: |cap|::ValueRange = |cap|::ValueRange { has: true, min_v: 100i64, max_v: 0i64 };
+    require_true(!|cap|::fits_in_i16(inverted));
+    require_true(|cap|::range_unsigned_bit_width(inverted) == 255u8);
+    require_true(!|cap|::range_fits_signed_bits(inverted, 8u8));
+    bufs.ranges[0u64] = inverted;
+    let c_inv_shrs: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        1u64,
+        |cap|::enode_unary(|cap|::ENODE_SHR_S_IMM, 0u64, 4u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_inv_shrs.equiv_len == 0u64);
+
+    // 3. Sext constant folding matches Rust two's complement sign extension.
+    bufs.const_has[2u64] = true;
+    bufs.const_val[2u64] = 128u64;
+    let c_sext_neg: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        |cap|::enode_unary(|cap|::ENODE_SEXT, 2u64, 8u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_sext_neg.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_CONST && bufs.equivs[0u64].node.imm == 18446744073709551488u64);
+
+    // 4. bypass_inner_extension: Zext(Sext(x, 16), 8) -> Zext(x, 8), while Zext(Sext(x, 8), 16) does NOT bypass.
+    bufs.nodes[4u64] = |cap|::enode_unary(|cap|::ENODE_SEXT, 0u64, 16u64);
+    bufs.class_head[4u64] = 4u64;
+    let c_bypass_ok: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        5u64,
+        |cap|::enode_unary(|cap|::ENODE_ZEXT, 4u64, 8u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_bypass_ok.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_ZEXT && bufs.equivs[0u64].node.a == 0u64 && bufs.equivs[0u64].node.imm == 8u64);
+
+    bufs.nodes[6u64] = |cap|::enode_unary(|cap|::ENODE_SEXT, 0u64, 8u64);
+    bufs.class_head[6u64] = 6u64;
+    let c_bypass_no: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        7u64,
+        |cap|::enode_unary(|cap|::ENODE_ZEXT, 6u64, 16u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_bypass_no.equiv_len == 0u64);
+
+    // 5. Mismatched parallel table lengths (const_has vs const_val) fail closed without fabricating 0.
+    let c_mismatch: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        8u64,
+        |cap|::enode_unary(|cap|::ENODE_SEXT, 2u64, 8u64),
+        caps_flags,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[0u64..1u64],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(c_mismatch.equiv_len == 0u64 && c_mismatch.union_len == 0u64);
+}

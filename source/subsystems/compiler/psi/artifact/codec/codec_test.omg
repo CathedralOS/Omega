@@ -1,3 +1,5 @@
+use integer_evidence.omg as evidence;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {wire}/digest_encoder.omg as de;
 use {psi_publication_records}/checked_program_entry.omg as cpe;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -10,6 +12,7 @@ use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as acall;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
@@ -26,12 +29,11 @@ use module_psi_report.omg as mrep;
 use scalar_inspection.omg as si;
 use envelope.omg as env;
 use entry_receipt.omg as er;
+use entry_signatures.omg;
 use canonical_publish.omg as canon;
-use program_interfaces.omg as interfaces;
+use tests/fixtures/entry/program.omg as entry_fixture;
 use calling_policy_requests.omg as policies;
 use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
-use {compiler_foundation}/semantic-records/identity.omg as abi_identity;
-use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {psi_artifact_wire}/operation_evidence.omg as oevd;
 
 public data CodecTestBufs {
@@ -76,40 +78,7 @@ machine require_ok(
 machine sample_digest(
     fill: u8
 ) -> [u8; 32] {
-    [
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill
-    ]
+    |entry_fixture|::sample_digest(fill)
 }
 
 machine sample_psi_id(
@@ -345,6 +314,14 @@ public machine test_manifest_and_closed_module_custody(
     require_ok(|cm|::closed_same_custody(@inv_a, @inv_a));
     require_ok(!|cm|::closed_same_custody(@inv_a, @inv_b));
     require_ok(!|cm|::closed_same_custody(@local_m, @inv_a));
+
+    let missing_owner: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: true, owner_token: 0 };
+    let invalid: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, missing_owner, 0, 4);
+    require_ok(|cm|::require_portable_scope(@invalid) == |cm|::CLOSED_ERR_NOT_PORTABLE);
+    require_ok(|cm|::require_invocation_scope(@invalid) == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
+    require_ok(!|cm|::closed_same_custody(@invalid, @invalid));
+    require_ok(|cm|::closed_host_admit(invalid, 0).status == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
+    require_ok(|cm|::closed_contained_admit(invalid, 0).status == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
 }
 
 public machine test_entry_receipt_and_application_custody(
@@ -821,6 +798,132 @@ public machine test_public_contracts(
             _ -> false
         }
     }
+}
+
+public machine test_publish_fixed_scalar_array(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let n_elem: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Word");
+    let n_pair: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Pair");
+    let word: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let unit_v: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() };
+    bufs.input.structural_types[0] = |canon|::make_primitive_scalar_type_spec(
+        1,
+        n_elem,
+        9,
+        |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64 }
+    );
+    bufs.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: 2,
+        name_start: n_pair,
+        name_len: 9,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        target_type: 1,
+        array_length: 2,
+        ..
+    };
+    bufs.input.structural_type_count = 2;
+    bufs.input.structural_places[0] = |canon|::PublishedStructuralPlace {
+        place_id: 1,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_OPERATION_RESULT, id_a: 3, id_b: 2, .. }
+    };
+    bufs.input.structural_place_count = 1;
+    bufs.input.struct_op_results[0] = |canon|::PublishedStructOpResult {
+        place_id: 1,
+        structural_type: 2,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    bufs.input.struct_op_result_count = 1;
+    bufs.input.struct_ids[0] = 1;
+    bufs.input.struct_ids[1] = 2;
+    bufs.input.struct_id_count = 2;
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0,
+        count_a: 2,
+        ..
+    };
+    bufs.input.struct_op_count = 1;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        kind: |scalar|::INTEGER_CONSTANT,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: word },
+        constant: 5,
+        ..
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2,
+        kind: |scalar|::INTEGER_CONSTANT,
+        result: |scalar|::ScalarValue { id: 2, scalar_type: word },
+        constant: 42,
+        ..
+    };
+    bufs.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: unit_v,
+        constant: 0,
+        ..
+    };
+    bufs.input.op_count = 3;
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1,
+        first_op: 0,
+        op_count: 3,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    bufs.input.blocks.count = 1;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(17u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: unit_v,
+        structural_place_count: 1,
+        ..
+    };
+    bufs.input.machine_count = 1;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+    let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(tables.machines[0].body.structural_place_count == 1 && tables.machines[0].body.operation_count == 3);
+
+    bufs.input.structural_places[0].kind.id_a = 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_places[0].kind.id_a = 3;
+    bufs.input.struct_ops[0].count_a = 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_ops[0].count_a = 2;
+    bufs.input.struct_ids[1] = 7;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_ids[1] = 2;
+    bufs.input.ops[1].result.scalar_type = |scalar|::unsigned_type(32);
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
 
 public machine test_scalar_leaf_program(
@@ -1384,6 +1487,79 @@ machine unit_program(
     bufs.input.machine_count = 1u64;
 }
 
+// Consecutive Rust --emit-psi OperationRows for 2^64, 2^65, i128::MIN,
+// 2^64 - 1 as i128, and -1i8. Artifact SHA-256
+// 1a64a84648ea1767d777f3914f5b2a040408a5b9807163bec6e238bb478b23c2.
+public machine test_publish_integer_constant_words(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    let unsigned: |scalar|::ScalarType = |scalar|::unsigned_type(128);
+    let signed: |scalar|::ScalarType = |scalar|::signed_type(128);
+    bufs.input.ops[0] = |scalar|::integer_constant(1, |scalar|::ScalarValue { id: 1, scalar_type: unsigned }, 0, 1);
+    bufs.input.ops[1] = |scalar|::integer_constant(2, |scalar|::ScalarValue { id: 2, scalar_type: unsigned }, 0, 2);
+    bufs.input.ops[2] = |scalar|::integer_constant(3, |scalar|::ScalarValue { id: 3, scalar_type: signed }, 0, 9223372036854775808u64);
+    bufs.input.ops[3] = |scalar|::integer_constant(4, |scalar|::ScalarValue { id: 4, scalar_type: signed }, 18446744073709551615u64, 0);
+    bufs.input.ops[4] = |scalar|::ScalarOperation {
+        id: 5,
+        kind: |scalar|::INTEGER_CONSTANT,
+        result: |scalar|::ScalarValue { id: 5, scalar_type: |scalar|::signed_type(8) },
+        constant: 18446744073709551615u64,
+        ..
+    };
+    bufs.input.op_count = 5;
+    bufs.input.blocks.rows[0].op_count = 5;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(published.ok && published.written <= bufs.artifact.length);
+    require_ok(contains_slice(
+        @bufs.artifact[..published.written],
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x80\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x80\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x80\0\x04\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x02\x01\x08\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0"
+    ));
+}
+
+public machine test_physical_entry_storage(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    let address_start: u64 = |canon|::push_name_bytes(@mutable bufs.input, "named(name(address))");
+    let result_start: u64 = |canon|::push_name_bytes(@mutable bufs.input, "named(name(i32))");
+    let before: u64 = bufs.input.name_len;
+    let address_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: address_start, len: 20 };
+    mutable key: |entry_signatures|::Signature = |entry_signatures|::Signature {
+        physical: true,
+        id: 7,
+        parameter_count: 2,
+        requirement: address_span,
+        application: address_span,
+        result_type: |ssw|::ByteSpan { start: result_start, len: 16 },
+        ..
+    };
+    key.parameters[0] = |entry_signatures|::Parameter { identity: 17, type_name: address_span };
+    key.parameters[1] = |entry_signatures|::Parameter {
+        identity: 19,
+        type_name: |ssw|::ByteSpan { start: address_start, len: 19 }
+    };
+    require_ok(!|canon|::append_physical_abi(@mutable bufs.input, key));
+    require_ok(bufs.input.name_len == before && bufs.input.structural_type_count == 0);
+    require_ok(bufs.input.interfaces.calling.abi_count == 0 && bufs.input.interfaces.calling.parameter_count == 0);
+    key.parameters[1].type_name = address_span;
+    require_ok(|canon|::append_physical_abi(@mutable bufs.input, key));
+    require_ok(!|canon|::append_physical_abi(@mutable bufs.input, key));
+    require_ok(bufs.input.structural_type_count == 2 && bufs.input.interfaces.calling.parameter_count == 2);
+    require_ok(bufs.input.interfaces.calling.abis[0].result_type == 1 && bufs.input.interfaces.calling.abis[0].parameters.count == 2);
+    require_ok(bufs.input.structural_types[0].primitive_scalar.sub_tag == |places|::INT_WIRE_SIGNED && bufs.input.structural_types[0].primitive_scalar.width_bits == 32);
+    require_ok(bufs.input.structural_types[1].primitive_scalar.sub_tag == |places|::INT_WIRE_ADDRESS && bufs.input.structural_types[1].primitive_scalar.width_bits == 64);
+    require_ok(bufs.input.interfaces.calling.parameters[0].identity == 17 && bufs.input.interfaces.calling.parameters[1].identity == 19);
+    require_ok(bufs.input.interfaces.calling.parameters[0].access == |decl_tags|::ACCESS_OWNED && bufs.input.interfaces.calling.parameters[0].structural_type == 2
+        && bufs.input.interfaces.calling.parameters[1].structural_type == 2);
+}
+
 public machine test_canonical_entry_contracts(
     bufs: @mutable PublishTestBufs
 )
@@ -1391,34 +1567,23 @@ public machine test_canonical_entry_contracts(
     crashes? Trap
 {
     unit_program(bufs);
-    // SharedSurface with local identities App and Entry, one receiver,
-    // no type arguments, lifetime arguments, requirements or methods.
-    let surface: [u8; 54] = "\x02\0\0\0\x02\0\0\0\x03\0\0\0App\x05\0\0\0Entry\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
-    bufs.input.interfaces.schema_count = 1;
-    let declaration: |ssw|::ByteSpan = text(@mutable bufs.input, "Entry");
-    let application: |ssw|::ByteSpan = text(@mutable bufs.input, "App");
-    let data_span: |ssw|::ByteSpan = text(@mutable bufs.input, @surface[..]);
-    bufs.input.interfaces.schemas[0] = |interfaces|::ServiceSchema {
-        declaration: declaration,
-        application: application,
-        surface: data_span,
-        custody: |publication|::custody_package(sample_digest(17))
-    };
-    let linux: |ssw|::ByteSpan = text(@mutable bufs.input, "linux_x86_64");
-    let windows: |ssw|::ByteSpan = text(@mutable bufs.input, "windows_x86_64");
-    bufs.input.interfaces.entry_count = 2;
-    bufs.input.interfaces.entries[0] = |interfaces|::EntryContract {
-        target: linux,
-        machine_id: 1,
-        schema_index: 0,
-        physical_source_digest: sample_digest(7)
-    };
-    bufs.input.interfaces.entries[1] = |interfaces|::EntryContract {
-        target: windows,
-        machine_id: 1,
-        schema_index: 0,
-        physical_source_digest: sample_digest(9)
-    };
+    let before_names: u64 = bufs.input.name_len;
+    require_ok(!|canon|::append_toolchain_entry(
+        @mutable bufs.input,
+        "linux_x86_64",
+        sample_digest(7),
+        "Entry",
+        "App",
+        "truncated",
+        |entry_signatures|::Formals { .. },
+        |entry_signatures|::Formals { .. }
+    ));
+    require_ok(bufs.input.name_len == before_names && bufs.input.interfaces.entry_count == 0 && bufs.input.interfaces.schema_count == 0);
+    |entry_fixture|::add_contracts(@mutable bufs.input, sample_digest(7), sample_digest(9));
+    let linux: |ssw|::ByteSpan = bufs.input.interfaces.entries[0].target;
+    let windows: |ssw|::ByteSpan = bufs.input.interfaces.entries[1].target;
+    let declaration: |ssw|::ByteSpan = bufs.input.interfaces.schemas[0].declaration;
+    let application: |ssw|::ByteSpan = bufs.input.interfaces.schemas[0].application;
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(published.ok && published.written > 0 && bufs.scratch.metadata.entry_custody_count == 1);
     require_ok(selected(bufs, published.written, "linux_x86_64"));
@@ -1426,44 +1591,9 @@ public machine test_canonical_entry_contracts(
     require_ok(!selected(bufs, published.written, "linux_aarch64"));
     require_ok(!selected(bufs, published.written, ""));
     require_ok(!executable(bufs, published.written));
-    let requirement: |ssw|::ByteSpan = text(@mutable bufs.input, "Entry::call");
-    let reason: |ssw|::ByteSpan = text(@mutable bufs.input, "no policy");
-    let operand: |ssw|::ByteSpan = text(@mutable bufs.input, "T");
-    // Framed FNV-1a of Entry::call, App and the type operand T at ordinal zero.
-    let signature: u64 = 9667183479448375686u64;
-    bufs.input.interfaces.calling.operand_count = 1;
-    bufs.input.interfaces.calling.operands[0] = |abi_identity|::CallingStaticOperandView {
-        ordinal: 0u32,
-        kind: 0u8,
-        id_start: operand.start,
-        id_len: operand.len
-    };
-    bufs.input.interfaces.calling.abi_count = 1;
-    bufs.input.interfaces.calling.abis[0] = |policies|::Abi {
-        id: signature,
-        requirement: requirement,
-        application: application,
-        operands: |policies|::Range { first: 0, count: 1 },
-        ..
-    };
-    bufs.input.interfaces.calling.request_count = 1;
-    bufs.input.interfaces.calling.requests[0] = |policies|::Request {
-        declaration: declaration,
-        custody: |publication|::custody_package(sample_digest(17)),
-        display_name: declaration,
-        instances: |policies|::Range { first: 0, count: 1 },
-        ..
-    };
-    bufs.input.interfaces.calling.instance_count = 1;
-    bufs.input.interfaces.calling.instances[0] = |policies|::Instance {
-        application: application,
-        declaration: 1u32,
-        machine_id: 1,
-        signatures: |policies|::Range { first: 0, count: 1 },
-        ..
-    };
-    bufs.input.interfaces.calling.signature_count = 1;
-    bufs.input.interfaces.calling.signatures[0] = signature;
+    |entry_fixture|::add_calling(@mutable bufs.input);
+    let reason: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "no policy");
+    let signature: u64 = bufs.input.interfaces.calling.signatures[0];
     let supplied: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(supplied.ok && bufs.scratch.metadata.calling_custody_count == 1 && executable(bufs, supplied.written));
     bufs.input.interfaces.calling.request_count = 2;
@@ -1543,14 +1673,6 @@ public machine test_canonical_entry_contracts(
         crashes? Trap
     {
         require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    }
-
-    machine text(
-        input: @mutable |canon|::CanonicalPublishInput,
-        value: @[u8]
-    ) -> |ssw|::ByteSpan {
-        let start: u64 = |canon|::push_name_bytes(input, value);
-        |ssw|::ByteSpan { start: start, len: value.length }
     }
 
     machine selected(
@@ -2185,7 +2307,7 @@ public machine test_canonical_publish_crash_routes(
     require_ok(pub_res.ok && art_len > 35u64 && art_len <= 8192u64);
     mutable graph: |scope|::ScalarGraph;
     read_published_graph(@bufs.artifact[..art_len], 2, @mutable graph);
-    require_ok(graph.obligation_owner_count == 1 && !graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
+    require_ok(graph.obligation_owner_count == 2 && graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
     mutable prof: [u8; 256];
     require_ok(
         match |si|::read_with_arguments(
@@ -2199,7 +2321,7 @@ public machine test_canonical_publish_crash_routes(
                 let prof_len: u64 = |si|::observation_profile(@summary, @bufs.parameters[..], @mutable prof[..]);
                 // 114 bytes (1 bool param, unit result) + 26 bytes for 1 OBS_GROUP_CRASH_EDGE row = 140 bytes.
                 summary.count == 2u64 && summary.machines[0u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP && summary.machines[1u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP
-                    && prof_len == 140u64
+                    && bufs.operations[0].constant == (|scalar|::CRASH_MASK_TRAP as u64) && prof_len == 140u64
             },
             _ -> false
         }
@@ -2211,7 +2333,7 @@ public machine test_canonical_publish_crash_routes(
     let used: u64 = twice.written;
     require_ok(twice.ok && used <= 8192);
     read_published_graph(@bufs.artifact[..used], 2, @mutable graph);
-    require_ok(graph.obligation_owner_count == 1 && !graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
+    require_ok(graph.obligation_owner_count == 2 && graph.rows[0].owns_obligations && graph.rows[1].owns_obligations);
     bufs.input.blocks.rows[2].exit = |scalar|::ScalarExit::ReturnUnit { edge: 3 };
 
     // Negative twin 1: caller omits CRASH_MASK_TRAP while calling a Trap-crashing callee -> refused.
@@ -2231,22 +2353,12 @@ public machine test_canonical_publish_crash_routes(
         }
     );
 
-    // Negative twin 2: guard crashes Trap with crash_mask = 0 (undeclared crash) -> refused.
+    // Restore the caller. A reachable undeclared crash in the callee
+    // must fail during publication, before inspection can see an artifact.
+    bufs.input.machines[0].promises.crash_mask = |scalar|::CRASH_MASK_TRAP;
     bufs.input.machines[1u64].promises.crash_mask = 0u8;
     let bad_guard: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-    let bad_guard_len: u64 = bad_guard.written;
-    require_ok(
-        bad_guard.ok && bad_guard_len <= 8192u64 && match |si|::read_with_arguments(
-                @bufs.artifact[0u64..bad_guard_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.parameters[..],
-                @mutable bufs.operations[..],
-                @mutable bufs.arguments[..]
-            ) {
-            |si|::Inspection::Program { summary as _ } -> false,
-            _ -> true
-        }
-    );
+    require_ok(!bad_guard.ok && bad_guard.written == 0);
 }
 
 public machine test_canonical_publish_structural_types_and_native_layouts(
@@ -2319,6 +2431,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 1u64,
         name_start: n_f_x,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
     };
@@ -2326,6 +2439,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 2u64,
         name_start: n_f_flag,
         name_len: 4u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Scalar { value: wire_bool }
     };
@@ -2333,6 +2447,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         id: 1u64,
         name_start: n_f_inner,
         name_len: 5u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Structural { type_id: 2u64 }
     };
@@ -2364,6 +2479,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
         first_field: 0u64,
         field_count: 0u64,
@@ -2383,6 +2499,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_RECORD_PACKED,
         first_field: 0u64,
         field_count: 2u64,
@@ -2402,6 +2519,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_FIXED_ARRAY,
         first_field: 0u64,
         field_count: 0u64,
@@ -2421,6 +2539,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_REFERENCE,
         first_field: 0u64,
         field_count: 0u64,
@@ -2440,6 +2559,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_SUM,
         first_field: 0u64,
         field_count: 0u64,
@@ -2479,6 +2599,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_REFERENCE,
         first_field: 0u64,
         field_count: 0u64,
@@ -2498,6 +2619,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_REFERENCE,
         first_field: 0u64,
         field_count: 0u64,
@@ -2509,7 +2631,77 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         array_length: 0u64,
         primitive_scalar: wire_u32
     };
-    bufs.input.structural_type_count = 7u64;
+    // BuildPlan.arguments is an element view whose elements are borrowed byte views.
+    let n_bytes: u64 = |canon|::push_name_bytes(@mutable bufs.input, "@[u8]");
+    let n_args: u64 = |canon|::push_name_bytes(@mutable bufs.input, "@[@[u8]]");
+    let n_mut_bytes: u64 = |canon|::push_name_bytes(@mutable bufs.input, "@mutable [u8]");
+    bufs.input.structural_types[7] = |canon|::PublishedStructuralTypeSpec {
+        id: 8u64,
+        name_start: n_bytes,
+        name_len: 5u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_BYTE_SEQUENCE,
+        target_access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    bufs.input.structural_types[8] = |canon|::PublishedStructuralTypeSpec {
+        id: 9u64,
+        name_start: n_args,
+        name_len: 8u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_ELEMENT_VIEW,
+        target_type: 8u64,
+        target_access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    bufs.input.structural_types[9] = |canon|::PublishedStructuralTypeSpec {
+        id: 12u64,
+        name_start: n_mut_bytes,
+        name_len: 13u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        shape_tag: |stype|::TAG_BYTE_SEQUENCE,
+        target_access: |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+        has_target_access: true,
+        ..
+    };
+    // The byte field retains its carrier identity. The list is a structural field.
+    let n_request: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Request");
+    let n_identifier: u64 = |canon|::push_name_bytes(@mutable bufs.input, "identifier");
+    let n_arguments: u64 = |canon|::push_name_bytes(@mutable bufs.input, "arguments");
+    bufs.input.structural_fields[3] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_identifier,
+        name_len: 10u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        inline_carrier: 8u64,
+        field_type: |sfield|::FieldType::ByteSequence {
+            carrier: |canon|::borrowed_byte_carrier(|sfield|::TAG_ACCESS_SHARED_BORROW)
+        }
+    };
+    bufs.input.structural_fields[4] = |canon|::PublishedStructuralField {
+        id: 2u64,
+        name_start: n_arguments,
+        name_len: 9u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        inline_carrier: 0u64,
+        field_type: |sfield|::FieldType::Structural { type_id: 9u64 }
+    };
+    bufs.input.structural_field_count = 5u64;
+    bufs.input.structural_types[10] = |canon|::PublishedStructuralTypeSpec {
+        id: 13u64,
+        name_start: n_request,
+        name_len: 7u64,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 3u64,
+        field_count: 2u64,
+        ..
+    };
+    bufs.input.structural_type_count = 11u64;
+    bufs.input.structural_types[1].has_erased_lifetimes = true;
+    bufs.input.structural_types[4].has_erased_lifetimes = true;
 
     let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let art_len: u64 = pub_res.written;
@@ -2528,7 +2720,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
     let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable ids[..], @mutable tables);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
-    require_ok(module.counts.structural_type_count == 7u64 && module.counts.structural_referent_count == 2u64 && module.counts.native_layout_record_count == 1u64
+    require_ok(module.counts.structural_type_count == 11u64 && module.counts.structural_referent_count == 2u64 && module.counts.native_layout_record_count == 2u64
         && module.counts.target_layout_application_count == 0u64 && module.counts.machine_count == 1u64);
 
     require_ok(tables.structural_types[0].header.type_id == 1u64 && tables.structural_types[0].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
@@ -2544,6 +2736,9 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         && tables.structural_types[5].target_type == 10u64);
     require_ok(tables.structural_types[6].header.type_id == 7u64 && tables.structural_types[6].header.shape.shape_tag == |stype|::TAG_REFERENCE
         && tables.structural_types[6].target_type == 11u64 && tables.structural_types[6].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW);
+    require_ok(tables.structural_types[1].header.has_erased_lifetimes && tables.structural_types[4].header.has_erased_lifetimes);
+    require_ok(!tables.structural_types[0].header.has_erased_lifetimes && !tables.structural_types[10].header.has_erased_lifetimes);
+    require_borrowed_byte_views(sem_bytes, @tables);
 
     require_ok(tables.structural_referents[0].referent_id == 10u64 && tables.structural_referents[0].foreign_descriptor && !tables.structural_referents[0].abstract_opaque);
     require_ok(tables.structural_referents[1].referent_id == 11u64 && !tables.structural_referents[1].foreign_descriptor && tables.structural_referents[1].abstract_opaque);
@@ -2574,6 +2769,10 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     bufs.input.structural_types[3].target_access = |sfield|::TAG_ACCESS_OWNED;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.structural_types[3].target_access = |sfield|::TAG_ACCESS_SHARED_BORROW;
+
+    bufs.input.structural_types[0].has_erased_lifetimes = true;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[0].has_erased_lifetimes = false;
 
     // Negative twin 3: Sum with 0 cases refuses.
     bufs.input.structural_types[4].case_count = 0u64;
@@ -2618,6 +2817,75 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     bufs.input.structural_types[2].target_type = 10u64;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.structural_types[2].target_type = 2u64;
+
+    // A borrowed byte view needs explicit readable access and matching multiplicity.
+    bufs.input.structural_types[7].has_target_access = false;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].has_target_access = true;
+    bufs.input.structural_types[7].target_access = |sfield|::TAG_ACCESS_OWNED;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].target_access = |sfield|::TAG_ACCESS_WRITE_ONLY_BORROW;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].target_access = |sfield|::TAG_ACCESS_MUTABLE_BORROW;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].target_access = |sfield|::TAG_ACCESS_SHARED_BORROW;
+    bufs.input.structural_types[7].array_length = 8u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_types[7].array_length = 0u64;
+
+    // Missing, non-byte, and mutable carrier links cannot stand in for shared bytes.
+    bufs.input.structural_fields[3].inline_carrier = 0u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 9u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 12u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 8u64;
+    bufs.input.structural_fields[3].field_type = |sfield|::FieldType::ByteSequence {
+        carrier: |canon|::borrowed_byte_carrier(|sfield|::TAG_ACCESS_MUTABLE_BORROW)
+    };
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 0u64;
+    bufs.input.structural_fields[3].field_type = |sfield|::FieldType::Structural { type_id: 8u64 };
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+machine require_borrowed_byte_views(
+    sem_bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables
+)
+    crashes? Trap
+{
+    let shared_start: u64 = tables.structural_types[7].header.shape.offset;
+    let shared_end: u64 = tables.structural_types[7].payload_end;
+    require_ok(tables.structural_types[7].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && shared_start <= shared_end && shared_end <= sem_bytes.length
+        && slices_eq(@sem_bytes[shared_start..shared_end], "\x01\x02"));
+    require_ok(tables.structural_types[8].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && tables.structural_types[8].target_type == 8u64
+        && tables.structural_types[8].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW);
+    let mutable_start: u64 = tables.structural_types[9].header.shape.offset;
+    let mutable_end: u64 = tables.structural_types[9].payload_end;
+    require_ok(tables.structural_types[9].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && mutable_start <= mutable_end && mutable_end <= sem_bytes.length
+        && slices_eq(@sem_bytes[mutable_start..mutable_end], "\x01\x03"));
+    mutable fields: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: tables.structural_types[10].header.shape.offset };
+    let count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable fields, sem_bytes, 1u64);
+    require_ok(count.status == 0u8 && count.value == 2u64);
+    mutable identifier: |sfield|::FieldDeclaration;
+    require_ok(|sfield|::decode_field(sem_bytes, fields.offset, @mutable identifier) == 0u8);
+    require_ok(
+        identifier.header.has_inline_carrier && identifier.header.inline_carrier == 8u64 && match identifier.field_type {
+            |sfield|::FieldType::ByteSequence { carrier } ->
+                carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW,
+            _ -> false
+        }
+    );
+    mutable arguments: |sfield|::FieldDeclaration;
+    require_ok(|sfield|::decode_field(sem_bytes, identifier.end, @mutable arguments) == 0u8);
+    require_ok(
+        !arguments.header.has_inline_carrier && match arguments.field_type {
+            |sfield|::FieldType::Structural { type_id } -> type_id == 9u64,
+            _ -> false
+        }
+    );
 }
 
 public machine test_canonical_publish_domains_and_services(
@@ -2677,6 +2945,7 @@ public machine test_canonical_publish_domains_and_services(
         id: 1u64,
         name_start: n_f_x,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
     };
@@ -2699,6 +2968,7 @@ public machine test_canonical_publish_domains_and_services(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
         first_field: 0u64,
         field_count: 0u64,
@@ -2718,6 +2988,7 @@ public machine test_canonical_publish_domains_and_services(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_RECORD_PACKED,
         first_field: 0u64,
         field_count: 1u64,
@@ -2737,6 +3008,7 @@ public machine test_canonical_publish_domains_and_services(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_REFERENCE,
         first_field: 0u64,
         field_count: 0u64,
@@ -3150,6 +3422,7 @@ public machine test_canonical_publish_boundary_machines(
         id: 1u64,
         name_start: n_f_x,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
     };
@@ -3162,6 +3435,7 @@ public machine test_canonical_publish_boundary_machines(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
         first_field: 0u64,
         field_count: 0u64,
@@ -3181,6 +3455,7 @@ public machine test_canonical_publish_boundary_machines(
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape_tag: |stype|::TAG_RECORD_PACKED,
         first_field: 0u64,
         field_count: 1u64,
@@ -3724,6 +3999,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             id: 1u64,
                             name_start: f0,
                             name_len: 2u64,
+                            inline_carrier: 0u64,
                             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
                             field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
                         };
@@ -3731,6 +4007,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             id: 2u64,
                             name_start: f1,
                             name_len: 2u64,
+                            inline_carrier: 0u64,
                             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
                             field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
                         };
@@ -3738,6 +4015,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             id: 3u64,
                             name_start: f2,
                             name_len: 2u64,
+                            inline_carrier: 0u64,
                             relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
                             field_type: |sfield|::FieldType::Scalar { value: wire_u32 }
                         };
@@ -3749,6 +4027,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                             owns_linear_claim: false,
                             no_code_affine_cleanup: false,
                             descriptor_cleanup: false,
+                            has_erased_lifetimes: false,
                             shape_tag: |stype|::TAG_RECORD_PACKED,
                             first_field: ff,
                             field_count: 3u64,
@@ -3831,6 +4110,7 @@ public machine test_canonical_publish_scalar_spec_helpers(
         id: 1u64,
         name_start: n_f0,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |canon|::field_type_scalar(sp_f32)
     };
@@ -3838,6 +4118,7 @@ public machine test_canonical_publish_scalar_spec_helpers(
         id: 2u64,
         name_start: n_f1,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |canon|::field_type_scalar(sp_f64)
     };
@@ -3845,6 +4126,7 @@ public machine test_canonical_publish_scalar_spec_helpers(
         id: 3u64,
         name_start: n_f2,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |canon|::field_type_scalar(sp_addr)
     };
@@ -4655,6 +4937,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         id: 1u64,
         name_start: n_fx,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: u32_field
     };
@@ -4662,6 +4945,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         id: 2u64,
         name_start: n_fy,
         name_len: 1u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: u32_field
     };
@@ -4669,6 +4953,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         id: 3u64,
         name_start: n_fval,
         name_len: 3u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: u32_field
     };
@@ -4676,6 +4961,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
         id: 4u64,
         name_start: n_fpair,
         name_len: 4u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: |sfield|::FieldType::Structural { type_id: 1u64 }
     };
@@ -4831,8 +5117,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
         place_id: 15u64,
         kind: |places|::StructuralPlaceWire {
             tag: |places|::PLACE_OPERATION_RESULT,
-            id_a: 3u64,
-            id_b: 30u64,
+            id_a: 20u64,
+            id_b: 1u64,
             ..
         }
     };
@@ -5321,6 +5607,28 @@ public machine test_canonical_publish_structural_machines_and_ops(
     };
     require_ok(inspected_and_reported);
 
+    // Operation 20 establishes type 1 at place 15. A different producer,
+    // another declared type, or a matching place outside the owner cannot substitute.
+    bufs.input.structural_places[5].kind.id_a = 30;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_places[5].kind.id_a = 20;
+    bufs.input.structural_places[5].kind.id_b = 2;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_places[5].kind.id_b = 1;
+    bufs.input.struct_op_results[3].multiplicity = |decl_tags|::MULTIPLICITY_LINEAR;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_op_results[3].multiplicity = |decl_tags|::MULTIPLICITY_AFFINE;
+
+    bufs.input.structural_places[9] = bufs.input.structural_places[5];
+    bufs.input.structural_places[9].place_id = 16;
+    bufs.input.structural_place_count = 10;
+    bufs.input.machines[1].structural_place_count = 3;
+    bufs.input.struct_op_results[3].place_id = 16;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_op_results[3].place_id = 15;
+    bufs.input.machines[1].structural_place_count = 2;
+    bufs.input.structural_place_count = 9;
+
     // Negative twin 1: unknown attachment structural type ID fails closed.
     bufs.input.machines[0].attachment_type = 99u64;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
@@ -5416,6 +5724,7 @@ public machine test_canonical_publish_conditional_structural_edges(
         id: 1u64,
         name_start: n_fval,
         name_len: 3u64,
+        inline_carrier: 0u64,
         relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
         field_type: u32_field
     };
@@ -5496,8 +5805,8 @@ public machine test_canonical_publish_conditional_structural_edges(
         place_id: 11u64,
         kind: |places|::StructuralPlaceWire {
             tag: |places|::PLACE_OPERATION_RESULT,
-            id_a: 1u64,
-            id_b: 2u64,
+            id_a: 2u64,
+            id_b: 1u64,
             ..
         }
     };
@@ -5875,6 +6184,209 @@ public trait CanonicalPublishSealTests {
         crashes? Trap;
 }
 
+// Rust omega --emit-psi on let r = 7u64 (or -7i64), let a = 23,
+// then a+r, a-r, a*r, a-a and a+a. Each FNV-1a covers the complete
+// PSIOEVD payload from the goal through the proof root, excluding the
+// machine and obligation IDs and the trailing 32-byte seal digest.
+public machine test_arithmetic_evidence_matches_rust(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let i: |scalar|::ScalarType = |scalar|::signed_type(64);
+    let a: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 23, .. };
+    let seven: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 7, .. };
+    let negative: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 7, .. };
+    let max: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 18446744073709551615u64, .. };
+    let min: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 9223372036854775808u64, .. };
+    |canon|::reset_publish_input(@mutable bufs.input);
+    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 1, a, seven, 451, 1918983675694759883u64);
+    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, a, seven, 451, 8250376028953457483u64);
+    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, u, 1, a, seven, 451, 9963467990211028007u64);
+    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 2, a, a, 34, 4510648217532945025u64);
+    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 2, a, a, 344, 12097171629147734306u64);
+    |canon|::reset_publish_input(@mutable bufs.input);
+    check(@mutable bufs.input, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, i, 1, a, negative, 945, 1341464432039064625u64);
+    check(@mutable bufs.input, 2, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, i, 1, a, negative, 945, 409907065264500574u64);
+    check(@mutable bufs.input, 3, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, i, 1, a, negative, 945, 6305155239590801483u64);
+    check(@mutable bufs.input, 4, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, i, 2, a, a, 34, 4510648217532945025u64);
+    check(@mutable bufs.input, 5, |sop_enc|::OP_EXACT_INTEGER_ADD, i, 2, a, a, 778, 12461815869399363646u64);
+    |canon|::reset_publish_input(@mutable bufs.input);
+
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 1, u, u, max, seven));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, 2, 1, u, u, seven, a));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, 2, 1, u, u, max, max));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 1, i, i, min, negative));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 2, u, u, seven, a));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 1, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, 2, 1, i, u, seven, a));
+    require_ok(bufs.input.evidence_seal_count == 0 && bufs.input.evidence_payload_len == 0);
+
+    machine check(
+        input: @mutable |canon|::CanonicalPublishInput,
+        obligation: u64,
+        op: u8,
+        ty: |scalar|::ScalarType,
+        rhs: u64,
+        left: |evidence|::OperandFact,
+        right: |evidence|::OperandFact,
+        size: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        let start: u64 = input.evidence_payload_len;
+        require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, obligation, op, 2, rhs, ty, ty, left, right));
+        let end: u64 = input.evidence_payload_len;
+        transition {
+            start > end || end > input.evidence_payload_bytes.length -> {
+                crash Trap;
+            },
+            _ -> {
+                require_ok(end - start == size);
+                require_ok(fingerprint(@input.evidence_payload_bytes[start..end], 0, 14695981039346656037u64) == expected);
+            }
+        }
+    }
+    machine fingerprint(
+        payload: @[u8],
+        at: u64,
+        hash: u64
+    ) -> u64
+        requires at <= payload.length
+        terminates by payload.length - at
+    {
+        transition at < payload.length {
+            true -> fingerprint(payload, at + 1, (hash ^ (payload[at] as u64)) *% 1099511628211u64),
+            false -> hash
+        }
+    }
+}
+
+// Rust omega --emit-psi, machine 2, obligation 1 in the first PSIOEVD record.
+// div(x: u64) -> u64 { x / 7u64 } and div(x: i64) -> i64 { x / -7i64 }.
+// The producer can choose a different proof of the same typed goal.
+public machine test_division_goal_matches_rust_and_requires_a_witness(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let i: |scalar|::ScalarType = |scalar|::signed_type(64);
+    let unknown: |evidence|::OperandFact = |canon|::operand_fact_unknown();
+    let seven: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_mag: 7, .. };
+    let negative: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 7, .. };
+    let zero: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, .. };
+    let minus_one: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 1, .. };
+    let minimum: |evidence|::OperandFact = |evidence|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 9223372036854775808u64, .. };
+    |canon|::reset_publish_input(@mutable bufs.input);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, u, u, unknown, seven));
+    expect_goal(
+        @bufs.input.evidence_payload_bytes[..],
+        "\x01\x00\x00\x00\x06\x01\x00\x00\x00\x03\x02\x40\x00\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x02\x40\x00",
+        0
+    );
+    |canon|::reset_publish_input(@mutable bufs.input);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, i, i, unknown, negative));
+    expect_goal(
+        @bufs.input.evidence_payload_bytes[..],
+        "\x06\x00\x00\x00\x06\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x01\x00\x00\x00\x03\x01\x40\x00\x01\xfe\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x06\x01\x00\x00\x00\x03\x01\x40\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x06\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x01\x00\x00\x00\x03\x01\x40\x00\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x06\x01\x00\x00\x00\x03\x01\x40\x00\x01\x01\x00\x00\x00\x00\x00\x00\x80\xff\xff\xff\xff\xff\xff\xff\xff\x01\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x07\x02\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x0a\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x04\x00\x00\x00",
+        0
+    );
+
+    |canon|::reset_publish_input(@mutable bufs.input);
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        i,
+        i,
+        unknown,
+        minus_one
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_REMAINDER,
+        1,
+        3,
+        i,
+        i,
+        minimum,
+        minus_one
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE, 1, 3, i, i, seven, zero));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, i, u, seven, seven));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, 255, 1, 3, i, i, seven, seven));
+    require_ok(bufs.input.evidence_seal_count == 0 && bufs.input.evidence_payload_len == 0);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_REMAINDER, 1, 3, i, i, zero, minus_one));
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        2,
+        |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE,
+        1,
+        3,
+        i,
+        i,
+        minimum,
+        minus_one
+    ));
+    let bit: |scalar|::ScalarType = |scalar|::signed_type(1);
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        3,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        bit,
+        bit,
+        minus_one,
+        minus_one
+    ));
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        3,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        bit,
+        bit,
+        zero,
+        minus_one
+    ));
+    require_ok(bufs.input.evidence_seal_count == 3);
+
+    machine expect_goal(
+        actual: @[u8],
+        expected: @[u8],
+        index: u64
+    )
+        requires index <= expected.length
+        terminates by expected.length - index
+        crashes? Trap
+    {
+        transition {
+            index == expected.length -> {},
+            index >= actual.length -> {
+                crash Trap;
+            },
+            actual[index] != expected[index] -> {
+                crash Trap;
+            },
+            _ -> expect_goal(actual, expected, index + 1)
+        }
+    }
+}
+
 public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     bufs: @mutable PublishTestBufs
 )
@@ -5922,7 +6434,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     // constant-operand proof DAGs, and bounded-interval proof DAGs.
     let u32_ty: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
     let i32_ty: |scalar|::ScalarType = |scalar|::signed_type(32u16);
-    let c_pos_a: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let c_pos_a: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: true,
         has_bounds: true,
         lo_neg: 0u8,
@@ -5930,7 +6442,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 10u64
     };
-    let c_pos_b: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let c_pos_b: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: true,
         has_bounds: true,
         lo_neg: 0u8,
@@ -5938,7 +6450,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 20u64
     };
-    let c_shift: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let c_shift: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: true,
         has_bounds: true,
         lo_neg: 0u8,
@@ -5946,7 +6458,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 3u64
     };
-    let c_neg: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let c_neg: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: true,
         has_bounds: true,
         lo_neg: 1u8,
@@ -5954,7 +6466,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 1u8,
         hi_mag: 5u64
     };
-    let b_zero_7: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let b_zero_7: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: false,
         has_bounds: true,
         lo_neg: 0u8,
@@ -5962,7 +6474,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 7u64
     };
-    let b_pos_2_12: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let b_pos_2_12: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: false,
         has_bounds: true,
         lo_neg: 0u8,
@@ -5970,7 +6482,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 12u64
     };
-    let b_neg_8_1: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let b_neg_8_1: |evidence|::OperandFact = |evidence|::OperandFact {
         is_const: false,
         has_bounds: true,
         lo_neg: 1u8,
@@ -5978,12 +6490,38 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 1u8,
         hi_mag: 1u64
     };
-    let unknown: |canon|::PublishedOperandFact = |canon|::operand_fact_unknown();
+    let unknown: |evidence|::OperandFact = |canon|::operand_fact_unknown();
 
-    // 1-4: unknown-operand fallback
-    require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 1u64, |sop_enc|::OP_EXACT_INTEGER_ADD, 1u64, 2u64, u32_ty, u32_ty));
+    // Division requires a real premise even when the policy permits overflow.
+    require_ok(!|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 1u64, |sop_enc|::OP_EXACT_INTEGER_ADD, 1u64, 2u64, u32_ty, u32_ty));
+    require_ok(bufs.input.evidence_seal_count == 0 && bufs.input.evidence_payload_len == 0);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_MULTIPLY,
+        1,
+        2,
+        u32_ty,
+        u32_ty,
+        c_pos_a,
+        c_pos_b
+    ));
     require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 2u64, |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT, 1u64, 2u64, u32_ty, u32_ty));
-    require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 3u64, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1u64, 2u64, u32_ty, u32_ty));
+    require_ok(!|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 3u64, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1u64, 2u64, u32_ty, u32_ty));
+    require_ok(bufs.input.evidence_seal_count == 2);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        3,
+        |sop_enc|::OP_SATURATING_INTEGER_REMAINDER,
+        1,
+        2,
+        u32_ty,
+        u32_ty,
+        unknown,
+        c_pos_a
+    ));
     require_ok(|canon|::canonical_push_runtime_index_seal(@mutable bufs.input, 1u64, 4u64, 1u64, u32_ty, 16u64));
     // 5-7: concrete const add (distinct & same operand) and signed subtract
     require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
@@ -6093,7 +6631,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         2u64,
         i32_ty,
         i32_ty,
-        unknown,
+        b_pos_2_12,
         b_neg_8_1
     ));
     // 14-16: runtime index const, lo=0 interval, lo>0 interval
@@ -6117,7 +6655,14 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         program_fingerprint: pub_res.fingerprint
     };
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 1000000u64, used: 0u64 };
-    let receipt: |oevd|::Receipt = |oevd|::read(@bufs.artifact[ev_start..ev_start + ev_len], identity, @mutable bufs.scratch.identity_slots[..], @mutable work);
+    mutable links: [|oevd|::GoalLink; 32];
+    let receipt: |oevd|::Receipt = |oevd|::read(
+        @bufs.artifact[ev_start..ev_start + ev_len],
+        identity,
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable links[..],
+        @mutable work
+    );
     require_ok(
         match receipt {
             |oevd|::Receipt::Intact { seal_count } -> seal_count == 16u64,
@@ -6137,6 +6682,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
                         @bufs.artifact[ev_start..ev_start + ev_len],
                         identity,
                         @mutable bufs.scratch.identity_slots[..],
+                        @mutable links[..],
                         @mutable work2
                     );
                     bufs.artifact[tamper_idx] = bufs.artifact[tamper_idx] ^ 1u8;

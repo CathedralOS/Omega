@@ -14,6 +14,8 @@ public const INVALID_U32: u32 = 4294967295u32;
 public const CARRIER_TWO: u8 = 0u8;
 public const CARRIER_INT: u8 = 1u8;
 
+public const CARRIER_FLOAT: u8 = 2u8;
+
 public const TK_TWO_ZERO: u8 = 0u8;
 public const TK_TWO_ONE: u8 = 1u8;
 public const TK_ATOM: u8 = 2u8;
@@ -30,6 +32,10 @@ public const TK_LE: u8 = 12u8;
 public const TK_SIGMA: u8 = 13u8;
 public const TK_EMPTY: u8 = 14u8;
 public const TK_LAM: u8 = 15u8;
+public const TK_FST: u8 = 16u8;
+public const TK_FLOAT_LITERAL: u8 = 17u8;
+// Values above i64::MAX use the same row size and store the low 63 bits.
+public const TK_HIGH_UNSIGNED: u8 = 18u8;
 
 public const SAT_OPEN: u8 = 0u8;
 public const SAT_REFUTED_EMPTY: u8 = 1u8;
@@ -558,6 +564,121 @@ machine record_rw_memo(
     };
 }
 
+public machine intern_unsigned(
+    arena: @mutable TransportArena,
+    value: u64
+) -> u32
+    reaches none
+{
+    let kind: u8 = match value > 9223372036854775807u64 {
+        true -> TK_HIGH_UNSIGNED,
+        false -> TK_INT_LIT
+    };
+    let low: u64 = value & 9223372036854775807u64;
+    arena_intern(arena, TermRow { kind: kind, carrier: CARRIER_INT, a: 0u32, b: 0u32, c: 0u32, int_val: low as i64 })
+}
+
+machine is_integer_literal(
+    row: TermRow
+) -> bool {
+    row.carrier == CARRIER_INT && (row.kind == TK_INT_LIT || (row.kind == TK_HIGH_UNSIGNED && row.int_val >= 0i64))
+}
+
+// Float literals carry a raw integer term in a and the meaning in b.
+// Only the raw component can reduce a bits projection after substitution.
+public machine closed_integer(
+    arena: @TransportArena,
+    term: u32
+) -> u32
+    reaches none
+{
+    transition {
+        term >= arena.term_count || term >= 128u32 -> INVALID_U32,
+        _ -> {
+            let projection: TermRow = arena.terms[term as u64];
+            let source: u32 = projection.a;
+            transition {
+                is_integer_literal(projection) -> term,
+                projection.kind != TK_FST || projection.carrier != CARRIER_INT || source >= arena.term_count || source >= 128u32 -> INVALID_U32,
+                _ -> {
+                    let literal: TermRow = arena.terms[source as u64];
+                    let bits: u32 = literal.a;
+                    transition {
+                        literal.kind != TK_FLOAT_LITERAL || literal.carrier != CARRIER_FLOAT || bits >= arena.term_count || bits >= 128u32 -> INVALID_U32,
+                        _ -> {
+                            let first: TermRow = arena.terms[bits as u64];
+                            match is_integer_literal(first) && first.int_val >= 0i64 {
+                                true -> bits,
+                                false -> INVALID_U32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine closed_order_contradicts(
+    arena: @TransportArena,
+    left: u32,
+    right: u32,
+    strict: bool
+) -> bool
+    reaches none
+{
+    let lower: u32 = closed_integer(arena, left);
+    let upper: u32 = closed_integer(arena, right);
+    transition {
+        lower >= 128u32 || upper >= 128u32 -> false,
+        _ -> {
+            let first: TermRow = arena.terms[lower as u64];
+            let last: TermRow = arena.terms[upper as u64];
+            transition {
+                first.kind != last.kind -> first.kind == TK_HIGH_UNSIGNED,
+                strict -> first.int_val >= last.int_val,
+                _ -> first.int_val > last.int_val
+            }
+        }
+    }
+}
+
+// Rebuild the rewritten term and its one-hole context using the same
+// child order. Unary projections leave the unused fields intact.
+machine rebuild_children(
+    arena: @mutable TransportArena,
+    row: TermRow,
+    children: @[u32],
+    start: u64,
+    arity: u32
+) -> u32
+    requires start <= 65536u64
+    reaches none
+{
+    transition {
+        arity == 0u32 || arity > 3u32 || start >= children.length -> INVALID_U32,
+        _ -> {
+            mutable rebuilt: TermRow = row;
+            rebuilt.a = children[start];
+            transition {
+                arity == 1u32 -> arena_intern(arena, rebuilt),
+                start + 1u64 >= children.length -> INVALID_U32,
+                _ -> {
+                    rebuilt.b = children[start + 1u64];
+                    transition {
+                        arity == 2u32 -> arena_intern(arena, rebuilt),
+                        start + 2u64 >= children.length -> INVALID_U32,
+                        _ -> {
+                            rebuilt.c = children[start + 2u64];
+                            arena_intern(arena, rebuilt)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 data RwWorkItem [copy] {
     is_close: bool;
     orig: u32;
@@ -598,115 +719,40 @@ machine replacement_context_stack(
                     let item: RwWorkItem = work[top_w as u64];
                     match item.is_close {
                         true -> {
-                            let ar: u32 = item.arity as u32;
-                            match item.orig >= a.term_count || item.orig >= 128u32 || done_len < ar {
+                            let arity: u32 = item.arity as u32;
+                            match item.orig >= a.term_count || item.orig >= 128u32 || done_len < arity {
                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                 _ -> {
-                                    let base: u32 = done_len - ar;
+                                    let base: u32 = done_len - arity;
                                     let row: TermRow = a.terms[item.orig as u64];
-                                    let b0: u64 = base as u64;
-                                    let b1: u64 = b0 + 1u64;
-                                    let b2: u64 = b0 + 2u64;
-                                    match ar == 3u32 {
-                                        true ->
-                                            match base <= 65536u32 && b0 < done_rw.length && b1 < done_rw.length && b2 < done_rw.length && b0 < done_ctx.length
-                                                    && b1 < done_ctx.length && b2 < done_ctx.length {
-                                                false -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
-                                                true -> {
-                                                    let rw: u32 = arena_intern(
+                                    let start: u64 = base as u64;
+                                    match base > 65536u32 || start >= done_rw.length || start >= done_ctx.length {
+                                        true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
+                                        false -> {
+                                            let rewritten: u32 = rebuild_children(a, row, done_rw, start, arity);
+                                            let context: u32 = rebuild_children(a, row, done_ctx, start, arity);
+                                            match rewritten == INVALID_U32 || context == INVALID_U32 {
+                                                true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
+                                                _ -> {
+                                                    record_rw_memo(memo, memo_len, item.orig, item.depth, rewritten, context);
+                                                    done_rw[start] = rewritten;
+                                                    done_ctx[start] = context;
+                                                    replacement_context_stack(
                                                         a,
-                                                        TermRow {
-                                                            kind: row.kind,
-                                                            carrier: row.carrier,
-                                                            a: done_rw[b0],
-                                                            b: done_rw[b1],
-                                                            c: done_rw[b2],
-                                                            int_val: row.int_val
-                                                        }
-                                                    );
-                                                    let ct: u32 = arena_intern(
-                                                        a,
-                                                        TermRow {
-                                                            kind: row.kind,
-                                                            carrier: row.carrier,
-                                                            a: done_ctx[b0],
-                                                            b: done_ctx[b1],
-                                                            c: done_ctx[b2],
-                                                            int_val: row.int_val
-                                                        }
-                                                    );
-                                                    match rw == INVALID_U32 || ct == INVALID_U32 {
-                                                        true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
-                                                        _ -> {
-                                                            record_rw_memo(memo, memo_len, item.orig, item.depth, rw, ct);
-                                                            done_rw[b0] = rw;
-                                                            done_ctx[b0] = ct;
-                                                            replacement_context_stack(
-                                                                a,
-                                                                from,
-                                                                to,
-                                                                memo,
-                                                                memo_len,
-                                                                work,
-                                                                done_rw,
-                                                                done_ctx,
-                                                                top_w,
-                                                                base + 1u32,
-                                                                rem_expands
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        _ ->
-                                            match base <= 65536u32 && b0 < done_rw.length && b1 < done_rw.length && b0 < done_ctx.length && b1 < done_ctx.length {
-                                                false -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
-                                                true -> {
-                                                    let rw: u32 = arena_intern(
-                                                        a,
-                                                        TermRow {
-                                                            kind: row.kind,
-                                                            carrier: row.carrier,
-                                                            a: done_rw[b0],
-                                                            b: done_rw[b1],
-                                                            c: row.c,
-                                                            int_val: row.int_val
-                                                        }
-                                                    );
-                                                    let ct: u32 = arena_intern(
-                                                        a,
-                                                        TermRow {
-                                                            kind: row.kind,
-                                                            carrier: row.carrier,
-                                                            a: done_ctx[b0],
-                                                            b: done_ctx[b1],
-                                                            c: row.c,
-                                                            int_val: row.int_val
-                                                        }
-                                                    );
-                                                    match rw == INVALID_U32 || ct == INVALID_U32 {
-                                                        true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
-                                                        _ -> {
-                                                            record_rw_memo(memo, memo_len, item.orig, item.depth, rw, ct);
-                                                            done_rw[b0] = rw;
-                                                            done_ctx[b0] = ct;
-                                                            replacement_context_stack(
-                                                                a,
-                                                                from,
-                                                                to,
-                                                                memo,
-                                                                memo_len,
-                                                                work,
-                                                                done_rw,
-                                                                done_ctx,
-                                                                top_w,
-                                                                base + 1u32,
-                                                                rem_expands
-                                                            )
-                                                        }
-                                                    }
+                                                        from,
+                                                        to,
+                                                        memo,
+                                                        memo_len,
+                                                        work,
+                                                        done_rw,
+                                                        done_ctx,
+                                                        top_w,
+                                                        base + 1u32,
+                                                        rem_expands
+                                                    )
                                                 }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -731,11 +777,12 @@ machine replacement_context_stack(
                                         _ ->
                                             match item.orig == from {
                                                 true -> {
+                                                    let hole_carrier: u8 = a.terms[item.orig as u64].carrier;
                                                     let hole: u32 = arena_intern(
                                                         a,
                                                         TermRow {
                                                             kind: TK_VAR,
-                                                            carrier: CARRIER_TWO,
+                                                            carrier: hole_carrier,
                                                             a: item.depth,
                                                             b: 0u32,
                                                             c: 0u32,
@@ -836,6 +883,40 @@ machine replacement_context_stack(
                                                                         done_rw,
                                                                         done_ctx,
                                                                         top_w + 4u32,
+                                                                        done_len,
+                                                                        rem_expands - 1u32
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        16u8 -> {
+                                                            let close_index: u64 = top_w as u64;
+                                                            let child_index: u64 = close_index + 1u64;
+                                                            match child_index >= work.length || top_w > 62u32 || rem_expands == 0u32 {
+                                                                true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
+                                                                _ -> {
+                                                                    work[close_index] = RwWorkItem {
+                                                                        is_close: true,
+                                                                        orig: item.orig,
+                                                                        depth: item.depth,
+                                                                        arity: 1u8
+                                                                    };
+                                                                    work[child_index] = RwWorkItem {
+                                                                        is_close: false,
+                                                                        orig: row.a,
+                                                                        depth: item.depth,
+                                                                        arity: 0u8
+                                                                    };
+                                                                    replacement_context_stack(
+                                                                        a,
+                                                                        from,
+                                                                        to,
+                                                                        memo,
+                                                                        memo_len,
+                                                                        work,
+                                                                        done_rw,
+                                                                        done_ctx,
+                                                                        top_w + 2u32,
                                                                         done_len,
                                                                         rem_expands - 1u32
                                                                     )
@@ -1295,16 +1376,8 @@ machine check_order_pair_inner(
                                     match strict && x == r2.b {
                                         true -> SAT_REFUTED_ORDER_CYCLE,
                                         _ ->
-                                            match x < a.term_count && x < 128u32 && r2.b < a.term_count && r2.b < 128u32 {
-                                                true -> {
-                                                    let rx: TermRow = a.terms[x as u64];
-                                                    let rd: TermRow = a.terms[r2.b as u64];
-                                                    match rx.kind == TK_INT_LIT && rd.kind == TK_INT_LIT && ((strict && rx.int_val >= rd.int_val)
-                                                            || (!strict && rx.int_val > rd.int_val)) {
-                                                        true -> SAT_REFUTED_CLOSED_ORDER,
-                                                        _ -> SAT_OPEN
-                                                    }
-                                                },
+                                            match closed_order_contradicts(a, x, r2.b, strict) {
+                                                true -> SAT_REFUTED_CLOSED_ORDER,
                                                 _ -> SAT_OPEN
                                             }
                                     },

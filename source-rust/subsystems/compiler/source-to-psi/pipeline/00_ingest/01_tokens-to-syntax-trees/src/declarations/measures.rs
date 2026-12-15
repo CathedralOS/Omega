@@ -1,4 +1,4 @@
-use crate::expressions::parse::{ListKind, parse_ranking_list};
+use crate::expressions::parse::{ListKind, parse_expression_list};
 use crate::parameters::callable::{parse_optional_parameters, parse_optional_return_type};
 use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
 use syntax_trees::SyntaxTrees;
@@ -33,7 +33,7 @@ pub(crate) fn parse_measure_definition<'tokens, 'source>(
         measure.return_type = return_type;
         (ListKind::Computed, input)
     };
-    let (body, input) = parse_ranking_list(syntax_trees, input, kind)?;
+    let (body, input) = parse_expression_list(syntax_trees, input, kind)?;
     measure.body = body;
     measure.token_count = body_start_tokens.saturating_sub(input.len());
     Ok((measure, input))

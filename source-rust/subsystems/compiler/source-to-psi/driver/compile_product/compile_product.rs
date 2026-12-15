@@ -620,6 +620,9 @@ fn prepare_lower_and_check_with_mode(
         };
         // Release `PreparedProduct`'s extra handles and lowering-only dependency
         // tables before Stage 06 allocates its checking structures.
+        drop(current.source);
+        drop(current.dependencies);
+        drop(current.demanded);
         let PreparedProduct {
             provider_defaults,
             cohort_entries,

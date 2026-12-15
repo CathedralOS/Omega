@@ -101,6 +101,27 @@ public machine read_u64_le(
     }
 }
 
+machine validate_kinds_step(
+    bytes: @[u8],
+    src_start: u64,
+    count: u64,
+    idx: u64
+) -> bool
+    requires src_start <= bytes.length
+    requires count <= bytes.length - src_start
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match bytes[src_start + idx] > 5u8 {
+                true -> false,
+                false -> validate_kinds_step(bytes, src_start, count, idx + 1u64)
+            }
+    }
+}
+
 machine copy_kinds_step(
     bytes: @[u8],
     src_start: u64,
@@ -138,16 +159,25 @@ public machine decode_reach_parameter_kinds(
     match cnt.ok {
         false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
         true -> {
+            let base: u64 = cnt.next_offset;
             let count: u64 = cnt.value as u64;
             match count == 0u64 {
-                true -> KindsDecodeResult { ok: true, count: 0u64, next_offset: cnt.next_offset },
+                true -> KindsDecodeResult { ok: true, count: 0u64, next_offset: base },
                 false ->
-                    match cnt.next_offset <= bytes.length && cnt.next_offset <= 4294967295u64 && count <= bytes.length - cnt.next_offset && count <= out.length {
+                    match base <= bytes.length {
                         false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
                         true ->
-                            match copy_kinds_step(bytes, cnt.next_offset, count, 0u64, out) {
-                                true -> KindsDecodeResult { ok: true, count: count, next_offset: cnt.next_offset + count },
-                                false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset }
+                            match count <= bytes.length - base && base <= 0xffffffffffffffffu64 - count && count <= out.length {
+                                false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
+                                true ->
+                                    match validate_kinds_step(bytes, base, count, 0u64) {
+                                        false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
+                                        true ->
+                                            match copy_kinds_step(bytes, base, count, 0u64, out) {
+                                                true -> KindsDecodeResult { ok: true, count: count, next_offset: base + count },
+                                                false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset }
+                                            }
+                                    }
                             }
                     }
             }

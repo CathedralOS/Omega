@@ -7,7 +7,6 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/float_spelling.omg as floats;
-use {psi_tokens}/keywords.omg;
 
 public data Result [copy] {
     case Parsed(value: |spans|::PageHandle);
@@ -18,38 +17,6 @@ public data Result [copy] {
 machine needs_typing(
 ) -> Result {
     Result::Parsed { value: |spans|::PageHandle { .. } }
-}
-
-// Use the validated literal span. The FloatSpelling default format is
-// not a suffix, and a trailing exponent does not land the literal.
-data FloatSuffix [copy] {
-    case Anonymous;
-    case F32;
-    case F64;
-}
-
-machine float_suffix(
-    source: @[u8],
-    spelling: @|floats|::FloatSpelling
-) -> FloatSuffix {
-    let start: u64 = spelling.span_start as u64;
-    let end: u64 = spelling.span_end as u64;
-    let n: u64 = spelling.owned_len;
-    transition {
-        spelling.kind == |floats|::FLOAT_KIND_SOURCE_BACKED && start + 3 < end && end <= source.length -> suffix_kind(@source[end - 3..end]),
-        spelling.kind == |floats|::FLOAT_KIND_OWNED && n > 3 && n <= spelling.owned_bytes.length -> suffix_kind(@spelling.owned_bytes[n - 3..n]),
-        _ -> FloatSuffix::Anonymous
-    }
-}
-
-machine suffix_kind(
-    suffix: @[u8]
-) -> FloatSuffix {
-    transition {
-        |keywords|::lexeme_equals(suffix, "f32") -> FloatSuffix::F32,
-        |keywords|::lexeme_equals(suffix, "f64") -> FloatSuffix::F64,
-        _ -> FloatSuffix::Anonymous
-    }
 }
 
 machine shown_operand(
@@ -106,14 +73,15 @@ public machine initializer_shown_type(
                     }
                 },
                 |values|::ExpressionNode::Float { spelling } -> {
-                    transition float_suffix(source, @spelling) {
-                        FloatSuffix::Anonymous -> Result::Anonymous,
-                        FloatSuffix::F32 -> named(@mutable tables.type_references, value.generation, region, "f32"),
-                        FloatSuffix::F64 -> named(@mutable tables.type_references, value.generation, region, "f64")
+                    transition |floats|::landing(@spelling, @tables.text, source) {
+                        |floats|::FloatLanding::Invalid -> Result::Incomplete,
+                        |floats|::FloatLanding::Anonymous -> Result::Anonymous,
+                        |floats|::FloatLanding::F32 -> named(@mutable tables.type_references, value.generation, region, "f32"),
+                        |floats|::FloatLanding::F64 -> named(@mutable tables.type_references, value.generation, region, "f64")
                     }
                 },
                 |values|::ExpressionNode::Binary { .. } -> {
-                    transition wholly_anonymous(source, @tables.expressions, first, index) {
+                    transition wholly_anonymous(source, tables, first, index) {
                         true -> Result::Anonymous,
                         false -> needs_typing()
                     }
@@ -129,27 +97,27 @@ public machine initializer_shown_type(
 // typing question, even if the other operands are anonymous literals.
 machine wholly_anonymous(
     source: @[u8],
-    expressions: @|values|::ExpressionTable,
+    tables: @|trees|::SyntaxTreeTables,
     index: u64,
     end: u64
 ) -> bool
-    requires index <= end && end <= expressions.nodes.length
+    requires index <= end && end <= tables.expressions.nodes.length
     terminates by end - index
 {
     transition index == end {
         true -> true,
         false -> {
-            let node: |values|::ExpressionNode = expressions.nodes[index];
+            let node: |values|::ExpressionNode = tables.expressions.nodes[index];
             let anonymous: bool = match node {
                 |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
-                |values|::ExpressionNode::Float { spelling } -> float_suffix(source, @spelling) in FloatSuffix::Anonymous,
+                |values|::ExpressionNode::Float { spelling } -> |floats|::landing(@spelling, @tables.text, source) in |floats|::FloatLanding::Anonymous,
                 |values|::ExpressionNode::Unary { .. } -> true,
                 |values|::ExpressionNode::Binary { .. } -> true,
                 _ -> false
             };
             transition anonymous {
                 false -> false,
-                true -> wholly_anonymous(source, expressions, index + 1, end)
+                true -> wholly_anonymous(source, tables, index + 1, end)
             }
         }
     }

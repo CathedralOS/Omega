@@ -93,7 +93,7 @@ impl EncodedImportProgram {
             }
             return Ok(());
         }
-        let mut to_append = Vec::new();
+        let mut to_append: Vec<usize> = Vec::new();
         for (index, entry) in other.imports.iter().enumerate() {
             if let Some(existing) = self
                 .imports
@@ -103,10 +103,14 @@ impl EncodedImportProgram {
                 if existing != entry {
                     return Err("one import identity has different encoded bodies");
                 }
-            } else if !to_append
+            } else if let Some(&seen) = to_append
                 .iter()
-                .any(|&seen: &usize| other.imports[seen].identity == entry.identity)
+                .find(|&&seen| other.imports[seen].identity == entry.identity)
             {
+                if other.imports[seen] != *entry {
+                    return Err("one import identity has different encoded bodies");
+                }
+            } else {
                 to_append.push(index);
             }
         }
@@ -179,10 +183,18 @@ mod tests {
 
         let c = sample_import(b"CloseHandle", 3);
         let mut conflicting = EncodedImportProgram::empty(NativeTarget::windows_x64());
-        conflicting.imports.push(c);
+        conflicting.imports.push(c.clone());
         conflicting.imports.push(b_conflict);
         assert!(left.join(&conflicting).is_err());
         // Must remain unchanged on error.
+        assert_eq!(left.imports.len(), 2);
+
+        // Conflicting duplicates within `other` itself must also fail atomically.
+        let c_conflict = sample_import(b"CloseHandle", 7);
+        let mut intra_conflicting = EncodedImportProgram::empty(NativeTarget::windows_x64());
+        intra_conflicting.imports.push(c);
+        intra_conflicting.imports.push(c_conflict);
+        assert!(left.join(&intra_conflicting).is_err());
         assert_eq!(left.imports.len(), 2);
     }
 }

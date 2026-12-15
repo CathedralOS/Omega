@@ -513,7 +513,8 @@ machine check_imports_and_calls(
                                                 }
                                             }
                                         };
-                                        match c.field_byte_width != foreign_field_byte_width(c.kind) {
+                                        let expected_width: u8 = foreign_field_byte_width(c.kind);
+                                        match expected_width == 0u8 || c.field_byte_width != expected_width {
                                             true -> ERR_FOREIGN_FIELD_BYTE_WIDTH_MISMATCH,
                                             _ -> {
                                                 let w: u64 = c.field_byte_width as u64;

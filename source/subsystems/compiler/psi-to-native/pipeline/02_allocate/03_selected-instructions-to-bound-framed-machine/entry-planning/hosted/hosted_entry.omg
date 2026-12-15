@@ -80,6 +80,7 @@ public const X86_TPL_LINUX_WRITE_CHECK: u64 = 15u64;
 public const X86_TPL_LINUX_WRITE_START: u64 = 16u64;
 public const X86_TPL_OBSERVER_SUCCESS: u64 = 17u64;
 public const X86_TPL_OBSERVER_FAILURE: u64 = 18u64;
+public const X86_TPL_WINDOWS_EXIT_STATUS_ZERO: u64 = 19u64;
 
 public const A64_TPL_SAVE_STACK_LINK: u64 = 0u64;
 public const A64_TPL_SWITCH_STACK: u64 = 1u64;
@@ -110,6 +111,7 @@ public const A64_TPL_WIN_CHECK_WRITTEN: u64 = 25u64;
 public const A64_TPL_WIN_OBS_SUCCESS: u64 = 26u64;
 public const A64_TPL_WIN_OBS_FAILURE: u64 = 27u64;
 public const A64_TPL_WIN_RESTORE_AND_RETURN: u64 = 28u64;
+public const A64_TPL_WINDOWS_EXIT_STATUS_ZERO: u64 = 29u64;
 
 public const REG_X86_RAX: u64 = 0u64;
 public const REG_X86_RCX: u64 = 1u64;
@@ -228,7 +230,7 @@ public machine target_arch(
 public machine returns_to_loader(
     target: u64
 ) -> bool {
-    target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64
+    target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64
 }
 
 machine push_op(
@@ -457,12 +459,16 @@ public machine compute_runtime_order(
 ) -> RuntimeOrderResult
     requires storage_count <= storage.length
 {
-    match storage_count > maximum || maximum > 8u64 || storage_count > slots_out.length {
+    match storage_count > maximum || maximum > 8u64 {
         true -> RuntimeOrderResult { status: STATUS_RECEIVER_EXCEEDS_REGISTERS, len: 0u64 },
-        false -> {
-            _ = init_slots_step(slots_out, 0u64, storage_count);
-            runtime_order_step(storage, 0u64, storage_count, slots_out)
-        }
+        false ->
+            match storage_count > slots_out.length {
+                true -> RuntimeOrderResult { status: STATUS_CAPACITY_EXCEEDED, len: 0u64 },
+                false -> {
+                    _ = init_slots_step(slots_out, 0u64, storage_count);
+                    runtime_order_step(storage, 0u64, storage_count, slots_out)
+                }
+            }
     }
 }
 
@@ -471,47 +477,11 @@ machine plan_loader(
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult {
-    match target_arch(target) == ARCH_AARCH64 {
+    // A foreign call can leave Windows worker threads running. Returning from
+    // the raw PE entry ends only this thread; exit after the body cleans up (#16042).
+    match target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64 {
         true -> {
-            let ret: bool = returns_to_loader(target);
-            let r0: EmitStepResult = match ret {
-                true -> push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME),
-                false -> EmitStepResult { status: STATUS_OK, op_count: op_count }
-            };
-            match r0.status == STATUS_OK {
-                false -> r0,
-                true -> {
-                    let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_BODY, 0u64);
-                    match r1.status == STATUS_OK {
-                        false -> r1,
-                        true -> {
-                            match ret {
-                                true -> {
-                                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, A64_TPL_RESTORE_LOADER_FRAME);
-                                    match r2.status == STATUS_OK {
-                                        false -> r2,
-                                        true -> push_a64_fixed(ops, r2.op_count, A64_TPL_RETURN_ZERO)
-                                    }
-                                },
-                                false -> push_a64_fixed(ops, r1.op_count, A64_TPL_LINUX_EXIT_ZERO)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        false -> {
-            let bytes: u32 = match target == TARGET_WINDOWS_X64 {
-                true -> 40u32,
-                false -> {
-                    match target == TARGET_MACOS_X64 {
-                        true -> 8u32,
-                        false -> 0u32
-                    }
-                }
-            };
-            let r0: EmitStepResult = match bytes != 0u32 {
-                false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+            let r0: EmitStepResult = match target == TARGET_WINDOWS_X64 {
                 true ->
                     push_op(
                         ops,
@@ -523,10 +493,11 @@ machine plan_loader(
                             sym_kind: 0u64,
                             sym_index: 0u64,
                             addend: 0i64,
-                            bytes_or_val: bytes,
+                            bytes_or_val: 40u32,
                             flag: false
                         }
-                    )
+                    ),
+                false -> push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME)
             };
             match r0.status == STATUS_OK {
                 false -> r0,
@@ -535,39 +506,113 @@ machine plan_loader(
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
-                            let r2: EmitStepResult = match bytes != 0u32 {
-                                false -> r1,
-                                true ->
-                                    push_op(
-                                        ops,
-                                        r1.op_count,
-                                        HostedOpRow {
-                                            op_kind: OP_X86_STACK,
-                                            sub_kind: 0u64,
-                                            reg_id: 0u64,
-                                            sym_kind: 0u64,
-                                            sym_index: 0u64,
-                                            addend: 0i64,
-                                            bytes_or_val: bytes,
-                                            flag: true
-                                        }
-                                    )
+                            let r2: EmitStepResult = match target == TARGET_WINDOWS_X64 {
+                                true -> push_x86_fixed(ops, r1.op_count, X86_TPL_WINDOWS_EXIT_STATUS_ZERO),
+                                false -> push_a64_fixed(ops, r1.op_count, A64_TPL_WINDOWS_EXIT_STATUS_ZERO)
                             };
                             match r2.status == STATUS_OK {
                                 false -> r2,
+                                true -> push_call(ops, r2.op_count, SYM_IMPORT, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false ->
+            match target_arch(target) == ARCH_AARCH64 {
+                true -> {
+                    let ret: bool = returns_to_loader(target);
+                    let r0: EmitStepResult = match ret {
+                        true -> push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME),
+                        false -> EmitStepResult { status: STATUS_OK, op_count: op_count }
+                    };
+                    match r0.status == STATUS_OK {
+                        false -> r0,
+                        true -> {
+                            let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_BODY, 0u64);
+                            match r1.status == STATUS_OK {
+                                false -> r1,
                                 true -> {
-                                    let exit_tpl: u64 = match target == TARGET_LINUX_X64 {
-                                        true -> X86_TPL_LINUX_UNIT_EXIT_ZERO,
-                                        false -> X86_TPL_RETURN_ZERO
+                                    match ret {
+                                        true -> {
+                                            let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, A64_TPL_RESTORE_LOADER_FRAME);
+                                            match r2.status == STATUS_OK {
+                                                false -> r2,
+                                                true -> push_a64_fixed(ops, r2.op_count, A64_TPL_RETURN_ZERO)
+                                            }
+                                        },
+                                        false -> push_a64_fixed(ops, r1.op_count, A64_TPL_LINUX_EXIT_ZERO)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let bytes: u32 = match target == TARGET_MACOS_X64 {
+                        true -> 8u32,
+                        false -> 0u32
+                    };
+                    let r0: EmitStepResult = match bytes != 0u32 {
+                        false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
+                        true ->
+                            push_op(
+                                ops,
+                                op_count,
+                                HostedOpRow {
+                                    op_kind: OP_X86_STACK,
+                                    sub_kind: 0u64,
+                                    reg_id: 0u64,
+                                    sym_kind: 0u64,
+                                    sym_index: 0u64,
+                                    addend: 0i64,
+                                    bytes_or_val: bytes,
+                                    flag: false
+                                }
+                            )
+                    };
+                    match r0.status == STATUS_OK {
+                        false -> r0,
+                        true -> {
+                            let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_BODY, 0u64);
+                            match r1.status == STATUS_OK {
+                                false -> r1,
+                                true -> {
+                                    let r2: EmitStepResult = match bytes != 0u32 {
+                                        false -> r1,
+                                        true ->
+                                            push_op(
+                                                ops,
+                                                r1.op_count,
+                                                HostedOpRow {
+                                                    op_kind: OP_X86_STACK,
+                                                    sub_kind: 0u64,
+                                                    reg_id: 0u64,
+                                                    sym_kind: 0u64,
+                                                    sym_index: 0u64,
+                                                    addend: 0i64,
+                                                    bytes_or_val: bytes,
+                                                    flag: true
+                                                }
+                                            )
                                     };
-                                    push_x86_fixed(ops, r2.op_count, exit_tpl)
+                                    match r2.status == STATUS_OK {
+                                        false -> r2,
+                                        true -> {
+                                            let exit_tpl: u64 = match target == TARGET_LINUX_X64 {
+                                                true -> X86_TPL_LINUX_UNIT_EXIT_ZERO,
+                                                false -> X86_TPL_RETURN_ZERO
+                                            };
+                                            push_x86_fixed(ops, r2.op_count, exit_tpl)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -2081,12 +2126,19 @@ machine x86_template_effect(
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        _ -> StateEffectsMask {
+        18u64 -> StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: b_rax,
                 used_state: 0u16,
                 clobbered_state: 0u16
-            }
+            },
+        19u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: b_rcx,
+                used_state: 0u16,
+                clobbered_state: STATE_FLAGS
+            },
+        _ -> empty_effects()
     }
 }
 
@@ -2277,13 +2329,20 @@ machine a64_template_effect(
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        _ ->
+        28u64 ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64),
                 writes_mask: reg_bit(10u64) | reg_bit(29u64) | reg_bit(30u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_STACK_POINTER
-            }
+            },
+        29u64 -> StateEffectsMask {
+                reads_mask: 0u64,
+                writes_mask: reg_bit(0u64),
+                used_state: 0u16,
+                clobbered_state: 0u16
+            },
+        _ -> empty_effects()
     }
 }
 
@@ -2584,9 +2643,14 @@ public machine plan_hosted_entry(
                     }
                 }
             };
-            let import_count: u64 = match mode == MODE_RECEIVER && (target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64) {
+            let is_windows: bool = target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64;
+            let import_count: u64 = match mode == MODE_RECEIVER && is_windows {
                 true -> 5u64,
-                false -> 0u64
+                false ->
+                    match mode == MODE_LOADER_STACK && is_windows {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
             };
             let emitted: EmitStepResult = match mode {
                 0u64 -> plan_loader(target, ops_out, 0u64),

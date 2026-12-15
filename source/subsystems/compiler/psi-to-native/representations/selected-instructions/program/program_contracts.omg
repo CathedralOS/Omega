@@ -338,9 +338,29 @@ public machine contracts_init_empty(
     }
 }
 
+machine abi_rows_strictly_ordered(
+    abis: @[FunctionAbiContractRow; 16],
+    i: u64,
+    count: u64
+) -> bool
+    requires count <= MAX_CONTRACT_FUNCTIONS
+    requires i <= count
+    terminates by count - i
+{
+    transition i + 1u64 < count {
+        true -> {
+            transition abis[i].machine_id >= abis[i + 1u64].machine_id {
+                true -> false,
+                _ -> abi_rows_strictly_ordered(abis, i + 1u64, count)
+            }
+        },
+        _ -> true
+    }
+}
+
 // Binary-searches the ordered ABI roster for `machine_id`.
 // Returns the row index (< `contracts.function_count`) if found, or
-// `MAX_CONTRACT_FUNCTIONS` when absent.
+// `MAX_CONTRACT_FUNCTIONS` when absent or the ABI roster is unsorted.
 public machine contracts_find_function_abi(
     contracts: @SelectedProgramContracts,
     machine_id: u64
@@ -348,7 +368,7 @@ public machine contracts_find_function_abi(
     ensures result <= MAX_CONTRACT_FUNCTIONS
 {
     let count: u64 = contracts.function_count;
-    transition count <= MAX_CONTRACT_FUNCTIONS {
+    transition count <= MAX_CONTRACT_FUNCTIONS && abi_rows_strictly_ordered(@contracts.function_abis, 0u64, count) {
         true -> bsearch_abi_range(@contracts.function_abis, 0u64, count, machine_id, count),
         _ -> MAX_CONTRACT_FUNCTIONS
     }

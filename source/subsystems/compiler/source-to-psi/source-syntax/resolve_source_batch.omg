@@ -1,9 +1,12 @@
 // Stage 02 root dispatch shared by a single parsed file and the independent
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
 use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use source-syntax/foundation_import.omg as foundation;
+use source-syntax/natural_ranking.omg;
 use source-syntax/parse_source_batch.omg as batch;
 use {symbol_resolved_trees_source_inputs}/source_inputs.omg as file_inputs;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -28,7 +31,7 @@ public machine resolve_parsed_file(
         false -> {},
         true -> {
             mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
-            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, false, resolved);
+            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, PageOrigin::User, resolved);
             resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, false, resolved);
         }
     }
@@ -41,7 +44,7 @@ machine index_roots(
     root_index: u64,
     limit: u64,
     root_syms: @mutable [u32; |parser|::ROOT_ITEM_CAPACITY],
-    build_prelude: bool,
+    origin: PageOrigin,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -58,8 +61,11 @@ machine index_roots(
             let sym: u32 = match root_entry {
                 |parser|::Root::Data { item } ->
                     match item {
-                        |records|::DataItem::Definition { definition } ->
-                            |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved),
+                        |records|::DataItem::Definition { definition } -> {
+                            let id: u32 = |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved);
+                            index_vocabulary(source, origin, definition.name, id, resolved);
+                            id
+                        },
                         |records|::DataItem::Alias { definition } ->
                             |stage02_resolve|::index_type_alias(source, @roots.tables, definition, root_index as u32, resolved)
                     },
@@ -73,18 +79,61 @@ machine index_roots(
                     |stage02_resolve|::index_mathematical_definition(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Conformance { declaration } ->
                     |stage02_resolve|::index_conformance(source, @roots.tables, declaration, root_index as u32, resolved),
-                |parser|::Root::Trait { declaration } ->
-                    |stage02_resolve|::index_trait_declaration(source, @roots.tables, @roots.signatures, members, declaration, root_index as u32, resolved),
+                |parser|::Root::Trait { declaration } -> {
+                    let id: u32 = |stage02_resolve|::index_trait_declaration(
+                        source,
+                        @roots.tables,
+                        @roots.signatures,
+                        members,
+                        declaration,
+                        root_index as u32,
+                        resolved
+                    );
+                    index_vocabulary(source, origin, declaration.name, id, resolved);
+                    id
+                },
                 |parser|::Root::Capability { declaration } ->
                     |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
-                |parser|::Root::Machine { declaration } ->
-                    |stage02_resolve|::index_machine_declaration(source, @roots.tables, members, module_scope, declaration, root_index as u32, false, resolved),
+                |parser|::Root::Machine { declaration } -> {
+                    let machine_sym: u32 = |stage02_resolve|::index_machine_declaration(
+                        source,
+                        @roots.tables,
+                        members,
+                        module_scope,
+                        declaration,
+                        root_index as u32,
+                        false,
+                        resolved
+                    );
+                    match declaration.bodyless && !(origin in PageOrigin::User) && machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length {
+                        true -> {
+                            resolved.installed_machine_header[(machine_sym - 1) as u64] = true;
+                        },
+                        false -> {}
+                    };
+                    let installed: bool = match origin {
+                        PageOrigin::NaturalRankings { source_id } ->
+                            machine_sym > 0 && (machine_sym as u64) <= resolved.machine_name_spans.length && resolved.machine_name_spans[(machine_sym - 1) as u64].source_id == source_id,
+                        _ -> false
+                    };
+                    |natural_ranking|::check_supply(source, roots, @declaration, machine_sym, installed, resolved);
+                    // The installed vocabulary shares the entry scope, but its
+                    // machines belong to the toolchain just like named imports.
+                    match resolved.demand_imported_bodies && (module_scope != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude) && (!declaration.bodyless
+                            || declaration.boundary) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
+                        true -> {
+                            resolved.machine_bodies[(machine_sym - 1) as u64] = |rside|::MachineBody::Deferred;
+                        },
+                        false -> {}
+                    };
+                    machine_sym
+                },
                 |parser|::Root::Measure { declaration } -> |stage02_resolve|::index_measure(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
                 |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
             };
             root_syms[root_index] = sym;
-            match build_prelude && sym > 0 && (sym as u64) <= resolved.symbol_name.length {
+            match (origin in PageOrigin::BuildPrelude) && sym > 0 && (sym as u64) <= resolved.symbol_name.length {
                 false -> {},
                 true -> {
                     let slot: u64 = (sym - 1) as u64;
@@ -95,6 +144,15 @@ machine index_roots(
                     };
                     match {
                         !resolved.symbol_is_public[slot] || resolved.symbol_parent[slot] != |rside|::ROOT_SYMBOL || name == 0 -> {},
+                        resolved.symbol_kind[slot] == |rside|::KIND_DATA -> {
+                            resolved.build_prelude_data[slot] = true;
+                            match |rside|::name_equals(@resolved.names, name, "BuildPlan") {
+                                true -> {
+                                    resolved.build_plan = sym;
+                                },
+                                false -> {}
+                            };
+                        },
                         boundary && name == |rside|::lookup_name_id(@resolved.names, |ops|::selection_protocol_name()) -> {
                             resolved.selection_protocol = sym;
                         },
@@ -108,7 +166,7 @@ machine index_roots(
                     };
                 }
             };
-            index_roots(source, roots, members, root_index + 1u64, limit, root_syms, build_prelude, resolved)
+            index_roots(source, roots, members, root_index + 1u64, limit, root_syms, origin, resolved)
         },
         false -> {}
     }
@@ -135,7 +193,16 @@ machine resolve_roots(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } ->
-                            |stage02_resolve|::resolve_data_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved),
+                            |stage02_resolve|::resolve_data_types(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.parameters,
+                                @roots.clauses,
+                                definition,
+                                sym,
+                                resolved
+                            ),
                         |records|::DataItem::Alias { definition } ->
                             |stage02_resolve|::resolve_type_alias_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved)
                     },
@@ -163,17 +230,22 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Machine { declaration } -> {
                     |stage02_resolve|::resolve_machine_attachment(source, members, declaration, sym, toolchain, resolved);
-                    |stage02_resolve|::resolve_machine_body(
-                        source,
-                        @roots.tables,
-                        @roots.signatures,
-                        @roots.parameters,
-                        @roots.clauses,
-                        members,
-                        declaration,
-                        sym,
-                        resolved
-                    );
+                    match |rside|::body_deferred(resolved, sym) {
+                        true -> {},
+                        false -> {
+                            |stage02_resolve|::resolve_machine_body(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.parameters,
+                                @roots.clauses,
+                                members,
+                                declaration,
+                                sym,
+                                resolved
+                            );
+                        }
+                    };
                 },
                 _ -> {}
             };
@@ -238,10 +310,13 @@ public data ResolvedPage {
     root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
     static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_syms: [u32; |rside|::MAX_TYPE_SYMS];
+    local_syms: [u32; |rside|::MAX_LOCAL_SYMS];
+    result_owner: [u32; |rside|::MAX_EXPR_SYMS];
     expr_syms: [u32; |rside|::MAX_EXPR_SYMS];
     // The callee group includes private declarations. Restrict the
     // candidates on calls crossing a package instance boundary.
     call_routes: [|rside|::CallRoute; |rside|::MAX_EXPR_SYMS];
+    scalar_guarantee_owner: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
 }
 
@@ -341,7 +416,7 @@ machine visit(
                                 @pages[index].parsed.roots,
                                 @mutable bindings[index],
                                 resolved,
-                                page_origin(bytes, pages[index].file),
+                                page_origin(bytes, pages[index].file, indexing),
                                 indexing
                             ),
                         false -> false
@@ -361,28 +436,96 @@ machine visit(
 data PageOrigin [copy] {
     case User;
     case Toolchain;
+    case NaturalRankings(source_id: u64);
+    case Bundled(source_id: u64, file: u8);
     case BuildPrelude;
+    case PreludeModule;
     case BuildNamespace;
+}
+
+machine index_vocabulary(
+    source: @[u8],
+    origin: PageOrigin,
+    name: |syntax_ids|::Identifier,
+    symbol: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    match origin {
+        PageOrigin::Bundled { source_id, file } -> {
+            let start: u64 = name.source_span.span.start;
+            let end: u64 = name.source_span.span.end;
+            let id: u64 = symbol as u64;
+            match id > 0 && id <= resolved.core_vocabulary.length && name.source_span.source_id == source_id && start < end && end <= source.length {
+                true -> {
+                    resolved.core_vocabulary[id - 1] = |vocabulary|::core_vocabulary_classify_bundled(file, @source[start..end]);
+                },
+                false -> {}
+            };
+        },
+        _ -> {}
+    };
 }
 
 // Only the installed declaration page can own the Build selection protocol.
 // Imports and named prelude modules retain their ordinary toolchain origin.
 machine page_origin(
     bytes: @[u8],
-    file: |custody|::SourceFile
+    file: |custody|::SourceFile,
+    indexing: bool
 ) -> PageOrigin {
     let start: u64 = file.path.start;
     let len: u64 = file.path.len;
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_EXTERNAL_BINDING) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_EXTERNAL_BINDING
+            },
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_UNSAFE) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_UNSAFE
+            },
+        indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::NaturalRankings { source_id: file.source_id.index },
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,
         |custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: module_path.length }, module_path) -> PageOrigin::BuildNamespace,
-        len != |custody|::BUILD_PRELUDE_ROOT.length || start > bytes.length || len > bytes.length - start -> PageOrigin::Toolchain,
-        |custody|::is_build_prelude_path(@bytes[start..start + len]) -> PageOrigin::BuildPrelude,
+        start > bytes.length || len > bytes.length - start || !|custody|::is_build_prelude_path(@bytes[start..start + len]) -> PageOrigin::Toolchain,
+        len == |custody|::BUILD_PRELUDE_ROOT.length -> PageOrigin::BuildPrelude,
+        len > |custody|::BUILD_PRELUDE_ROOT.length -> PageOrigin::PreludeModule,
         _ -> PageOrigin::Toolchain
     }
+}
+
+public machine load_binding(
+    binding: @ResolvedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    resolved.active_module = binding.module_scope;
+    resolved.static_syms = binding.static_syms;
+    resolved.type_syms = binding.type_syms;
+    resolved.local_syms = binding.local_syms;
+    resolved.result_owner = binding.result_owner;
+    resolved.expr_syms = binding.expr_syms;
+    resolved.call_routes = binding.call_routes;
+    resolved.scalar_guarantee_owner = binding.scalar_guarantee_owner;
+    resolved.fact_syms = binding.fact_syms;
+}
+
+public machine save_binding(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    binding: @mutable ResolvedPage
+) {
+    binding.static_syms = resolved.static_syms;
+    binding.type_syms = resolved.type_syms;
+    binding.local_syms = resolved.local_syms;
+    binding.result_owner = resolved.result_owner;
+    binding.expr_syms = resolved.expr_syms;
+    binding.call_routes = resolved.call_routes;
+    binding.scalar_guarantee_owner = resolved.scalar_guarantee_owner;
+    binding.fact_syms = resolved.fact_syms;
 }
 
 machine visit_page(
@@ -414,7 +557,7 @@ machine visit_page(
             resolved.active_module = binding.module_scope;
             binding.source_id = id;
             binding.generation = generation;
-            index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms, origin in PageOrigin::BuildPrelude, resolved);
+            index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms, origin, resolved);
             match binding.module_scope == |rside|::ROOT_SYMBOL && resolved.has_file_selection {
                 true -> {
                     resolved.shared_end = resolved.symbol_count;
@@ -428,17 +571,10 @@ machine visit_page(
             resolved.active_module = binding.module_scope;
             resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms, 0, count, !(origin in PageOrigin::User), resolved);
             resolved.active_module = |rside|::ROOT_SYMBOL;
-            binding.static_syms = resolved.static_syms;
-            binding.type_syms = resolved.type_syms;
-            binding.expr_syms = resolved.expr_syms;
-            binding.call_routes = resolved.call_routes;
-            binding.fact_syms = resolved.fact_syms;
+            save_binding(resolved, binding);
             let empty: ResolvedPage = ResolvedPage { .. };
-            resolved.static_syms = empty.static_syms;
-            resolved.type_syms = empty.type_syms;
-            resolved.expr_syms = empty.expr_syms;
-            resolved.call_routes = empty.call_routes;
-            resolved.fact_syms = empty.fact_syms;
+            load_binding(@empty, resolved);
+            resolved.active_module = |rside|::ROOT_SYMBOL;
             true
         }
     }
@@ -466,6 +602,7 @@ public machine resolve_imported_with_entry(
         selection.shared_count > additional.length -> ModuleResult::InvalidPage { index: selection.shared_count },
         selection.namespace_count > selection.namespaces.length -> ModuleResult::Capacity,
         _ -> {
+            resolved.demand_imported_bodies = selection.demand_imported_bodies;
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
             allocate_scopes(bytes, additional, selection.shared_count, imports, bindings, resolved, 0);
@@ -480,11 +617,134 @@ public machine resolve_imported_with_entry(
                             let indexed: ModuleResult = pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, true, 0);
                             transition indexed in ModuleResult::Complete {
                                 false -> indexed,
-                                true -> pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, false, 0)
+                                true -> {
+                                    let result: ModuleResult = pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, false, 0);
+                                    transition result in ModuleResult::Complete && resolved.outstanding_bodies > 0 {
+                                        false -> result,
+                                        true -> {
+                                            let completed: ModuleResult = complete_bodies(bytes, additional, bindings, resolved, |rside|::MAX_SYMBOLS);
+                                            let empty: ResolvedPage = ResolvedPage { .. };
+                                            load_binding(@empty, resolved);
+                                            resolved.active_module = |rside|::ROOT_SYMBOL;
+                                            completed
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Revisiting a page restores its own syntax bindings. A resumed body
+    // can request a declaration earlier in the same page or another import.
+    // Every round completes at least one previously deferred machine.
+    machine complete_bodies(
+        bytes: @[u8],
+        pages: @[|batch|::ParsedSource],
+        bindings: @mutable [ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        fuel: u64
+    ) -> ModuleResult
+        requires pages.length <= bindings.length
+        terminates by fuel
+    {
+        transition {
+            resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
+            fuel == 0 -> ModuleResult::Capacity,
+            _ -> {
+                let result: ModuleResult = complete_pages(bytes, pages, bindings, resolved, 0);
+                transition result in ModuleResult::Complete {
+                    false -> result,
+                    true -> complete_bodies(bytes, pages, bindings, resolved, fuel - 1)
+                }
+            }
+        }
+    }
+
+    machine complete_pages(
+        bytes: @[u8],
+        pages: @[|batch|::ParsedSource],
+        bindings: @mutable [ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        index: u64
+    ) -> ModuleResult
+        requires index <= pages.length && pages.length <= bindings.length
+        terminates by pages.length - index
+    {
+        transition {
+            index >= pages.length || resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
+            _ -> {
+                let start: u64 = pages[index].file.source.start;
+                let len: u64 = pages[index].file.source.len;
+                let id: u64 = pages[index].file.source_id.index;
+                let end: u64 = start +| len;
+                transition {
+                    start > end || end > bytes.length || len != end - start -> ModuleResult::InvalidPage { index: index },
+                    _ -> {
+                        match bindings[index].module_scope != |rside|::SYMBOL_NONE {
+                            true -> {
+                                load_binding(@bindings[index], resolved);
+                                resume(@bytes[start..end], @pages[index].parsed.roots, @bindings[index].root_syms, resolved, 0);
+                                save_binding(resolved, @mutable bindings[index]);
+                                resolved.active_module = |rside|::ROOT_SYMBOL;
+                            },
+                            false -> {}
+                        };
+                        transition |rside|::is_ok(resolved) {
+                            false -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
+                            true -> complete_pages(bytes, pages, bindings, resolved, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resume(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        symbols: @[u32; |parser|::ROOT_ITEM_CAPACITY],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        index: u64
+    )
+        requires index <= roots.items.length
+        terminates by roots.items.length - index
+    {
+        transition index < roots.count && index < roots.items.length && index < symbols.length && resolved.outstanding_bodies > 0 && |rside|::is_ok(resolved) {
+            false -> {},
+            true -> {
+                let id: u64 = symbols[index] as u64;
+                let used: u64 = roots.used as u64;
+                match id > 0 && id <= |rside|::MAX_SYMBOLS && resolved.machine_bodies[id - 1] in |rside|::MachineBody::Requested && used <= roots.members.length {
+                    false -> {},
+                    true -> {
+                        let item: |parser|::Root = roots.items[index];
+                        match item {
+                            |parser|::Root::Machine { declaration } -> {
+                                resolved.outstanding_bodies = resolved.outstanding_bodies - 1;
+                                // Mark before descending so a recursive reference
+                                // cannot request this declaration again.
+                                resolved.machine_bodies[id - 1] = |rside|::MachineBody::Complete;
+                                |stage02_resolve|::resolve_machine_body(
+                                    source,
+                                    @roots.tables,
+                                    @roots.signatures,
+                                    @roots.parameters,
+                                    @roots.clauses,
+                                    @roots.members[..used],
+                                    declaration,
+                                    symbols[index],
+                                    resolved
+                                );
+                            },
+                            _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, symbols[index], 0)
+                        };
+                    }
+                };
+                resume(source, roots, symbols, resolved, index + 1)
             }
         }
     }
@@ -517,6 +777,7 @@ public machine resolve_imported_with_entry(
                         // dependency scope, including files reached through imports.
                         resolved.module_in_build_scope[(owner - 1) as u64] = pages[index].file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
                         resolved.module_is_foundation[(owner - 1) as u64] = |foundation|::is_foundation(bytes, pages[index].file);
+                        resolved.module_isa_file[(owner - 1) as u64] = |foundation|::isa_file(bytes, pages[index].file);
                     },
                     false -> {}
                 };
@@ -561,7 +822,11 @@ public machine resolve_imported_with_entry(
                                     row.name_start,
                                     row.name_end
                                 );
-                                match page_origin(bytes, pages[at].file) in PageOrigin::BuildNamespace && |rside|::name_equals(@resolved.names, name, "Build") {
+                                match page_origin(bytes, pages[at].file, false) in PageOrigin::BuildNamespace && |rside|::name_equals(
+                                        @resolved.names,
+                                        name,
+                                        "Build"
+                                    ) {
                                     true -> {
                                         resolved.selection_module = bindings[at].module_scope;
                                     },
@@ -742,7 +1007,7 @@ public machine resolve_imported_with_entry(
                     id <= entry_id || gen <= entry_binding.generation || (index > 0 && (id <= bindings[index - 1].source_id || gen <= bindings[index - 1].generation)) ->
                         ModuleResult::InvalidPage { index: index },
                     start > end || end > bytes.length || len != end - start -> ModuleResult::InvalidPage { index: index },
-                    !visit_page(@bytes[start..end], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, page_origin(bytes, pages[index].file), indexing) ->
+                    !visit_page(@bytes[start..end], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, page_origin(bytes, pages[index].file, indexing), indexing) ->
                         ModuleResult::InvalidPage { index: index },
                     !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
                     _ -> pass(entry, entry_id, roots, bytes, pages, entry_binding, bindings, resolved, indexing, index + 1)

@@ -109,15 +109,38 @@ fn retire_transferred_call_sources(
     Ok(())
 }
 
+impl SuspendedCallResult {
+    fn resumes_after_operation(&self) -> bool {
+        match self {
+            Self::Unit | Self::Scalar(_) | Self::Structural { .. } => true,
+            Self::ExternalCompletion { .. }
+            | Self::NoNormal { .. }
+            | Self::OwnedCleanups { .. } => false,
+        }
+    }
+}
+
 impl TerminalExecution<'_> {
+    // Both specialized and generic calls save their return address here.
+    // Parking a worker uses take_frame directly and keeps the current site.
+    fn push_call(
+        &mut self,
+        mut caller: SuspendedCall,
+    ) -> Result<&mut SuspendedCall, TerminalInterpretError> {
+        if caller.result.resumes_after_operation() {
+            caller.next_operation = caller.next_operation.checked_add(1).ok_or_else(malformed)?;
+        }
+        self.call_stack.push(caller);
+        self.call_stack.last_mut().ok_or_else(malformed)
+    }
+
     pub(crate) fn suspend_with(
         &mut self,
         result: SuspendedCallResult,
         loan_completions: Vec<terminal_psi::LoanCompletion>,
     ) -> Result<&mut SuspendedCall, TerminalInterpretError> {
         let caller = self.take_frame(result, loan_completions)?;
-        self.call_stack.push(caller);
-        self.call_stack.last_mut().ok_or(malformed())
+        self.push_call(caller)
     }
 
     pub(crate) fn suspend_with_values(
@@ -127,8 +150,7 @@ impl TerminalExecution<'_> {
         callee_values: crate::storage::scalar_slots::ScalarSlots,
     ) -> Result<&mut SuspendedCall, TerminalInterpretError> {
         let caller = self.take_frame_with_values(result, loan_completions, callee_values)?;
-        self.call_stack.push(caller);
-        self.call_stack.last_mut().ok_or(malformed())
+        self.push_call(caller)
     }
 
     pub(crate) fn take_frame(
@@ -482,27 +504,19 @@ impl TerminalExecution<'_> {
         } else {
             None
         };
-        let (loan_completions, resume_operation) = if matches!(
-            result,
-            SuspendedCallResult::ExternalCompletion { .. }
-                | SuspendedCallResult::NoNormal { .. }
-                | SuspendedCallResult::OwnedCleanups { .. }
-        ) {
-            (Vec::new(), self.next_operation)
-        } else {
+        let loan_completions = if result.resumes_after_operation() {
             let caller = self.program.verified_machine(self.current_machine)?;
             let operation = caller
                 .block(&self.current)
                 .and_then(|block| block.operations.get(self.next_operation))
                 .ok_or(malformed())?
                 .id;
-            let completions = self
-                .loan_completions_for_operation(operation)
-                .map_err(|error| error.in_argument_preparation("retain call loan completions"))?;
-            (completions, self.next_operation + 1)
+            self.loan_completions_for_operation(operation)
+                .map_err(|error| error.in_argument_preparation("retain call loan completions"))?
+        } else {
+            Vec::new()
         };
         let caller = self.suspend_with_values(result, loan_completions, values)?;
-        caller.next_operation = resume_operation;
         retire_transferred_call_sources(
             structural_arguments,
             &callee.structural_parameters,

@@ -32,33 +32,37 @@ public machine vi_push(
             transition header.run_count > 0u64 {
                 true -> {
                     let last_run: u64 = header.run_count - 1u64;
-                    match lower_ids[last_run] == pair.lower {
-                        true -> {
-                            higher_ids[header.edge_count] = pair.higher;
-                            run_ends[last_run] = new_end;
-                            PushResult {
-                                ok: true,
-                                header: VirtualInterferencesHeader { run_count: header.run_count, edge_count: new_end }
-                            }
-                        },
-                        _ -> {
-                            transition header.run_count < lower_ids.length && header.run_count < run_ends.length {
+                    transition run_ends[last_run] == header.edge_count {
+                        false -> PushResult { ok: false, header: header },
+                        true ->
+                            match lower_ids[last_run] == pair.lower {
                                 true -> {
                                     higher_ids[header.edge_count] = pair.higher;
-                                    lower_ids[header.run_count] = pair.lower;
-                                    run_ends[header.run_count] = new_end;
+                                    run_ends[last_run] = new_end;
                                     PushResult {
                                         ok: true,
-                                        header: VirtualInterferencesHeader { run_count: header.run_count + 1u64, edge_count: new_end }
+                                        header: VirtualInterferencesHeader { run_count: header.run_count, edge_count: new_end }
                                     }
                                 },
-                                _ -> PushResult { ok: false, header: header }
+                                _ -> {
+                                    transition header.run_count < lower_ids.length && header.run_count < run_ends.length {
+                                        true -> {
+                                            higher_ids[header.edge_count] = pair.higher;
+                                            lower_ids[header.run_count] = pair.lower;
+                                            run_ends[header.run_count] = new_end;
+                                            PushResult {
+                                                ok: true,
+                                                header: VirtualInterferencesHeader { run_count: header.run_count + 1u64, edge_count: new_end }
+                                            }
+                                        },
+                                        _ -> PushResult { ok: false, header: header }
+                                    }
+                                }
                             }
-                        }
                     }
                 },
                 _ -> {
-                    transition header.run_count < lower_ids.length && header.run_count < run_ends.length {
+                    transition header.edge_count == 0u64 && header.run_count < lower_ids.length && header.run_count < run_ends.length {
                         true -> {
                             higher_ids[header.edge_count] = pair.higher;
                             lower_ids[0u64] = pair.lower;
@@ -288,33 +292,44 @@ public machine vi_contains_sorted(
     header: VirtualInterferencesHeader,
     pair: |intf|::InterferencePair
 ) -> bool {
-    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length {
-        true ->
-            match vi_is_strictly_sorted(lower_ids, run_ends, higher_ids, header) {
-                true -> {
-                    let run: u64 = find_lower_run(lower_ids, header.run_count, pair.lower);
-                    transition run < header.run_count {
+    transition pair.lower == pair.higher {
+        true -> false,
+        _ -> {
+            transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length && run_ends_strictly_valid(
+                    run_ends,
+                    header.run_count,
+                    header.edge_count,
+                    0u64,
+                    0u64
+                ) {
+                true ->
+                    match vi_is_strictly_sorted(lower_ids, run_ends, higher_ids, header) {
                         true -> {
-                            let start: u64 = match run == 0u64 {
-                                true -> 0u64,
-                                _ -> run_ends[run - 1u64]
-                            };
-                            let end: u64 = run_ends[run];
-                            transition start <= end && end <= header.edge_count && end <= higher_ids.length {
+                            let run: u64 = find_lower_run(lower_ids, header.run_count, pair.lower);
+                            transition run < header.run_count {
                                 true -> {
-                                    let run_highers: @[u32] = @higher_ids[start..end];
-                                    let hit: u64 = bsearch_u32_index(run_highers, pair.higher, 0u64, run_highers.length);
-                                    hit < run_highers.length
+                                    let start: u64 = match run == 0u64 {
+                                        true -> 0u64,
+                                        _ -> run_ends[run - 1u64]
+                                    };
+                                    let end: u64 = run_ends[run];
+                                    transition start <= end && end <= header.edge_count && end <= higher_ids.length {
+                                        true -> {
+                                            let run_highers: @[u32] = @higher_ids[start..end];
+                                            let hit: u64 = bsearch_u32_index(run_highers, pair.higher, 0u64, run_highers.length);
+                                            hit < run_highers.length
+                                        },
+                                        _ -> true
+                                    }
                                 },
                                 _ -> false
                             }
                         },
-                        _ -> false
-                    }
-                },
-                _ -> vi_contains_linear_runs(lower_ids, run_ends, higher_ids, header.run_count, header.edge_count, pair, 0u64)
-            },
-        _ -> false
+                        _ -> vi_contains_linear_runs(lower_ids, run_ends, higher_ids, header.run_count, header.edge_count, pair, 0u64)
+                    },
+                _ -> true
+            }
+        }
     }
 }
 
@@ -703,7 +718,13 @@ public machine vi_sort_and_dedup_strict_lowers_in_place(
     higher_ids: @mutable [u32],
     header: VirtualInterferencesHeader
 ) -> VirtualInterferencesHeader {
-    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length {
+    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length && run_ends_strictly_valid(
+            @run_ends[..],
+            header.run_count,
+            header.edge_count,
+            0u64,
+            0u64
+        ) {
         true -> {
             let lowers: @[u32] = @lower_ids[0u64..header.run_count];
             match is_strictly_increasing_u32(lowers, 0u64) {

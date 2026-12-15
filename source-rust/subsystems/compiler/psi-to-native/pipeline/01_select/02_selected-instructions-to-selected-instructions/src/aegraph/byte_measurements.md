@@ -63,6 +63,65 @@ Every nonempty rewrite must preserve the set of operation, value and obligation 
 
 An erased instruction leaves an absent token even when its obligation can be proved independently. After matching each retained occurrence once, both fact comparators check the remaining operands for addition by zero, subtraction of zero or equal operands, and multiplication by zero or one. These operations cannot overflow under either signed or unsigned arithmetic. For example, subtracting zero from an unknown value is safe. Subtracting the unknown value from zero can overflow. Equal low words of the two results alone cannot discharge a proof. The verifier checks the rewritten outputs separately.
 
+For indexed traces, the Rust verifier also checks erased operations whose
+original operands and result each have a unique fixed integer definition
+of 8, 16, 32 or 64 bits. It bounds constants and masked terms independently
+of entry ranges. Both operands and the mathematical sum, difference or
+product must stay in 0 through 127, the range common to all those signed
+and unsigned carriers. For example, a four-bit mask followed by additions
+of one and two yields intervals of 1 through 16 and 3 through 18. Both
+additions are safe. If a register type is missing or an interval falls
+outside this range, this rule gives no credit. The Omega bridge exposes
+`compare_bound_indexed_exact_facts` for this rule. Provide one original
+binding per fact, a register inventory and the algebra value for each
+register. It checks operand identities, immediate bits and the destination
+producer before using masked bounds. The other comparison entry points
+only discharge universal identities. The caller still owns the link
+between the original selected stream and those input tables.
+
+For an indexed unsigned 64-bit subtraction by an unsigned immediate,
+the Rust verifier also checks whether a branch forces a sufficient
+lower bound on the original word. It follows up to 64 unique predecessor
+edges. The compare must use the same register and set the flags read by
+the adjacent branch. Its non-less arm must lead to the subtraction.
+An instruction writer must be unique and precede the compare in its
+block or dominate that block. A block parameter can also supply the
+word if the comparison runs in the parameter's own non-entry block.
+Every incoming edge must assign the same parameter exactly once. The
+arguments may differ because the comparison observes the selected value.
+No instruction or other edge may write the register.
+
+For an indexed unsigned word addition the Rust verifier can also bound
+both full operands. An unsigned register comparison of a local literal
+against a word establishes an inclusive upper bound on the non-less
+edge. The comparison must use the unique literal definition in its
+block. Check the comparison and branch flag units and the forced path
+to the use. Follow dominating single writers through copies, products
+and sums, checking for overflow at each step. A narrow copy destination
+alone cannot constrain the original word. Missing comparisons in older
+captures provide no such bound.
+
+An unchanged exact unsigned subtraction by a positive constant also
+bounds its result. Given the retained subtraction obligation, subtracting
+`amount` produces at most `u64::MAX - amount`. A subsequent unsigned
+increment by at most `amount` therefore fits. Require a previously
+checked single-instruction indexed keep in the same visit, a unique
+dominating result and the actual immediate. This implication preserves
+the original subtraction obligation. It does not prove the subtraction
+from scratch or transfer its token to the addition.
+
+The optional `edges1` section follows `flow2`. Each block records its
+selected identity and terminator, then one frame per successor in control
+order. Each frame gives the selected destination, source block target,
+byte length in the flat edge register stream and ordinary scalar triples
+(argument register, parameter register, parameter value ID). The verifier
+checks those pairs against the register walk and the target against the
+control graph. It matches the declaration's selected block, source block,
+parameter position and value ID. Older captures without these frames
+earn no parameter discharge. A join after the comparison, a signed
+comparison or missing control evidence cannot supply this proof. An
+unused result alone earns no discharge.
+
 The Rust report keeps `absent = input - retained`. The `exact_disposition` line splits that count into `discharged` and `unresolved`. A commutation is a subset of retained occurrences. With `OMEGA_DAG_EVIDENCE=1`, a direct check with absent tokens also emits `DAGDISCHARGE1 <file-index> <line-number> <discharged> <unresolved>` using the same coordinates as `DAGEVIDENCE1`. Conditional and unsupported regions earn no discharge credit.
 
 Set `OMEGA_DAG_REQUIRE_EXACT=1` to require complete instruction correspondence and zero unresolved exact arithmetic occurrences. The gate starts at the captured selected function. Upstream obligation admission, call coverage, catalog completeness and price minima require their own checks. The Omega comparator exposes `discharged_count` on a successful comparison. Check its status before subtracting retained and discharged counts from the input.
@@ -131,6 +190,21 @@ A candidate copy has a single operation in common with its block terminator and 
 
 Nested expansions can inherit their parent's operation and formal numbering. The entry field records `leaf` when the callee has no reached invocations. Otherwise, for an entry beginning with consecutive copies followed by an immediate or zero comparison, the compared parameter can carry the copy count, zero-based ordinal and comparison opcode. Replay looks for the same sequence, operation, immediate and direct use of the receiver. All other nested cases carry `nested` or lack a matching sequence. Count these copies and their differences separately as unresolved. A disagreement on an identified copy stops the audit for inspection.
 
+On x86-64, combine `OMEGA_DAG_PSI_ENTRIES=1`, `OMEGA_DAG_REQUIRE_SEALED=1`,
+`OMEGA_DAG_REQUIRE_VISITS=1` and `OMEGA_DAG_REQUIRE_FINAL_OPERANDS=1`
+with the argument audit to resolve groups of nested copies. The verifier
+derives the ordered arguments and a callee entry test of the form
+`unsigned_constant < u64_parameter` from sealed Psi. The adjusted threshold
+must fit in 16 bits. For direct calls with register forwards in this domain,
+a published caller with an omitted callee needs a unique matching group
+at every visit and at publication. The verifier checks consecutive copies,
+caller entry views, unique writers, formal positions, the compared receiver,
+the immediate, the flag dependency and the unsigned branch. A computed
+comparison input identifies the group by its value and writer. This check
+does not establish the computation of that input. Other computed arguments
+are outside the group. The `DAG guarded scalar groups` line counts these
+calls and their forwarded slots once, regardless of visit count.
+
 The `DAG inline arguments` line counts distinct slots with agreement and observed copies separately. The `without_inline_copy` count includes retained calls. A slot can have multiple copies. This structural check cannot distinguish identical nested sequences, detect every missing copy, establish a bijection of expansions or prove physical ABI delivery. It supplies no range premise or additional credit in region, token or price measurements.
 
 ### Invocation evidence before claiming entry bounds
@@ -140,12 +214,152 @@ An absent row cannot rule out another incoming argument. Set
 `OMEGA_DAG_INVOCATIONS=1` when capturing with `dag-bytes` to retain the
 execution summaries and both selected call inventories. Keep
 `OMEGA_DAG_CALLS=1` and `OMEGA_DAG_COVERAGE=1` for the existing argument
-and pass records. This diagnostic does not change the replay verdict.
+and pass records.
+
+With both `OMEGA_DAG_REQUIRE_SEALED=1` and `OMEGA_DAG_REQUIRE_VISITS=1`,
+a changed set of bodies requires a complete DAGBODY1 record. The verifier
+compares the original and published machine IDs, checks the entry against
+the sealed bytes and protects roots and indirect targets from every scope.
+An omitted machine must have an ABI, no entry or publication protection,
+at least one original direct caller and no surviving direct calls. The
+omitted machines must form an acyclic subgraph. Missing evidence, unresolved
+targets and new machines fail the check.
+
+`DAG body liveness` counts omitted machines and their original direct call
+sites. This check establishes when the published graph can dispense with
+the original entry points under the supplied ABI and publication facts.
+It does not prove the replacement computations or discharge obligations
+in their copies. The incoming stack and region coverage checks still
+require their own evidence.
+
+With final operands and sealed invocations enabled, a change in the body
+roster also triggers an inventory of omitted computations. The audit uses
+the sealed main execution scope and checks each original direct operation
+call against its Psi position and target. It compares the complete sorted
+list of these calls with the input contracts. Other call forms are counted
+separately. This mode requires canonical Psi and a single execution scope.
+
+Each original call from a published body to an omitted body contributes
+one static path. Each outgoing call to another omitted body contributes
+the caller's path count. Propagation stops at published bodies. A shared
+helper can therefore contribute many occurrences of one source operation.
+These are potential copies before simplification, not dynamic executions.
+Counts use checked arithmetic and the verifier never materializes the
+expansion tree.
+
+`DAG omitted inventory` separates all Psi operations from distinct selected
+operation references and weights both by the number of paths. The verifier
+rejects references outside the original machine and missing references
+outside the structural forms listed under `DAG unselected structural`.
+The `DAG structural consumers` line reports input-side evidence. Each
+unselected length must read a whole borrowed byte view and have one scalar
+use in the same block. The next operation, allowing an intervening integer
+literal, must use that exact value in a selected comparison, subtraction,
+byte read or byte write. Byte accesses must name the same place and a write
+requires mutable access. The length check counts scalar operands across the
+machine, including terminators.
+
+Each unselected shared copy must reach a direct call followed by a release
+of that temporary or transfer to a block parameter with the same root.
+The verifier checks the interval from copy to use, type, access and cleanup
+and pairs the releases in block order. These checks establish input
+relationships only. They give no credit for a replacement register, a
+removed bounds check or the computation of an inlined result.
+
+To compare the original inventory against a full-body control, set
+`OMEGA_DAG_REQUIRE_PAIRED_INPUT=1` and supply exactly two paths in
+`OMEGA_DAG_TRACES`, control first. Both must contain one stage with
+one visit per published function, canonical Psi, argument tables, sealed
+invocations and final operands. Only the second may remove bodies and
+it must remove at least one. The verifier compares Psi fingerprints and
+ordered input stage, function, argument, call, contract and ABI records.
+It rejects a changed reference even when the new inventory by itself has
+a plausible consumer. An identical error in both inputs can escape this
+comparison. Run strict proof checks separately on each eligible capture.
+
+`expected_calls` counts paths ending at a published target or a non-machine
+call. `matched` counts unique published calls whose checked origin chains
+cross only omitted bodies. `DAG unmatched call` identifies deficits by
+original machine and site. A call can disappear after simplification or
+inlining a still-published target. Paths crossing a published body count
+separately under `beyond_retained`. Neither case proves a valid removal.
+
+For x86-64, `DAG nested structure` partitions unmatched direct calls.
+Consider a removed helper with one call to a retained target when all
+incoming sites are in published bodies and all those paths are unmatched.
+
+`DAG unreachable nested call` reports a path that sealed Psi rules out.
+The caller supplies an unsigned literal of up to 64 bits. The helper
+compares that parameter for equality with a literal of the same type.
+Require the call to be reachable before fixing the branch and unreachable
+after fixing it, including through loops and alternate predecessors.
+Check the selected actual and its literal materialization and copy to the
+formal at both the optimizer visit and publication. This establishes source
+unreachability for that invocation only. It gives no credit for the machine
+code on the taken path.
+
+For remaining paths to a retained leaf, require a unique matching loop at
+each outer operation at both snapshots. The comparison follows ordered
+successors from the retained leaf's first branch, checks the common exit
+and rejects external entries into the loop interior. It compares recorded
+opcodes, including immediate values and exact fact identities, and requires
+a bijection of computation registers preserving class, type, source value
+and definition site. Each snapshot uses its own register numbering.
+
+`DAG nested leaf` reports computation rows and visit rows carrying exact
+facts. `visit_returns` and `published_returns` count scalar exits at
+each snapshot. The retained leaf must return its final computation,
+optionally through one copy. Each corresponding exit must copy the paired
+computation into the same caller register. Require an empty join and an
+immediate copy from that register on resumption. Both caller registers
+must identify the outer call's scalar type, value and node in sealed Psi.
+An edge assignment to the shared result register invalidates the match.
+
+`visit_assignments` and `published_assignments` count matched scalar
+assignments inside the loop. Resolve the retained leaf's edge arguments
+simultaneously after its copies, allowing one intervening move-only jump.
+Read the inlined copies in execution order and compare every destination
+and its original source using the computation register mapping. Require
+each scratch register to have one definition and one use in the transfer.
+Reject extra writes, interleaved moves, copies on conditional branches
+and missing edge evidence. Counts include assignments that preserve a
+register's previous value.
+
+`initial_scalars` counts the initial loop parameters checked at both
+snapshots. The removed helper must supply unsigned literals of at most
+64 bits from the call block. Follow the retained leaf's register inputs
+and private copies to the first header assignment in sealed Psi order.
+Require a single external predecessor of the inlined header, tagged with
+the outer call. Each mapped scalar destination must receive one copy from
+a local materialization of the required constant. Equal unsigned values
+can share that instruction across widths when its source is one of the
+sealed actuals and the destination retains its own declared type.
+
+`structural_arguments` counts whole-place inputs checked at both
+snapshots. Follow the leaf's structural parameters through the removed
+helper to the outer call in sealed Psi. For a shared leaf copy, also
+check the interval before use. Match each selected x86-64 register input
+to its parameter slot. Require either a forwarded pointer with unique
+writers dominating each read or the two 64-bit loads of a borrowed byte
+view at offsets 0 and 8. Check the caller's producing operation and
+place, the frame or image address and the mapped consumer registers.
+Frame dimensions come from the selected call contract. This comparison
+does not prove the bytes stored in those locations or their final layout.
+Unused address calculations contribute only their offsets.
+Rows with omitted opcodes supply operand relationships alone. The check
+does not establish full semantic equivalence or later uses of the result.
+The original unmatched call count remains visible.
 
 Join each record to DAGSTAGE1 by serial within a single capture. Read the
 space-separated prefix before the first tab. Subsequent fields are
 revision-specific Rust debug output. Preserve empty lists and duplicate IDs.
 
+* DAGBODY1 records the input serial and entry, followed by one field per
+  input machine in machine order. Each field contains the machine ID and
+  five colon-separated bits for entry normalization, ABI availability,
+  assembly return, hardware entry and a published callable descriptor.
+  These are selected contract inputs. The record carries no decision on
+  which bodies to remove.
 * DAGEXEC1 records the input serial, independent entry count and byte
   count, followed by the execution identity and target. DAGSEALED1 records
   the serial, zero-based chunk index and hex-encoded native execution
@@ -255,7 +469,28 @@ export OMEGA_DAG_TRACES="$PWD/target/x64.trace:$PWD/target/arm.trace" &&
 timeout 600 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
 ```
 
-Without a path list the test replays the [paired dot product fixture](../../tests/fixtures/byte_oracle/positive/dot_product/selection.trace) recorded in `DAGBYTES4` format. Use a fresh build directory and stderr file for each target and manifest. Only replay complete, successful builds. Record every failed or timed out input separately. The path list uses the host separator, which is a semicolon on Windows. The reader rejects empty traces, unknown versions, malformed records and missing architectures. Treat the traces as trusted measurement inputs from the same compiler revision. The reference search verifies the cover and cost, and trusts the legal candidates and prices in the capture.
+Without a path list the test reads the two compressed Linux captures in
+the [dot product fixture directory](../../tests/fixtures/byte_oracle/positive/dot_product/).
+The uncompressed `selection.trace` remains a legacy `DAGBYTES4` input
+for compatibility experiments. The default pair requires `DAGBYTES5`
+proof lineage, visit rosters, retained calls, sealed Psi and final operands.
+The test limits decompressed inputs to 16 MiB per fixture.
+
+To refresh the pair, build with `mbx build -p omega -p native-compiler --features dag-bytes`
+and set `OMEGA_DAG_COVERAGE=1 OMEGA_DAG_PSI=1 OMEGA_DAG_CALLS=1 OMEGA_DAG_INVOCATIONS=1 OMEGA_DAG_FINAL_OPERANDS=1`
+in the environment for both builds above. Check the two raw traces together
+with `OMEGA_DAG_REQUIRE_LINEAGE=1 OMEGA_DAG_REQUIRE_CALLS=1 OMEGA_DAG_REQUIRE_MINIMA=1`.
+Use `gzip -n -9 -c` on each complete trace to produce `linux_arm64.trace.gz`
+and `linux_x86_64.trace.gz`. Review changes to the measured populations
+before updating the test and qualification expectations.
+
+Each capture contains 93 regions and four exact arithmetic inputs.
+The x86-64 capture exercises two indexed proof transports. The Arm64
+capture has none. Each has 32 function visits and 35 bound calls.
+The sealed invocation inventory also records three opaque boundary
+targets per architecture. Their external behavior is outside this check.
+
+For custom inputs supply uncompressed paths. Use a fresh build directory and stderr file for each target and manifest. Only replay complete, successful builds. Record every failed or timed out input separately. The path list uses the host separator, which is a semicolon on Windows. The reader rejects empty traces, unknown versions, malformed records and missing architectures. Treat the traces as trusted measurement inputs from the same compiler revision. The reference search verifies the cover and cost, and trusts the legal candidates and prices in the capture.
 
 Set `OMEGA_DAG_ENFORCE=1` for qualification. Each architecture needs at least one million distinct captured graphs, 99% coverage, 99.7% optimal selections among solved cases and no more than 0.1% excess bytes. Both unique and visit-weighted scores must pass, for proposals and for certified regions. Invalid comparisons fail even without enforcement. Qualification also requires an independent corpus manifest check for missing builds and semantic tests. A trace alone cannot count a build that never started.
 
@@ -313,6 +548,78 @@ that every removed call could be inlined, identify each reaching scalar
 definition or establish bounds on incoming values. Keep the sealed summary
 check and instruction correspondence counts separate.
 
+### Check stack slots before inline cleanup
+
+The test inliner and a `dag-bytes` build with `OMEGA_DAG_CALLS=1` check
+each expansion before block cleanup. The verifier saves the caller's
+original outgoing slot accesses and private storage prefix. It matches
+incoming frame operations by parameter index and ABI byte range, checks
+that each access fits, and requires one store of the same width and offset
+for every incoming load. It compares the caller's rewritten operations with
+the original instructions. The cloned callee must use the corresponding
+new local slot with the same instruction kind, displacement within the
+argument, constraints, implicit effects and remapped register operands.
+Callee locals are checked again when the enclosing body is copied.
+The verifier checks the local slot declarations and counts accesses to
+detect extra uses of these private slots.
+
+A successful check with at least one access emits `DAGFRAME1` with
+caller machine, enclosing operation, callee machine, outgoing slot count,
+incoming access count, callee local count and total checked access count.
+The counts describe the in-memory comparison. They cannot establish the
+same facts offline. They grant no credit for later rewrites or missing
+incoming loads in the final operand audit.
+
+### Check private scalar slots after inlining
+
+With sealed inputs, visit contracts and final operands enabled, the x86
+audit can check an omitted function's scalar stack arguments after the
+body liveness check succeeds. It follows direct calls back through omitted
+callers to each surviving root operation. Each path needs a distinct
+transfer in both selected streams. The audit compares the original
+argument placement, type and value with the private store and the formal
+index and value with the load. It checks slot size, alignment and offset,
+the scratch definition, any unused adjacent addresses and narrow signed
+extension. All paths to the store must define the merged input. The
+immediate sources of the copies must agree across snapshots even when
+registers and instructions are renumbered.
+
+The `DAG inline scalar stack` line counts original formals and matched
+pairs of transfers. This check covers 8-, 16- and 32-bit integer arguments
+copied into a block parameter with a private store and load in one block.
+It establishes transport from the recorded argument. It does not establish
+the computation of that argument or verify later machine encoding.
+Ambiguous roots, missing private slots and unsupported shapes fail the
+strict audit. An eliminated pointer needs separate evidence. Old captures
+without private store geometry cannot qualify this case.
+
+### Check an eliminated pointer slot
+
+An omitted callee can receive a borrowed pointer on the stack and pass
+it on in a register. Cleanup can remove both private slot accesses.
+For x86 calls with sealed Psi, the final operand audit follows each
+original caller back to a surviving incoming stack load. It follows
+the borrowed parameter forward through a unique direct call at each
+omitted function until it reaches a surviving call. At each step the
+audit checks the invocation position, callee, whole place, access,
+type and ABI placement. It checks the resulting path against both
+the visit and the published call.
+
+For each path, walk the selected call operand back to that entry load.
+Every intermediate register must have one dominating copy, one use,
+the enclosing operation and the expected local place. Two paths cannot
+claim the same operand. The `DAG inline stack pointers` line counts
+original stack formals, pairs of matching paths and register copy links
+per pair, counting each link once across the two observations.
+
+This check covers forwarding through integer argument registers to a
+unit call. It refuses ambiguous forwarding, projections, missing links
+and unsupported origins. It proves transport to the selected operand.
+Pointee contents, effects of the called function and allocation to
+physical registers require independent checks.
+
+### Check complete visits
+
 For a full pass, replay checks opcode, ordered uses and definitions,
 declarations, and ordered operation, value and obligation references. The
 terminators determine block groups. The pass does not carry numeric selected
@@ -351,6 +658,171 @@ of a private input. Indirect calls, x86-64 and bypasses get no credit
 for this comparison. Effects, argument bounds and proofs named by the
 references need separate evidence. These counts never change the
 correspondence verdict.
+
+### Checking literal bytes in a published library
+
+An image address may still name the right operation after a change to
+the literal pool or its displacement. Supply one direct x86-64 Mach-O
+dylib and its matching capture to the offline test. For example, after
+capturing with coverage, Psi, call, invocation and final operand evidence,
+run
+
+```sh
+OMEGA_DAG_TRACES=/tmp/selection.trace OMEGA_DAG_MACHO_IMAGE=/tmp/output.dylib \
+OMEGA_DAG_COVERAGE=1 OMEGA_DAG_CALLS=1 OMEGA_DAG_PSI_ENTRIES=1 \
+timeout 300 mbx test -p selected-instructions-to-selected-instructions \
+  --features dag-bytes --lib aegraph::byte_replay::compare_production_traces \
+  -- --nocapture < /dev/null
+```
+
+The image option requires sealed invocation, visit and final operand
+checks. For each recorded image address, recover the literal from the
+owning machine and place in Psi. Supported payloads are nonempty byte
+sequences and fixed arrays of local unsigned 8, 16, 32 or 64-bit constants.
+The test independently decodes instructions from the start of a single
+read-only executable text section through the start of its trailing pool.
+Only RIP-relative 64-bit LEAs may reference the pool in this domain.
+Ambiguous payload prefixes, unknown producers and unsupported layouts fail.
+
+`DAG image literals` reports selected addresses, decoded references,
+distinct stored payloads, payload bytes excluding padding and addresses in
+ordered runs. Each payload needs at least as many references as selections.
+Rematerialization can raise the count. Consecutive selections must match a
+unique consecutive sequence of LEAs with distinct destination registers.
+For each payload the test requires one consumer shape. For indexed
+loads it checks the selected base operand and element width, then decodes
+the load base, displacement and scale. It recognizes a direct load, a
+stack reload or a biased and sign-extended index. A byte load requires
+a matching unsigned bound and a forward branch past the load. For a
+borrowed byte sequence it compares the length with Psi and checks the
+pointer store, adjacent length store and resulting stack address.
+Each live count must match the selections for that payload. Only a
+full overwrite before use earns an extra reference in `overwritten`.
+
+For 32-bit array elements the index must come from a signed extension
+of an addition. Check the bias against the Psi constant and follow
+the result through an optional adjacent stack spill and reload. For
+64-bit elements require a low-bit mask of one to seven bits. Follow
+direct predecessors to a single mask writer and compare its input
+load's offset and scale with the selection. Bind the selected copies
+or incoming stack slot to the first structural argument and the first
+unsigned word parameter. Require a whole Psi record and a field path
+ending in a runtime index into a fixed array of unsigned 64-bit words.
+Derive the field offset from preceding scalar, array and record sizes
+with natural alignment. Reject unsupported layouts, including erased
+fields and explicit field storage along that prefix. The Psi operation
+must use the recorded constant and source, allowing a checked equivalent
+source through block parameters.
+
+For these masked loads the verifier admits integer scalar arguments
+followed by the record pointer under the System V convention. Starting
+at the fixed frame, propagate the original pointer and index through
+copies and spill slots. Retain only facts common to every path to the
+load, including loop returns. Require both decoded address operands to
+match. The `masked_sources` count reports checked source addresses.
+Each masked source also requires a guarded update. Match the selected
+comparison, arithmetic operands and store references to a Psi store
+through the same place, field and index. Its block must have a single
+predecessor and run on the true edge of the comparison. Admit a unit
+decrement above zero or a wrapping unit increment below the mask.
+The selected trace omits some operation names, so check the actual
+arithmetic and write using decoded instructions.
+
+Use the fixed array size from Psi to check the whole field. For each
+reachable memory write compare its signed displacement and decoded
+width with the field's half-open byte range. Require exactly one
+overlapping write, indexed at the field start. Reject unknown widths.
+Exclude aligned word spills within the fixed stack frame. Comparing
+displacements across other bases can reject unrelated writes. This
+test cannot detect every alias through a computed base or index.
+
+Check the unsigned comparison and branch, the skip destination, the unit step
+and the full word store. Track the masked value to the comparison and
+the original address operands to the write across all incoming paths.
+Invalidate earlier mask facts at each new mask and store. The
+`guarded_stores` count reports checked updates. This local check leaves
+surrounding control flow, other aliases, callee effects and the initial
+contents of mutable records outside its guarantee.
+
+For signed indices the selected input must name a Psi subtraction with
+both operand IDs in order. Follow the bias input backwards along direct
+edges through register copies and fixed stack slots. Require a distinct
+subtraction for every lookup, in load order, and trace the left operand
+to a zero-extending indexed byte load. Pair live uses in code order
+with selections for each payload. When both selected operands come
+from byte loads, require distinct decoded loads even through copies.
+For a right-hand block parameter, require `edges1` in the final
+operand evidence. Check exactly two incoming copies, one
+from a signed constant and one from a widened byte read. Compare their
+value IDs with the Psi arguments for that parameter slot. Follow the
+decoded operand to both producers. Check the unsigned branch to the
+byte path, any secondary bounds branch to the fallback, the immediate,
+the byte load and the two stores to the same stack slot. Require
+separate constant and byte producers in subtraction order.
+
+For joined byte differences, derive the row from Psi additions of
+the stride to the initial offset. Require three unsigned 64-bit scalar
+inputs and the first structural input as the byte descriptor. Check the
+selected unsigned comparison against the Psi width and initial offset.
+Follow each decoded path back to the System V frame and evaluate the
+registers and spill slots forward. Check both byte addresses, the
+primary comparison and, for later rows, both possible indices (zero or
+row minus width) and the comparison with the descriptor length. Require
+all branch outcomes, even when input constraints may make some paths
+infeasible. The verifier rejects unsupported instructions and prefixes
+outside its fixed frame model (up to 4096 bytes, 256 instructions per
+path and 128 paths per load).
+
+For direct byte differences, bind both widened Psi reads to the
+first descriptor and check the associated lengths. For three scalar
+inputs, check row plus width against the current row on each path.
+For five or eight scalar inputs, follow the entry edge into the loop.
+Represent each index by its distinct unsigned scalar terms and a unit
+increment. Check both decoded addresses against those sums, including
+the descriptor supplied after the scalars in a register or stack slot.
+The loop prefix must reach both loads within 256 instructions of the
+frame allocation. Require the unsigned loop guard to compare the next
+cursor with the limit. An equivalent register copy can supply either
+operand. For each loop, check the Psi initial arguments and all
+incoming transfers. The three rows and limit must retain their values
+and the cursor must advance by exactly one. Trace forwarded parameters
+through intermediate blocks.
+
+For the decoded loop, identify every direct path back to the header.
+Start with the entry register and spill facts. At each return to the
+header, express the next cursor as the new current cursor and discard
+stale cursor values. At joins, retain only facts shared by every path.
+Continue until no fact changes, then use the surviving values to check
+the loop guard and both byte addresses. Reuse the result for all
+differences with the same header and entry state. The report counts
+verified differences under `checked_loop_invariants`. This establishes
+address inputs under the calling convention and spill assumptions below.
+It does not prove iteration counts, output stores or call effects.
+
+A jump immediately after another jump contributes no path if neither
+a direct branch nor a call enters it. The comparison assumes System V
+register preservation and private spill slots across calls. It checks
+explicit stack-relative writes, including partial overlaps. It does
+not establish stack non-aliasing, external entries, all bounds checks,
+the complete Psi control flow or the effects of stores through aliases.
+
+For consecutive byte-array addresses, follow selected copies to a guard
+and two byte loads, or count stack views with matching constant lengths.
+From the end of the decoded address run, follow direct branches through
+joins and backedges. Any write to an alias kills that pointer, and a
+call kills all tracked registers on return. Reject branches into the
+middle of a checked sequence. Each loop needs the same unsigned bound
+as the array length and both loads must use the guarded index. Each
+view needs adjacent pointer and length slots and the original stack
+base. Unsupported consumer shapes fail.
+
+The `indexed`, `descriptors`, `loops` and `views` totals count selected
+addresses. One view address can supply several constructions. The
+comparison covers local instruction shapes and direct paths from the
+group. It does not establish entry from outside the group, the values
+of arbitrary indices, subsequent stack contents, the origin of every
+physical register or trace-to-image build identity. It does not change
+the semantic correspondence totals.
 
 ### Final call operands
 
@@ -408,6 +880,16 @@ copies on loop back edges. Reject projected arguments, conflicting roots,
 uninitialized cycles and missing evidence. The forwarded count covers
 arguments whose Psi place differs from the transport root. The copy count
 covers explicit copies at the argument home.
+
+At the visit and at publication, require the pointer writer itself.
+For the x86 integer convention with one word per argument, derive the
+incoming index from the Psi scalar count and structural parameter order.
+Check the entry copy's exact parameter, place and fixed register view
+or the entry load's index, byte offset and width. For a local address,
+match the structural operation, place, zero offset, size and alignment
+against the call evidence. Compare the storage origins across stages
+without assuming that virtual register numbers survive optimization.
+Older traces that omit a required writer fail this check.
 
 For plain shared copies, require the exact producer before its use in
 the same block. Check the operations between the copy and the call or
@@ -506,7 +988,9 @@ across every incoming edge. A self transfer alone cannot establish a value. Chec
 System V x86-64 register inputs at visits and publication. A provider call
 also needs the boundary and candidate from its `DAGPROVIDER1` declaration.
 A normalized foreign call needs a `DAGFOREIGN1` contract and the corresponding
-opcode, operation and scalar register producers. The retained line counts
+opcode, operation and scalar register producers. Require the scalar and
+structural slots to follow the Psi boundary signature in both snapshots.
+The retained line counts
 each site once, including boundary resolutions of opaque execution edges.
 
 For each scalar argument, follow the actual single-input copies to their
@@ -515,9 +999,31 @@ dominance across blocks. Count incoming transfers separately for block
 parameters. A direct call must retain the same parameter or instruction
 source as its last visit, or the same literal word. Check the source
 against captured Psi even when both snapshots agree. A normalized
-foreign argument must reach its declared scalar value. The check stops at
+foreign scalar argument must reach its declared value. The check stops at
 the first non-copy writer. It does not establish the semantics of a load
 address or an opcode omitted by the capture.
+
+For foreign structural arguments the admitted wrapper directly exports
+a whole borrowed scalar from an entry parameter. Derive the indirect
+descriptor register from the scalar and structural parameter order
+under the System V x86-64 or Arm64 integer convention. Compare its ABI
+placement with the incoming parameter view. Follow the selected argument
+through the copy, address-word load at byte zero and descriptor copy
+to that parameter. Require each writer to precede its use in the entry
+block and carry the same Psi place. Only copies and address-word loads
+may precede the export. Reject projections, extra operands, other
+transports and unverified writers. The `foreign_pointers` count reports
+argument slots per original plan, checked at each visit and publication.
+This does not verify the referenced memory or the external implementation.
+
+A retained normalized foreign call must also return the boundary's
+declared integer result directly from a single block without cleanup.
+At each visit and at publication, trace the wrapper's return register
+back through every intervening copy to the unique call result. Check
+writer identities, source value and scalar type against sealed Psi.
+Relabeling every copy consistently must still fail if the original
+result differs. Other return shapes need their own evidence. This
+check covers selected registers before physical register allocation.
 
 The Omega bridge checks typed site, target, provider and ordered value
 rows with positive and mutated inputs. Raw trace decoding, substitution

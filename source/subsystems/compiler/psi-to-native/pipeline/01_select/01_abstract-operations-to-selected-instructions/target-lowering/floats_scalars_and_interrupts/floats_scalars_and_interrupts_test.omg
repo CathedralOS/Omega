@@ -143,13 +143,45 @@ public machine test_float_calls_and_static_interrupts()
     cls_spec.has_suspension_crossing = true;
     require_true(|fsi|::validate_ieee_float_call(cls_spec, @mutable tables, 104u64) == |fsi|::ERR_BOUNDARY_MISMATCH);
 
-    // Negative twin: unknown operation_kind tag (>= 3) is rejected without inserting a scalar home.
+    // Negative twin: unknown operation_kind tag (>= 3) or non-float float_scalar_kind is rejected.
     mutable bad_op_spec: |fsi|::IeeeFloatCallSpec = add_spec;
     bad_op_spec.operation_kind = 3u8;
     bad_op_spec.arg_count = 1u64;
     bad_op_spec.result_value_or_place = 21u64;
     require_true(|fsi|::validate_ieee_float_call(bad_op_spec, @mutable tables, 105u64) == |fsi|::ERR_BOUNDARY_MISMATCH);
+    mutable bad_kind_spec: |fsi|::IeeeFloatCallSpec = add_spec;
+    bad_kind_spec.float_scalar_kind = |fsi|::SCALAR_INT;
+    bad_kind_spec.result_scalar_kind = |fsi|::SCALAR_INT;
+    bad_kind_spec.result_value_or_place = 22u64;
+    require_true(|fsi|::validate_ieee_float_call(bad_kind_spec, @mutable tables, 106u64) == |fsi|::ERR_BOUNDARY_MISMATCH);
     require_true(tables.home_count == 1u64);
+
+    // Negative twin: insert_scalar_home rejects SRC_NONE, unknown source_kind, and unknown scalar_kind.
+    require_true(|fsi|::insert_scalar_home(@mutable tables, |fsi|::ScalarDefEntry {
+        value_id: 30u64,
+        source_kind: |fsi|::SRC_NONE,
+        scalar_kind: |fsi|::SCALAR_INT,
+        int_signed: false,
+        int_bits: 64u16,
+        param_or_op_id: 1u64
+    }) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+    require_true(|fsi|::insert_scalar_home(@mutable tables, |fsi|::ScalarDefEntry {
+        value_id: 31u64,
+        source_kind: 99u8,
+        scalar_kind: |fsi|::SCALAR_INT,
+        int_signed: false,
+        int_bits: 64u16,
+        param_or_op_id: 1u64
+    }) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+    require_true(|fsi|::insert_scalar_home(@mutable tables, |fsi|::ScalarDefEntry {
+        value_id: 32u64,
+        source_kind: |fsi|::SRC_HOME,
+        scalar_kind: 99u8,
+        int_signed: false,
+        int_bits: 0u16,
+        param_or_op_id: 1u64
+    }) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+    require_true(tables.home_count == 1u64 && tables.int_count == 0u64);
 
     // Static interrupts: Context requires SharedBorrow + shared ref structural result; FinishCompletion requires Owned + Unit.
     let ctx_spec: |fsi|::StaticInterruptSpec = |fsi|::StaticInterruptSpec {
@@ -263,32 +295,36 @@ public machine test_scalar_sources_widen_and_constants()
         fn_params: empty_arr
     };
 
-    // Lower u16 constant -> widen u16 -> u64 and u16 -> i32; reject i32 -> u64 and nonreturning boundary.
+    // Lower u16 constant -> widen u16 -> u64 and u16 -> i32; reject invalid widths, i32 -> u64, and nonreturning boundary.
     require_true(|fsi|::lower_integer_constant_u64(@mutable tables, false, 1u64, 1u64, false, 16u16, true) == |fsi|::ERR_OK);
     require_true(|fsi|::lower_integer_constant_u64(@mutable tables, false, 2u64, 1u64, false, 16u16, true) == |fsi|::ERR_DUPLICATE_VALUE);
     require_true(|fsi|::lower_integer_constant_u64(@mutable tables, true, 3u64, 2u64, false, 16u16, true) == |fsi|::ERR_UNSUPPORTED_IN_UNIT);
     require_true(|fsi|::lower_integer_constant_u64(@mutable tables, false, 4u64, 2u64, false, 16u16, false) == |fsi|::ERR_CONST_OUTSIDE_TYPE);
+    require_true(|fsi|::lower_integer_constant_u64(@mutable tables, false, 4u64, 2u64, false, 0u16, true) == |fsi|::ERR_CONST_OUTSIDE_TYPE);
+    require_true(|fsi|::lower_integer_constant_u64(@mutable tables, false, 4u64, 2u64, false, 128u16, true) == |fsi|::ERR_CONST_OUTSIDE_TYPE);
 
     require_true(|fsi|::lower_integer_widen(@mutable tables, false, 5u64, 2u64, 1u64, false, 16u16, false, 64u16) == |fsi|::ERR_OK);
     require_true(|fsi|::lower_integer_widen(@mutable tables, false, 6u64, 3u64, 1u64, false, 16u16, true, 32u16) == |fsi|::ERR_OK);
     // Reject signed -> unsigned widen.
     require_true(|fsi|::lower_integer_widen(@mutable tables, false, 7u64, 4u64, 3u64, true, 32u16, false, 64u16) == |fsi|::ERR_WIDEN_TYPE_MISMATCH);
 
-    // Runtime index resolution: empty fast path, valid u64 index, reject bool index.
-    let empty_sel: |fsi|::RuntimeIndexSelector = |fsi|::RuntimeIndexSelector { index_value: 0u64, stride: 0u64, extent: 0u64 };
-    let good_runs: [|fsi|::RuntimeIndexSelector; 4] = [
+    // Runtime index resolution: empty fast path, valid u64 index, >4-element slice, and reject bool index.
+    let good_runs: [|fsi|::RuntimeIndexSelector; 1] = [
+        |fsi|::RuntimeIndexSelector { index_value: 2u64, stride: 8u64, extent: 16u64 }
+    ];
+    let wide_runs: [|fsi|::RuntimeIndexSelector; 6] = [
+        |fsi|::RuntimeIndexSelector { index_value: 1u64, stride: 2u64, extent: 4u64 },
         |fsi|::RuntimeIndexSelector { index_value: 2u64, stride: 8u64, extent: 16u64 },
-        empty_sel,
-        empty_sel,
-        empty_sel
+        |fsi|::RuntimeIndexSelector { index_value: 3u64, stride: 4u64, extent: 8u64 },
+        |fsi|::RuntimeIndexSelector { index_value: 1u64, stride: 2u64, extent: 4u64 },
+        |fsi|::RuntimeIndexSelector { index_value: 2u64, stride: 8u64, extent: 16u64 },
+        |fsi|::RuntimeIndexSelector { index_value: 3u64, stride: 4u64, extent: 8u64 }
     ];
-    let bad_runs: [|fsi|::RuntimeIndexSelector; 4] = [
-        |fsi|::RuntimeIndexSelector { index_value: 50u64, stride: 8u64, extent: 16u64 },
-        empty_sel,
-        empty_sel,
-        empty_sel
+    let bad_runs: [|fsi|::RuntimeIndexSelector; 1] = [
+        |fsi|::RuntimeIndexSelector { index_value: 50u64, stride: 8u64, extent: 16u64 }
     ];
-    require_true(|fsi|::validate_runtime_indices(@tables, @good_runs, 0u64) == |fsi|::ERR_OK);
-    require_true(|fsi|::validate_runtime_indices(@tables, @good_runs, 1u64) == |fsi|::ERR_OK);
-    require_true(|fsi|::validate_runtime_indices(@tables, @bad_runs, 1u64) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
+    require_true(|fsi|::validate_runtime_indices(@tables, @good_runs[0u64..0u64]) == |fsi|::ERR_OK);
+    require_true(|fsi|::validate_runtime_indices(@tables, @good_runs[..]) == |fsi|::ERR_OK);
+    require_true(|fsi|::validate_runtime_indices(@tables, @wide_runs[..]) == |fsi|::ERR_OK);
+    require_true(|fsi|::validate_runtime_indices(@tables, @bad_runs[..]) == |fsi|::ERR_VALUE_TYPE_MISMATCH);
 }

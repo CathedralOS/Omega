@@ -1,12 +1,56 @@
 // source_symbols.rs::recognize_bundled_core_file authenticates source
 // custody before asking bundled_declarations to compare the installed bytes.
 use {bundled_declarations}/bundled_declarations.omg as bundled;
+use {bundled_declarations}/hardware.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {source_admission}/custody.omg;
+use {wire}/digest_encoder.omg as dde;
+
+// A file alias is local to its importer. Only an authenticated bundled
+// hardware declaration may contribute an architecture to a nominal path.
+public machine isa_file(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> u8 {
+    match {
+        is_core(bytes, file, |core_files|::BF_CORE_X86_64) -> |core_files|::BF_CORE_X86_64,
+        is_core(bytes, file, |core_files|::BF_CORE_AARCH64) -> |core_files|::BF_CORE_AARCH64,
+        _ -> 0
+    }
+}
 
 public machine is_foundation(
     bytes: @[u8],
     file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_FOUNDATION)
+}
+
+public machine is_numeric_policy(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_NUMERIC_POLICY)
+}
+
+public machine is_content(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_CONTENT)
+}
+
+public machine is_nat(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_NAT)
+}
+
+public machine is_core(
+    bytes: @[u8],
+    file: |custody|::SourceFile,
+    expected: u8
 ) -> bool {
     let path: |custody|::TextSpan = file.path;
     let root: |custody|::TextSpan = file.package_root;
@@ -15,12 +59,19 @@ public machine is_foundation(
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.has_package_identity -> false,
         path.start > bytes.length || path.len > bytes.length - path.start || root.start > bytes.length || root.len > bytes.length - root.start || source.start > bytes.length || source.len > bytes.length - source.start ->
             false,
-        _ -> relative(@bytes[path.start..path.start + path.len], @bytes[root.start..root.start + root.len], @bytes[source.start..source.start + source.len])
+        _ ->
+            relative(
+                @bytes[path.start..path.start + path.len],
+                @bytes[root.start..root.start + root.len],
+                @bytes[source.start..source.start + source.len],
+                expected
+            )
     }
     machine relative(
         path: @[u8],
         root: @[u8],
-        source: @[u8]
+        source: @[u8],
+        expected: u8
     ) -> bool {
         // The installed Build prelude stores {omega}-relative paths with an empty package root.
         let stripped: |custody|::StripResult = match root.length == 0 {
@@ -28,16 +79,213 @@ public machine is_foundation(
             false -> |custody|::strip_path_prefix(path, root)
         };
         transition {
-            stripped.ok && stripped.offset < path.length -> exact(@path[stripped.offset..], source),
-            root.length == 0 -> exact(path, source),
+            stripped.ok && stripped.offset < path.length -> exact(@path[stripped.offset..], source, expected),
+            root.length == 0 -> exact(path, source, expected),
             _ -> false
         }
     }
     machine exact(
         relative: @[u8],
-        source: @[u8]
+        source: @[u8],
+        expected: u8
     ) -> bool {
-        let file: |core_files|::BundledFileResult = |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes());
-        file.found && file.file == |core_files|::BF_CORE_FOUNDATION
+        mutable enc: |dde|::DomainDigestEncoder;
+        let file: |core_files|::BundledFileResult = match expected {
+            |core_files|::BF_CORE_UNSAFE -> {
+                // source_content_digest of source/library/core/memory/unsafe.omg.
+                let digest: [u8; 32] = [
+                    240u8,
+                    166u8,
+                    169u8,
+                    102u8,
+                    116u8,
+                    242u8,
+                    96u8,
+                    236u8,
+                    8u8,
+                    197u8,
+                    46u8,
+                    209u8,
+                    109u8,
+                    211u8,
+                    212u8,
+                    119u8,
+                    238u8,
+                    89u8,
+                    243u8,
+                    185u8,
+                    55u8,
+                    34u8,
+                    57u8,
+                    143u8,
+                    116u8,
+                    174u8,
+                    251u8,
+                    114u8,
+                    14u8,
+                    12u8,
+                    33u8,
+                    143u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 1231, digest)
+            },
+            |core_files|::BF_CORE_X86_64 -> |bundled|::recognize_core_file(relative, source, |hardware|::x86_64_bytes()),
+            |core_files|::BF_CORE_AARCH64 -> |bundled|::recognize_core_file(relative, source, |hardware|::aarch64_bytes()),
+            |core_files|::BF_CORE_EXTERNAL_BINDING -> {
+                // source_content_digest of source/library/core/process/external_binding.omg.
+                let digest: [u8; 32] = [
+                    104u8,
+                    247u8,
+                    76u8,
+                    120u8,
+                    229u8,
+                    200u8,
+                    5u8,
+                    45u8,
+                    26u8,
+                    228u8,
+                    226u8,
+                    151u8,
+                    88u8,
+                    79u8,
+                    7u8,
+                    251u8,
+                    223u8,
+                    120u8,
+                    52u8,
+                    137u8,
+                    119u8,
+                    157u8,
+                    189u8,
+                    233u8,
+                    14u8,
+                    111u8,
+                    27u8,
+                    220u8,
+                    24u8,
+                    255u8,
+                    29u8,
+                    110u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 2421, digest)
+            },
+            |core_files|::BF_CORE_CONTENT -> {
+                // source_content_digest of source/library/core/memory/content.omg.
+                let digest: [u8; 32] = [
+                    215u8,
+                    128u8,
+                    157u8,
+                    24u8,
+                    228u8,
+                    101u8,
+                    36u8,
+                    186u8,
+                    167u8,
+                    196u8,
+                    191u8,
+                    165u8,
+                    139u8,
+                    202u8,
+                    231u8,
+                    120u8,
+                    238u8,
+                    199u8,
+                    173u8,
+                    255u8,
+                    32u8,
+                    192u8,
+                    252u8,
+                    141u8,
+                    135u8,
+                    128u8,
+                    0u8,
+                    47u8,
+                    168u8,
+                    104u8,
+                    88u8,
+                    169u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 1637, digest)
+            },
+            |core_files|::BF_CORE_NAT -> {
+                // source_content_digest of source/library/core/math/nat.omg.
+                let digest: [u8; 32] = [
+                    244u8,
+                    133u8,
+                    46u8,
+                    156u8,
+                    118u8,
+                    172u8,
+                    184u8,
+                    42u8,
+                    83u8,
+                    52u8,
+                    180u8,
+                    9u8,
+                    16u8,
+                    12u8,
+                    144u8,
+                    186u8,
+                    132u8,
+                    123u8,
+                    107u8,
+                    171u8,
+                    162u8,
+                    217u8,
+                    19u8,
+                    156u8,
+                    194u8,
+                    201u8,
+                    137u8,
+                    242u8,
+                    179u8,
+                    60u8,
+                    130u8,
+                    200u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 44374, digest)
+            },
+            |core_files|::BF_CORE_NUMERIC_POLICY -> {
+                // source_content_digest of source/library/core/numeric/numeric_policy.omg.
+                let digest: [u8; 32] = [
+                    127u8,
+                    184u8,
+                    37u8,
+                    191u8,
+                    11u8,
+                    157u8,
+                    147u8,
+                    233u8,
+                    25u8,
+                    46u8,
+                    208u8,
+                    49u8,
+                    58u8,
+                    100u8,
+                    172u8,
+                    1u8,
+                    142u8,
+                    40u8,
+                    200u8,
+                    148u8,
+                    9u8,
+                    135u8,
+                    133u8,
+                    68u8,
+                    55u8,
+                    137u8,
+                    251u8,
+                    27u8,
+                    114u8,
+                    3u8,
+                    238u8,
+                    87u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 70937, digest)
+            },
+            |core_files|::BF_CORE_FOUNDATION -> |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes()),
+            _ -> |core_files|::BundledFileResult { found: false, file: 0u8 }
+        };
+        file.found && file.file == expected
     }
 }

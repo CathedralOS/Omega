@@ -8,6 +8,7 @@ use {omega_record_storage}/writer.omg;
 use {psi_publication_records}/published_entry.omg as publication;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use integer_evidence.omg as integer;
 use closed_module.omg as closed;
 use envelope.omg;
 
@@ -73,7 +74,8 @@ public machine read(
     declaration_scratch: @mutable [u8]
 ) -> InspectionRecords {
     mutable metadata: |publication|::PublishedEntryMetadata;
-    read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata)
+    mutable goals: [|evidence|::GoalLink; 1];
+    read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata, @mutable goals[..0])
 }
 
 // The metadata output holds declaration attachments. Machine names and
@@ -83,7 +85,8 @@ public machine read_with_declarations(
     budget: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> InspectionRecords {
     let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
     let at: |envelope|::EnvelopeSlices = envelope.slices;
@@ -127,7 +130,7 @@ public machine read_with_declarations(
                                 !at.has_publication -> InspectionRecords::PendingModuleValidation { layout: layout },
                                 identity_count > identities.length -> InspectionRecords::ResourceLimit,
                                 // Keep ordered text spans live and reuse the prefix hash area.
-                                _ -> read_publication(bytes, layout, declaration_scratch, metadata, @mutable identities[identity_count..])
+                                _ -> read_publication(bytes, layout, declaration_scratch, metadata, @mutable identities[identity_count..], goals)
                             }
                         },
                         _ -> InspectionRecords::InvalidSemanticPrefix
@@ -165,7 +168,8 @@ machine read_publication(
     layout: RecordLayout,
     scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
-    keys: @mutable [|prefix|::IdentitySlot]
+    keys: @mutable [|prefix|::IdentitySlot],
+    goals: @mutable [|evidence|::GoalLink]
 ) -> InspectionRecords {
     let at: |envelope|::EnvelopeSlices = layout.sections;
     transition {
@@ -185,6 +189,7 @@ machine read_publication(
                                     @bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len],
                                     layout.semantic_identity,
                                     keys,
+                                    goals,
                                     @mutable read.work
                                 ) {
                                 |evidence|::Receipt::Invalid -> InspectionRecords::InvalidEvidence,
@@ -254,5 +259,57 @@ machine same(
         byte_index == a.length -> true,
         a[byte_index] != b[byte_index] -> false,
         _ -> same(a, b, byte_index + 1)
+    }
+}
+
+// Seals and operation sites share the existing owner/obligation index.
+// Both readers close the same catalog, including dormant machines.
+public machine valid_goals(
+    artifact: @[u8],
+    layout: RecordLayout,
+    sites: @|evidence|::SiteMatches,
+    goals: @[|evidence|::GoalLink],
+    size: u64
+) -> bool {
+    let start: u64 = layout.sections.pub_evidence_start;
+    let len: u64 = layout.sections.pub_evidence_len;
+    transition {
+        sites.ambiguous || sites.matched != layout.seal_count -> false,
+        layout.seal_count == 0 -> true,
+        start > artifact.length || len > artifact.length - start || size > goals.length -> false,
+        _ -> {
+            mutable expected: |integer|::Payload;
+            verify(@artifact[start..start + len], @goals[..size], @mutable expected, 0)
+        }
+    }
+
+    machine verify(
+        section: @[u8],
+        links: @[|evidence|::GoalLink],
+        expected: @mutable |integer|::Payload,
+        index: u64
+    ) -> bool
+        requires index <= links.length
+        terminates by links.length - index
+    {
+        transition index < links.length {
+            false -> true,
+            true -> {
+                let link: |evidence|::GoalLink = links[index];
+                transition {
+                    link.site.operation == 0 -> verify(section, links, expected, index + 1),
+                    !|integer|::encode_goal(expected, link.site) -> false,
+                    _ -> {
+                        let offset: u64 = link.start;
+                        let n: u64 = expected.cursor.next_pos;
+                        transition {
+                            offset > section.length || n > section.length - offset || n > expected.bytes.length -> false,
+                            !same(@section[offset..offset + n], @expected.bytes[..n], 0) -> false,
+                            _ -> verify(section, links, expected, index + 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -7,6 +7,7 @@ use {address_mode_fold}/address_mode_fold.omg as addr_mode;
 use {cleanup_passes}/cleanup_passes.omg as clean_pass;
 use {dead_compare_admission}/dead_compare_admission.omg as dead_cmp;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_selected_instructions}/shifted_alu.omg;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as scalar_imm;
 use {selected_address_fold_and_state}/address_fold.omg as addr_fold;
 use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
@@ -38,6 +39,9 @@ data ConstantTrackTable {
     has_const_flags: bool;
     const_cmp_lhs: u64;
     const_cmp_rhs: u64;
+    has_live_mat_bool: bool;
+    live_mat_bool_vreg: u64;
+    live_mat_bool_aux: u8;
     has_imm_def: [bool; 64];
     imm_def_opcode: [u8; 64];
     imm_def_src: [u64; 64];
@@ -271,7 +275,7 @@ machine try_cancel_rr_chain(
                         lhs: r_a,
                         rhs: 0u64
                     },
-                // (a + b) - b -> a ; (a + b) - a -> b
+                // (a + b) - b -> a ; (a + b) - a -> b ; (a - b) - a -> -b
                 inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_ADD_RR && l_b == rhs ->
                     RrCancelResult {
                         matched: true,
@@ -283,6 +287,13 @@ machine try_cancel_rr_chain(
                     RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: l_b,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_SUB_RR && l_a == rhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_NEG,
                         lhs: l_b,
                         rhs: 0u64
                     },
@@ -426,7 +437,8 @@ machine imm_fits_for_ri_opcode(
         true -> imm_fits_x64_signed32(imm_val),
         false ->
             match {
-                opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI -> imm_fits_arm64_add_sub_cmp(imm_val),
+                opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_CMP_RI ->
+                    imm_fits_arm64_add_sub_cmp(imm_val),
                 opcode == |selected_ir|::SEL_OP_XOR_RI && imm_val == ALL_ONES_U64 -> true,
                 _ -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val).present
             }
@@ -441,7 +453,8 @@ machine opcode_is_imm_def_trackable(
         || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8
         || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
-        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_ROR_RI
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX
+        || opcode == |selected_ir|::SEL_OP_SBFX
 }
 
 machine try_reassociate_imm_chain(
@@ -728,6 +741,200 @@ machine try_reassociate_imm_chain(
                             }
                     }
                 },
+                // 3b. Shift-pair zero/sign-extension fusion: `(x << k) >>u/>>s k` for k in {56, 48, 32} -> ZEXT/SEXT.
+                op1 == |selected_ir|::SEL_OP_SHL_RI && op2 == |selected_ir|::SEL_OP_SHR_U_RI && s1 == s2 && (s1 == 56u8 || s1 == 48u8 || s1 == 32u8) -> {
+                    let zext_op: u8 = match s1 {
+                        56u8 -> |selected_ir|::SEL_OP_ZEXT_U8,
+                        48u8 -> |selected_ir|::SEL_OP_ZEXT_U16,
+                        _ -> |selected_ir|::SEL_OP_ZEXT_U32
+                    };
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: zext_op,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: 0u8
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_SHL_RI && op2 == |selected_ir|::SEL_OP_SHR_S_RI && s1 == s2 && (s1 == 56u8 || s1 == 48u8 || s1 == 32u8) -> {
+                    let sext_op: u8 = match s1 {
+                        56u8 -> |selected_ir|::SEL_OP_SEXT_I8,
+                        48u8 -> |selected_ir|::SEL_OP_SEXT_I16,
+                        _ -> |selected_ir|::SEL_OP_SEXT_I32
+                    };
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: sext_op,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: 0u8
+                    }
+                },
+                // 3b2. Disjoint and redundant shift-mask/extension folds (both x86-64 and AArch64):
+                //      `(x << k) & mask` where all mask bits are `< k` -> `0`.
+                //      `ZEXT/SEXT_w(x << k)` where `k >= w` -> `0`.
+                //      `(x >>u k) & mask` where `mask` covers all remaining `64 - k` bits -> `SHR_U_RI(x, k)`.
+                op1 == |selected_ir|::SEL_OP_SHL_RI && s1 >= 1u8 && s1 <= 63u8 && ((is_and2 && (c2 >>(s1 as u64)) == 0u64) || ((op2 == |selected_ir|::SEL_OP_ZEXT_U8 || op2 == |selected_ir|::SEL_OP_SEXT_I8) && s1 >= 8u8) || ((op2 == |selected_ir|::SEL_OP_ZEXT_U16 || op2 == |selected_ir|::SEL_OP_SEXT_I16) && s1 >= 16u8) || ((op2 == |selected_ir|::SEL_OP_ZEXT_U32 || op2 == |selected_ir|::SEL_OP_SEXT_I32) && s1 >= 32u8)) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                        src_vreg: 0u64,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                op1 == |selected_ir|::SEL_OP_SHR_U_RI && is_and2 && s1 >= 1u8 && s1 <= 63u8 && (c2 & (ALL_ONES_U64 >>(s1 as u64))) == (ALL_ONES_U64 >>(s1 as u64)) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SHR_U_RI,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: s1
+                    },
+                // 3c. AArch64 bitfield extraction (`UBFX` / `SBFX`):
+                //     `(x >>u lsb) & ((1 << width) - 1)` -> `SEL_OP_UBFX(x, lsb, width)`
+                //     `ZEXT_U8/U16/U32(x >>u lsb)` -> `SEL_OP_UBFX(x, lsb, 8/16/32)`
+                //     `SEXT_I8/I16/I32(x >>u/>>s lsb)` -> `SEL_OP_SBFX(x, lsb, 8/16/32)`
+                //     `(x << left_k) >>u/>>s right_k` (right_k > left_k) -> `SEL_OP_UBFX`/`SEL_OP_SBFX(x, right_k - left_k, 64 - right_k)`
+                !is_x64 && op1 == |selected_ir|::SEL_OP_SHR_U_RI && is_and2 && s1 >= 1u8 && s1 <= 63u8 && c2 >= 1u64 && c2 != ALL_ONES_U64 && (c2 & (c2 +% 1u64)) == 0u64 -> {
+                    let width: u8 = power_of_two_shift(c2 +% 1u64);
+                    let max_width: u8 = 64u8 - s1;
+                    match {
+                        width >= 1u8 && width < max_width ->
+                            ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_UBFX,
+                                src_vreg: base,
+                                imm: width as u64,
+                                shift: s1
+                            },
+                        width >= max_width -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_SHR_U_RI,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: s1
+                            },
+                        _ -> no_match
+                    }
+                },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_SHR_U_RI && s1 >= 1u8 && s1 <= 56u8 && op2 == |selected_ir|::SEL_OP_ZEXT_U8 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 8u64,
+                        shift: s1
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_SHR_U_RI && s1 >= 1u8 && s1 <= 48u8 && op2 == |selected_ir|::SEL_OP_ZEXT_U16 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 16u64,
+                        shift: s1
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_SHR_U_RI && s1 >= 1u8 && s1 <= 32u8 && op2 == |selected_ir|::SEL_OP_ZEXT_U32 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 32u64,
+                        shift: s1
+                    },
+                !is_x64 && (op1 == |selected_ir|::SEL_OP_SHR_U_RI || op1 == |selected_ir|::SEL_OP_SHR_S_RI) && s1 >= 1u8 && s1 <= 56u8 && op2 == |selected_ir|::SEL_OP_SEXT_I8 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SBFX,
+                        src_vreg: base,
+                        imm: 8u64,
+                        shift: s1
+                    },
+                !is_x64 && (op1 == |selected_ir|::SEL_OP_SHR_U_RI || op1 == |selected_ir|::SEL_OP_SHR_S_RI) && s1 >= 1u8 && s1 <= 48u8 && op2 == |selected_ir|::SEL_OP_SEXT_I16 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SBFX,
+                        src_vreg: base,
+                        imm: 16u64,
+                        shift: s1
+                    },
+                !is_x64 && (op1 == |selected_ir|::SEL_OP_SHR_U_RI || op1 == |selected_ir|::SEL_OP_SHR_S_RI) && s1 >= 1u8 && s1 <= 32u8 && op2 == |selected_ir|::SEL_OP_SEXT_I32 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SBFX,
+                        src_vreg: base,
+                        imm: 32u64,
+                        shift: s1
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_SHL_RI && (op2 == |selected_ir|::SEL_OP_SHR_U_RI || op2 == |selected_ir|::SEL_OP_SHR_S_RI) && s1 >= 1u8 && s2 > s1 && s2 <= 63u8 -> {
+                    let bfx_opc: u8 = match op2 == |selected_ir|::SEL_OP_SHR_U_RI {
+                        true -> |selected_ir|::SEL_OP_UBFX,
+                        false -> |selected_ir|::SEL_OP_SBFX
+                    };
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: bfx_opc,
+                        src_vreg: base,
+                        imm: (64u8 - s2) as u64,
+                        shift: s2 - s1
+                    }
+                },
+                // 3d. UBFX narrowing and right-shift fusion:
+                //     `UBFX(x, lsb, w) >>u k` -> `UBFX(x, lsb + k, w - k)` (when k < w) or `0` (when k >= w).
+                //     `UBFX(x, lsb, w) & ((1 << w2) - 1)` / `ZEXT(UBFX(x, lsb, w))` -> `UBFX(x, lsb, min(w, w2))`.
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && op2 == |selected_ir|::SEL_OP_SHR_U_RI && s1 >= 1u8 && s2 >= 1u8 && s2 <= 63u8 && c1 >= 1u64 && c1 <= 63u64 ->
+                    match (s2 as u64) < c1 && (s1 as u64) +% (s2 as u64) <= 63u64 {
+                        true -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_UBFX,
+                                src_vreg: base,
+                                imm: c1 -% (s2 as u64),
+                                shift: s1 +% s2
+                            },
+                        false -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                src_vreg: 0u64,
+                                imm: 0u64,
+                                shift: 0u8
+                            }
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && is_and2 && c1 >= 1u64 && c1 <= 63u64 && c2 >= 1u64 && c2 != ALL_ONES_U64 && (c2 & (c2 +% 1u64)) == 0u64 -> {
+                    let narrow_w: u8 = power_of_two_shift(c2 +% 1u64);
+                    match narrow_w >= 1u8 && (narrow_w as u64) < c1 {
+                        true -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_UBFX,
+                                src_vreg: base,
+                                imm: narrow_w as u64,
+                                shift: s1
+                            },
+                        false -> no_match
+                    }
+                },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && op2 == |selected_ir|::SEL_OP_ZEXT_U8 && c1 > 8u64 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 8u64,
+                        shift: s1
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && op2 == |selected_ir|::SEL_OP_ZEXT_U16 && c1 > 16u64 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 16u64,
+                        shift: s1
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && op2 == |selected_ir|::SEL_OP_ZEXT_U32 && c1 > 32u64 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 32u64,
+                        shift: s1
+                    },
                 // 4. Zero-extension and sign-extension idempotence, redundant widening, and narrow-after-wide collapse.
                 op2 == |selected_ir|::SEL_OP_ZEXT_U8 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32 || op1 == |selected_ir|::SEL_OP_SEXT_I8 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_SEXT_I32) ->
                     ImmReassocResult {
@@ -904,7 +1111,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
         || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_SEXT_I8
         || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI
-        || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_CSEL
+        || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX || opcode == |selected_ir|::SEL_OP_SBFX
 }
 
 machine opcode_is_commutative_rr(
@@ -1104,22 +1311,6 @@ data ConstantFoldOutcome [copy] {
     copy_src: u64;
 }
 
-machine arithmetic_shr_u64(
-    value: u64,
-    shift: u64
-) -> u64
-    requires shift < 64u64
-{
-    match shift == 0u64 {
-        true -> value,
-        false ->
-            match (value >>% 63u64) == 0u64 {
-                true -> value >>% shift,
-                false -> (value >>% shift) | (ALL_ONES_U64 <<% (64u64 - shift))
-            }
-    }
-}
-
 machine signed_div_u64(
     lhs: u64,
     rhs: u64
@@ -1172,31 +1363,6 @@ machine signed_rem_u64(
     }
 }
 
-machine eval_shifted_alu_u64(
-    alu_aux: u8,
-    lhs: u64,
-    rhs: u64,
-    encoded_shift: u8
-) -> u64 {
-    let shift_kind: u8 = (encoded_shift >> 6u8) & 3u8;
-    let shift_amt: u64 = (encoded_shift & 63u8) as u64;
-    let shifted_rhs: u64 = match shift_kind {
-        0u8 -> rhs <<% shift_amt,
-        1u8 -> rhs >>% shift_amt,
-        _ -> arithmetic_shr_u64(rhs, shift_amt)
-    };
-    match alu_aux {
-        1u8 -> lhs +% shifted_rhs,
-        2u8 -> lhs -% shifted_rhs,
-        3u8 -> lhs & shifted_rhs,
-        4u8 -> lhs | shifted_rhs,
-        5u8 -> lhs ^ shifted_rhs,
-        6u8 -> lhs & (shifted_rhs ^ ALL_ONES_U64),
-        7u8 -> lhs | (shifted_rhs ^ ALL_ONES_U64),
-        _ -> lhs ^ (shifted_rhs ^ ALL_ONES_U64)
-    }
-}
-
 machine eval_branch_condition(
     branch_cond: u64,
     lhs: u64,
@@ -1228,11 +1394,66 @@ machine eval_mat_bool_condition(
         2u8 -> lhs < rhs,
         3u8 -> (lhs ^ SIGN_BIT_U64) <= (rhs ^ SIGN_BIT_U64),
         4u8 -> lhs <= rhs,
+        6u8 -> (lhs ^ SIGN_BIT_U64) >= (rhs ^ SIGN_BIT_U64),
+        7u8 -> lhs >= rhs,
+        8u8 -> (lhs ^ SIGN_BIT_U64) >(rhs ^ SIGN_BIT_U64),
+        9u8 -> lhs > rhs,
         _ -> lhs != rhs
     };
     match matched {
         true -> 1u64,
         false -> 0u64
+    }
+}
+
+machine invert_mat_bool_aux(
+    aux_kind: u8
+) -> u8 {
+    match aux_kind {
+        0u8 -> 5u8, // !EQ -> NE
+        1u8 -> 6u8, // !ILT -> IGE
+        2u8 -> 7u8, // !ULT -> UGE
+        3u8 -> 8u8, // !ILE -> IGT
+        4u8 -> 9u8, // !ULE -> UGT
+        5u8 -> 0u8, // !NE -> EQ
+        6u8 -> 1u8, // !IGE -> ILT
+        7u8 -> 2u8, // !UGE -> ULT
+        8u8 -> 3u8, // !IGT -> ILE
+        _ -> 4u8 // !UGT (9) -> ULE
+    }
+}
+
+machine branch_cond_to_mat_bool_aux(
+    branch_cond_kind: u64,
+    invert: bool
+) -> u8 {
+    match invert {
+        false ->
+            match branch_cond_kind {
+                2u64 -> 5u8, // NE
+                3u64 -> 0u8, // EQ
+                4u64 -> 2u8, // ULT
+                5u64 -> 1u8, // ILT
+                6u64 -> 7u8, // UGE
+                7u64 -> 6u8, // IGE
+                8u64 -> 4u8, // ULE
+                9u64 -> 9u8, // UGT
+                10u64 -> 3u8, // ILE
+                _ -> 8u8 // IGT (11)
+            },
+        true ->
+            match branch_cond_kind {
+                2u64 -> 0u8, // !NE -> EQ
+                3u64 -> 5u8, // !EQ -> NE
+                4u64 -> 7u8, // !ULT -> UGE
+                5u64 -> 6u8, // !ILT -> IGE
+                6u64 -> 2u8, // !UGE -> ULT
+                7u64 -> 1u8, // !IGE -> ILT
+                8u64 -> 9u8, // !ULE -> UGT
+                9u64 -> 4u8, // !UGT -> ULE
+                10u64 -> 8u8, // !ILE -> IGT
+                _ -> 3u8 // !IGT -> ILE
+            }
     }
 }
 
@@ -1260,14 +1481,26 @@ machine try_fold_constant_or_self_cancel(
                 value: eval_mat_bool_condition(inst.auxiliary_kind, constants.const_cmp_lhs, constants.const_cmp_rhs),
                 copy_src: 0u64
             },
-        op == |selected_ir|::SEL_OP_CSEL && inst.source_left_vreg == inst.source_right_vreg ->
+        op == |selected_ir|::SEL_OP_CSEL && inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN && inst.source_left_vreg == inst.source_right_vreg ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         op == |selected_ir|::SEL_OP_CSEL && constants.has_const_flags && inst.auxiliary_kind >= 2u8 && inst.auxiliary_kind <= 11u8 -> {
-            let chosen_vreg: u64 = match eval_branch_condition(inst.auxiliary_kind as u64, constants.const_cmp_lhs, constants.const_cmp_rhs) {
-                true -> inst.source_left_vreg,
-                false -> inst.source_right_vreg
-            };
-            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: chosen_vreg }
+            match eval_branch_condition(inst.auxiliary_kind as u64, constants.const_cmp_lhs, constants.const_cmp_rhs) {
+                true -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+                false ->
+                    match {
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_right_vreg },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_INC && rhs_known ->
+                            ConstantFoldOutcome { kind: 1u8, value: rhs_val +% 1u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_INV && rhs_known ->
+                            ConstantFoldOutcome { kind: 1u8, value: rhs_val ^ ALL_ONES_U64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_NEG && rhs_known ->
+                            ConstantFoldOutcome { kind: 1u8, value: 0u64 -% rhs_val, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ZERO -> ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ONE -> ConstantFoldOutcome { kind: 1u8, value: 1u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_ALL_ONES -> ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
+                        _ -> ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 }
+                    }
+            }
         },
         // 1. Binary RR constant folding when both operands are known constants.
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
@@ -1291,7 +1524,7 @@ machine try_fold_constant_or_self_cancel(
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHR_S_RR && rhs_val < 64u64 ->
             ConstantFoldOutcome {
                 kind: 1u8,
-                value: arithmetic_shr_u64(lhs_val, rhs_val),
+                value: |shifted_alu|::arithmetic_shr_u64(lhs_val, rhs_val),
                 copy_src: 0u64
             },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 0u8 && rhs_val != 0u64 ->
@@ -1314,12 +1547,13 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 1u8 ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
-        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst.auxiliary_kind >= 1u8 && inst.auxiliary_kind <= 8u8 && ((inst.shift_amount >> 6u8) & 3u8) <= 2u8 ->
-            ConstantFoldOutcome {
-                kind: 1u8,
-                value: eval_shifted_alu_u64(inst.auxiliary_kind, lhs_val, rhs_val, inst.shift_amount),
-                copy_src: 0u64
-            },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR -> {
+            let folded: |shifted_alu|::ShiftedValue = |shifted_alu|::evaluate(inst.auxiliary_kind, lhs_val, rhs_val, inst.shift_amount);
+            match folded.known {
+                true -> ConstantFoldOutcome { kind: 1u8, value: folded.value, copy_src: 0u64 },
+                false -> none_res
+            }
+        },
         // 2. Unary / RI constant folding when LHS is a known constant.
         lhs_known && op == |selected_ir|::SEL_OP_COPY_I64 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val, copy_src: 0u64 },
         lhs_known && op == |selected_ir|::SEL_OP_ADD_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
@@ -1365,7 +1599,7 @@ machine try_fold_constant_or_self_cancel(
         lhs_known && op == |selected_ir|::SEL_OP_SHR_S_RI && inst.shift_amount < 64u8 ->
             ConstantFoldOutcome {
                 kind: 1u8,
-                value: arithmetic_shr_u64(lhs_val, inst.shift_amount as u64),
+                value: |shifted_alu|::arithmetic_shr_u64(lhs_val, inst.shift_amount as u64),
                 copy_src: 0u64
             },
         lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U8 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 255u64, copy_src: 0u64 },
@@ -1405,6 +1639,28 @@ machine try_fold_constant_or_self_cancel(
                 }
             };
             ConstantFoldOutcome { kind: 1u8, value: rot_val, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_UBFX && inst.shift_amount >= 1u8 && inst.shift_amount <= 63u8 && inst.immediate_value >= 1u64 && inst.immediate_value <= (64u64 -% (inst.shift_amount as u64)) -> {
+            let shifted: u64 = lhs_val >>(inst.shift_amount as u64);
+            let field_mask: u64 = match inst.immediate_value >= 64u64 {
+                true -> ALL_ONES_U64,
+                false -> (1u64 <<% inst.immediate_value) -% 1u64
+            };
+            ConstantFoldOutcome { kind: 1u8, value: shifted & field_mask, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_SBFX && inst.shift_amount >= 1u8 && inst.shift_amount <= 63u8 && inst.immediate_value >= 1u64 && inst.immediate_value <= (64u64 -% (inst.shift_amount as u64)) -> {
+            let shifted: u64 = lhs_val >>(inst.shift_amount as u64);
+            let field_mask: u64 = match inst.immediate_value >= 64u64 {
+                true -> ALL_ONES_U64,
+                false -> (1u64 <<% inst.immediate_value) -% 1u64
+            };
+            let low: u64 = shifted & field_mask;
+            let sign_bit: u64 = 1u64 <<% (inst.immediate_value -% 1u64);
+            let ext: u64 = match (low & sign_bit) != 0u64 {
+                true -> low | (ALL_ONES_U64 ^ field_mask),
+                false -> low
+            };
+            ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
         },
         lhs_known && op == |selected_ir|::SEL_OP_NEG -> ConstantFoldOutcome { kind: 1u8, value: 0u64 -% lhs_val, copy_src: 0u64 },
         lhs_known && op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
@@ -1462,7 +1718,7 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         op == |selected_ir|::SEL_OP_AND_RR && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
-        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR) && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
+        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || (op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING)) && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
             ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
         _ -> none_res
     }
@@ -1507,6 +1763,7 @@ machine clear_constant_track(
     constants.has_const_flags = false;
     constants.const_cmp_lhs = 0u64;
     constants.const_cmp_rhs = 0u64;
+    constants.has_live_mat_bool = false;
     clear_loop(constants, 0u64);
 
     machine clear_loop(
@@ -1553,6 +1810,11 @@ machine compute_result_clean_bits(
         |selected_ir|::SEL_OP_ZEXT_U8 -> 8u8,
         |selected_ir|::SEL_OP_ZEXT_U16 -> 16u8,
         |selected_ir|::SEL_OP_ZEXT_U32 -> 32u8,
+        |selected_ir|::SEL_OP_UBFX ->
+            match inst.immediate_value >= 1u64 && inst.immediate_value <= 64u64 {
+                true -> inst.immediate_value as u8,
+                false -> 64u8
+            },
         |selected_ir|::SEL_OP_LOAD_MEM ->
             match inst.memory_width_bytes {
                 1u8 -> 8u8,
@@ -1590,9 +1852,19 @@ machine compute_result_clean_bits(
                 false -> rhs_cb
             },
         |selected_ir|::SEL_OP_CSEL ->
-            match lhs_cb > rhs_cb {
-                true -> lhs_cb,
-                false -> rhs_cb
+            match inst.shift_amount {
+                |selected_ir|::SEL_CSEL_PLAIN ->
+                    match lhs_cb > rhs_cb {
+                        true -> lhs_cb,
+                        false -> rhs_cb
+                    },
+                |selected_ir|::SEL_CSEL_ZERO -> lhs_cb,
+                |selected_ir|::SEL_CSEL_ONE ->
+                    match lhs_cb > 1u8 {
+                        true -> lhs_cb,
+                        false -> 1u8
+                    },
+                _ -> 64u8
             },
         _ -> 64u8
     }
@@ -1634,9 +1906,13 @@ machine compute_result_signed_bits(
                 false -> rhs_sb
             },
         |selected_ir|::SEL_OP_CSEL ->
-            match lhs_sb > rhs_sb {
-                true -> lhs_sb,
-                false -> rhs_sb
+            match inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN {
+                true ->
+                    match lhs_sb > rhs_sb {
+                        true -> lhs_sb,
+                        false -> rhs_sb
+                    },
+                false -> from_cb
             },
         |selected_ir|::SEL_OP_XOR_RR ->
             match lhs_sb > rhs_sb {
@@ -1647,18 +1923,492 @@ machine compute_result_signed_bits(
     }
 }
 
+machine invert_csel_cond_kind(
+    cond: u8
+) -> u8 {
+    match cond {
+        2u8 -> 3u8, // NE -> EQ
+        3u8 -> 2u8, // EQ -> NE
+        4u8 -> 6u8, // ULT -> UGE
+        5u8 -> 7u8, // ILT -> IGE
+        6u8 -> 4u8, // UGE -> ULT
+        7u8 -> 5u8, // IGE -> ILT
+        8u8 -> 9u8, // ULE -> UGT
+        9u8 -> 8u8, // UGT -> ULE
+        10u8 -> 11u8, // ILE -> IGT
+        11u8 -> 10u8, // IGT -> ILE
+        _ -> cond
+    }
+}
+
+machine cancel_double_not_cmp_rr_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable,
+    folded_in_step0: bool
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let lhs_vreg: u64 = cand.source_left_vreg;
+    let rhs_vreg: u64 = cand.source_right_vreg;
+    match !folded_in_step0 && cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && lhs_vreg < MAX_REWRITE_VREGS
+            && rhs_vreg < MAX_REWRITE_VREGS {
+        true -> {
+            let lhs_not: bool = constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64;
+            let rhs_not: bool = constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64;
+            match lhs_not && rhs_not {
+                true -> {
+                    program.instructions[cursor].source_left_vreg = constants.imm_def_src[rhs_vreg];
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine classify_csel_arm_variant(
+    arm_vreg: u64,
+    constants: @ConstantTrackTable
+) -> u8 {
+    match arm_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[arm_vreg] {
+        false -> |selected_ir|::SEL_CSEL_PLAIN,
+        true -> {
+            let def_opc: u8 = constants.imm_def_opcode[arm_vreg];
+            let def_imm: u64 = constants.imm_def_imm[arm_vreg];
+            match {
+                def_opc == |selected_ir|::SEL_OP_NEG -> |selected_ir|::SEL_CSEL_NEG,
+                def_opc == |selected_ir|::SEL_OP_XOR_RI && def_imm == ALL_ONES_U64 -> |selected_ir|::SEL_CSEL_INV,
+                def_opc == |selected_ir|::SEL_OP_ADD_RI && def_imm == 1u64 -> |selected_ir|::SEL_CSEL_INC,
+                _ -> |selected_ir|::SEL_CSEL_PLAIN
+            }
+        }
+    }
+}
+
+machine classify_csel_const_variant(
+    arm_vreg: u64,
+    constants: @ConstantTrackTable
+) -> u8 {
+    match arm_vreg < MAX_REWRITE_VREGS && constants.known[arm_vreg] {
+        false -> |selected_ir|::SEL_CSEL_PLAIN,
+        true ->
+            match constants.values[arm_vreg] {
+                0u64 -> |selected_ir|::SEL_CSEL_ZERO,
+                1u64 -> |selected_ir|::SEL_CSEL_ONE,
+                18446744073709551615u64 -> |selected_ir|::SEL_CSEL_ALL_ONES,
+                _ -> |selected_ir|::SEL_CSEL_PLAIN
+            }
+    }
+}
+
+machine classify_arm64_ext_option(
+    vreg: u64,
+    constants: @ConstantTrackTable
+) -> u8 {
+    // Returns 1..=7 as (option + 1) where option in {0=UXTB, 1=UXTH, 2=UXTW, 4=SXTB, 5=SXTH, 6=SXTW}; 0 = none.
+    match vreg < MAX_REWRITE_VREGS && constants.has_imm_def[vreg] {
+        false -> 0u8,
+        true ->
+            match constants.imm_def_opcode[vreg] {
+                |selected_ir|::SEL_OP_ZEXT_U8 -> 1u8,
+                |selected_ir|::SEL_OP_ZEXT_U16 -> 2u8,
+                |selected_ir|::SEL_OP_ZEXT_U32 -> 3u8,
+                |selected_ir|::SEL_OP_SEXT_I8 -> 5u8,
+                |selected_ir|::SEL_OP_SEXT_I16 -> 6u8,
+                |selected_ir|::SEL_OP_SEXT_I32 -> 7u8,
+                _ -> 0u8
+            }
+    }
+}
+
+machine fuse_aarch64_shifted_alu_arm(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable,
+    base_vreg: u64,
+    shifted_vreg: u64,
+    alu_aux: u8,
+    shift_tag: u8
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires shifted_vreg < MAX_REWRITE_VREGS
+    requires shift_tag >= 1u8
+    requires shift_tag <= 4u8
+    requires alu_aux >= 1u8
+    requires alu_aux <= 5u8
+{
+    let inner_vreg: u64 = constants.imm_def_src[shifted_vreg];
+    let shift_amt: u8 = constants.imm_def_shift[shifted_vreg] & 63u8;
+    let ext_opt: u8 = match (alu_aux == 1u8 || alu_aux == 2u8) && shift_tag == 1u8 && shift_amt <= 4u8 {
+        true -> classify_arm64_ext_option(inner_vreg, constants),
+        false -> 0u8
+    };
+    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+    program.instructions[cursor].source_left_vreg = base_vreg;
+    program.instructions[cursor].immediate_value = 0u64;
+    match ext_opt != 0u8 && inner_vreg < MAX_REWRITE_VREGS {
+        true -> {
+            let ext_bits: u8 = ((ext_opt - 1u8) & 7u8) << 3u8;
+            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_vreg];
+            program.instructions[cursor].auxiliary_kind = alu_aux + 8u8;
+            program.instructions[cursor].shift_amount = ext_bits | (shift_amt & 7u8);
+        },
+        false -> {
+            let kind_bits: u8 = ((shift_tag - 1u8) & 3u8) << 6u8;
+            program.instructions[cursor].source_right_vreg = inner_vreg;
+            program.instructions[cursor].auxiliary_kind = alu_aux;
+            program.instructions[cursor].shift_amount = kind_bits | shift_amt;
+        }
+    };
+    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+}
+
+machine fuse_aarch64_extended_add_sub_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let is_add: bool = cand.opcode == |selected_ir|::SEL_OP_ADD_RR;
+    let is_sub: bool = cand.opcode == |selected_ir|::SEL_OP_SUB_RR;
+    match (is_add || is_sub) && cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && !cand.writes_flags {
+        false -> {},
+        true -> {
+            let lhs_vreg: u64 = cand.source_left_vreg;
+            let rhs_vreg: u64 = cand.source_right_vreg;
+            let rhs_ext: u8 = classify_arm64_ext_option(rhs_vreg, constants);
+            let lhs_ext: u8 = match is_add {
+                true -> classify_arm64_ext_option(lhs_vreg, constants),
+                false -> 0u8
+            };
+            let ext_aux: u8 = match is_add {
+                true -> 9u8,
+                false -> 10u8
+            };
+            match {
+                rhs_ext != 0u8 && rhs_vreg < MAX_REWRITE_VREGS -> {
+                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
+                    program.instructions[cursor].auxiliary_kind = ext_aux;
+                    program.instructions[cursor].shift_amount = ((rhs_ext - 1u8) & 7u8) << 3u8;
+                    program.instructions[cursor].immediate_value = 0u64;
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                lhs_ext != 0u8 && lhs_vreg < MAX_REWRITE_VREGS -> {
+                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                    program.instructions[cursor].source_left_vreg = rhs_vreg;
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
+                    program.instructions[cursor].auxiliary_kind = 9u8;
+                    program.instructions[cursor].shift_amount = ((lhs_ext - 1u8) & 7u8) << 3u8;
+                    program.instructions[cursor].immediate_value = 0u64;
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                _ -> {}
+            };
+        }
+    };
+}
+
+machine is_valid_cmp_rr_variant(
+    aux_kind: u8,
+    shift_amount: u8
+) -> bool {
+    match aux_kind {
+        |selected_ir|::SEL_CMP_RR_PLAIN -> shift_amount == 0u8,
+        |selected_ir|::SEL_CMP_RR_SHIFTED -> ((shift_amount >> 6u8) & 3u8) < 3u8,
+        |selected_ir|::SEL_CMP_RR_EXTENDED -> {
+            let ext_opt: u8 = (shift_amount >> 3u8) & 7u8;
+            let ext_imm3: u8 = shift_amount & 7u8;
+            shift_amount < 64u8 && ext_opt != 3u8 && ext_opt != 7u8 && ext_imm3 <= 4u8
+        },
+        _ -> false
+    }
+}
+
+machine eval_cmp_rr_rhs_u64(
+    aux_kind: u8,
+    shift_amount: u8,
+    rhs_val: u64
+) -> u64 {
+    match aux_kind {
+        |selected_ir|::SEL_CMP_RR_SHIFTED -> {
+            let sh_kind: u8 = (shift_amount >> 6u8) & 3u8;
+            let sh_amt: u64 = (shift_amount & 63u8) as u64;
+            match sh_kind {
+                0u8 -> rhs_val <<% sh_amt,
+                1u8 -> rhs_val >> sh_amt,
+                2u8 -> |shifted_alu|::arithmetic_shr_u64(rhs_val, sh_amt),
+                _ -> rhs_val
+            }
+        },
+        |selected_ir|::SEL_CMP_RR_EXTENDED -> {
+            let ext_opt: u8 = (shift_amount >> 3u8) & 7u8;
+            let ext_imm3: u64 = (shift_amount & 7u8) as u64;
+            let ext_val: u64 = match ext_opt {
+                0u8 -> rhs_val & 255u64,
+                1u8 -> rhs_val & 65535u64,
+                2u8 -> rhs_val & 4294967295u64,
+                4u8 -> |shifted_alu|::arithmetic_shr_u64(rhs_val <<% 56u64, 56u64),
+                5u8 -> |shifted_alu|::arithmetic_shr_u64(rhs_val <<% 48u64, 48u64),
+                6u8 -> |shifted_alu|::arithmetic_shr_u64(rhs_val <<% 32u64, 32u64),
+                _ -> rhs_val
+            };
+            ext_val <<% ext_imm3
+        },
+        _ -> rhs_val
+    }
+}
+
+machine fuse_aarch64_cmp_rr_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let rhs_vreg: u64 = cand.source_right_vreg;
+    match cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && rhs_vreg < MAX_REWRITE_VREGS
+            && constants.has_imm_def[rhs_vreg] {
+        false -> {},
+        true -> {
+            let rhs_shift_tag: u8 = match constants.imm_def_opcode[rhs_vreg] {
+                |selected_ir|::SEL_OP_SHL_RI -> 1u8,
+                |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
+                |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                _ -> 0u8
+            };
+            match rhs_shift_tag != 0u8 {
+                true -> {
+                    let inner_vreg: u64 = constants.imm_def_src[rhs_vreg];
+                    let shift_amt: u8 = constants.imm_def_shift[rhs_vreg] & 63u8;
+                    let ext_opt: u8 = match rhs_shift_tag == 1u8 && shift_amt <= 4u8 {
+                        true -> classify_arm64_ext_option(inner_vreg, constants),
+                        false -> 0u8
+                    };
+                    match ext_opt != 0u8 && inner_vreg < MAX_REWRITE_VREGS {
+                        true -> {
+                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_vreg];
+                            program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_CMP_RR_EXTENDED;
+                            program.instructions[cursor].shift_amount = (((ext_opt - 1u8) & 7u8) << 3u8) | (shift_amt & 7u8);
+                        },
+                        false -> {
+                            program.instructions[cursor].source_right_vreg = inner_vreg;
+                            program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_CMP_RR_SHIFTED;
+                            program.instructions[cursor].shift_amount = (((rhs_shift_tag - 1u8) & 3u8) << 6u8) | shift_amt;
+                        }
+                    };
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                false -> {
+                    let rhs_ext: u8 = classify_arm64_ext_option(rhs_vreg, constants);
+                    match rhs_ext != 0u8 {
+                        true -> {
+                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
+                            program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_CMP_RR_EXTENDED;
+                            program.instructions[cursor].shift_amount = ((rhs_ext - 1u8) & 7u8) << 3u8;
+                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
+    };
+}
+
+machine classify_arm64_logical_shift_tag(
+    vreg: u64,
+    constants: @ConstantTrackTable
+) -> u8 {
+    match vreg < MAX_REWRITE_VREGS && constants.has_imm_def[vreg] {
+        false -> 0u8,
+        true ->
+            match constants.imm_def_opcode[vreg] {
+                |selected_ir|::SEL_OP_SHL_RI -> 1u8,
+                |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
+                |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                |selected_ir|::SEL_OP_ROR_RI -> 4u8,
+                _ -> 0u8
+            }
+    }
+}
+
+machine is_valid_test_rr_variant(
+    aux_kind: u8,
+    shift_amount: u8
+) -> bool {
+    match aux_kind {
+        |selected_ir|::SEL_TEST_RR_PLAIN -> shift_amount == 0u8,
+        |selected_ir|::SEL_TEST_RR_SHIFTED -> true,
+        |selected_ir|::SEL_TEST_RR_BICS -> true,
+        _ -> false
+    }
+}
+
+machine eval_test_rr_rhs_u64(
+    aux_kind: u8,
+    shift_amount: u8,
+    rhs_val: u64
+) -> u64 {
+    match aux_kind == |selected_ir|::SEL_TEST_RR_SHIFTED || aux_kind == |selected_ir|::SEL_TEST_RR_BICS {
+        false -> rhs_val,
+        true -> {
+            let sh_kind: u8 = (shift_amount >> 6u8) & 3u8;
+            let sh_amt: u64 = (shift_amount & 63u8) as u64;
+            let shifted: u64 = match sh_kind {
+                0u8 -> rhs_val <<% sh_amt,
+                1u8 -> rhs_val >> sh_amt,
+                2u8 -> |shifted_alu|::arithmetic_shr_u64(rhs_val, sh_amt),
+                _ -> (rhs_val >> sh_amt) | (rhs_val <<% ((64u64 -% sh_amt) & 63u64))
+            };
+            match aux_kind == |selected_ir|::SEL_TEST_RR_BICS {
+                true -> shifted ^ ALL_ONES_U64,
+                false -> shifted
+            }
+        }
+    }
+}
+
+machine fuse_aarch64_test_rr_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+    match cand.opcode == |selected_ir|::SEL_OP_TEST_RR && cand.auxiliary_kind == |selected_ir|::SEL_TEST_RR_PLAIN {
+        false -> {},
+        true -> {
+            let lhs_vreg: u64 = cand.source_left_vreg;
+            let rhs_vreg: u64 = cand.source_right_vreg;
+            let rhs_sh: u8 = classify_arm64_logical_shift_tag(rhs_vreg, constants);
+            let lhs_sh: u8 = classify_arm64_logical_shift_tag(lhs_vreg, constants);
+            let rhs_is_not: bool = rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI
+                && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64;
+            let lhs_is_not: bool = lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI
+                && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64;
+            match {
+                rhs_sh != 0u8 && rhs_vreg < MAX_REWRITE_VREGS -> {
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
+                    program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_TEST_RR_SHIFTED;
+                    program.instructions[cursor].shift_amount = (((rhs_sh - 1u8) & 3u8) << 6u8) | (constants.imm_def_shift[rhs_vreg] & 63u8);
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                lhs_sh != 0u8 && lhs_vreg < MAX_REWRITE_VREGS -> {
+                    program.instructions[cursor].source_left_vreg = rhs_vreg;
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
+                    program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_TEST_RR_SHIFTED;
+                    program.instructions[cursor].shift_amount = (((lhs_sh - 1u8) & 3u8) << 6u8) | (constants.imm_def_shift[lhs_vreg] & 63u8);
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                rhs_is_not && rhs_vreg < MAX_REWRITE_VREGS -> {
+                    let inner_rhs: u64 = constants.imm_def_src[rhs_vreg];
+                    let inner_sh: u8 = classify_arm64_logical_shift_tag(inner_rhs, constants);
+                    program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_TEST_RR_BICS;
+                    match inner_sh != 0u8 && inner_rhs < MAX_REWRITE_VREGS {
+                        true -> {
+                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_rhs];
+                            program.instructions[cursor].shift_amount = (((inner_sh - 1u8) & 3u8) << 6u8) | (constants.imm_def_shift[inner_rhs] & 63u8);
+                        },
+                        false -> {
+                            program.instructions[cursor].source_right_vreg = inner_rhs;
+                            program.instructions[cursor].shift_amount = 0u8;
+                        }
+                    };
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                lhs_is_not && lhs_vreg < MAX_REWRITE_VREGS -> {
+                    let inner_lhs: u64 = constants.imm_def_src[lhs_vreg];
+                    let inner_sh: u8 = classify_arm64_logical_shift_tag(inner_lhs, constants);
+                    program.instructions[cursor].source_left_vreg = rhs_vreg;
+                    program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_TEST_RR_BICS;
+                    match inner_sh != 0u8 && inner_lhs < MAX_REWRITE_VREGS {
+                        true -> {
+                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_lhs];
+                            program.instructions[cursor].shift_amount = (((inner_sh - 1u8) & 3u8) << 6u8) | (constants.imm_def_shift[inner_lhs] & 63u8);
+                        },
+                        false -> {
+                            program.instructions[cursor].source_right_vreg = inner_lhs;
+                            program.instructions[cursor].shift_amount = 0u8;
+                        }
+                    };
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                _ -> {}
+            };
+        }
+    };
+}
+
+machine fuse_aarch64_csel_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let csel_lhs: u64 = program.instructions[cursor].source_left_vreg;
+    let csel_rhs: u64 = program.instructions[cursor].source_right_vreg;
+    let rhs_const_var: u8 = classify_csel_const_variant(csel_rhs, constants);
+    let lhs_const_var: u8 = classify_csel_const_variant(csel_lhs, constants);
+    match {
+        rhs_const_var != |selected_ir|::SEL_CSEL_PLAIN -> {
+            program.instructions[cursor].source_right_vreg = csel_lhs;
+            program.instructions[cursor].shift_amount = rhs_const_var;
+            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+        },
+        lhs_const_var != |selected_ir|::SEL_CSEL_PLAIN -> {
+            program.instructions[cursor].source_left_vreg = csel_rhs;
+            program.instructions[cursor].source_right_vreg = csel_rhs;
+            program.instructions[cursor].auxiliary_kind = invert_csel_cond_kind(program.instructions[cursor].auxiliary_kind);
+            program.instructions[cursor].shift_amount = lhs_const_var;
+            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+        },
+        _ -> {
+            let rhs_variant: u8 = classify_csel_arm_variant(csel_rhs, constants);
+            let lhs_variant: u8 = classify_csel_arm_variant(csel_lhs, constants);
+            match {
+                rhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_rhs < MAX_REWRITE_VREGS -> {
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[csel_rhs];
+                    program.instructions[cursor].shift_amount = rhs_variant;
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                lhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_lhs < MAX_REWRITE_VREGS -> {
+                    program.instructions[cursor].source_left_vreg = csel_rhs;
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[csel_lhs];
+                    program.instructions[cursor].auxiliary_kind = invert_csel_cond_kind(program.instructions[cursor].auxiliary_kind);
+                    program.instructions[cursor].shift_amount = lhs_variant;
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                _ -> {}
+            };
+        }
+    };
+}
+
 machine rewrite_block_instructions_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
     cursor: u64,
     block_end: u64,
     constants: @mutable ConstantTrackTable,
-    flag_defs: @mutable [u64; 64],
+    flag_defs: @mutable [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS],
     flag_def_count: u64,
-    flag_clobbers: @mutable [u64; 64],
+    flag_clobbers: @mutable [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS],
     flag_clobber_count: u64
 ) -> u32
-    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && flag_def_count <= 64u64 && flag_clobber_count <= 64u64
+    requires cursor <= block_end
+        && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && flag_def_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && flag_clobber_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by block_end - cursor
 {
     transition cursor < block_end {
@@ -1707,11 +2457,35 @@ machine rewrite_block_instructions_loop(
                 },
                 false -> {}
             };
+            match is_call_inst && raw_inst.call_arg_count > 4u64 {
+                true -> {
+                    program.instructions[cursor].call_arg_4_vreg = resolve_copy_alias(constants, raw_inst.call_arg_4_vreg);
+                },
+                false -> {}
+            };
+            match is_call_inst && raw_inst.call_arg_count > 5u64 {
+                true -> {
+                    program.instructions[cursor].call_arg_5_vreg = resolve_copy_alias(constants, raw_inst.call_arg_5_vreg);
+                },
+                false -> {}
+            };
+            match is_call_inst && raw_inst.call_arg_count > 6u64 {
+                true -> {
+                    program.instructions[cursor].call_arg_6_vreg = resolve_copy_alias(constants, raw_inst.call_arg_6_vreg);
+                },
+                false -> {}
+            };
+            match is_call_inst && raw_inst.call_arg_count > 7u64 {
+                true -> {
+                    program.instructions[cursor].call_arg_7_vreg = resolve_copy_alias(constants, raw_inst.call_arg_7_vreg);
+                },
+                false -> {}
+            };
             let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
             match inst.register_class > |selected_ir|::SEL_REG_CLASS_VEC128 {
                 true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_REG_CLASS, cursor),
                 false -> {
-                    let next_flag_def_count: u64 = match inst.writes_flags && flag_def_count < 64u64 {
+                    let next_flag_def_count: u64 = match inst.writes_flags && flag_def_count < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
                         true -> {
                             flag_defs[flag_def_count] = 1u64;
                             flag_def_count + 1u64
@@ -1719,7 +2493,7 @@ machine rewrite_block_instructions_loop(
                         false -> flag_def_count
                     };
                     let next_flag_clobber_count: u64 = match (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
-                            && flag_clobber_count < 64u64 {
+                            && flag_clobber_count < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
                         true -> {
                             flag_clobbers[flag_clobber_count] = 2u64;
                             flag_clobber_count + 1u64
@@ -2044,6 +2818,14 @@ machine rewrite_block_instructions_loop(
                                             program.instructions[cursor].source_right_vreg = 0u64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
+                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg] && constants.values[inst.source_left_vreg] == ALL_ONES_U64 -> {
+                                            // `-1 -% x == ~x` -> single `MVN`/`NOT` (`XOR_RI(x, !0)`).
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_XOR_RI;
+                                            program.instructions[cursor].source_left_vreg = inst.source_right_vreg;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = ALL_ONES_U64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
                                         inst.opcode == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
                                             let neg_src: u64 = constants.imm_def_src[inst.source_right_vreg];
                                             match neg_src == inst.source_left_vreg {
@@ -2075,6 +2857,18 @@ machine rewrite_block_instructions_loop(
                                                     program.instructions[cursor].source_right_vreg = neg_src;
                                                 }
                                             };
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && !inst.writes_flags && inst.source_left_vreg < MAX_REWRITE_VREGS && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.has_imm_def[inst.source_right_vreg] && ((constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_NEG && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG) || (constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64)) -> {
+                                            // `(-a) - (-b) == b - a` and `(~a) - (~b) == b - a` (exact in two's-complement wrapping arithmetic).
+                                            program.instructions[cursor].source_left_vreg = constants.imm_def_src[inst.source_right_vreg];
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_left_vreg];
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        inst.opcode == |selected_ir|::SEL_OP_XOR_RR && !inst.writes_flags && inst.source_left_vreg < MAX_REWRITE_VREGS && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 -> {
+                                            // `(~a) ^ (~b) == a ^ b` (cancels both bitwise inversions).
+                                            program.instructions[cursor].source_left_vreg = constants.imm_def_src[inst.source_left_vreg];
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_right_vreg];
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
                                         inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
@@ -2148,6 +2942,59 @@ machine rewrite_block_instructions_loop(
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
                                 _ -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match !folded_in_step0 && constants.has_live_mat_bool && !program.instructions[cursor].writes_flags {
+                        true -> {
+                            let mb_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            let is_xor_not: bool = mb_cand.opcode == |selected_ir|::SEL_OP_XOR_RI && mb_cand.immediate_value == 1u64 && mb_cand.source_left_vreg == constants.live_mat_bool_vreg;
+                            let is_sub_one_not: bool = mb_cand.opcode == |selected_ir|::SEL_OP_SUB_RR && mb_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING
+                                && mb_cand.source_right_vreg == constants.live_mat_bool_vreg && mb_cand.source_left_vreg < MAX_REWRITE_VREGS && constants.known[mb_cand.source_left_vreg]
+                                && constants.values[mb_cand.source_left_vreg] == 1u64;
+                            match is_xor_not || is_sub_one_not {
+                                true -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MAT_BOOL;
+                                    program.instructions[cursor].source_left_vreg = 0u64;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.instructions[cursor].immediate_value = 0u64;
+                                    program.instructions[cursor].auxiliary_kind = invert_mat_bool_aux(constants.live_mat_bool_aux);
+                                    program.instructions[cursor].reads_flags = true;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_CSEL && program.instructions[cursor].shift_amount == |selected_ir|::SEL_CSEL_PLAIN
+                            && program.instructions[cursor].auxiliary_kind >= 2u8 && program.instructions[cursor].auxiliary_kind <= 11u8 {
+                        true -> {
+                            let csel_lhs: u64 = program.instructions[cursor].source_left_vreg;
+                            let csel_rhs: u64 = program.instructions[cursor].source_right_vreg;
+                            let lhs_const: bool = csel_lhs < MAX_REWRITE_VREGS && constants.known[csel_lhs];
+                            let rhs_const: bool = csel_rhs < MAX_REWRITE_VREGS && constants.known[csel_rhs];
+                            let is_bool_true: bool = lhs_const && rhs_const && constants.values[csel_lhs] == 1u64 && constants.values[csel_rhs] == 0u64;
+                            let is_bool_inv: bool = lhs_const && rhs_const && constants.values[csel_lhs] == 0u64 && constants.values[csel_rhs] == 1u64;
+                            match is_bool_true || is_bool_inv {
+                                true -> {
+                                    let mb_aux: u8 = branch_cond_to_mat_bool_aux(program.instructions[cursor].auxiliary_kind as u64, is_bool_inv);
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MAT_BOOL;
+                                    program.instructions[cursor].source_left_vreg = 0u64;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.instructions[cursor].auxiliary_kind = mb_aux;
+                                    program.instructions[cursor].reads_flags = true;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                false -> {
+                                    // On AArch64, fuse constant {0, 1, !0} or unary {NEG, NOT, ADD #1} arms into
+                                    // single 4-byte `CSEL`/`CSINC`/`CSINV`/`CSNEG` (with `XZR` for constant arms).
+                                    match addr_arch == |addr_mode|::ARCH_AARCH64 {
+                                        true -> fuse_aarch64_csel_at(program, cursor, constants),
+                                        false -> {}
+                                    };
+                                }
                             };
                         },
                         false -> {}
@@ -2234,10 +3081,14 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    // 2e. Fold RR ALU and CMP_RR with an encodable constant operand into RI / CMP_ZERO forms.
+                    // 2e. Cancel double-NOT `CMP_RR(~a, ~b) -> CMP_RR(b, a)` (exact for all signed, unsigned,
+                    //     and equality predicates), then fold RR ALU and CMP_RR with an encodable constant
+                    //     operand into RI / CMP_ZERO forms.
+                    cancel_double_not_cmp_rr_at(program, cursor, constants, folded_in_step0);
                     let cur_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                     let is_x64_arch: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64;
-                    match !folded_in_step0 && cur_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
+                    match !folded_in_step0 && cur_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && cur_inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN
+                            && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
                         true ->
                             match constants.known[cur_inst.source_right_vreg] {
                                 true -> {
@@ -2285,13 +3136,9 @@ machine rewrite_block_instructions_loop(
                                         true -> cur_inst.source_left_vreg,
                                         false -> cur_inst.source_right_vreg
                                     };
-                                    let imm_val: u64 = match rhs_const && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
+                                    let imm_val: u64 = match rhs_const {
                                         true -> constants.values[cur_inst.source_right_vreg],
-                                        false ->
-                                            match cur_inst.source_left_vreg < MAX_REWRITE_VREGS {
-                                                true -> constants.values[cur_inst.source_left_vreg],
-                                                false -> 0u64
-                                            }
+                                        false -> constants.values[cur_inst.source_left_vreg]
                                     };
                                     match cur_inst.opcode == |selected_ir|::SEL_OP_AND_RR && (imm_val == 255u64 || imm_val == 65535u64 || imm_val == 4294967295u64) {
                                         true -> {
@@ -2484,6 +3331,11 @@ machine rewrite_block_instructions_loop(
                                                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
                                                 |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
                                                 |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                |selected_ir|::SEL_OP_ROR_RI ->
+                                                    match alu_aux >= 3u8 {
+                                                        true -> 4u8,
+                                                        false -> 0u8
+                                                    },
                                                 _ -> 0u8
                                             },
                                         false -> 0u8
@@ -2494,45 +3346,117 @@ machine rewrite_block_instructions_loop(
                                                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
                                                 |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
                                                 |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                |selected_ir|::SEL_OP_ROR_RI ->
+                                                    match alu_aux >= 3u8 {
+                                                        true -> 4u8,
+                                                        false -> 0u8
+                                                    },
                                                 _ -> 0u8
                                             },
                                         false -> 0u8
                                     };
                                     match {
                                         rhs_shift_tag != 0u8 && rhs_vreg < MAX_REWRITE_VREGS -> {
-                                            let kind_bits: u8 = (rhs_shift_tag - 1u8) << 6u8;
-                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
-                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
-                                            program.instructions[cursor].auxiliary_kind = alu_aux;
-                                            program.instructions[cursor].shift_amount = kind_bits | (constants.imm_def_shift[rhs_vreg] & 63u8);
-                                            program.instructions[cursor].immediate_value = 0u64;
-                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                            fuse_aarch64_shifted_alu_arm(program, cursor, constants, lhs_vreg, rhs_vreg, alu_aux, rhs_shift_tag);
                                         },
                                         lhs_shift_tag != 0u8 && lhs_vreg < MAX_REWRITE_VREGS -> {
-                                            let kind_bits: u8 = (lhs_shift_tag - 1u8) << 6u8;
-                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
-                                            program.instructions[cursor].source_left_vreg = rhs_vreg;
-                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
-                                            program.instructions[cursor].auxiliary_kind = alu_aux;
-                                            program.instructions[cursor].shift_amount = kind_bits | (constants.imm_def_shift[lhs_vreg] & 63u8);
-                                            program.instructions[cursor].immediate_value = 0u64;
-                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                            fuse_aarch64_shifted_alu_arm(program, cursor, constants, rhs_vreg, lhs_vreg, alu_aux, lhs_shift_tag);
                                         },
                                         alu_aux >= 3u8 && alu_aux <= 5u8 && rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64 -> {
-                                            // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` -> single-instruction `BIC`/`ORN`/`EON`.
+                                            // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` (and shifted `~(y <<|>>|ror k)`) -> `BIC`/`ORN`/`EON`.
+                                            let inner_rhs: u64 = constants.imm_def_src[rhs_vreg];
+                                            let inner_tag: u8 = match inner_rhs < MAX_REWRITE_VREGS && constants.has_imm_def[inner_rhs] {
+                                                true ->
+                                                    match constants.imm_def_opcode[inner_rhs] {
+                                                        |selected_ir|::SEL_OP_SHL_RI -> 1u8,
+                                                        |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
+                                                        |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                        |selected_ir|::SEL_OP_ROR_RI -> 4u8,
+                                                        _ -> 0u8
+                                                    },
+                                                false -> 0u8
+                                            };
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
-                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
                                             program.instructions[cursor].auxiliary_kind = alu_aux + 3u8;
-                                            program.instructions[cursor].shift_amount = 0u8;
                                             program.instructions[cursor].immediate_value = 0u64;
+                                            match inner_tag != 0u8 && inner_rhs < MAX_REWRITE_VREGS {
+                                                true -> {
+                                                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_rhs];
+                                                    program.instructions[cursor].shift_amount = ((inner_tag - 1u8) << 6u8) | (constants.imm_def_shift[inner_rhs] & 63u8);
+                                                },
+                                                false -> {
+                                                    program.instructions[cursor].source_right_vreg = inner_rhs;
+                                                    program.instructions[cursor].shift_amount = 0u8;
+                                                }
+                                            };
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
                                         alu_aux >= 3u8 && alu_aux <= 5u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64 -> {
+                                            let inner_lhs: u64 = constants.imm_def_src[lhs_vreg];
+                                            let inner_tag: u8 = match inner_lhs < MAX_REWRITE_VREGS && constants.has_imm_def[inner_lhs] {
+                                                true ->
+                                                    match constants.imm_def_opcode[inner_lhs] {
+                                                        |selected_ir|::SEL_OP_SHL_RI -> 1u8,
+                                                        |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
+                                                        |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                        |selected_ir|::SEL_OP_ROR_RI -> 4u8,
+                                                        _ -> 0u8
+                                                    },
+                                                false -> 0u8
+                                            };
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             program.instructions[cursor].source_left_vreg = rhs_vreg;
-                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
                                             program.instructions[cursor].auxiliary_kind = alu_aux + 3u8;
-                                            program.instructions[cursor].shift_amount = 0u8;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            match inner_tag != 0u8 && inner_lhs < MAX_REWRITE_VREGS {
+                                                true -> {
+                                                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_lhs];
+                                                    program.instructions[cursor].shift_amount = ((inner_tag - 1u8) << 6u8) | (constants.imm_def_shift[inner_lhs] & 63u8);
+                                                },
+                                                false -> {
+                                                    program.instructions[cursor].source_right_vreg = inner_lhs;
+                                                    program.instructions[cursor].shift_amount = 0u8;
+                                                }
+                                            };
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        _ -> fuse_aarch64_extended_add_sub_at(program, cursor, constants)
+                                    };
+                                },
+                                false -> {
+                                    fuse_aarch64_cmp_rr_at(program, cursor, constants);
+                                    fuse_aarch64_test_rr_at(program, cursor, constants);
+                                }
+                            };
+                        },
+                        false -> {
+                            // x86-64: fuse wrapping `ADD_RR(base, SHL_RI(index, 1..=3))` (either operand order) into
+                            // `SEL_OP_SHIFTED_ALU_RR` (aux=1, shift=1..=3) for single-instruction 4B `LEA dst, [base + index*scale]`.
+                            let x64_lea_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            match x64_lea_cand.opcode == |selected_ir|::SEL_OP_ADD_RR && x64_lea_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING
+                                    && !x64_lea_cand.writes_flags {
+                                true -> {
+                                    let lea_lhs: u64 = x64_lea_cand.source_left_vreg;
+                                    let lea_rhs: u64 = x64_lea_cand.source_right_vreg;
+                                    let rhs_is_scale: bool = lea_rhs < MAX_REWRITE_VREGS && constants.has_imm_def[lea_rhs] && constants.imm_def_opcode[lea_rhs] == |selected_ir|::SEL_OP_SHL_RI
+                                        && constants.imm_def_shift[lea_rhs] >= 1u8 && constants.imm_def_shift[lea_rhs] <= 3u8;
+                                    let lhs_is_scale: bool = lea_lhs < MAX_REWRITE_VREGS && constants.has_imm_def[lea_lhs] && constants.imm_def_opcode[lea_lhs] == |selected_ir|::SEL_OP_SHL_RI
+                                        && constants.imm_def_shift[lea_lhs] >= 1u8 && constants.imm_def_shift[lea_lhs] <= 3u8;
+                                    match {
+                                        rhs_is_scale && lea_rhs < MAX_REWRITE_VREGS -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lea_rhs];
+                                            program.instructions[cursor].auxiliary_kind = 1u8;
+                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[lea_rhs];
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        lhs_is_scale && lea_lhs < MAX_REWRITE_VREGS -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_left_vreg = lea_rhs;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lea_lhs];
+                                            program.instructions[cursor].auxiliary_kind = 1u8;
+                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[lea_lhs];
                                             program.instructions[cursor].immediate_value = 0u64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
@@ -2541,8 +3465,7 @@ machine rewrite_block_instructions_loop(
                                 },
                                 false -> {}
                             };
-                        },
-                        false -> {}
+                        }
                     };
                     // 3. Validate and fold addressing modes on memory operations (`address_mode_fold` + `address_fold`).
                     mutable mem_status: u32 = |selected_ir|::REWRITE_OK;
@@ -2841,12 +3764,16 @@ machine rewrite_block_instructions_loop(
                             };
                             // Track constant-operand compare flags; any non-NOP non-CMP instruction invalidates them.
                             match {
-                                final_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && final_inst.source_left_vreg < MAX_REWRITE_VREGS && final_inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[final_inst.source_left_vreg] && constants.known[final_inst.source_right_vreg] -> {
+                                final_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && is_valid_cmp_rr_variant(final_inst.auxiliary_kind, final_inst.shift_amount) && final_inst.source_left_vreg < MAX_REWRITE_VREGS && final_inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[final_inst.source_left_vreg] && constants.known[final_inst.source_right_vreg] -> {
                                     constants.has_const_flags = true;
                                     constants.const_cmp_lhs = constants.values[final_inst.source_left_vreg];
-                                    constants.const_cmp_rhs = constants.values[final_inst.source_right_vreg];
+                                    constants.const_cmp_rhs = eval_cmp_rr_rhs_u64(
+                                        final_inst.auxiliary_kind,
+                                        final_inst.shift_amount,
+                                        constants.values[final_inst.source_right_vreg]
+                                    );
                                 },
-                                final_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && final_inst.source_left_vreg == final_inst.source_right_vreg -> {
+                                final_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && final_inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && final_inst.source_left_vreg == final_inst.source_right_vreg -> {
                                     constants.has_const_flags = true;
                                     constants.const_cmp_lhs = 0u64;
                                     constants.const_cmp_rhs = 0u64;
@@ -2861,9 +3788,13 @@ machine rewrite_block_instructions_loop(
                                     constants.const_cmp_lhs = constants.values[final_inst.source_left_vreg];
                                     constants.const_cmp_rhs = 0u64;
                                 },
-                                final_inst.opcode == |selected_ir|::SEL_OP_TEST_RR && final_inst.source_left_vreg < MAX_REWRITE_VREGS && final_inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[final_inst.source_left_vreg] && constants.known[final_inst.source_right_vreg] -> {
+                                final_inst.opcode == |selected_ir|::SEL_OP_TEST_RR && is_valid_test_rr_variant(final_inst.auxiliary_kind, final_inst.shift_amount) && final_inst.source_left_vreg < MAX_REWRITE_VREGS && final_inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[final_inst.source_left_vreg] && constants.known[final_inst.source_right_vreg] -> {
                                     constants.has_const_flags = true;
-                                    constants.const_cmp_lhs = constants.values[final_inst.source_left_vreg] & constants.values[final_inst.source_right_vreg];
+                                    constants.const_cmp_lhs = constants.values[final_inst.source_left_vreg] & eval_test_rr_rhs_u64(
+                                        final_inst.auxiliary_kind,
+                                        final_inst.shift_amount,
+                                        constants.values[final_inst.source_right_vreg]
+                                    );
                                     constants.const_cmp_rhs = 0u64;
                                 },
                                 final_inst.opcode == |selected_ir|::SEL_OP_TEST_RI && final_inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[final_inst.source_left_vreg] -> {
@@ -2873,6 +3804,17 @@ machine rewrite_block_instructions_loop(
                                 },
                                 final_inst.opcode != |selected_ir|::SEL_OP_NOP -> {
                                     constants.has_const_flags = false;
+                                },
+                                _ -> {}
+                            };
+                            match {
+                                final_inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL -> {
+                                    constants.has_live_mat_bool = true;
+                                    constants.live_mat_bool_vreg = final_inst.destination_vreg;
+                                    constants.live_mat_bool_aux = final_inst.auxiliary_kind;
+                                },
+                                final_inst.opcode != |selected_ir|::SEL_OP_NOP -> {
+                                    constants.has_live_mat_bool = false;
                                 },
                                 _ -> {}
                             };
@@ -2978,7 +3920,49 @@ machine map_mat_bool_aux_to_branch_cond(
                 true -> 3u64, // !NE -> EQ
                 false -> 2u64 // NE
             },
+        6u8 ->
+            match invert_branch {
+                true -> 5u64, // !IGE -> ILT
+                false -> 7u64 // IGE
+            },
+        7u8 ->
+            match invert_branch {
+                true -> 4u64, // !UGE -> ULT
+                false -> 6u64 // UGE
+            },
+        8u8 ->
+            match invert_branch {
+                true -> 10u64, // !IGT -> ILE
+                false -> 11u64 // IGT
+            },
+        9u8 ->
+            match invert_branch {
+                true -> 8u64, // !UGT -> ULE
+                false -> 9u64 // UGT
+            },
         _ -> 0u64
+    }
+}
+
+machine prev_flag_writer_is_cmp(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    start_pos: u64,
+    remaining_len: u64
+) -> bool
+    requires start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && remaining_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
+    terminates by remaining_len
+{
+    transition remaining_len == 0u64 {
+        true -> false,
+        false -> {
+            let opc: u8 = program.instructions[start_pos + remaining_len - 1u64].opcode;
+            transition opc == |selected_ir|::SEL_OP_NOP || opc == |selected_ir|::SEL_OP_MAT_BOOL {
+                true -> prev_flag_writer_is_cmp(program, start_pos, remaining_len - 1u64),
+                false ->
+                    opc == |selected_ir|::SEL_OP_CMP_RR || opc == |selected_ir|::SEL_OP_CMP_RI || opc == |selected_ir|::SEL_OP_CMP_ZERO || opc == |selected_ir|::SEL_OP_TEST_RR
+                        || opc == |selected_ir|::SEL_OP_TEST_RI
+            }
+        }
     }
 }
 
@@ -2996,9 +3980,11 @@ machine try_fuse_trailing_cmp_mat_bool_branch(
         false -> false,
         true -> {
             let last_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[start_pos + cur_len - 1u64];
-            let prev_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[start_pos + cur_len - 2u64];
-            let is_cmp_pair: bool = last_inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL && last_inst.destination_vreg == term.condition_vreg && (prev_inst.opcode == |selected_ir|::SEL_OP_CMP_RR
-                || prev_inst.opcode == |selected_ir|::SEL_OP_CMP_RI);
+            let is_cmp_pair: bool = last_inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL && last_inst.destination_vreg == term.condition_vreg && prev_flag_writer_is_cmp(
+                program,
+                start_pos,
+                cur_len - 1u64
+            );
             match is_cmp_pair {
                 false -> false,
                 true -> {
@@ -3041,8 +4027,8 @@ machine rewrite_blocks_loop(
                 false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_cursor),
                 true -> {
                     clear_constant_track(constants);
-                    mutable flag_defs: [u64; 64];
-                    mutable flag_clobbers: [u64; 64];
+                    mutable flag_defs: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+                    mutable flag_clobbers: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
                     let block_status: u32 = rewrite_block_instructions_loop(
                         program,
                         addr_arch,
@@ -3237,7 +4223,8 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED
         || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8
         || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI
-        || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_CSEL
+        || opcode == |selected_ir|::SEL_OP_MAT_BOOL
 }
 
 machine opcode_reads_left_operand(
@@ -3249,12 +4236,12 @@ machine opcode_reads_left_operand(
 machine opcode_reads_right_operand(
     opcode: u8
 ) -> bool {
-    opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG
-        || opcode == |selected_ir|::SEL_OP_DIV_RR || opcode == |selected_ir|::SEL_OP_REM_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR
-        || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RR
-        || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_CMP_RR || opcode == |selected_ir|::SEL_OP_TEST_RR
-        || opcode == |selected_ir|::SEL_OP_STORE_MEM || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_CALL_DIRECT
-        || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
+    opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_MUL_RR
+        || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_DIV_RR || opcode == |selected_ir|::SEL_OP_REM_RR || opcode == |selected_ir|::SEL_OP_AND_RR
+        || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RR
+        || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_CMP_RR
+        || opcode == |selected_ir|::SEL_OP_TEST_RR || opcode == |selected_ir|::SEL_OP_STORE_MEM || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED
+        || opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || opcode == |selected_ir|::SEL_OP_CSEL
 }
 
 machine mark_block_instructions_uses(
@@ -3271,7 +4258,7 @@ machine mark_block_instructions_uses(
         true -> {
             let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
             let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-            match is_call_op && inst.call_arg_count > 4u64 {
+            match is_call_op && inst.call_arg_count > 8u64 {
                 true -> {
                     uses.bail_out = true;
                 },
@@ -3298,6 +4285,30 @@ machine mark_block_instructions_uses(
             match is_call_op && inst.call_arg_count > 3u64 && inst.call_arg_3_vreg < MAX_REWRITE_VREGS {
                 true -> {
                     uses.used[inst.call_arg_3_vreg] = true;
+                },
+                false -> {}
+            };
+            match is_call_op && inst.call_arg_count > 4u64 && inst.call_arg_4_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.call_arg_4_vreg] = true;
+                },
+                false -> {}
+            };
+            match is_call_op && inst.call_arg_count > 5u64 && inst.call_arg_5_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.call_arg_5_vreg] = true;
+                },
+                false -> {}
+            };
+            match is_call_op && inst.call_arg_count > 6u64 && inst.call_arg_6_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.call_arg_6_vreg] = true;
+                },
+                false -> {}
+            };
+            match is_call_op && inst.call_arg_count > 7u64 && inst.call_arg_7_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.call_arg_7_vreg] = true;
                 },
                 false -> {}
             };
@@ -3466,7 +4477,9 @@ machine block_insts_read_vreg(
             let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
             let reads_call: bool = is_call_op && ((inst.call_arg_count > 0u64 && inst.call_arg_0_vreg == target_vreg) || (inst.call_arg_count > 1u64
                 && inst.call_arg_1_vreg == target_vreg) || (inst.call_arg_count > 2u64 && inst.call_arg_2_vreg == target_vreg) || (inst.call_arg_count > 3u64
-                && inst.call_arg_3_vreg == target_vreg));
+                && inst.call_arg_3_vreg == target_vreg) || (inst.call_arg_count > 4u64 && inst.call_arg_4_vreg == target_vreg) || (inst.call_arg_count > 5u64
+                && inst.call_arg_5_vreg == target_vreg) || (inst.call_arg_count > 6u64 && inst.call_arg_6_vreg == target_vreg) || (inst.call_arg_count > 7u64
+                && inst.call_arg_7_vreg == target_vreg));
             let reads_left: bool = opcode_reads_left_operand(inst.opcode) && inst.source_left_vreg == target_vreg;
             let reads_right: bool = opcode_reads_right_operand(inst.opcode) && inst.source_right_vreg == target_vreg;
             transition reads_call || reads_left || reads_right {
@@ -3511,6 +4524,174 @@ machine range_has_other_vreg_use(
     }
 }
 
+machine classify_trailing_branch_fusion(
+    last_inst: |selected_ir|::SelectedInstructionEntry,
+    is_x64_arch: bool
+) -> u8 {
+    // 0 = none, 1 = TEST_RR, 2 = TEST_RI, 3 = CMP_RR, 4 = CMP_RI, 5 = CMP_ZERO, 6 = NEG
+    let opc: u8 = last_inst.opcode;
+    let is_wrapping: bool = last_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+    match {
+        opc == |selected_ir|::SEL_OP_AND_RR -> 1u8,
+        opc == |selected_ir|::SEL_OP_AND_RI || opc == |selected_ir|::SEL_OP_AND_MASK ->
+            match is_x64_arch {
+                true ->
+                    match last_inst.immediate_value <= 4294967295u64 || last_inst.immediate_value >= 18446744071562067968u64 {
+                        true -> 2u8,
+                        false -> 0u8
+                    },
+                false ->
+                    match |a64_imm|::aarch64_logical_immediate_encoding(last_inst.immediate_value).present {
+                        true -> 2u8,
+                        false -> 0u8
+                    }
+            },
+        (opc == |selected_ir|::SEL_OP_SUB_RR && is_wrapping) || opc == |selected_ir|::SEL_OP_XOR_RR -> 3u8,
+        ((opc == |selected_ir|::SEL_OP_SUB_RI || opc == |selected_ir|::SEL_OP_ADD_RI) && is_wrapping) || opc == |selected_ir|::SEL_OP_XOR_RI -> {
+            let cmp_imm_val: u64 = match opc == |selected_ir|::SEL_OP_ADD_RI {
+                true -> 0u64 -% last_inst.immediate_value,
+                false -> last_inst.immediate_value
+            };
+            match {
+                cmp_imm_val == 0u64 -> 5u8,
+                imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_CMP_RI, cmp_imm_val, is_x64_arch) -> 4u8,
+                _ -> 0u8
+            }
+        },
+        opc == |selected_ir|::SEL_OP_NEG -> 6u8,
+        _ -> 0u8
+    }
+}
+
+machine trailing_branch_fusion_opcode(
+    fusion_kind: u8
+) -> u8 {
+    match fusion_kind {
+        1u8 -> |selected_ir|::SEL_OP_TEST_RR,
+        2u8 -> |selected_ir|::SEL_OP_TEST_RI,
+        3u8 -> |selected_ir|::SEL_OP_CMP_RR,
+        4u8 -> |selected_ir|::SEL_OP_CMP_RI,
+        _ -> |selected_ir|::SEL_OP_CMP_ZERO
+    }
+}
+
+machine trailing_branch_fusion_imm(
+    fusion_kind: u8,
+    last_inst: |selected_ir|::SelectedInstructionEntry
+) -> u64 {
+    match fusion_kind {
+        4u8 ->
+            match last_inst.opcode == |selected_ir|::SEL_OP_ADD_RI {
+                true -> 0u64 -% last_inst.immediate_value,
+                false -> last_inst.immediate_value
+            },
+        5u8 -> 0u64,
+        _ -> last_inst.immediate_value
+    }
+}
+
+data EqCmpFoldResult {
+    kind: u8; // 0 = none, 1 = CMP_ZERO, 2 = CMP_RI
+    new_imm: u64;
+}
+
+machine finish_eq_cmp_imm_fold(
+    combined_imm: u64,
+    is_x64_arch: bool
+) -> EqCmpFoldResult {
+    match {
+        combined_imm == 0u64 -> EqCmpFoldResult { kind: 1u8, new_imm: 0u64 },
+        imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_CMP_RI, combined_imm, is_x64_arch) -> EqCmpFoldResult { kind: 2u8, new_imm: combined_imm },
+        _ -> EqCmpFoldResult { kind: 0u8, new_imm: 0u64 }
+    }
+}
+
+machine classify_eq_cmp_imm_fold(
+    prev_inst: |selected_ir|::SelectedInstructionEntry,
+    last_inst: |selected_ir|::SelectedInstructionEntry,
+    is_x64_arch: bool
+) -> EqCmpFoldResult {
+    let no_fold: EqCmpFoldResult = EqCmpFoldResult { kind: 0u8, new_imm: 0u64 };
+    match (last_inst.opcode == |selected_ir|::SEL_OP_CMP_RI || last_inst.opcode == |selected_ir|::SEL_OP_CMP_ZERO) && !prev_inst.writes_flags
+            && prev_inst.destination_vreg == last_inst.source_left_vreg {
+        false -> no_fold,
+        true -> {
+            let base_imm: u64 = match last_inst.opcode == |selected_ir|::SEL_OP_CMP_ZERO {
+                true -> 0u64,
+                false -> last_inst.immediate_value
+            };
+            let is_wrap: bool = prev_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+            match prev_inst.opcode {
+                |selected_ir|::SEL_OP_ADD_RI ->
+                    match is_wrap {
+                        true -> finish_eq_cmp_imm_fold(base_imm -% prev_inst.immediate_value, is_x64_arch),
+                        false -> no_fold
+                    },
+                |selected_ir|::SEL_OP_SUB_RI ->
+                    match is_wrap {
+                        true -> finish_eq_cmp_imm_fold(base_imm +% prev_inst.immediate_value, is_x64_arch),
+                        false -> no_fold
+                    },
+                |selected_ir|::SEL_OP_XOR_RI -> finish_eq_cmp_imm_fold(base_imm ^ prev_inst.immediate_value, is_x64_arch),
+                |selected_ir|::SEL_OP_NEG -> finish_eq_cmp_imm_fold(0u64 -% base_imm, is_x64_arch),
+                _ -> no_fold
+            }
+        }
+    }
+}
+
+machine fold_trailing_eq_cmp_branch_in_block(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    range_start: u64,
+    block_cursor: u64,
+    block_end: u64
+)
+    requires range_start <= block_cursor && block_cursor < block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    let eq_term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+    let eq_block: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
+    let eq_start: u64 = eq_block.instructions_start;
+    let eq_len: u64 = eq_block.instructions_len;
+    match eq_term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && (eq_term.branch_condition_kind == 2u64 || eq_term.branch_condition_kind == 3u64)
+            && eq_len >= 2u64 && eq_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && eq_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - eq_start {
+        true -> {
+            let cmp_idx: u64 = eq_start + eq_len - 1u64;
+            let prev_idx: u64 = cmp_idx - 1u64;
+            let prev_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[prev_idx];
+            let cmp_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cmp_idx];
+            let eq_fold: EqCmpFoldResult = classify_eq_cmp_imm_fold(prev_inst, cmp_inst, program.target_arch == |selected_ir|::SEL_ARCH_X86_64);
+            match eq_fold.kind != 0u8 {
+                true -> {
+                    let folded_opc: u8 = match eq_fold.kind == 1u8 {
+                        true -> |selected_ir|::SEL_OP_CMP_ZERO,
+                        false -> |selected_ir|::SEL_OP_CMP_RI
+                    };
+                    let folded_cmp: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: folded_opc,
+                        register_class: cmp_inst.register_class,
+                        source_left_vreg: prev_inst.source_left_vreg,
+                        immediate_value: eq_fold.new_imm,
+                        writes_flags: true,
+                        ..
+                    };
+                    program.instructions[cmp_idx] = folded_cmp;
+                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                    match !range_has_other_vreg_use(program, range_start, block_end, block_cursor, prev_inst.destination_vreg) {
+                        true -> {
+                            program.instructions[prev_idx] = folded_cmp;
+                            program.instructions[cmp_idx].opcode = |selected_ir|::SEL_OP_NOP;
+                            program.blocks[block_cursor].instructions_len = eq_len -% 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
 machine fuse_trailing_and_branches_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     range_start: u64,
@@ -3532,17 +4713,8 @@ machine fuse_trailing_and_branches_in_range(
                 true -> {
                     let last_idx: u64 = start_pos + inst_len - 1u64;
                     let last_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[last_idx];
-                    let is_and_rr: bool = last_inst.opcode == |selected_ir|::SEL_OP_AND_RR;
-                    let is_and_ri: bool = last_inst.opcode == |selected_ir|::SEL_OP_AND_RI || last_inst.opcode == |selected_ir|::SEL_OP_AND_MASK;
-                    let imm_ok: bool = match is_and_ri {
-                        false -> is_and_rr,
-                        true ->
-                            match program.target_arch == |selected_ir|::SEL_ARCH_X86_64 {
-                                true -> last_inst.immediate_value <= 4294967295u64 || last_inst.immediate_value >= 18446744071562067968u64,
-                                false -> |a64_imm|::aarch64_logical_immediate_encoding(last_inst.immediate_value).present
-                            }
-                    };
-                    match imm_ok && last_inst.destination_vreg == term.condition_vreg && !range_has_other_vreg_use(
+                    let fusion_kind: u8 = classify_trailing_branch_fusion(last_inst, program.target_arch == |selected_ir|::SEL_ARCH_X86_64);
+                    match fusion_kind != 0u8 && last_inst.destination_vreg == term.condition_vreg && !range_has_other_vreg_use(
                             program,
                             range_start,
                             block_end,
@@ -3550,21 +4722,31 @@ machine fuse_trailing_and_branches_in_range(
                             last_inst.destination_vreg
                         ) {
                         true -> {
-                            program.instructions[last_idx].opcode = match is_and_rr {
-                                true -> |selected_ir|::SEL_OP_TEST_RR,
-                                false -> |selected_ir|::SEL_OP_TEST_RI
+                            match fusion_kind == 6u8 {
+                                true -> {
+                                    program.instructions[last_idx].opcode = |selected_ir|::SEL_OP_NOP;
+                                    program.blocks[block_cursor].instructions_len = inst_len -% 1u64;
+                                    program.terminators[block_cursor].condition_vreg = last_inst.source_left_vreg;
+                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                },
+                                false -> {
+                                    program.instructions[last_idx].opcode = trailing_branch_fusion_opcode(fusion_kind);
+                                    program.instructions[last_idx].destination_vreg = 0u64;
+                                    program.instructions[last_idx].auxiliary_kind = 0u8;
+                                    program.instructions[last_idx].immediate_value = trailing_branch_fusion_imm(fusion_kind, last_inst);
+                                    program.instructions[last_idx].writes_flags = true;
+                                    program.terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                                    program.terminators[block_cursor].condition_vreg = 0u64;
+                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                }
                             };
-                            program.instructions[last_idx].destination_vreg = 0u64;
-                            program.instructions[last_idx].writes_flags = true;
-                            program.terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
-                            program.terminators[block_cursor].condition_vreg = 0u64;
-                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
+            fold_trailing_eq_cmp_branch_in_block(program, range_start, block_cursor, block_end);
             fuse_trailing_and_branches_in_range(program, range_start, block_cursor + 1u64, block_end)
         }
     }
@@ -4123,6 +5305,231 @@ machine insert_instruction_at_block_end(
     }
 }
 
+machine const_val_to_csel_xzr_variant(
+    imm_val: u64
+) -> u8 {
+    match imm_val {
+        0u64 -> |selected_ir|::SEL_CSEL_ZERO,
+        1u64 -> |selected_ir|::SEL_CSEL_ONE,
+        18446744073709551615u64 -> |selected_ir|::SEL_CSEL_ALL_ONES,
+        _ -> |selected_ir|::SEL_CSEL_PLAIN
+    }
+}
+
+machine build_if_convert_select_inst(
+    is_bool_diamond: bool,
+    bool_inverted: bool,
+    use_fall_xzr: bool,
+    fall_xzr_var: u8,
+    use_taken_xzr: bool,
+    taken_xzr_var: u8,
+    res_vreg: u64,
+    true_vreg: u64,
+    false_vreg: u64,
+    branch_cond: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    let cond_u8: u8 = (branch_cond & 255u64) as u8;
+    match {
+        is_bool_diamond ->
+            |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: res_vreg,
+                auxiliary_kind: branch_cond_to_mat_bool_aux(branch_cond, bool_inverted),
+                reads_flags: true,
+                ..
+            },
+        use_fall_xzr ->
+            |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_CSEL,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: res_vreg,
+                source_left_vreg: true_vreg,
+                source_right_vreg: true_vreg,
+                auxiliary_kind: cond_u8,
+                shift_amount: fall_xzr_var,
+                reads_flags: true,
+                ..
+            },
+        use_taken_xzr ->
+            |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_CSEL,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: res_vreg,
+                source_left_vreg: false_vreg,
+                source_right_vreg: false_vreg,
+                auxiliary_kind: invert_csel_cond_kind(cond_u8),
+                shift_amount: taken_xzr_var,
+                reads_flags: true,
+                ..
+            },
+        _ ->
+            |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_CSEL,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: res_vreg,
+                source_left_vreg: true_vreg,
+                source_right_vreg: false_vreg,
+                auxiliary_kind: cond_u8,
+                reads_flags: true,
+                ..
+            }
+    }
+}
+
+machine classify_arm64_unary_return_arm(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    ret_vreg: u64
+) -> u8 {
+    // Returns SEL_CSEL_NEG / SEL_CSEL_INV / SEL_CSEL_INC when `inst` is a pure single-instruction
+    // wrapping NEG / ~x / x+1 defining `ret_vreg`; otherwise SEL_CSEL_PLAIN (0).
+    match !inst.writes_flags && inst.destination_vreg == ret_vreg {
+        false -> |selected_ir|::SEL_CSEL_PLAIN,
+        true ->
+            match {
+                inst.opcode == |selected_ir|::SEL_OP_NEG && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> |selected_ir|::SEL_CSEL_NEG,
+                inst.opcode == |selected_ir|::SEL_OP_XOR_RI && inst.immediate_value == ALL_ONES_U64 -> |selected_ir|::SEL_CSEL_INV,
+                inst.opcode == |selected_ir|::SEL_OP_ADD_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 1u64 ->
+                    |selected_ir|::SEL_CSEL_INC,
+                _ -> |selected_ir|::SEL_CSEL_PLAIN
+            }
+    }
+}
+
+machine try_if_convert_arm64_unary_return_diamond(
+    target: @mutable |selected_ir|::SelectedInstructionProgram,
+    range_start: u64,
+    block_cursor: u64,
+    range_end: u64,
+    taken_slot: u64,
+    fall_slot: u64,
+    is_fused_cmp: bool,
+    is_cond_branch: bool
+)
+    requires range_start <= block_cursor && block_cursor < range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires taken_slot < |selected_ir|::MAX_SELECTED_BLOCKS
+    requires fall_slot < |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    let term: |selected_ir|::SelectedTerminatorEntry = target.terminators[block_cursor];
+    let taken_blk: |selected_ir|::SelectedBlockEntry = target.blocks[taken_slot];
+    let fall_blk: |selected_ir|::SelectedBlockEntry = target.blocks[fall_slot];
+    let taken_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[taken_slot];
+    let fall_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[fall_slot];
+    let arms_return: bool = target.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && (is_fused_cmp || is_cond_branch) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
+        && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE;
+    match arms_return {
+        false -> {},
+        true -> {
+            let fall_unary_var: u8 = match taken_blk.instructions_len == 0u64 && fall_blk.instructions_len == 1u64 && fall_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                true -> classify_arm64_unary_return_arm(target.instructions[fall_blk.instructions_start], fall_term.condition_vreg),
+                false -> |selected_ir|::SEL_CSEL_PLAIN
+            };
+            let taken_unary_var: u8 = match fall_blk.instructions_len == 0u64 && taken_blk.instructions_len == 1u64 && taken_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                true -> classify_arm64_unary_return_arm(target.instructions[taken_blk.instructions_start], taken_term.condition_vreg),
+                false -> |selected_ir|::SEL_CSEL_PLAIN
+            };
+            let match_fall: bool = fall_unary_var != |selected_ir|::SEL_CSEL_PLAIN && fall_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
+            let match_taken: bool = !match_fall && taken_unary_var != |selected_ir|::SEL_CSEL_PLAIN && taken_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
+            match match_fall || match_taken {
+                false -> {},
+                true -> {
+                    let cur_blk: |selected_ir|::SelectedBlockEntry = target.blocks[block_cursor];
+                    let istart: u64 = cur_blk.instructions_start;
+                    let ilen: u64 = cur_blk.instructions_len;
+                    let need_cmp: u64 = match is_fused_cmp {
+                        true -> 0u64,
+                        false -> 1u64
+                    };
+                    let total_ins: u64 = need_cmp +% 1u64;
+                    let block_end_pos: u64 = istart +% ilen;
+                    let last_idx: u64 = match ilen > 0u64 {
+                        true -> block_end_pos -% 1u64,
+                        false -> 0u64
+                    };
+                    let span_ok: bool = istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart;
+                    let fused_ready: bool = is_fused_cmp && span_ok && ilen > 0u64 && last_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && target.instructions[last_idx].writes_flags;
+                    let cond_ready: bool = !is_fused_cmp && is_cond_branch && span_ok;
+                    let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
+                    match (fused_ready || cond_ready) && target.instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - total_ins && max_v < MAX_REWRITE_VREGS - 1u64 {
+                        false -> {},
+                        true -> {
+                            let res_vreg: u64 = max_v +% 1u64;
+                            let cond_u8: u8 = (term.branch_condition_kind & 255u64) as u8;
+                            let csel_lhs: u64 = match match_fall {
+                                true -> taken_term.condition_vreg,
+                                false -> fall_term.condition_vreg
+                            };
+                            let csel_rhs: u64 = match match_fall {
+                                true -> target.instructions[fall_blk.instructions_start].source_left_vreg,
+                                false -> target.instructions[taken_blk.instructions_start].source_left_vreg
+                            };
+                            let csel_cond: u8 = match match_fall {
+                                true -> cond_u8,
+                                false -> invert_csel_cond_kind(cond_u8)
+                            };
+                            let csel_var: u8 = match match_fall {
+                                true -> fall_unary_var,
+                                false -> taken_unary_var
+                            };
+                            let ok_cmp: bool = match !is_fused_cmp {
+                                false -> true,
+                                true ->
+                                    insert_instruction_at_block_end(
+                                        target,
+                                        block_cursor,
+                                        block_end_pos,
+                                        |selected_ir|::SelectedInstructionEntry {
+                                            opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                            destination_vreg: 0u64,
+                                            source_left_vreg: term.condition_vreg,
+                                            writes_flags: true,
+                                            ..
+                                        }
+                                    )
+                            };
+                            let ok_csel: bool = match ok_cmp {
+                                false -> false,
+                                true ->
+                                    insert_instruction_at_block_end(
+                                        target,
+                                        block_cursor,
+                                        block_end_pos +% need_cmp,
+                                        |selected_ir|::SelectedInstructionEntry {
+                                            opcode: |selected_ir|::SEL_OP_CSEL,
+                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                            destination_vreg: res_vreg,
+                                            source_left_vreg: csel_lhs,
+                                            source_right_vreg: csel_rhs,
+                                            auxiliary_kind: csel_cond,
+                                            shift_amount: csel_var,
+                                            reads_flags: true,
+                                            ..
+                                        }
+                                    )
+                            };
+                            match ok_csel {
+                                true -> {
+                                    target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                                        condition_vreg: res_vreg,
+                                        branch_condition_kind: 0u64,
+                                        taken_target_block: 0u64,
+                                        fallthrough_target_block: 0u64,
+                                        inverted_condition_code: 0u8
+                                    };
+                                    target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
 machine if_convert_return_branches_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_start: u64,
@@ -4157,17 +5564,44 @@ machine if_convert_return_branches_in_range(
                         let fall_blk: |selected_ir|::SelectedBlockEntry = target.blocks[fall_slot];
                         let taken_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[taken_slot];
                         let fall_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[fall_slot];
-                        transition taken_blk.instructions_len == 0u64 && fall_blk.instructions_len == 0u64 && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
+                        let taken_is_empty: bool = taken_blk.instructions_len == 0u64;
+                        let fall_is_empty: bool = fall_blk.instructions_len == 0u64;
+                        let taken_is_imm: bool = taken_blk.instructions_len == 1u64 && taken_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                            && target.instructions[taken_blk.instructions_start].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && target.instructions[taken_blk.instructions_start].destination_vreg == taken_term.condition_vreg;
+                        let fall_is_imm: bool = fall_blk.instructions_len == 1u64 && fall_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                            && target.instructions[fall_blk.instructions_start].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && target.instructions[fall_blk.instructions_start].destination_vreg == fall_term.condition_vreg;
+                        let taken_imm_val: u64 = match taken_is_imm && taken_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                            true -> target.instructions[taken_blk.instructions_start].immediate_value,
+                            false -> 0u64
+                        };
+                        let fall_imm_val: u64 = match fall_is_imm && fall_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                            true -> target.instructions[fall_blk.instructions_start].immediate_value,
+                            false -> 0u64
+                        };
+                        transition (taken_is_empty || taken_is_imm) && (fall_is_empty || fall_is_imm) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
                                 && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
-                            false -> {},
+                            false ->
+                                try_if_convert_arm64_unary_return_diamond(
+                                    target,
+                                    range_start,
+                                    block_cursor,
+                                    range_end,
+                                    taken_slot,
+                                    fall_slot,
+                                    is_fused_cmp,
+                                    is_cond_branch
+                                ),
                             true -> {
-                                let true_vreg: u64 = taken_term.condition_vreg;
-                                let false_vreg: u64 = fall_term.condition_vreg;
-                                transition true_vreg == false_vreg {
+                                let cur_blk: |selected_ir|::SelectedBlockEntry = target.blocks[block_cursor];
+                                let istart: u64 = cur_blk.instructions_start;
+                                let ilen: u64 = cur_blk.instructions_len;
+                                let same_empty: bool = taken_is_empty && fall_is_empty && taken_term.condition_vreg == fall_term.condition_vreg;
+                                let same_const: bool = taken_is_imm && fall_is_imm && taken_imm_val == fall_imm_val;
+                                transition same_empty {
                                     true -> {
                                         target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
                                             terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-                                            condition_vreg: true_vreg,
+                                            condition_vreg: taken_term.condition_vreg,
                                             branch_condition_kind: 0u64,
                                             taken_target_block: 0u64,
                                             fallthrough_target_block: 0u64,
@@ -4176,113 +5610,181 @@ machine if_convert_return_branches_in_range(
                                         target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
                                     },
                                     false -> {
-                                        let cur_blk: |selected_ir|::SelectedBlockEntry = target.blocks[block_cursor];
-                                        let istart: u64 = cur_blk.instructions_start;
-                                        let ilen: u64 = cur_blk.instructions_len;
-                                        transition is_fused_cmp {
+                                        transition same_const {
                                             true -> {
-                                                transition ilen > 0u64 && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
-                                                    false -> {},
+                                                let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
+                                                let fresh_vreg: u64 = max_v +% 1u64;
+                                                match istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
+                                                        && fresh_vreg < MAX_REWRITE_VREGS && fresh_vreg > max_v {
                                                     true -> {
-                                                        let last_idx: u64 = istart + ilen - 1u64;
-                                                        transition last_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && target.instructions[last_idx].writes_flags {
-                                                            false -> {},
+                                                        let mov_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                                                            opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                            destination_vreg: fresh_vreg,
+                                                            immediate_value: taken_imm_val,
+                                                            ..
+                                                        };
+                                                        match insert_instruction_at_block_end(target, block_cursor, istart + ilen, mov_inst) {
                                                             true -> {
-                                                                let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
-                                                                let fresh_vreg: u64 = max_v +% 1u64;
-                                                                match fresh_vreg < MAX_REWRITE_VREGS && fresh_vreg > max_v {
-                                                                    true -> {
-                                                                        let csel_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
-                                                                            opcode: |selected_ir|::SEL_OP_CSEL,
-                                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                            destination_vreg: fresh_vreg,
-                                                                            source_left_vreg: true_vreg,
-                                                                            source_right_vreg: false_vreg,
-                                                                            auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
-                                                                            reads_flags: true,
-                                                                            ..
-                                                                        };
-                                                                        match insert_instruction_at_block_end(target, block_cursor, istart + ilen, csel_inst) {
-                                                                            true -> {
-                                                                                target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
-                                                                                    terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-                                                                                    condition_vreg: fresh_vreg,
-                                                                                    branch_condition_kind: 0u64,
-                                                                                    taken_target_block: 0u64,
-                                                                                    fallthrough_target_block: 0u64,
-                                                                                    inverted_condition_code: 0u8
-                                                                                };
-                                                                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
-                                                                            },
-                                                                            false -> {}
-                                                                        };
-                                                                    },
-                                                                    false -> {}
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                                                target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                                    terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                                                                    condition_vreg: fresh_vreg,
+                                                                    branch_condition_kind: 0u64,
+                                                                    taken_target_block: 0u64,
+                                                                    fallthrough_target_block: 0u64,
+                                                                    inverted_condition_code: 0u8
+                                                                };
+                                                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
                                             },
                                             false -> {
-                                                transition is_cond_branch && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
-                                                        && target.instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 2u64 {
+                                                let bool_direct: bool = taken_is_imm && fall_is_imm && taken_imm_val == 1u64 && fall_imm_val == 0u64;
+                                                let bool_inverted: bool = taken_is_imm && fall_is_imm && taken_imm_val == 0u64 && fall_imm_val == 1u64;
+                                                let is_bool_diamond: bool = bool_direct || bool_inverted;
+                                                let is_arm64_target: bool = target.target_arch == |selected_ir|::SEL_ARCH_AARCH64;
+                                                let fall_xzr_var: u8 = const_val_to_csel_xzr_variant(fall_imm_val);
+                                                let taken_xzr_var: u8 = const_val_to_csel_xzr_variant(taken_imm_val);
+                                                let use_fall_xzr: bool = is_arm64_target && !is_bool_diamond && fall_is_imm && fall_xzr_var != |selected_ir|::SEL_CSEL_PLAIN;
+                                                let use_taken_xzr: bool = is_arm64_target && !is_bool_diamond && !use_fall_xzr && taken_is_imm
+                                                    && taken_xzr_var != |selected_ir|::SEL_CSEL_PLAIN;
+                                                let need_t: u64 = match taken_is_imm && !is_bool_diamond && !use_taken_xzr {
+                                                    true -> 1u64,
+                                                    false -> 0u64
+                                                };
+                                                let need_f: u64 = match fall_is_imm && !is_bool_diamond && !use_fall_xzr {
+                                                    true -> 1u64,
+                                                    false -> 0u64
+                                                };
+                                                let need_cmp: u64 = match is_fused_cmp {
+                                                    true -> 0u64,
+                                                    false -> 1u64
+                                                };
+                                                let total_ins: u64 = need_t +% need_f +% need_cmp +% 1u64;
+                                                let block_end_pos: u64 = istart +% ilen;
+                                                let last_idx: u64 = match ilen > 0u64 {
+                                                    true -> block_end_pos -% 1u64,
+                                                    false -> 0u64
+                                                };
+                                                let span_ok: bool = istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart;
+                                                let fused_ready: bool = is_fused_cmp && span_ok && ilen > 0u64 && last_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                                                    && target.instructions[last_idx].writes_flags;
+                                                let cond_ready: bool = !is_fused_cmp && is_cond_branch && span_ok;
+                                                transition (fused_ready || cond_ready) && target.instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - total_ins {
                                                     false -> {},
                                                     true -> {
                                                         let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
-                                                        let fresh_vreg: u64 = max_v +% 1u64;
-                                                        match fresh_vreg < MAX_REWRITE_VREGS && fresh_vreg > max_v {
+                                                        let vreg_needed: u64 = need_t +% need_f +% 1u64;
+                                                        match max_v < MAX_REWRITE_VREGS && vreg_needed < MAX_REWRITE_VREGS - max_v {
                                                             true -> {
-                                                                let cmp_zero_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
-                                                                    opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-                                                                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                    destination_vreg: 0u64,
-                                                                    source_left_vreg: term.condition_vreg,
-                                                                    writes_flags: true,
-                                                                    ..
+                                                                let true_vreg: u64 = match taken_is_imm {
+                                                                    true -> max_v +% 1u64,
+                                                                    false -> taken_term.condition_vreg
                                                                 };
-                                                                let csel_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
-                                                                    opcode: |selected_ir|::SEL_OP_CSEL,
-                                                                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                    destination_vreg: fresh_vreg,
-                                                                    source_left_vreg: true_vreg,
-                                                                    source_right_vreg: false_vreg,
-                                                                    auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
-                                                                    reads_flags: true,
-                                                                    ..
+                                                                let false_vreg: u64 = match fall_is_imm {
+                                                                    true -> max_v +% 1u64 +% need_t,
+                                                                    false -> fall_term.condition_vreg
                                                                 };
-                                                                let inserted_cmp: bool = insert_instruction_at_block_end(
-                                                                    target,
-                                                                    block_cursor,
-                                                                    istart + ilen,
-                                                                    cmp_zero_inst
-                                                                );
-                                                                match inserted_cmp {
+                                                                let res_vreg: u64 = max_v +% 1u64 +% need_t +% need_f;
+                                                                // Hoist any MOV_IMM64 BEFORE the trailing flag-setting CMP/TEST so x86-64
+                                                                // `MOV_IMM64 0` (`XOR r32, r32`) never clobbers the flags read by CSEL.
+                                                                let hoist_pos: u64 = match is_fused_cmp {
+                                                                    true -> last_idx,
+                                                                    false -> block_end_pos
+                                                                };
+                                                                let ok_t: bool = match need_t == 1u64 {
+                                                                    false -> true,
                                                                     true ->
-                                                                        match insert_instruction_at_block_end(
-                                                                                target,
-                                                                                block_cursor,
-                                                                                istart + ilen + 1u64,
-                                                                                csel_inst
-                                                                            ) {
-                                                                            true -> {
-                                                                                target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
-                                                                                    terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-                                                                                    condition_vreg: fresh_vreg,
-                                                                                    branch_condition_kind: 0u64,
-                                                                                    taken_target_block: 0u64,
-                                                                                    fallthrough_target_block: 0u64,
-                                                                                    inverted_condition_code: 0u8
-                                                                                };
-                                                                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
-                                                                            },
-                                                                            false -> {}
-                                                                        },
+                                                                        insert_instruction_at_block_end(
+                                                                            target,
+                                                                            block_cursor,
+                                                                            hoist_pos,
+                                                                            |selected_ir|::SelectedInstructionEntry {
+                                                                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                                                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                                destination_vreg: true_vreg,
+                                                                                immediate_value: taken_imm_val,
+                                                                                ..
+                                                                            }
+                                                                        )
+                                                                };
+                                                                let ok_f: bool = match ok_t && need_f == 1u64 {
+                                                                    false -> ok_t,
+                                                                    true ->
+                                                                        insert_instruction_at_block_end(
+                                                                            target,
+                                                                            block_cursor,
+                                                                            hoist_pos +% need_t,
+                                                                            |selected_ir|::SelectedInstructionEntry {
+                                                                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                                                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                                destination_vreg: false_vreg,
+                                                                                immediate_value: fall_imm_val,
+                                                                                ..
+                                                                            }
+                                                                        )
+                                                                };
+                                                                let end_after_hoist: u64 = block_end_pos +% need_t +% need_f;
+                                                                let ok_cmp: bool = match ok_f && !is_fused_cmp {
+                                                                    false -> ok_f,
+                                                                    true ->
+                                                                        insert_instruction_at_block_end(
+                                                                            target,
+                                                                            block_cursor,
+                                                                            end_after_hoist,
+                                                                            |selected_ir|::SelectedInstructionEntry {
+                                                                                opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+                                                                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                                destination_vreg: 0u64,
+                                                                                source_left_vreg: term.condition_vreg,
+                                                                                writes_flags: true,
+                                                                                ..
+                                                                            }
+                                                                        )
+                                                                };
+                                                                let select_inst: |selected_ir|::SelectedInstructionEntry = build_if_convert_select_inst(
+                                                                    is_bool_diamond,
+                                                                    bool_inverted,
+                                                                    use_fall_xzr,
+                                                                    fall_xzr_var,
+                                                                    use_taken_xzr,
+                                                                    taken_xzr_var,
+                                                                    res_vreg,
+                                                                    true_vreg,
+                                                                    false_vreg,
+                                                                    term.branch_condition_kind
+                                                                );
+                                                                let ok_csel: bool = match ok_cmp {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        insert_instruction_at_block_end(
+                                                                            target,
+                                                                            block_cursor,
+                                                                            end_after_hoist +% need_cmp,
+                                                                            select_inst
+                                                                        )
+                                                                };
+                                                                match ok_csel {
+                                                                    true -> {
+                                                                        target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                                            terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                                                                            condition_vreg: res_vreg,
+                                                                            branch_condition_kind: 0u64,
+                                                                            taken_target_block: 0u64,
+                                                                            fallthrough_target_block: 0u64,
+                                                                            inverted_condition_code: 0u8
+                                                                        };
+                                                                        target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                                                    },
                                                                     false -> {}
                                                                 };
                                                             },
                                                             false -> {}
-                                                        }
+                                                        };
                                                     }
                                                 }
                                             }

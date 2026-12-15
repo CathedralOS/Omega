@@ -300,6 +300,47 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     );
     assert_eq_u64(sparse_ok.status, |cpu|::CPU_STATUS_OK);
     assert_eq_u64(sparse_ok.visited_machines, 1u64);
+
+    // Unsorted or duplicate machine_id rows in positions fail closed with CPU_STATUS_INVALID_INPUT.
+    let unsorted_pos: [|cpu|::FunctionPosRow; 2] = [
+        |cpu|::FunctionPosRow { machine_id: 2u64, roster_index: 0u64 },
+        |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }
+    ];
+    let bad_unsorted: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        |cpu|::PREEMPTION_UNMASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @unsorted_pos[..],
+        @functions[..],
+        @masked_foreign[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(bad_unsorted.status, |cpu|::CPU_STATUS_INVALID_INPUT);
+
+    let dup_pos: [|cpu|::FunctionPosRow; 2] = [
+        |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 },
+        |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }
+    ];
+    let bad_dup: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        |cpu|::ARCH_X86_64,
+        |cpu|::PREEMPTION_UNMASKED,
+        1u64,
+        2u64,
+        1u64,
+        @roots[..],
+        @dup_pos[..],
+        @functions[..],
+        @masked_foreign[..],
+        @targets[..],
+        @mutable worklist[..],
+        8u64
+    );
+    assert_eq_u64(bad_dup.status, |cpu|::CPU_STATUS_INVALID_INPUT);
 }
 
 public machine test_callable_entry_transport_selection_and_domain_guards()

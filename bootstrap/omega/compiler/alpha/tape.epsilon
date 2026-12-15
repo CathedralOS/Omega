@@ -398,6 +398,25 @@ machine AlphaTapeBuffer::append_instruction(@mutable self, opcode: i32, shape: i
         transition width > prefix { true -> words(start + prefix, start + width) _ -> finish(start + width) }
     }
     machine words(offset: i32, end: i32) {
+        // Every direct target and many immediates fit a nonnegative
+        // low word. Avoid signed shifts and masks on these operands.
+        transition (low >= 0) && (high == 0) {
+            true -> narrow(offset, end)
+            _ -> wide(offset, end)
+        }
+    }
+    machine narrow(offset: i32, end: i32) {
+        self.bytes[offset] = low % 256;
+        self.bytes[offset + 1] = (low / 256) % 256;
+        self.bytes[offset + 2] = (low / 65536) % 256;
+        self.bytes[offset + 3] = low / 16777216;
+        self.bytes[offset + 4] = 0;
+        self.bytes[offset + 5] = 0;
+        self.bytes[offset + 6] = 0;
+        self.bytes[offset + 7] = 0;
+        transition true { true -> finish(end) }
+    }
+    machine wide(offset: i32, end: i32) {
         self.bytes[offset] = low & 255;
         self.bytes[offset + 1] = (low >> 8) & 255;
         self.bytes[offset + 2] = (low >> 16) & 255;

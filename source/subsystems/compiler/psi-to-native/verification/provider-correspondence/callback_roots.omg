@@ -223,8 +223,7 @@ machine sort_helper_entries_iter(
     terminates by len - entry_index
 {
     transition (entry_index >= len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key: InstalledHelperRootsEntry = buf[entry_index];
             match helper_entry_le(buf[entry_index - 1u64], key) {
@@ -438,15 +437,15 @@ machine evaluate_registration_foreign(
     usage: CallbackUseRecord,
     prepared_rows: @[PreparedCallbackProviderRow]
 ) -> ForeignEvalOutcome {
-    transition (usage.registration_kind == CBREG_ERROR) {
-        true -> ForeignEvalOutcome {
-                has_error: true,
-                error_code: CBDIAG_REGISTRATION_ERROR,
-                is_foreign: false
-            },
+    transition (usage.registration_kind == CBREG_CHECKED_SOURCE) {
+        true -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: false },
         false -> {
-            transition (usage.registration_kind == CBREG_CHECKED_SOURCE) {
-                true -> ForeignEvalOutcome { has_error: false, error_code: 0u32, is_foreign: false },
+            transition (usage.registration_kind != CBREG_EXTERNAL) {
+                true -> ForeignEvalOutcome {
+                        has_error: true,
+                        error_code: CBDIAG_REGISTRATION_ERROR,
+                        is_foreign: false
+                    },
                 false -> {
                     let p_idx: u64 = find_prepared_row_iter(prepared_rows, usage.external_identity_id, 0u64);
                     transition (p_idx >= prepared_rows.length) {

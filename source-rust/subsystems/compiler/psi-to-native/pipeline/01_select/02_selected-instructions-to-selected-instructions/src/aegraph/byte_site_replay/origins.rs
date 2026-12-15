@@ -1,6 +1,7 @@
 //! Match a visit to the call contract that existed before inlining.
 //! Instruction IDs and register numbers change. A root site followed by
 //! a sequence of (callee, operation) pairs identifies the source contract.
+mod bodies;
 use super::{Function, Plan, Visit, visits};
 use wire::digest_encoder::DomainDigestEncoder;
 
@@ -119,6 +120,7 @@ struct Contract {
     origin: Origin,
     target: String,
     payload: [u8; 32],
+    arguments: Option<String>,
 }
 
 fn positive(value: &str) -> u64 {
@@ -241,7 +243,8 @@ impl Audit {
         let mut fields = payload.split('\t');
         let _origin = fields.next().unwrap();
         let target = fields.next().unwrap().to_owned();
-        assert_eq!(fields.count(), 4, "malformed source contract");
+        let arguments = fields.next().expect("missing arguments");
+        assert_eq!(fields.count(), 3, "malformed source contract");
         let mut digest = DomainDigestEncoder::new(b"omega.call.contract.v1\0");
         digest.raw(payload.as_bytes());
         let contract = Contract {
@@ -253,6 +256,7 @@ impl Audit {
             origin: Origin { site, path },
             target,
             payload: digest.finish(),
+            arguments: (kind == "DAGCONTRACT1").then(|| arguments.to_owned()),
         };
         match kind {
             "DAGCONTRACT1" => self.stages.push(contract),
@@ -322,6 +326,9 @@ impl Audit {
         plans: &[Plan],
         functions: &[Function],
         passes: &[(usize, Visit)],
+        sealed: &super::sealed::Audit,
+        psi: &super::retained::Source,
+        mut observations: Option<&mut super::outputs::Audit>,
     ) {
         self.reconcile(functions);
         // The enclosing coverage check has already ruled out overlapping
@@ -348,6 +355,14 @@ impl Audit {
         let (pairs, extra) = plans.as_chunks::<2>();
         assert!(extra.is_empty());
         for [input, output] in pairs {
+            let roster = |serial| {
+                let start = functions.partition_point(|row| row.serial < serial);
+                let end = functions.partition_point(|row| row.serial <= serial);
+                &functions[start..end]
+            };
+            let original = roster(input.serial);
+            let published_bodies = roster(output.serial);
+            let mut routes = Vec::new();
             let mut group = passes
                 .iter()
                 .filter_map(|(target, visit)| {
@@ -390,7 +405,69 @@ impl Audit {
                         original.payload, retained.payload,
                         "changed final call contract"
                     );
+                    if !original.origin.path.is_empty() {
+                        routes.push(super::bindings::incoming::Route {
+                            visit: original.key(),
+                            publication: retained.key(),
+                            site: &original.origin.site,
+                            path: &original.origin.path,
+                        });
+                    }
                     published += 1;
+                }
+            }
+            if original
+                .iter()
+                .map(|row| row.machine)
+                .ne(published_bodies.iter().map(|row| row.machine))
+                && let Some(protections) = sealed.body_protections(input.serial)
+            {
+                let paths =
+                    bodies::check(original, published_bodies, &inputs, &outputs, protections);
+                if let Some(observations) = observations.as_deref_mut() {
+                    let incoming = &mut observations.incoming;
+                    let deficits = bodies::inventory(
+                        original,
+                        published_bodies,
+                        &inputs,
+                        &outputs,
+                        &paths,
+                        psi,
+                        sealed,
+                    );
+                    if super::TARGETS[input.target] == "X86_64" {
+                        bodies::expansions(
+                            original,
+                            published_bodies,
+                            &inputs,
+                            &deficits,
+                            &observations.expansions,
+                            &psi.decode().0,
+                        );
+                    }
+                    let removed = original
+                        .iter()
+                        .map(|row| row.machine)
+                        .filter(|machine| {
+                            published_bodies
+                                .binary_search_by_key(machine, |row| row.machine)
+                                .is_err()
+                        })
+                        .collect::<Vec<_>>();
+                    let calls = inputs
+                        .iter()
+                        .filter(|row| row.serial == input.serial)
+                        .filter_map(|row| {
+                            Some(super::bindings::incoming::Call {
+                                caller: row.machine,
+                                target: bodies::direct(row)?,
+                                site: &row.origin.site,
+                                arguments: row.arguments.as_deref(),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    incoming.inlined(input.serial, &removed, &calls);
+                    incoming.forwarded(input.serial, &removed, &calls, &routes, psi, sealed);
                 }
             }
         }
@@ -485,7 +562,14 @@ mod tests {
             argument_owner: None,
             claims: Vec::new(),
         };
-        audit.finish(&plans, &functions, &[(1, visit)]);
+        audit.finish(
+            &plans,
+            &functions,
+            &[(1, visit)],
+            &Default::default(),
+            &Default::default(),
+            None,
+        );
     }
 
     #[test]
@@ -602,6 +686,7 @@ fn auxiliary_call_sites_keep_their_full_owner() {
             },
             target: call.target.clone(),
             payload: [0; 32],
+            arguments: None,
         };
         call.check(&mut contract);
         contract.origin.path.push((2, 9));

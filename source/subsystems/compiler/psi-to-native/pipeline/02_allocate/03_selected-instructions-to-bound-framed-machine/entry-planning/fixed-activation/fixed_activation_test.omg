@@ -301,6 +301,153 @@ public machine test_measure_split_activation_switches_and_storage_modes()
     assert_eq_u64(sites[2u64].callee, 100u64);
     assert_eq_u64(sites[3u64].caller, 2u64);
     assert_eq_u64(sites[3u64].callee, 100u64);
+
+    // layout_fits refuses non-power-of-two alignment.
+    let bad_align_layout: |fa|::FixedActivationLayout = |fa|::FixedActivationLayout {
+        argument_offset: 0u64,
+        result_offset: 0u64,
+        stack_bottom: 0u64,
+        stack_top: 64u64,
+        alignment: 24u64
+    };
+    assert_true(!|fa|::layout_fits(bad_align_layout, 64u64, 1024u64));
+
+    // fixed_linkage_overhead accepts known Wasm arches and fails closed on unknown arch tags.
+    let wasm_overhead: |fa|::CheckedU64 = |fa|::fixed_linkage_overhead(|fa|::ARCH_WASM32, 0u64);
+    assert_true(wasm_overhead.ok);
+    assert_eq_u64(wasm_overhead.value, 0u64);
+    let bad_overhead: |fa|::CheckedU64 = |fa|::fixed_linkage_overhead(99u64, 0u64);
+    assert_true(!bad_overhead.ok);
+
+    // Unknown storage tag fails closed with FIX_STATUS_UNSUPPORTED_STORAGE.
+    let bad_storage: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        99u64,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        1u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        may_suspend,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(bad_storage.status, |fa|::FIX_STATUS_UNSUPPORTED_STORAGE);
+
+    // Split mode with entry_machine >= 64 fails closed instead of misclassifying as non-suspending.
+    let oob_entry: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        64u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        may_suspend,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(oob_entry.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
+
+    // Non-power-of-two call_stack_alignment, full_body_alignment, retained_body_alignment, and callee_stack_alignment fail closed.
+    let bad_call_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_FIXED,
+        false,
+        0u64,
+        12u64,
+        32u64,
+        empty_val,
+        empty_val,
+        1u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        may_suspend,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(bad_call_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
+
+    let bad_full_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        5u64,
+        32u64,
+        240u64,
+        12u64,
+        64u64,
+        16u64,
+        may_suspend,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(bad_full_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
+
+    let bad_ret_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        1u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        12u64,
+        may_suspend,
+        @demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(bad_ret_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
+
+    let bad_callee_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 1u64, callee: 5u64, outgoing_copy_bytes: 16u64, callee_ceiling_bytes: 120u64, callee_stack_alignment: 12u64 }];
+    let bad_callee_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        1u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        may_suspend,
+        @bad_callee_demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(bad_callee_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
 }
 
 public machine test_import_recipe_dedup_and_target_resources()

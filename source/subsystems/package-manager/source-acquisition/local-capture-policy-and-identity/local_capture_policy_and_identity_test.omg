@@ -1,0 +1,241 @@
+use {wire}/digest_encoder.omg as dde;
+use {wire}/record_views.omg as views;
+use local_capture_policy_and_identity.omg as lc;
+use tree_identity.omg as tree;
+
+public trait LocalCapturePolicyAndIdentityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_identity(
+    state: @|tree|::TreeIdentity,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    let digest: [u8; 32] = |tree|::finish(state);
+    mutable hex: [u8; 64];
+    let result: |dde|::HexEncodeResult = |dde|::hex_encode(@digest[..], @mutable hex[..]);
+    assert_true(result.ok && result.out_len == 64u64);
+    assert_true(|views|::view_bytes_equal(@hex[..], |views|::field_span_new(0u64, 64u64), expected));
+}
+
+machine add_src(
+    state: @mutable |tree|::TreeIdentity,
+    executable: bool
+) {
+    let binary: [u8; 3] = [0u8, 255u8, 10u8];
+    |tree|::add_directory(state, "src");
+    |tree|::add_file(state, "src/data", false, "abc");
+    |tree|::add_file(state, "src/run", executable, @binary[..]);
+}
+
+// Digests from the Rust CLI's `omega packages audit --kind local` on
+// successive versions of the same tree. Reuse the state to test reset.
+public machine test_source_tree_v4_rust_vectors()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    mutable state: |tree|::TreeIdentity;
+    |tree|::begin(@mutable state, 0u64);
+    assert_identity(@state, "dce6c0545e501f27fc07d1bbd277e9849e23bd7ad928494397f2dfee7530df0e");
+
+    |tree|::begin(@mutable state, 4u64);
+    |tree|::add_file(@mutable state, "empty", false, "");
+    add_src(@mutable state, false);
+    assert_identity(@state, "b6c48ee7c0cb1d7a15aeac606e3df78e194aaa7ff6854633e3fcf13a106277fd");
+
+    |tree|::begin(@mutable state, 4u64);
+    |tree|::add_file(@mutable state, "empty", false, "");
+    add_src(@mutable state, true);
+    assert_identity(@state, "40db43298cdd83d577b34454b9ae70b0f1a8292dcf933cf29468b9a552b5dd29");
+
+    |tree|::begin(@mutable state, 5u64);
+    |tree|::add_file(@mutable state, "empty", false, "");
+    |tree|::add_symlink(@mutable state, "link", "src/data");
+    add_src(@mutable state, true);
+    assert_identity(@state, "20822c50c74d05ec4b071a0c4c8320e004c5a2a5560c8db5454f1fc3e1650e16");
+}
+
+// Rust CLI vector for one file spanning the 1024-byte BLAKE3 chunk boundary.
+public machine test_source_tree_v4_multichunk_file()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    mutable state: |tree|::TreeIdentity;
+    mutable blob: [u8; 1025];
+    fill_pattern(@mutable blob[..], 0u64);
+    let expected: [u8; 64] = "8f137e921c04049d2fef6064290b1eb9721ac4605b642816e0ace658b28718aa";
+    |tree|::begin(@mutable state, 1u64);
+    |tree|::add_file(@mutable state, "blob", false, @blob[..]);
+    assert_identity(@state, @expected[..]);
+
+    // The 59-byte tree and file header puts the first chunk boundary
+    // after 965 payload bytes. An empty update there must leave it intact.
+    |tree|::begin(@mutable state, 1u64);
+    |tree|::begin_file(@mutable state, "blob", false, 1025u64);
+    |tree|::file_chunk(@mutable state, @blob[0..63]);
+    |tree|::file_chunk(@mutable state, @blob[63..965]);
+    |tree|::file_chunk(@mutable state, "");
+    |tree|::file_chunk(@mutable state, @blob[965..1024]);
+    |tree|::file_chunk(@mutable state, @blob[1024..1025]);
+    assert_identity(@state, @expected[..]);
+
+    machine fill_pattern(
+        bytes: @mutable [u8],
+        i: u64
+    )
+        requires i <= bytes.length
+        terminates by bytes.length - i
+    {
+        transition i < bytes.length {
+            true -> {
+                bytes[i] = (i % 251u64) as u8;
+                fill_pattern(bytes, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine empty_frozen_entry(
+) -> |lc|::FrozenEntry {
+    |lc|::FrozenEntry {
+        path_key: 0u64,
+        node_kind: |lc|::NODE_DIRECTORY,
+        executable: false,
+        byte_len: 0u64
+    }
+}
+
+public machine test_excluded_from_capture_and_root_control_file()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, ".git"));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 3, ".git"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_EXACT_MATERIALIZED, 0, ".git"));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "build"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 4, "build"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "target"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "Build"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, ".github"));
+    assert_true(|lc|::is_root_control_file("OmEgA.LoCk"));
+    assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, "omega.lock"));
+    assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 2, "OmEgA.LoCk"));
+}
+
+public machine test_canonical_relative_path_bytes_single_alloc()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    mutable src: [u8; 64] = |lc|::zero64();
+    // "src\\sub//a.omg/" (15 bytes) -> "src/sub/a.omg" (13 bytes)
+    src[0u64] = 115u8;
+    src[1u64] = 114u8;
+    src[2u64] = 99u8;
+    src[3u64] = 92u8;
+    src[4u64] = 115u8;
+    src[5u64] = 117u8;
+    src[6u64] = 98u8;
+    src[7u64] = 47u8;
+    src[8u64] = 47u8;
+    src[9u64] = 97u8;
+    src[10u64] = 46u8;
+    src[11u64] = 111u8;
+    src[12u64] = 109u8;
+    src[13u64] = 103u8;
+    src[14u64] = 47u8;
+
+    let res: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@src, 15u64);
+    assert_true(res.ok);
+    assert_true(res.len == 13u64);
+    assert_true(res.component_heap_allocs == 0u64);
+    assert_true(res.bytes[3u64] == 47u8);
+    assert_true(res.bytes[7u64] == 47u8);
+    assert_true(res.bytes[8u64] == 97u8);
+    assert_true(res.bytes[12u64] == 103u8);
+
+    // Overlong path (> 64 bytes) fails closed with ok == false instead of collapsing to empty path.
+    let too_long: |lc|::CanonicalPathResult = |lc|::canonical_relative_path_bytes(@src, 65u64);
+    assert_true(!too_long.ok && too_long.len == 0u64);
+}
+
+public machine test_frozen_package_identity_and_fast_paths()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    mutable entries: [|lc|::FrozenEntry; 4] = [
+        empty_frozen_entry(),
+        empty_frozen_entry(),
+        empty_frozen_entry(),
+        empty_frozen_entry()
+    ];
+    entries[0u64] = |lc|::FrozenEntry {
+        path_key: 10u64,
+        node_kind: |lc|::NODE_DIRECTORY,
+        executable: false,
+        byte_len: 0u64
+    };
+    entries[1u64] = |lc|::FrozenEntry {
+        path_key: 20u64,
+        node_kind: |lc|::NODE_FILE,
+        executable: false,
+        byte_len: 120u64
+    };
+    entries[2u64] = |lc|::FrozenEntry {
+        path_key: 30u64,
+        node_kind: |lc|::NODE_FILE,
+        executable: true,
+        byte_len: 80u64
+    };
+
+    // Already sorted, zero symlinks -> skips sort and symlink canonicalization pass!
+    let ok: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 3u64, 250u64);
+    assert_true(ok.err == |lc|::ID_OK);
+    assert_true(ok.file_count == 2u64);
+    assert_true(ok.byte_count == 200u64);
+    assert_true(ok.was_already_sorted);
+    assert_true(ok.skipped_symlink_pass);
+    assert_true(ok.cached_selection_identity);
+
+    // Byte budget enforcement
+    let over: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 3u64, 150u64);
+    assert_true(over.err == |lc|::ID_TOO_MANY_BYTES);
+
+    // Adding a symlink disables symlink-pass skip; unsorted order disables already-sorted skip
+    entries[3u64] = |lc|::FrozenEntry {
+        path_key: 15u64,
+        node_kind: |lc|::NODE_SYMLINK,
+        executable: false,
+        byte_len: 0u64
+    };
+    let with_link: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 4u64, 250u64);
+    assert_true(with_link.err == |lc|::ID_OK);
+    assert_true(with_link.file_count == 3u64);
+    assert_true(!with_link.was_already_sorted);
+    assert_true(!with_link.skipped_symlink_pass);
+    assert_true(with_link.commitment != ok.commitment);
+
+    // Unknown node_kind fails closed with ID_INVALID_NODE_KIND instead of forging a symlink.
+    entries[3u64].node_kind = 99u64;
+    let bad_kind: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 4u64, 250u64);
+    assert_true(bad_kind.err == |lc|::ID_INVALID_NODE_KIND);
+    entries[3u64].node_kind = 0u64;
+    let zero_kind: |lc|::FrozenPackageSummary = |lc|::summarize_frozen_entries(@entries, 4u64, 250u64);
+    assert_true(zero_kind.err == |lc|::ID_INVALID_NODE_KIND);
+}

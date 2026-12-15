@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 /*
 Stage 01_analyze/04_typed-trees-to-prepared-typed-trees:
 Specialization index, FNV-1a application key hashing, open-addressed
@@ -127,15 +128,49 @@ public machine refresh_closed_requirements(
     active_closed_symbols: @[SymbolIdentity],
     active_closed_count: u64,
     dirty: bool
-) -> u64
+) -> |output|::OutputCounts
     requires closed_slot_count <= closed_slots.length, active_closed_count <= active_closed_symbols.length
-    ensures result <= closed_slots.length
+    ensures result.written_count <= closed_slots.length
 {
-    match dirty {
-        false -> closed_slot_count,
-        true -> {
+    // Never install a flag that the next refresh cannot find and clear.
+    let needed: u64 = match dirty && active_closed_count > closed_slots.length {
+        true -> count_valid_slots(active_closed_symbols, active_closed_count, symbol_flags.length, 0u64, 0u64),
+        false -> 0u64
+    };
+    match {
+        !dirty -> |output|::OutputCounts {
+                written_count: closed_slot_count,
+                required_count: closed_slot_count,
+                ..
+            },
+        needed > closed_slots.length -> |output|::OutputCounts { required_count: needed, .. },
+        _ -> {
             clear_closed_flags_loop(symbol_flags, closed_slots, closed_slot_count, 0u64);
-            register_closed_flags_loop(symbol_flags, closed_slots, active_closed_symbols, active_closed_count, 0u64, 0u64)
+            let written: u64 = register_closed_flags_loop(symbol_flags, closed_slots, active_closed_symbols, active_closed_count, 0u64, 0u64);
+            |output|::OutputCounts { written_count: written, required_count: written, .. }
+        }
+    }
+
+    machine count_valid_slots(
+        symbols: @[SymbolIdentity],
+        limit: u64,
+        capacity: u64,
+        index: u64,
+        count: u64
+    ) -> u64
+        requires count <= index, index <= limit, limit <= symbols.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> count,
+            true -> {
+                let symbol: SymbolIdentity = symbols[index];
+                let next: u64 = match symbol.is_valid && (symbol.arena_index as u64) < capacity {
+                    true -> count + 1u64,
+                    false -> count
+                };
+                count_valid_slots(symbols, limit, capacity, index + 1u64, next)
+            }
         }
     }
 }
@@ -1005,6 +1040,7 @@ public machine can_close_entry_arguments(
 
 public data ClosedRequirementRefreshResult [copy] {
     rescanned: bool;
+    required_count: u64;
     slot_count: u64;
     revision: u64;
 }
@@ -1026,17 +1062,37 @@ public machine refresh_closed_requirements_if_revision_changed(
     ensures result.slot_count <= closed_slots.length
 {
     match dirty && current_revision != previous_revision {
-        false -> ClosedRequirementRefreshResult {
+        false ->
+            ClosedRequirementRefreshResult {
                 rescanned: false,
+                required_count: closed_slot_count,
                 slot_count: closed_slot_count,
                 revision: previous_revision
             },
         true -> {
-            let next_count: u64 = refresh_closed_requirements(symbol_flags, closed_slots, closed_slot_count, active_closed_symbols, active_closed_count, true);
-            ClosedRequirementRefreshResult {
-                rescanned: true,
-                slot_count: next_count,
-                revision: current_revision
+            let next_count: |output|::OutputCounts = refresh_closed_requirements(
+                symbol_flags,
+                closed_slots,
+                closed_slot_count,
+                active_closed_symbols,
+                active_closed_count,
+                true
+            );
+            match !|output|::complete(next_count) {
+                true ->
+                    ClosedRequirementRefreshResult {
+                        rescanned: false,
+                        required_count: next_count.required_count,
+                        slot_count: closed_slot_count,
+                        revision: previous_revision
+                    },
+                false ->
+                    ClosedRequirementRefreshResult {
+                        rescanned: true,
+                        required_count: next_count.required_count,
+                        slot_count: next_count.written_count,
+                        revision: current_revision
+                    }
             }
         }
     }

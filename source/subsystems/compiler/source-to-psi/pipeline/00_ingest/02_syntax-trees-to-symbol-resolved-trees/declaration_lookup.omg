@@ -1,9 +1,12 @@
 // Declaration lookup for source-backed names. Qualified references are
 // confined to the file selected by the importing source.
+use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
+use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/types.omg;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
@@ -100,7 +103,7 @@ public machine identifier_name(
     }
 }
 
-public machine ranking_name(
+public machine declaration_path_name(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     members: @[|ids|::Identifier],
@@ -108,17 +111,72 @@ public machine ranking_name(
 ) -> u32
     requires members.length > 0
 {
-    // File-qualified heads may already own text in this arena.
-    mutable scratch: |ids|::IdentifierTextArena;
-    match members[0].kind == |ids|::IDENT_KIND_OWNED {
-        true -> {
-            scratch.owned_len = tables.expressions.path_text.owned_len;
-            scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-        },
-        false -> {}
-    };
-    let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
-    identifier_name(source, @scratch, name, true, resolved)
+    transition members.length == 1 {
+        true -> identifier_name(source, @tables.expressions.path_text, members[0], true, resolved),
+        false -> {
+            // File-qualified heads may already own text in this arena.
+            mutable scratch: |ids|::IdentifierTextArena;
+            match members[0].kind == |ids|::IDENT_KIND_OWNED {
+                true -> {
+                    scratch.owned_len = tables.expressions.path_text.owned_len;
+                    scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+                },
+                false -> {}
+            };
+            let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
+            identifier_name(source, @scratch, name, true, resolved)
+        }
+    }
+}
+
+// names/declarations/targets/calls.rs::resolve_static_machine_argument_symbol.
+// A cleanup selection and its operands name declarations. The hosted
+// table already stores an ordinary machine under its declaration name.
+public machine static_argument_symbol(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: @[|ids|::Identifier],
+    owner: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32
+    requires members.length > 0
+{
+    let source_id: u64 = members[0].source_span.source_id;
+    let name: u32 = declaration_path_name(source, tables, members, resolved);
+    let type_symbol: u32 = resolve_named_path(resolved, owner, name, source_id, PathRole::StaticType);
+    let type_kind: u8 = declaration_kind(resolved, type_symbol);
+    transition type_kind == |rside|::KIND_GENERIC_PARAM {
+        true -> type_symbol,
+        false -> {
+            let implementation: u32 = resolve_named_path(resolved, resolved.active_module, name, source_id, PathRole::AccessPolicy);
+            transition implementation != |rside|::SYMBOL_NONE {
+                true -> implementation,
+                false -> {
+                    let value: u32 = resolve_named_path(resolved, resolved.active_module, name, source_id, PathRole::StaticValue);
+                    let value_kind: u8 = declaration_kind(resolved, value);
+                    let concrete: bool = type_kind == |rside|::KIND_DATA || type_kind == |rside|::KIND_BUILTIN_TYPE;
+                    transition {
+                        concrete && value_kind == |rside|::KIND_CONSTANT -> |rside|::SYMBOL_NONE,
+                        concrete -> type_symbol,
+                        value_kind == |rside|::KIND_CONSTANT -> value,
+                        value_kind == |rside|::KIND_MACHINE && !|rside|::overloaded(resolved, value) -> value,
+                        type_kind == |rside|::KIND_TRAIT -> type_symbol,
+                        _ -> |rside|::SYMBOL_NONE
+                    }
+                }
+            }
+        }
+    }
+
+    machine declaration_kind(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> u8 {
+        transition symbol > 0 && (symbol as u64) <= |rside|::MAX_SYMBOLS {
+            true -> resolved.symbol_kind[(symbol - 1) as u64],
+            false -> |rside|::KIND_ROOT
+        }
+    }
 }
 
 // names/bodies/statements.rs::resolve_ranking_view. An ambiguous lexical
@@ -139,18 +197,13 @@ public machine resolve_ranking_view(
             |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
         _ -> {
             let members: @[|ids|::Identifier] = @tables.expressions.path_members[first - 1..end - 1];
-            match members.length > 0 {
+            let name: u32 = declaration_path_name(source, tables, members, resolved);
+            match name > 0 && (name as u64) <= |rside|::MAX_NAMES {
                 true -> {
-                    let name: u32 = ranking_name(source, tables, members, resolved);
-                    match name > 0 && (name as u64) <= |rside|::MAX_NAMES {
-                        true -> {
-                            let selected: |rside|::RankingViewSelection = select_view(resolved, owner, members[0].source_span.source_id, name);
-                            resolved.ranking_views[(owner - 1) as u64] = selected;
-                        },
-                        false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, owner, 0)
-                    };
+                    let selected: |rside|::RankingViewSelection = select_view(resolved, owner, members[0].source_span.source_id, name);
+                    resolved.ranking_views[(owner - 1) as u64] = selected;
                 },
-                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+                false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, owner, 0)
             };
         }
     }
@@ -259,6 +312,726 @@ machine candidates(
                 false -> found
             };
             candidates(resolved, parent, name, public_only, slot + 1, limit, next)
+        }
+    }
+}
+
+// Domain references and constant declarations share the syntax path
+// spelling, including when trivia separates the two components.
+public machine scoped_name_id(
+    source: @[u8],
+    carrier: |ids|::Identifier,
+    member: |ids|::Identifier,
+    declare: bool,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let left: |rel|::SyntaxSpan = carrier.source_span.span;
+    let right: |rel|::SyntaxSpan = member.source_span.span;
+    transition {
+        carrier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || member.kind != |ids|::IDENT_KIND_SOURCE_BACKED || left.start >= left.end || left.end > source.length || right.start >= right.end || right.end > source.length -> {
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, right.start, right.end, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
+            |rside|::SYMBOL_NONE
+        },
+        _ -> {
+            mutable scratch: |ids|::IdentifierTextArena;
+            |ids|::ident_text_arena_init(@mutable scratch);
+            let parts: [|ids|::Identifier; 2] = [carrier, member];
+            let path: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @parts[..]);
+            transition {
+                path.kind == |ids|::IDENT_KIND_MISSING -> {
+                    |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, right.start, right.end, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
+                    |rside|::SYMBOL_NONE
+                },
+                _ -> identifier_name(source, @scratch, path, declare, resolved)
+            }
+        }
+    }
+}
+
+// Keep the target name during indexing so forward aliases do not depend on
+// which machine body or alias expansion is visited first.
+public machine simple_type_name(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    expansion: |rel|::PageHandle,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = expansion.arena_index as u64;
+    transition at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length {
+        false -> 0u32,
+        true ->
+            match tables.type_references.nodes[at - 1] {
+                |types|::TypeReferenceNode::Named { name } -> simple_static_name(source, tables, name, resolved),
+                |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> simple_static_name(source, tables, base_name, resolved),
+                _ -> 0u32
+            }
+    }
+}
+
+public machine simple_static_name(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = name.path.start.arena_index as u64;
+    transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && at > 0 && at <= tables.type_references.names.length {
+        true -> identifier_name(source, @tables.type_references.generated_names, tables.type_references.names[at - 1], true, resolved),
+        false -> 0u32
+    }
+}
+
+machine membership_variant(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    leaf: u32,
+    fuel: u64
+) -> u32
+    terminates by fuel
+{
+    transition {
+        fuel == 0 || owner == |rside|::SYMBOL_NONE || (owner as u64) > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
+        _ -> {
+            let slot: u64 = (owner - 1) as u64;
+            transition {
+                resolved.symbol_kind[slot] == |rside|::KIND_DATA -> |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_VARIANT),
+                resolved.symbol_kind[slot] == |rside|::KIND_TYPE_ALIAS -> {
+                    let next: u32 = |rside|::lookup_lexical(resolved, owner, resolved.alias_target_name[slot], |rside|::NS_TYPE);
+                    membership_variant(resolved, next, leaf, fuel - 1)
+                },
+                _ -> |rside|::SYMBOL_NONE
+            }
+        }
+    }
+}
+
+machine membership_name(
+    source: @[u8],
+    span: |rel|::SyntaxSpan,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    transition span.start < span.end && span.end <= source.length {
+        true -> |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]),
+        false -> {
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, span.start, span.end, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
+            0u32
+        }
+    }
+}
+
+public machine select_membership(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    path: |rel|::PageHandleSpan,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = path.start.arena_index as u64;
+    let last: u64 = match path.count > 0 {
+        true -> at + ((path.count - 1u32) as u64),
+        false -> at
+    };
+    transition {
+        at == 0 || path.count == 0 || at > tables.expressions.path_members.length || last < at || last == 0 || last >(tables.expressions.path_count as u64) || last > tables.expressions.path_members.length -> {
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, |rside|::SYMBOL_NONE, |rside|::SYMBOL_NONE);
+            |rside|::SYMBOL_NONE
+        },
+        _ -> {
+            let head: |ids|::Identifier = tables.expressions.path_members[at - 1];
+            let member: |ids|::Identifier = tables.expressions.path_members[last - 1];
+            let left: |rel|::SyntaxSpan = head.source_span.span;
+            let right: |rel|::SyntaxSpan = member.source_span.span;
+            transition {
+                // The parser stores a file-qualified prefix as owned text.
+                head.kind == |ids|::IDENT_KIND_OWNED -> |rside|::SYMBOL_NONE,
+                _ -> {
+                    let leaf: u32 = membership_name(source, right, resolved);
+                    let scoped: bool = path.count == 2;
+                    let owner_name: u32 = match scoped {
+                        true -> membership_name(source, left, resolved),
+                        false -> 0u32
+                    };
+                    let owner: u32 = match scoped {
+                        true -> |rside|::lookup_lexical(resolved, resolved.active_module, owner_name, |rside|::NS_TYPE),
+                        false -> |rside|::SYMBOL_NONE
+                    };
+                    let kind: u8 = match owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
+                        true -> resolved.symbol_kind[(owner - 1) as u64],
+                        false -> |rside|::KIND_ROOT
+                    };
+                    let carrier: bool = scoped && (kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_TRAIT
+                        || |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, owner_name, |rside|::KIND_MACHINE) != |rside|::SYMBOL_NONE);
+                    let variant: u32 = membership_variant(resolved, owner, leaf, |rside|::MAX_WALK_DEPTH);
+                    let domains: DomainMembership = membership_domain_lookup(
+                        source,
+                        @tables.expressions.path_members[at - 1..last],
+                        resolved,
+                        leaf,
+                        carrier,
+                        |rside|::SYMBOL_NONE,
+                        resolved.domain_count
+                    );
+                    transition {
+                        domains.symbol == |rside|::SYMBOL_NONE -> variant,
+                        variant != |rside|::SYMBOL_NONE && kind == |rside|::KIND_DATA -> {
+                            |rside|::record_refusal(resolved, |rside|::REFUSAL_AMBIGUOUS_MEMBERSHIP, left.start, right.end, domains.symbol, variant);
+                            |rside|::SYMBOL_NONE
+                        },
+                        // Multiple domains need the subject's type to disambiguate.
+                        domains.multiple -> |rside|::SYMBOL_NONE,
+                        _ -> domains.symbol
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Match the source-backed components against the declaration's interned
+// spelling. The carrier can be omitted, but no intervening parent can be.
+machine refinement_path_matches(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    spelling: @[u8],
+    remaining: u64,
+    end: u64
+) -> bool
+    requires remaining <= members.length && end <= spelling.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> single_carrier(@spelling[..end], 0),
+        _ -> {
+            let member: |ids|::Identifier = members[remaining - 1];
+            let left: u64 = member.source_span.span.start;
+            let right: u64 = member.source_span.span.end;
+            transition member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && left < right && right <= source.length {
+                false -> false,
+                true -> {
+                    let length: u64 = right - left;
+                    transition length <= end {
+                        false -> false,
+                        true -> {
+                            let start: u64 = end - length;
+                            transition {
+                                !|keywords|::lexeme_equals(@source[left..right], @spelling[start..end]) -> false,
+                                start == 0 -> remaining == 1,
+                                start <= 2 || spelling[start - 2] != 58u8 || spelling[start - 1] != 58u8 -> false,
+                                _ -> refinement_path_matches(source, members, spelling, remaining - 1, start - 2)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine single_carrier(
+        prefix: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= prefix.length
+        terminates by prefix.length - offset
+    {
+        transition {
+            offset == prefix.length -> true,
+            prefix[offset] == 58u8 -> false,
+            _ -> single_carrier(prefix, offset + 1)
+        }
+    }
+}
+
+machine domain_name_reaches(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    transition {
+        symbol == |rside|::SYMBOL_NONE || symbol > resolved.symbol_count || (symbol as u64) > |rside|::MAX_SYMBOLS -> false,
+        _ -> {
+            let slot: u64 = (symbol - 1) as u64;
+            let name: u32 = resolved.symbol_name[slot];
+            transition resolved.symbol_parent[slot] == resolved.active_module && name > 0 && name <= resolved.names.count {
+                false -> false,
+                true -> {
+                    let index: u64 = (name - 1) as u64;
+                    transition index < |rside|::MAX_NAMES {
+                        false -> false,
+                        true -> {
+                            let start: u64 = resolved.names.starts[index] as u64;
+                            let length: u64 = resolved.names.lengths[index] as u64;
+                            let end: u64 = start + length;
+                            transition start <= end && end <= resolved.names.bytes.length {
+                                false -> false,
+                                true -> {
+                                    let spelling: @[u8] = @resolved.names.bytes[start..end];
+                                    refinement_path_matches(source, members, spelling, members.length, spelling.length)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data DomainMembership [copy] {
+    symbol: u32;
+    multiple: bool;
+}
+
+// Like membership_domain_lookup, stop on the second distinct declaration.
+// A competing case still needs the first domain for its diagnostic.
+machine membership_domain_lookup(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    leaf: u32,
+    carrier: bool,
+    first: u32,
+    remaining: u64
+) -> DomainMembership
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS && leaf != 0 {
+        false -> DomainMembership { symbol: first, .. },
+        true -> {
+            let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+            let matches: bool = item.leaf_name == leaf && item.symbol != first && (members.length == 1 || (item.generic && carrier) || domain_name_reaches(
+                source,
+                members,
+                resolved,
+                item.symbol
+            ));
+            transition {
+                matches && first != |rside|::SYMBOL_NONE -> DomainMembership { symbol: first, multiple: true },
+                _ -> {
+                    let selected: u32 = match matches {
+                        true -> item.symbol,
+                        false -> first
+                    };
+                    membership_domain_lookup(source, members, resolved, leaf, carrier, selected, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine is_byte_element(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+        false -> false,
+        true ->
+            match tables.type_references.nodes[index - 1] {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    let id: u32 = simple_static_name(source, tables, name, resolved);
+                    |rside|::name_equals(@resolved.names, id, "u8")
+                },
+                _ -> false
+            }
+    }
+}
+
+// A byte view names its domain by leaf. Keep the structural slice
+// carrier distinct from a fixed array, a nominal type and a generic.
+public machine is_byte_slice(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+        false -> false,
+        true ->
+            match tables.type_references.nodes[index - 1] {
+                |types|::TypeReferenceNode::Slice { element_type } -> is_byte_element(source, tables, element_type, resolved),
+                _ -> false
+            }
+    }
+}
+
+// The parser includes the slice label and each refinement ancestor in
+// the exposed name. A bare leaf cannot skip an intervening parent.
+public machine direct_byte_domain(
+    pool: @|rside|::NamePool,
+    name: u32,
+    leaf: u32
+) -> bool {
+    let index: u64 = name as u64;
+    let tail: u64 = leaf as u64;
+    let prefix: @[u8] = "[u8]::";
+    transition index > 0 && index <= pool.lengths.length && tail > 0 && tail <= pool.lengths.length {
+        false -> false,
+        true -> pool.lengths[index - 1] as u64 == prefix.length + (pool.lengths[tail - 1] as u64)
+    }
+}
+
+// Resolve an authored byte cast on its own page. A same-package
+// alias can see a private declaration. A foreign import cannot.
+public machine byte_cast_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let first: u64 = name.path.start.arena_index as u64;
+    transition {
+        name.path.count != 1 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length -> 0,
+        _ -> {
+            let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, tables.type_references.names[first - 1], false, resolved);
+            transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
+                true -> byte_view_domain(resolved, resolved.active_module, leaf, resolved.domain_count, 0),
+                false -> {
+                    let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
+                    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+                    let sym: u32 = byte_view_domain(resolved, file.scope, leaf, resolved.domain_count, 0);
+                    transition alias != 0 && file.scope != 0 && sym != 0 && (sym as u64) <= resolved.symbol_is_public.length && (file.same_instance
+                            || resolved.symbol_is_public[(sym - 1) as u64]) {
+                        true -> sym,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine byte_view_domain(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    scope: u32,
+    leaf: u32,
+    remaining: u64,
+    selected: u32
+) -> u32
+    terminates by remaining
+{
+    transition {
+        leaf == 0 || remaining > resolved.domains.length -> |rside|::SYMBOL_NONE,
+        remaining == 0 -> selected,
+        _ -> {
+            let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+            let id: u64 = item.symbol as u64;
+            let applicable: bool = item.byte_slice && item.leaf_name == leaf && id > 0 && id <= resolved.symbol_parent.length && resolved.symbol_parent[id - 1] == scope;
+            transition {
+                !applicable -> byte_view_domain(resolved, scope, leaf, remaining - 1, selected),
+                selected != |rside|::SYMBOL_NONE -> |rside|::SYMBOL_NONE,
+                _ -> byte_view_domain(resolved, scope, leaf, remaining - 1, item.symbol)
+            }
+        }
+    }
+}
+
+// Variant collisions and carrier constraints ask for the fixed owner only.
+public machine attached_domain(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    leaf: u32,
+    owner: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS && leaf != 0 && owner != 0 {
+        false -> |rside|::SYMBOL_NONE,
+        true -> {
+            let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+            transition item.leaf_name == leaf && item.owner_name == owner {
+                true -> item.symbol,
+                false -> attached_domain(resolved, leaf, owner, remaining - 1)
+            }
+        }
+    }
+}
+
+machine imported_type(
+    scope: u32,
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = name.path.start.arena_index as u64;
+    let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);
+    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+    let owner: u32 = file.scope;
+    let span: |rel|::SyntaxSpan = name.qualifier.source_span.span;
+    transition {
+        owner == |rside|::SYMBOL_NONE || name.path.count != 1 || at == 0 || at > tables.type_references.names.length -> {
+            |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, 0, 0);
+            |rside|::SYMBOL_NONE
+        },
+        _ -> {
+            let leaf: |ids|::Identifier = tables.type_references.names[at - 1];
+            let id: u32 = identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
+            let found: u32 = match scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == |rside|::KIND_MATHEMATICAL_DEFINITION
+                    && (owner as u64) <= |rside|::MAX_SYMBOLS && owner > 0 && resolved.module_is_foundation[(owner - 1) as u64] {
+                true -> foundation_member(source, leaf, resolved),
+                false -> visible_symbol(resolved, file, id, |rside|::NS_TYPE)
+            };
+            transition found != |rside|::SYMBOL_NONE {
+                true -> found,
+                false -> {
+                    |rside|::record_refusal(resolved, |rside|::REFUSAL_UNDECLARED_TYPE, leaf.source_span.span.start, leaf.source_span.span.end, 0, 0);
+                    |rside|::SYMBOL_NONE
+                }
+            }
+        }
+    }
+}
+
+// source_symbols/table/lookup.rs selects by admitted file first. Never
+// confer kernel identity on a same-spelled declaration in another file.
+machine foundation_member(
+    source: @[u8],
+    leaf: |ids|::Identifier,
+    resolved: @|rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let span: |rel|::SyntaxSpan = leaf.source_span.span;
+    transition {
+        leaf.kind != |ids|::IDENT_KIND_SOURCE_BACKED || span.start >= span.end || span.end > source.length || resolved.first_fixed_core == 0 ->
+            |rside|::SYMBOL_NONE,
+        _ -> fixed_member(resolved, |builtin|::core_decl_from_foundation_member(@source[span.start..span.end]))
+    }
+}
+
+machine fixed_member(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    decl: u8
+) -> u32 {
+    let ordinal: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(decl);
+    let symbol: u64 = (resolved.first_fixed_core as u64) +| ordinal.ordinal;
+    transition resolved.first_fixed_core != 0 && ordinal.found && symbol > 0 && symbol <= resolved.symbol_count as u64 {
+        true -> verify_slot(resolved, symbol - 1),
+        false -> |rside|::SYMBOL_NONE
+    }
+
+    machine verify_slot(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        slot: u64
+    ) -> u32 {
+        transition slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION {
+            true -> (slot + 1) as u32,
+            false -> |rside|::SYMBOL_NONE
+        }
+    }
+}
+
+machine visible_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    file: |rside|::FileAlias,
+    id: u32,
+    namespace_mask: u32
+) -> u32 {
+    let found: u32 = |rside|::find_direct_child_in_namespace(resolved, file.scope, id, namespace_mask);
+    transition found > 0 && (found as u64) <= |rside|::MAX_SYMBOLS && (file.same_instance || resolved.symbol_is_public[(found - 1) as u64]) {
+        true -> found,
+        false -> |rside|::SYMBOL_NONE
+    }
+}
+
+public machine resolve_static_name(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    static_name: |types|::StaticName,
+    scope_symbol: u32,
+    namespace_mask: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    transition static_name.qualifier.kind != |ids|::IDENT_KIND_MISSING {
+        true -> {
+            // The single-file route still defers external names. An admitted
+            // file import can only name declarations in its own target file.
+            transition resolved.has_file_selection && namespace_mask == |rside|::NS_TYPE {
+                true -> imported_type(scope_symbol, source, tables, static_name, resolved),
+                false -> |rside|::SYMBOL_NONE
+            }
+        },
+        false -> {
+            let path: |rel|::PageHandleSpan = static_name.path;
+            transition path.count > 0u32 && path.start.arena_index > 0u32 {
+                false -> |rside|::SYMBOL_NONE,
+                true -> {
+                    let start_slot: u64 = (path.start.arena_index - 1u32) as u64;
+                    let count: u64 = path.count as u64;
+                    transition start_slot < tables.type_references.names.length && count <= tables.type_references.names.length - start_slot {
+                        false -> {
+                            |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32);
+                            |rside|::SYMBOL_NONE
+                        },
+                        true -> {
+                            let head: |ids|::Identifier = tables.type_references.names[start_slot];
+                            let scoped: bool = namespace_mask == |rside|::NS_DOMAIN && count > 1u64;
+                            let end_slot: u64 = start_slot + count;
+                            let site: |ids|::Identifier = match scoped && end_slot > 0u64 && end_slot <= tables.type_references.names.length {
+                                true -> tables.type_references.names[end_slot - 1u64],
+                                false -> head
+                            };
+                            let name_id: u32 = match scoped {
+                                false -> identifier_name(source, @tables.type_references.generated_names, head, true, resolved),
+                                true ->
+                                    match count {
+                                        2u64 -> scoped_name_id(source, head, site, false, resolved),
+                                        _ -> 0u32
+                                    }
+                            };
+                            transition !|rside|::is_ok(resolved) || (!scoped && name_id == 0u32) {
+                                true -> |rside|::SYMBOL_NONE,
+                                false -> {
+                                    let found: u32 = |rside|::lookup_lexical(resolved, scope_symbol, name_id, namespace_mask);
+                                    transition found == |rside|::SYMBOL_NONE {
+                                        true -> {
+                                            |rside|::record_refusal(
+                                                resolved,
+                                                |rside|::REFUSAL_UNDECLARED_TYPE,
+                                                site.source_span.span.start,
+                                                site.source_span.span.end,
+                                                0u32,
+                                                0u32
+                                            );
+                                            |rside|::SYMBOL_NONE
+                                        },
+                                        false -> found
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data PathRole [copy] {
+    // Prefer a direct definition, then a case on the named owner.
+    case Constructor;
+    case StaticType;
+    case StaticValue;
+    case AccessPolicy;
+    case FoundationCall;
+}
+
+// Resolve the file prefix on the normalized path once. A static type
+// selects only the owner. The literal or pattern selects its case.
+public machine resolve_named_path(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    scope: u32,
+    name: u32,
+    source_id: u64,
+    role: PathRole
+) -> u32 {
+    let direct: u32 = match role in PathRole::FoundationCall {
+        true -> |rside|::SYMBOL_NONE,
+        false -> |rside|::lookup_lexical(resolved, scope, name, path_namespace(role))
+    };
+    transition {
+        direct != |rside|::SYMBOL_NONE || name == 0 || name > resolved.names.count || (name as u64) > |rside|::MAX_NAMES -> direct,
+        _ -> {
+            let slot: u64 = (name - 1) as u64;
+            let start: u64 = resolved.names.starts[slot] as u64;
+            let length: u64 = resolved.names.lengths[slot] as u64;
+            let end: u64 = start + length;
+            transition start <= end && end <= resolved.names.bytes.length {
+                true -> {
+                    let spelling: @[u8] = @resolved.names.bytes[start..end];
+                    qualified(resolved, scope, source_id, spelling, role, |rside|::FileAlias { .. }, 0, 0)
+                },
+                false -> |rside|::SYMBOL_NONE
+            }
+        }
+    }
+
+    machine path_namespace(
+        role: PathRole
+    ) -> u32 {
+        match role {
+            PathRole::Constructor -> |rside|::NS_TYPE | |rside|::NS_VALUE,
+            PathRole::StaticType -> |rside|::NS_TYPE,
+            PathRole::StaticValue -> |rside|::NS_VALUE,
+            PathRole::FoundationCall -> |rside|::NS_MATHEMATICAL,
+            PathRole::AccessPolicy -> |rside|::NS_CONFORMANCE
+        }
+    }
+
+    machine imported_constructor(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        file: |rside|::FileAlias,
+        name: u32
+    ) -> u32 {
+        let symbol: u32 = visible_symbol(resolved, file, name, |rside|::NS_TYPE);
+        transition symbol > 0 && (symbol as u64) <= |rside|::MAX_SYMBOLS {
+            false -> |rside|::SYMBOL_NONE,
+            true -> {
+                let kind: u8 = resolved.symbol_kind[(symbol - 1) as u64];
+                transition kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT {
+                    true -> symbol,
+                    false -> |rside|::SYMBOL_NONE
+                }
+            }
+        }
+    }
+
+    // A nonzero start follows |alias|::. From that point, restrict the
+    // record or case owner to the selected file, even on a lookup miss.
+    machine qualified(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        scope: u32,
+        source_id: u64,
+        spelling: @[u8],
+        role: PathRole,
+        file: |rside|::FileAlias,
+        start: u64,
+        pos: u64
+    ) -> u32
+        requires start <= pos && pos <= spelling.length
+        terminates by spelling.length - pos
+    {
+        transition {
+            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length ->
+                match start > 0 {
+                    true -> imported_constructor(resolved, file, |rside|::lookup_name_id(@resolved.names, @spelling[start..])),
+                    false -> |rside|::SYMBOL_NONE
+                },
+            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, role, file, start, pos + 1),
+            start == 0 && pos >= 3 && spelling[0] == 124u8 && spelling[pos - 1] == 124u8 -> {
+                let alias: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[1..pos - 1]);
+                let selected: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
+                transition {
+                    selected.scope == |rside|::SYMBOL_NONE -> |rside|::SYMBOL_NONE,
+                    // source_symbols/table/lookup.rs: only the installed
+                    // foundation supplies the fixed declarations. The parser
+                    // has already normalized the file-qualified spelling.
+                    role in PathRole::FoundationCall -> {
+                        let owner: u64 = selected.scope as u64;
+                        let decl: u8 = |builtin|::core_decl_from_foundation_member(@spelling[pos + 2..]);
+                        transition owner > 0 && owner <= resolved.module_is_foundation.length && resolved.module_is_foundation[owner - 1] && decl == |builtin|::CORE_IDENTITY {
+                            true -> fixed_member(resolved, decl),
+                            false -> |rside|::SYMBOL_NONE
+                        }
+                    },
+                    role in PathRole::Constructor -> qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2),
+                    _ -> visible_symbol(resolved, selected, |rside|::lookup_name_id(@resolved.names, @spelling[pos + 2..]), path_namespace(role))
+                }
+            },
+            !(role in PathRole::Constructor) -> |rside|::SYMBOL_NONE,
+            _ -> {
+                let owner_name: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[start..pos]);
+                let case_name: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[pos + 2..]);
+                let owner: u32 = match start > 0 {
+                    true -> imported_constructor(resolved, file, owner_name),
+                    false -> |rside|::lookup_lexical(resolved, scope, owner_name, |rside|::NS_TYPE)
+                };
+                transition owner != |rside|::SYMBOL_NONE && case_name != 0 {
+                    true -> |rside|::find_child_by_name_and_kind(resolved, owner, case_name, |rside|::KIND_VARIANT),
+                    false -> |rside|::SYMBOL_NONE
+                }
+            }
         }
     }
 }

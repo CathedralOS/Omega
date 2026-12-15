@@ -199,6 +199,50 @@ fn arrow_types_associate_right_and_bind_domains() {
 }
 
 #[test]
+fn chained_type_applications_share_the_expression_page_with_nested_calls() {
+    let source = "boundary let project(): Family(lower, distance(start, end))()(upper);";
+    let parsed = parse(source);
+    let mut result = single_definition(&parsed).result;
+    for (start, expected) in [
+        (5, &["upper"][..]),
+        (0, &[][..]),
+        (3, &["lower", "distance(start, end)"][..]),
+    ] {
+        let MathematicalTypeNode::Application { callee, arguments } =
+            parsed.items.mathematical_type(result)
+        else {
+            panic!("expected an application suffix");
+        };
+        assert_eq!(arguments.start().arena_index(), start);
+        let generation = if expected.is_empty() {
+            0
+        } else {
+            callee.generation()
+        };
+        assert_eq!(arguments.start().generation(), generation);
+        let members = parsed.expressions.expression_handles(*arguments);
+        assert_eq!(members.len(), expected.len());
+        for (handle, spelling) in members.iter().zip(expected) {
+            let span = parsed.expressions.source_span(*handle).span;
+            assert_eq!(&source[span.start..span.end], *spelling);
+        }
+        result = *callee;
+    }
+    assert_eq!(render_type(&parsed, result), "Family");
+}
+
+#[test]
+fn type_applications_require_an_argument_after_a_comma() {
+    for source in [
+        "boundary let project(): Family(lower,);",
+        "boundary let project(): Family()(lower,,upper);",
+    ] {
+        let error = crate::tests::parse_error(source);
+        assert_eq!(error.source_span.span.start, source.find(',').unwrap() + 1);
+    }
+}
+
+#[test]
 fn empty_parameter_list_names_a_nullary_definition() {
     let parsed = parse("let pi(): core::Real = term;");
     let definition = single_definition(&parsed);

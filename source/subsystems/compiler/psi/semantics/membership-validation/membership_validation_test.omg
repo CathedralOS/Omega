@@ -157,3 +157,54 @@ public machine test_strip_carrier_qualified_identity_and_domain_lookup()
     require_true(!|mv|::structural_domains_are_dense(@dup_doms[..]));
     require_true(!|mv|::unique_structural_domain(@dup_doms[..], false, 5u64).found);
 }
+
+public machine test_membership_validation_fail_closed_soundness()
+    satisfies MembershipValidationTests::run
+    crashes? Trap
+{
+    let sentinel: |mv|::ScalarFactRow = |mv|::ScalarFactRow { value_id: 999u64, domain_kind: 1u8, domain_id: 777u64 };
+    mutable out: [|mv|::ScalarFactRow; 2] = [sentinel, sentinel];
+
+    // 1. Unsorted facts fail closed returning 0 without mutating out.
+    let unsorted_facts: [|mv|::ScalarFactRow; 2] = [
+        |mv|::ScalarFactRow { value_id: 5u64, domain_kind: 0u8, domain_id: 20u64 },
+        |mv|::ScalarFactRow { value_id: 2u64, domain_kind: 0u8, domain_id: 10u64 }
+    ];
+    let ok_bind: [|mv|::ScalarBindingRow; 1] = [|mv|::ScalarBindingRow { destination_id: 100u64, source_kind: |mv|::BIND_VALUE, source_id: 2u64 }];
+    require_true(|mv|::transport_scalar_bindings(@unsorted_facts[..], @ok_bind[..], @mutable out[..]) == 0u64);
+    require_true(out[0u64].value_id == 999u64);
+
+    // 2. Unknown source_kind (>= 2) fails closed returning 0 without mutating out.
+    let sorted_facts: [|mv|::ScalarFactRow; 3] = [
+        |mv|::ScalarFactRow { value_id: 2u64, domain_kind: 0u8, domain_id: 10u64 },
+        |mv|::ScalarFactRow { value_id: 2u64, domain_kind: 0u8, domain_id: 11u64 },
+        |mv|::ScalarFactRow { value_id: 2u64, domain_kind: 0u8, domain_id: 12u64 }
+    ];
+    let bad_kind_bind: [|mv|::ScalarBindingRow; 2] = [
+        |mv|::ScalarBindingRow {
+            destination_id: 100u64,
+            source_kind: |mv|::BIND_VALUE,
+            source_id: 2u64
+        },
+        |mv|::ScalarBindingRow { destination_id: 101u64, source_kind: 9u8, source_id: 2u64 }
+    ];
+    require_true(|mv|::transport_scalar_bindings(@sorted_facts[..2u64], @bad_kind_bind[..], @mutable out[..]) == 0u64);
+    require_true(out[0u64].value_id == 999u64);
+
+    // 3. Capacity overflow (3 matched facts into length-2 out) fails closed returning 0 without mutating out.
+    require_true(|mv|::transport_scalar_bindings(@sorted_facts[..], @ok_bind[..], @mutable out[..]) == 0u64);
+    require_true(out[0u64].value_id == 999u64 && out[1u64].value_id == 999u64);
+
+    // 4. False dense=true on non-dense domains fails closed.
+    let non_dense: [|mv|::DomainDeclRow; 2] = [
+        |mv|::DomainDeclRow { id: 5u64, carrier_id: 10u64 },
+        |mv|::DomainDeclRow { id: 6u64, carrier_id: 20u64 }
+    ];
+    require_true(!|mv|::unique_structural_domain(@non_dense[..], true, 1u64).found);
+
+    // 5. Empty carrier fails closed even when qualified ends with "@0:".
+    // "3:Dom@0:" -> [51, 58, 68, 111, 109, 64, 48, 58]
+    let empty_carrier_q: [u8; 8] = [51u8, 58u8, 68u8, 111u8, 109u8, 64u8, 48u8, 58u8];
+    let empty_carrier: [u8; 1] = [0u8];
+    require_true(!|mv|::strip_carrier_qualified_identity(@empty_carrier_q[..], @empty_carrier[..0u64]).matched);
+}

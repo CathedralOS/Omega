@@ -72,16 +72,32 @@ impl ScalarTerm {
         self.integer_big_bounded(INLINE_QUERY_DEPTH)
     }
 
+    // A retained projection can acquire a literal operand through structural
+    // substitution. Its operand is a float, so neither integer traversal
+    // should visit it as an integer subexpression.
+    fn integer_leaf(&self) -> Option<(IntegerType, bignum::BigInt)> {
+        match self {
+            Self::Integer { scalar_type, value } => {
+                Some((*scalar_type, IntegerType::big_from_compact(*value)))
+            }
+            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
+            Self::IeeeFloatBits { format, operand } => match operand.as_ref() {
+                Self::IeeeFloatLiteral(value) if value.format() == *format => Some((
+                    format.bits_type(),
+                    bignum::BigInt::from_u128(value.raw_bits()),
+                )),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn integer_big_bounded(&self, depth: u8) -> Option<(IntegerType, bignum::BigInt)> {
         if depth == 0 {
             return self.integer_big_iterative();
         }
         let next = depth - 1;
         match self {
-            Self::Integer { scalar_type, value } => {
-                Some((*scalar_type, IntegerType::big_from_compact(*value)))
-            }
-            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
             Self::IntegerBitwiseNot {
                 scalar_type,
                 operand,
@@ -326,7 +342,7 @@ impl ScalarTerm {
                 };
                 Some((*scalar_type, value))
             }
-            _ => None,
+            _ => self.integer_leaf(),
         }
     }
 
@@ -394,10 +410,6 @@ impl ScalarTerm {
         operands: &mut Vec<Option<(IntegerType, bignum::BigInt)>>,
     ) -> Option<(IntegerType, bignum::BigInt)> {
         match self {
-            Self::Integer { scalar_type, value } => {
-                Some((*scalar_type, IntegerType::big_from_compact(*value)))
-            }
-            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
             Self::IntegerBitwiseNot { scalar_type, .. } => {
                 let (operand_type, operand) = Self::pop_integer_operand(operands)?;
                 if operand_type != *scalar_type {
@@ -564,7 +576,7 @@ impl ScalarTerm {
                 };
                 Some((*scalar_type, value))
             }
-            _ => None,
+            _ => self.integer_leaf(),
         }
     }
 
@@ -588,6 +600,61 @@ impl ScalarTerm {
         Some((left, right))
     }
 
+    fn integer_comparison_value(&self) -> Option<bool> {
+        match self {
+            Self::IntegerEqual {
+                scalar_type,
+                left,
+                right,
+            } => Some(left.compare_integer(*scalar_type, right)?.is_eq()),
+            Self::IntegerLessThan {
+                scalar_type,
+                left,
+                right,
+            } => Some(left.compare_integer(*scalar_type, right)?.is_lt()),
+            Self::IntegerLessOrEqual {
+                scalar_type,
+                left,
+                right,
+            } => Some(!left.compare_integer(*scalar_type, right)?.is_gt()),
+            _ => None,
+        }
+    }
+
+    // Compact literals compare directly. Other expressions keep their
+    // mathematical values even when the host cannot store them in IntegerValue.
+    fn compare_integer(&self, carrier: IntegerType, right: &Self) -> Option<std::cmp::Ordering> {
+        match (self, right) {
+            (
+                Self::Integer { scalar_type, value },
+                Self::Integer {
+                    scalar_type: right_type,
+                    value: other,
+                },
+            ) => {
+                (*scalar_type == carrier).then_some(())?;
+                carrier.compare_with(*value, *right_type, *other)
+            }
+            _ => {
+                let (left_type, left) = self.comparison_operand()?;
+                (left_type == carrier).then_some(())?;
+                let (right_type, right) = right.comparison_operand()?;
+                left_type.compare_big_with(&left, right_type, &right)
+            }
+        }
+    }
+
+    fn comparison_operand(&self) -> Option<(IntegerType, std::borrow::Cow<'_, bignum::BigInt>)> {
+        use std::borrow::Cow;
+        match self {
+            Self::WideInteger { scalar_type, value } => Some((*scalar_type, Cow::Borrowed(value))),
+            Self::Integer { scalar_type, value } if !scalar_type.admits(*value) => None,
+            _ => self
+                .integer_big()
+                .map(|(carrier, value)| (carrier, Cow::Owned(value))),
+        }
+    }
+
     #[inline]
     pub fn boolean_value(&self) -> Option<bool> {
         self.boolean_value_bounded(INLINE_QUERY_DEPTH)
@@ -606,43 +673,7 @@ impl ScalarTerm {
                 let right = right.boolean_value_bounded(next)?;
                 Some(left == right)
             }
-            Self::IntegerEqual {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let (left_type, left) = left.integer_value()?;
-                if left_type != *scalar_type {
-                    return None;
-                }
-                let (right_type, right) = right.integer_value()?;
-                Some(left_type.compare_with(left, right_type, right)?.is_eq())
-            }
-            Self::IntegerLessThan {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let (left_type, left) = left.integer_value()?;
-                if left_type != *scalar_type {
-                    return None;
-                }
-                let (right_type, right) = right.integer_value()?;
-                Some(left_type.compare_with(left, right_type, right)?.is_lt())
-            }
-            Self::IntegerLessOrEqual {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let (left_type, left) = left.integer_value()?;
-                if left_type != *scalar_type {
-                    return None;
-                }
-                let (right_type, right) = right.integer_value()?;
-                Some(!left_type.compare_with(left, right_type, right)?.is_gt())
-            }
-            _ => None,
+            _ => self.integer_comparison_value(),
         }
     }
 
@@ -687,41 +718,7 @@ impl ScalarTerm {
                 let left = operands.pop().flatten();
                 Some(left? == right?)
             }
-            Self::IntegerEqual {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let (left_type, left) = left.integer_value()?;
-                let (right_type, right) = right.integer_value()?;
-                (left_type == *scalar_type).then_some(())?;
-                Some(left_type.compare_with(left, right_type, right)?.is_eq())
-            }
-            Self::IntegerLessThan {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let (left_type, left) = left.integer_value()?;
-                let (right_type, right) = right.integer_value()?;
-                if left_type != *scalar_type {
-                    return None;
-                }
-                Some(left_type.compare_with(left, right_type, right)?.is_lt())
-            }
-            Self::IntegerLessOrEqual {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let (left_type, left) = left.integer_value()?;
-                let (right_type, right) = right.integer_value()?;
-                if left_type != *scalar_type {
-                    return None;
-                }
-                Some(!left_type.compare_with(left, right_type, right)?.is_gt())
-            }
-            _ => None,
+            _ => self.integer_comparison_value(),
         }
     }
 }

@@ -8,7 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from compiled import ROOT, delta_request, execute, gamma_program, pack, produce
 from independent.construct import digest
-from independent.delta_literal_compiler import build_packed_delta
+from independent.delta.delta_literal_compiler import build_packed_delta
 from independent.epsilon.composition import compiler_source, linked_program
 from independent.epsilon.deployment_evaluator import deployment_input_gamma, deployment_input_limit
 

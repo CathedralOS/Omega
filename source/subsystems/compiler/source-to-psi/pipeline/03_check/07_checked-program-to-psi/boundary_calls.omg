@@ -1,0 +1,210 @@
+// read/supply/boundaries.rs and declare/boundaries.rs. Number the closed
+// applications actually invoked in this artifact. Sibling requirements
+// share a service, while repeated calls reuse the same declaration.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use field_projection.omg as projection;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/access_and_calling_catalog.omg as calling;
+use call_arguments.omg as args;
+use machine_results.omg;
+use {psi_declaration_encoding}/tags.omg;
+use storage_types.omg as storage;
+
+public data Catalog {
+    applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
+    owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
+}
+
+machine find(
+    rows: @[u32],
+    key: u32,
+    count: u64
+) -> u64
+    terminates by count
+{
+    transition {
+        count == 0 || count > rows.length -> 0,
+        rows[count - 1] == key -> count,
+        _ -> find(rows, key, count - 1)
+    }
+}
+
+machine service(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    let index: u64 = input.service_count;
+    let existing: u64 = find(@catalog.owners[..], owner, index);
+    transition {
+        existing != 0 -> existing,
+        index >= catalog.owners.length || index >= input.services.length -> 0,
+        _ -> {
+            let name: |storage|::Name = |storage|::push_name(resolved, owner, "root::", input);
+            transition name.len > 0 {
+                false -> 0,
+                true -> {
+                    input.services[index] = |codec|::PublishedServiceSpec { id: index + 1, name_start: name.start, name_len: name.len, .. };
+                    catalog.owners[index] = owner;
+                    input.service_count = index + 1;
+                    index + 1
+                }
+            }
+        }
+    }
+}
+
+// Only a closed, nonwaiting signature can use a plain trait declaration.
+// An invocation carrying designated operands also needs selection custody.
+machine owner_of(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    row: |types|::BoundaryApplication
+) -> u32 {
+    let id: u64 = row.symbol as u64;
+    transition {
+        id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
+        row.receiver != 0 || row.member_arguments != 0 || resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
+        resolved.type_parameters[id - 1].count != 0 || resolved.generic_binders[id - 1].lifetimes != 0 -> 0,
+        typed.waiting[id - 1].suspend_modality != |semantics|::MODALITY_NEVER || typed.waiting[id - 1].block_modality != |semantics|::MODALITY_NEVER -> 0,
+        _ -> {
+            let owner: u32 = typed.boundary_owner[id - 1];
+            let index: u64 = (owner as u64) -| 1;
+            transition {
+                owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length || owner == resolved.selection_protocol -> 0,
+                resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> 0,
+                resolved.symbol_parent[id - 1] != owner || resolved.symbol_parent[index] != |symbols|::ROOT_SYMBOL -> 0,
+                resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> 0,
+                _ -> owner
+            }
+        }
+    }
+}
+
+public machine emit(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    op: u64,
+    result: |scalar|::ScalarValue,
+    shape: |machine_results|::Shape,
+    values: @[u64],
+    carriers: @[|scalar|::ScalarType],
+    places: @[|projection|::Place],
+    moves: @[u32],
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> |args|::Emitted
+    requires slot < program.insts.length
+{
+    let inst: |ir|::LoweredInst = program.insts[slot];
+    let application: u64 = inst.arg_a as u64;
+    let signature: u32 = |types|::applied_boundary_signature(typed, inst.arg_a);
+    let table: u64 = input.boundary_machine_count;
+    let old: u64 = find(@catalog.applications[..], inst.arg_a, table);
+    let target: u64 = input.op_count;
+    let index: u64 = input.struct_op_count;
+    transition {
+        inst.selection != 0 || application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> |args|::Emitted { .. },
+        inst.type_id != |types|::type_data_c(@typed.pool, signature) || inst.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) ->
+            |args|::Emitted { .. },
+        inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> |args|::Emitted { .. },
+        target >= input.ops.length || index >= input.struct_ops.length -> |args|::Emitted { .. },
+        _ -> {
+            let row: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
+            let owner: u32 = owner_of(resolved, typed, row);
+            let start: u64 = input.arg_count;
+            let rows: |args|::Arguments = |args|::Arguments {
+                start: inst.arg_b as u64,
+                formals: |args|::Formals::Requirement {
+                    first: |types|::type_data_a(@typed.pool, signature) as u64,
+                    declare: old == 0
+                },
+                count: inst.imm_u64,
+                first_struct: input.struct_arg_count,
+                first_param: input.boundary_struct_param_count,
+                instruction: slot
+            };
+            let order: u64 = input.boundary_param_order_count;
+            let scalars: u64 = input.boundary_scalar_param_count;
+            let outcome: |calling|::BoundaryCallResultWire = match {
+                shape.storage != 0 ->
+                    |calling|::BoundaryCallResultWire {
+                        tag: |tags|::CALL_RESULT_STRUCTURAL,
+                        structural_type: shape.storage,
+                        multiplicity: shape.multiplicity,
+                        ..
+                    },
+                inst.type_id == |types|::TYPE_UNIT -> |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+                _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
+            };
+            transition {
+                owner == 0 || !|args|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> |args|::Emitted { .. },
+                _ -> {
+                    let id: u64 = match old == 0 {
+                        false -> old,
+                        true -> declare(resolved, owner, row.symbol, inst.arg_a, outcome, order, scalars, rows.first_param, catalog, input)
+                    };
+                    |args|::finish(input, rows, start, op, id, result, shape.storage)
+                }
+            }
+        }
+    }
+}
+
+machine declare(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    member: u32,
+    application: u32,
+    result: |calling|::BoundaryCallResultWire,
+    order: u64,
+    scalars: u64,
+    structural: u64,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    let at: u64 = input.boundary_machine_count;
+    let svc: u64 = service(resolved, owner, catalog, input);
+    transition {
+        svc == 0 || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
+        _ -> {
+            let root: |storage|::Name = |storage|::push_name(resolved, owner, "root::", input);
+            let leaf: |storage|::Name = |storage|::push_name(resolved, member, "::", input);
+            transition root.len != 0 && leaf.len != 0 {
+                false -> 0,
+                true -> {
+                    input.boundary_machines[at] = |codec|::PublishedBoundaryMachineSpec {
+                        id: at + 1,
+                        name_start: root.start,
+                        name_len: input.name_len -| root.start,
+                        owner_start: root.start,
+                        owner_len: root.len,
+                        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+                        kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+                        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+                        has_owning_service: true,
+                        owning_service: svc,
+                        first_param_order: order,
+                        param_order_count: input.boundary_param_order_count -| order,
+                        first_scalar_param: scalars,
+                        scalar_param_count: input.boundary_scalar_param_count -| scalars,
+                        first_struct_param: structural,
+                        struct_param_count: input.boundary_struct_param_count -| structural,
+                        result: result,
+                        ..
+                    };
+                    catalog.applications[at] = application;
+                    input.boundary_machine_count = at + 1;
+                    at + 1
+                }
+            }
+        }
+    }
+}

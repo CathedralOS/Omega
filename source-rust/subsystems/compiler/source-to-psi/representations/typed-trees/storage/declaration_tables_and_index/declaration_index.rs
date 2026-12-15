@@ -708,12 +708,23 @@ impl crate::source_state::TypedTrees {
             .positions_for_name(self.roots.data_definitions, name)
     }
 
-    pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
-        let position = self
-            .tables
+    pub fn const_declaration_handle_by_symbol(
+        &self,
+        symbol: SymbolHandle,
+    ) -> arena::Handle<ConstDeclaration> {
+        let declarations = self.roots.const_declarations;
+        self.tables
             .const_declarations
-            .first_position_for_symbol(self.roots.const_declarations, symbol)?;
-        self.const_declarations().get(position)
+            .first_position_for_symbol(declarations, symbol)
+            .map(|position| declarations.handle_at(position as u32))
+            .unwrap_or_default()
+    }
+
+    pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
+        let handle = self.const_declaration_handle_by_symbol(symbol);
+        handle
+            .is_valid()
+            .then(|| self.tables.const_declarations.get(handle))
     }
 
     pub fn const_declaration_for_evaluation_entry(
@@ -878,6 +889,10 @@ pub(crate) mod tests {
             );
         }
         program.roots.const_declarations = roster;
+        assert_eq!(
+            program.const_declaration_handle_by_symbol(symbol),
+            roster.handle_at(0)
+        );
         let mut edited_machine = program.clone();
         edited_machine.tables.machines.get_mut(machine).symbol = replacement;
         assert!(
@@ -893,6 +908,11 @@ pub(crate) mod tests {
         );
         let next_generation =
             SymbolHandle::from_parts(symbol.arena_index(), symbol.generation() + 1);
+        assert!(
+            !program
+                .const_declaration_handle_by_symbol(next_generation)
+                .is_valid()
+        );
         assert!(
             program
                 .const_declaration_by_symbol(next_generation)
@@ -912,6 +932,10 @@ pub(crate) mod tests {
             .symbol = replacement;
         fork.tables.machines.get_mut(machine).symbol = replacement;
         assert!(fork.const_declaration_by_symbol(symbol).unwrap().is_public);
+        assert_eq!(
+            fork.const_declaration_handle_by_symbol(symbol),
+            roster.handle_at(1)
+        );
         assert!(fork.const_declaration_for_evaluation_entry(entry).is_none());
         assert_eq!(
             fork.const_declaration_for_evaluation_entry(replacement)
@@ -945,6 +969,11 @@ pub(crate) mod tests {
         );
 
         fork.roots.const_declarations = arena::HandleSpan::empty();
+        assert!(
+            !fork
+                .const_declaration_handle_by_symbol(replacement)
+                .is_valid()
+        );
         assert!(fork.const_declaration_by_symbol(replacement).is_none());
         assert!(
             fork.const_declaration_for_evaluation_entry(replacement)

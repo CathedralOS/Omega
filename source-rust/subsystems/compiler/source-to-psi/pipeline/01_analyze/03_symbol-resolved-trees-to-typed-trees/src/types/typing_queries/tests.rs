@@ -1,4 +1,73 @@
 #[test]
+fn match_arms_keep_the_declared_numeric_carrier_across_long_anonymous_runs() {
+    use crate::source_state::closed_numeric::has_anonymous_numeric_results;
+    use crate::source_state::expression::{TableMatchArm, TableMatchExpression};
+    use numeric_literals::{FloatLiteral, IntegerLiteral, IntegerRadix};
+
+    let source = crate::resolve_fixture(
+        "machine choose(enabled: bool, amount: u32) -> u32 {
+             match enabled { true -> amount, false -> 1 }
+         }",
+    );
+    let mut program = crate::lower_symbol_resolved_trees(&source).unwrap();
+    let owner = program.machines()[0].symbol;
+    let (selection, amount, literal) = program
+        .expression_table
+        .iter_expressions()
+        .find_map(|(handle, expression)| {
+            let ExpressionNode::Match(dispatch) = expression else {
+                return None;
+            };
+            let arms = program.expression_table.match_arms(dispatch.arms);
+            Some((handle, arms[0].value, arms[1].value))
+        })
+        .expect("match expression");
+    let declared = declared_expression_type(&program, owner, selection).unwrap();
+    let state = &program.machine_states(&program.machines()[0])[0];
+    assert_eq!(declared, program.state_parameters(state)[1].type_reference);
+    assert!(!has_anonymous_numeric_results(&program, amount));
+    assert!(has_anonymous_numeric_results(&program, literal));
+    let wide = program.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_parts(false, IntegerRadix::Decimal, "18446744073709551616").unwrap(),
+    ));
+    let decimal = program
+        .expression_table
+        .insert(ExpressionNode::Float(FloatLiteral::parse("1.25").unwrap()));
+    let fixed_float = program.expression_table.insert(ExpressionNode::Float(
+        FloatLiteral::parse("1.25f32").unwrap(),
+    ));
+    assert!(has_anonymous_numeric_results(&program, wide));
+    assert!(has_anonymous_numeric_results(&program, decimal));
+    assert!(!has_anonymous_numeric_results(&program, fixed_float));
+
+    let make_match = |program: &mut TypedTrees, count: usize, last| {
+        let expressions = &mut program.expression_table;
+        let arms = expressions.insert_match_arms(
+            std::iter::repeat_n(literal, count - 1)
+                .chain([last])
+                .map(|value| TableMatchArm {
+                    value,
+                    ..Default::default()
+                }),
+        );
+        expressions.insert(ExpressionNode::Match(TableMatchExpression {
+            arms,
+            ..Default::default()
+        }))
+    };
+    for count in [64, 65] {
+        let typed = make_match(&mut program, count, amount);
+        assert_eq!(
+            declared_expression_type(&program, owner, typed),
+            Some(declared)
+        );
+        let anonymous = make_match(&mut program, count, wide);
+        assert!(has_anonymous_numeric_results(&program, anonymous));
+        assert_eq!(declared_expression_type(&program, owner, anonymous), None);
+    }
+}
+
+#[test]
 fn inferred_operand_captures_in_nested_blocks_keep_their_integer_carrier() {
     use crate::source_state::{
         expression::ExpressionNode, statement::StatementNode, types::PrimitiveType,

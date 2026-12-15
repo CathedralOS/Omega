@@ -463,17 +463,7 @@ impl TerminalExecution<'_> {
             boundary: requirement,
             kind: *kind,
         };
-        if !self
-            .external_bindings
-            .get(&requirement)
-            .is_some_and(|admission| {
-                admission.answers(
-                    self.program.identity.semantic(),
-                    self.process_domain.as_ref(),
-                    demand,
-                )
-            })
-        {
+        if !self.admits_external_completion(demand) {
             return Err(TerminalInterpretError::UnboundExternalCompletions {
                 missing: vec![demand],
             });

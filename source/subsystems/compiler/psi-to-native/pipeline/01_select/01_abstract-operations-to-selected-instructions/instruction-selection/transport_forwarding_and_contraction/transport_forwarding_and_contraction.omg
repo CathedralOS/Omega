@@ -61,13 +61,15 @@ public machine ranges_intersect(
     a_size: u64,
     b_offset: u64,
     b_size: u64
-) -> bool
-    requires a_offset <= 1073741824u64
-    requires a_size <= 1073741824u64
-    requires b_offset <= 1073741824u64
-    requires b_size <= 1073741824u64
-{
-    a_offset < b_offset + b_size && b_offset < a_offset + a_size
+) -> bool {
+    match a_size == 0u64 || b_size == 0u64 {
+        true -> false,
+        false ->
+            match a_offset < b_offset {
+                true -> b_offset - a_offset < a_size,
+                false -> a_offset - b_offset < b_size
+            }
+    }
 }
 
 public machine can_take_return_fixed_use(
@@ -255,7 +257,6 @@ public machine chk_intersect(
     requires idom.length == rpo_num.length
     requires a < idom.length
     requires b < idom.length
-    requires idom.length <= 1048576u64
 {
     let rpo_a: u64 = rpo_num[a];
     let rpo_b: u64 = rpo_num[b];
@@ -285,7 +286,7 @@ machine seed_narrow_widths_loop(
     worklist: @mutable [u64],
     queue_len: u64
 ) -> u64
-    requires vreg_count <= 256u64
+    requires vreg_count <= 4294967295u64
     requires vreg_count <= widths.length
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count <= in_worklist.length
@@ -324,7 +325,7 @@ machine relax_width_edges_step(
     queue_head: u64,
     queue_len: u64
 ) -> u64
-    requires vreg_count <= 256u64
+    requires vreg_count <= 4294967295u64
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count <= widths.length
     requires vreg_count <= in_worklist.length
@@ -429,7 +430,7 @@ machine drain_width_worklist_loop(
     fuel: u64
 )
     requires vreg_count >= 1u64
-    requires vreg_count <= 256u64
+    requires vreg_count <= 4294967295u64
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count <= widths.length
     requires vreg_count <= in_worklist.length
@@ -514,7 +515,7 @@ public machine propagate_zero_ext_widths_csr(
     worklist: @mutable [u64]
 )
     requires vreg_count >= 1u64
-    requires vreg_count <= 256u64
+    requires vreg_count <= 4294967295u64
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count <= widths.length
     requires vreg_count <= in_worklist.length
@@ -535,7 +536,7 @@ machine seed_local_addr_roots_loop(
     worklist: @mutable [u64],
     queue_len: u64
 ) -> u64
-    requires vreg_count <= 256u64
+    requires vreg_count <= 4294967295u64
     requires vreg_count <= local_addrs.length
     requires vreg_count + 1u64 <= addr_offsets.length
     requires vreg_count <= worklist.length
@@ -570,7 +571,7 @@ machine relax_local_addr_edges_step(
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
-    requires vreg_count <= 256u64
+    requires vreg_count <= 4294967295u64
     requires vreg_count <= is_ssa_eligible.length
     requires vreg_count + 1u64 <= addr_offsets.length
     requires vreg_count <= local_addrs.length
@@ -733,7 +734,7 @@ machine drain_local_addr_bfs_loop(
     queue_head: u64,
     queue_tail: u64
 )
-    requires vreg_count <= 256u64
+    requires vreg_count <= 4294967295u64
     requires vreg_count <= is_ssa_eligible.length
     requires vreg_count + 1u64 <= addr_offsets.length
     requires vreg_count <= local_addrs.length
@@ -831,7 +832,7 @@ public machine propagate_local_addr_offsets_csr(
     escaped: @mutable [bool],
     worklist: @mutable [u64]
 )
-    requires vreg_count <= 256u64
+    requires vreg_count <= 4294967295u64
     requires vreg_count <= is_ssa_eligible.length
     requires vreg_count + 1u64 <= addr_offsets.length
     requires vreg_count <= local_addrs.length

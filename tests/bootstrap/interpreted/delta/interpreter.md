@@ -75,7 +75,7 @@ program as guest stdin. Use a new directory for the execution artifacts.
 ```sh
 python3 tests/bootstrap/independent/epsilon/composition.py program \
   < "$work/module.out" > "$work/omega.delta"
-python3 tests/bootstrap/independent/product_wire.py "$work/wire"
+python3 tests/bootstrap/independent/product/product_wire.py "$work/wire"
 python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/direct-wire" \
   --host linux --runner "$work/compiled/gamma-compiler" --profile construction \
   --source "$work/omega.delta" --stdin "$work/wire/linked.stdin"
@@ -101,7 +101,7 @@ the seed-built Linux Gamma compiler produced by the [offline launcher](../../ind
 
 ```sh
 python3 tests/bootstrap/independent/whole_request.py "$work/hosted" \
-  --product-cli --deployment-revision 7c42a180560cf3a11cd16b5101b646e8be4a6917
+  --deployment-revision 7c42a180560cf3a11cd16b5101b646e8be4a6917
 python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/hosted-controls" \
   --host linux --runner "$work/compiled/gamma-compiler" --profile epsilon-deployment \
   --deployment-controls "$work/hosted"

@@ -162,24 +162,29 @@ public machine unimplemented_optimization(
     }
 }
 
+data CheckedRowSum [copy] {
+    overflow: bool;
+    total: u64;
+}
+
 machine sum_row_counts_loop(
-    per_function_rows: [u64; 8],
+    per_function_rows: @[u64],
     index: u64,
-    remaining: u64,
+    count: u64,
     acc: u64
-) -> u64
-    requires index <= 8u64
-    requires remaining <= 8u64
-    requires index + remaining <= 8u64
-    terminates by remaining
+) -> CheckedRowSum
+    requires index <= count
+    requires count <= per_function_rows.length
+    terminates by count - index
 {
-    match remaining {
-        0u64 -> acc,
-        _ -> {
-            let count: u64 = per_function_rows[index];
-            match acc > 0xffffffffffffffffu64 - count {
-                true -> 0xffffffffffffffffu64,
-                false -> sum_row_counts_loop(per_function_rows, index + 1u64, remaining - 1u64, acc + count)
+    match index < count {
+        false -> CheckedRowSum { overflow: false, total: acc },
+        true -> {
+            let row_count: u64 = per_function_rows[index];
+            let headroom: u64 = 0xffffffffffffffffu64 - acc;
+            match row_count > headroom {
+                true -> CheckedRowSum { overflow: true, total: 0u64 },
+                false -> sum_row_counts_loop(per_function_rows, index + 1u64, count, acc + row_count)
             }
         }
     }
@@ -188,24 +193,22 @@ machine sum_row_counts_loop(
 // 1:1 port of `resolve_layout::compute` header + pre-row exhaustion validation.
 public machine validate_compute_header(
     header: BaselineHeaderInput,
-    per_function_rows: [u64; 8]
-) -> u64
-    requires header.function_count <= 8u64
-{
+    per_function_rows: @[u64]
+) -> u64 {
     match header.pre_layout_machine != header.input_machine {
         true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
         false ->
-            match header.target_arch != header.physical_arch {
+            match header.target_arch > ARCH_AARCH64 || header.target_arch != header.physical_arch {
                 true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
                 false ->
-                    match header.function_count != header.alternative_count {
+                    match header.function_count != header.alternative_count || header.function_count > per_function_rows.length {
                         true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
                         false ->
                             match header.duplicate_instruction {
                                 true -> LAYOUT_ERR_BASELINE_DUPLICATE_INSTRUCTION,
                                 false -> {
-                                    let consumed: u64 = sum_row_counts_loop(per_function_rows, 0u64, header.function_count, 0u64);
-                                    match consumed != header.total_pre_rows {
+                                    let consumed: CheckedRowSum = sum_row_counts_loop(per_function_rows, 0u64, header.function_count, 0u64);
+                                    match consumed.overflow || consumed.total != header.total_pre_rows {
                                         true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
                                         false -> LAYOUT_ERR_NONE
                                     }
@@ -506,85 +509,93 @@ public machine linux_arg_views_aarch64_stub(
 // Verify x86_64 relative branch displacements land on exact label offsets:
 // Lword=83, Lbyte=91, Llength=102, Lbad=121, Lready=123.
 public machine verify_x86_64_branch_targets(
-    stub: [u8; 128]
+    stub: @[u8]
 ) -> bool {
-    let jz_ready: bool = 14u64 + (stub[13u64] as u64) == 123u64;
-    let jnz_bad: bool = 23u64 + (stub[22u64] as u64) == 121u64;
-    let jae_bad: bool = 65u64 + (stub[64u64] as u64) == 121u64;
-    let je_length: bool = 97u64 + (stub[96u64] as u64) == 102u64;
-    let jmp_byte: bool = stub[101u64] == 0xf5u8;
-    let jnz_word: bool = stub[118u64] == 0xdcu8;
-    let jmp_ready: bool = 121u64 + (stub[120u64] as u64) == 123u64;
-    let ud2_at_bad: bool = stub[121u64] == 0x0fu8 && stub[122u64] == 0x0bu8;
-    jz_ready && jnz_bad && jae_bad && je_length && jmp_byte && jnz_word && jmp_ready && ud2_at_bad
+    match stub.length < LINUX_ARG_VIEWS_X86_64_BYTES {
+        true -> false,
+        false -> {
+            let jz_ready: bool = 14u64 + (stub[13u64] as u64) == 123u64;
+            let jnz_bad: bool = 23u64 + (stub[22u64] as u64) == 121u64;
+            let jae_bad: bool = 65u64 + (stub[64u64] as u64) == 121u64;
+            let je_length: bool = 97u64 + (stub[96u64] as u64) == 102u64;
+            let jmp_byte: bool = stub[101u64] == 0xf5u8;
+            let jnz_word: bool = stub[118u64] == 0xdcu8;
+            let jmp_ready: bool = 121u64 + (stub[120u64] as u64) == 123u64;
+            let ud2_at_bad: bool = stub[121u64] == 0x0fu8 && stub[122u64] == 0x0bu8;
+            jz_ready && jnz_bad && jae_bad && je_length && jmp_byte && jnz_word && jmp_ready && ud2_at_bad
+        }
+    }
 }
 
 // Verify AArch64 relative branch offsets land on exact label indices:
 // Lword=19, Lbyte=21, Llength=25, Lbad=29, Lready=30.
 public machine verify_aarch64_branch_targets(
-    stub: [u32; 32]
+    stub: @[u32]
 ) -> bool {
-    let cbz_ready: bool = 2u64 + (((stub[2u64] >> 5u32) & 0x7ffffu32) as u64) == 30u64;
-    let cbnz_bad: bool = 4u64 + (((stub[4u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
-    let bcs_bad: bool = 14u64 + (((stub[14u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
-    let cbz_length: bool = 22u64 + (((stub[22u64] >> 5u32) & 0x7ffffu32) as u64) == 25u64;
-    let b_byte: bool = stub[24u64] == 0x17fffffdu32;
-    let bne_word: bool = stub[27u64] == 0x54ffff01u32;
-    let b_ready: bool = 28u64 + ((stub[28u64] & 0x03ffffffu32) as u64) == 30u64;
-    let brk_at_bad: bool = stub[29u64] == 0xd4200000u32;
-    cbz_ready && cbnz_bad && bcs_bad && cbz_length && b_byte && bne_word && b_ready && brk_at_bad
+    match stub.length < LINUX_ARG_VIEWS_AARCH64_WORDS {
+        true -> false,
+        false -> {
+            let cbz_ready: bool = 2u64 + (((stub[2u64] >> 5u32) & 0x7ffffu32) as u64) == 30u64;
+            let cbnz_bad: bool = 4u64 + (((stub[4u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
+            let bcs_bad: bool = 14u64 + (((stub[14u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
+            let cbz_length: bool = 22u64 + (((stub[22u64] >> 5u32) & 0x7ffffu32) as u64) == 25u64;
+            let b_byte: bool = stub[24u64] == 0x17fffffdu32;
+            let bne_word: bool = stub[27u64] == 0x54ffff01u32;
+            let b_ready: bool = 28u64 + ((stub[28u64] & 0x03ffffffu32) as u64) == 30u64;
+            let brk_at_bad: bool = stub[29u64] == 0xd4200000u32;
+            cbz_ready && cbnz_bad && bcs_bad && cbz_length && b_byte && bne_word && b_ready && brk_at_bad
+        }
+    }
 }
 
 machine scan_cstr_len_loop(
-    buf: [u8; 64],
+    buf: @[u8],
+    start: u64,
     pos: u64,
-    remaining: u64,
-    len: u64
+    buf_len: u64
 ) -> u64
-    requires pos <= 64u64
-    requires remaining <= 64u64
-    requires len <= 64u64
-    requires pos + remaining <= 64u64
-    requires len + remaining <= 64u64
-    terminates by remaining
+    requires start <= pos
+    requires pos <= buf_len
+    requires buf_len <= buf.length
+    terminates by buf_len - pos
 {
-    match remaining {
-        0u64 -> 0xffffffffffffffffu64,
-        _ ->
+    match pos < buf_len {
+        false -> 0xffffffffffffffffu64,
+        true ->
             match buf[pos] {
-                0u8 -> len,
-                _ -> scan_cstr_len_loop(buf, pos + 1u64, remaining - 1u64, len + 1u64)
+                0u8 -> pos - start,
+                _ -> scan_cstr_len_loop(buf, start, pos + 1u64, buf_len)
             }
     }
 }
 
 machine populate_descriptors_loop(
-    buf: [u8; 64],
+    buf: @[u8],
     buf_len: u64,
-    ptrs: [u64; 8],
+    ptrs: @[u64],
     index: u64,
-    remaining: u64,
-    descriptors: @mutable [ArgDescriptor; 8]
+    count: u64,
+    descriptors: @mutable [ArgDescriptor]
 ) -> bool
-    requires buf_len <= 64u64
-    requires index <= 8u64
-    requires remaining <= 8u64
-    requires index + remaining <= 8u64
-    terminates by remaining
+    requires buf_len <= buf.length
+    requires index <= count
+    requires count <= ptrs.length
+    requires count <= descriptors.length
+    terminates by count - index
 {
-    match remaining {
-        0u64 -> true,
-        _ -> {
+    match index < count {
+        false -> true,
+        true -> {
             let start: u64 = ptrs[index];
             match start >= buf_len {
                 true -> false,
                 false -> {
-                    let scanned: u64 = scan_cstr_len_loop(buf, start, buf_len - start, 0u64);
+                    let scanned: u64 = scan_cstr_len_loop(buf, start, start, buf_len);
                     match scanned == 0xffffffffffffffffu64 {
                         true -> false,
                         false -> {
                             descriptors[index] = ArgDescriptor { ptr: start, len: scanned };
-                            populate_descriptors_loop(buf, buf_len, ptrs, index + 1u64, remaining - 1u64, descriptors)
+                            populate_descriptors_loop(buf, buf_len, ptrs, index + 1u64, count, descriptors)
                         }
                     }
                 }
@@ -593,16 +604,110 @@ machine populate_descriptors_loop(
     }
 }
 
+public data ArgViewPlanHeader [copy] {
+    status: u64;
+    allocated_bytes: u64;
+    used_mmap: bool;
+    descriptor_count: u64;
+    stack_delta: u64;
+}
+
+// Unbounded slice-backed model of the Linux argument view entry stub behavior for both x86_64 and AArch64.
+public machine simulate_linux_argument_views_into(
+    argc: u64,
+    mmap_return: u64,
+    string_mem: @[u8],
+    string_mem_len: u64,
+    argv_ptrs: @[u64],
+    descriptors: @mutable [ArgDescriptor]
+) -> ArgViewPlanHeader {
+    match argc {
+        0u64 ->
+            ArgViewPlanHeader {
+                status: ARG_VIEW_OK,
+                allocated_bytes: 0u64,
+                used_mmap: false,
+                descriptor_count: 0u64,
+                stack_delta: LINUX_STACK_ALIGNMENT
+            },
+        _ ->
+            match argc >= 0x1000000000000000u64 {
+                true ->
+                    ArgViewPlanHeader {
+                        status: ARG_VIEW_BAD_ARGC_OVERFLOW,
+                        allocated_bytes: 0u64,
+                        used_mmap: false,
+                        descriptor_count: 0u64,
+                        stack_delta: 0u64
+                    },
+                false -> {
+                    let bytes: u64 = argc * LINUX_DESCRIPTOR_STRIDE;
+                    match mmap_return >= LINUX_MMAP_ERR_THRESHOLD {
+                        true ->
+                            ArgViewPlanHeader {
+                                status: ARG_VIEW_BAD_MMAP_FAILURE,
+                                allocated_bytes: bytes,
+                                used_mmap: true,
+                                descriptor_count: 0u64,
+                                stack_delta: 0u64
+                            },
+                        false ->
+                            match argc > descriptors.length || argc > argv_ptrs.length {
+                                true ->
+                                    ArgViewPlanHeader {
+                                        status: ARG_VIEW_BAD_ARGC_OVERFLOW,
+                                        allocated_bytes: bytes,
+                                        used_mmap: true,
+                                        descriptor_count: 0u64,
+                                        stack_delta: 0u64
+                                    },
+                                false ->
+                                    match string_mem_len > string_mem.length {
+                                        true ->
+                                            ArgViewPlanHeader {
+                                                status: ARG_VIEW_BAD_UNTERMINATED,
+                                                allocated_bytes: bytes,
+                                                used_mmap: true,
+                                                descriptor_count: 0u64,
+                                                stack_delta: 0u64
+                                            },
+                                        false -> {
+                                            let ok: bool = populate_descriptors_loop(string_mem, string_mem_len, argv_ptrs, 0u64, argc, descriptors);
+                                            match ok {
+                                                false ->
+                                                    ArgViewPlanHeader {
+                                                        status: ARG_VIEW_BAD_UNTERMINATED,
+                                                        allocated_bytes: bytes,
+                                                        used_mmap: true,
+                                                        descriptor_count: 0u64,
+                                                        stack_delta: 0u64
+                                                    },
+                                                true ->
+                                                    ArgViewPlanHeader {
+                                                        status: ARG_VIEW_OK,
+                                                        allocated_bytes: bytes,
+                                                        used_mmap: true,
+                                                        descriptor_count: argc,
+                                                        stack_delta: LINUX_STACK_ALIGNMENT
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
 // Reference model of the Linux argument view entry stub behavior for both x86_64 and AArch64.
 public machine simulate_linux_argument_views(
     argc: u64,
     mmap_return: u64,
-    string_mem: [u8; 64],
+    string_mem: @[u8],
     string_mem_len: u64,
-    argv_ptrs: [u64; 8]
-) -> ArgViewPlan
-    requires string_mem_len <= 64u64
-{
+    argv_ptrs: @[u64]
+) -> ArgViewPlan {
     let empty_desc: ArgDescriptor = ArgDescriptor { ptr: 0u64, len: 0u64 };
     mutable descriptors: [ArgDescriptor; 8] = [
         empty_desc,
@@ -614,76 +719,20 @@ public machine simulate_linux_argument_views(
         empty_desc,
         empty_desc
     ];
-    match argc {
-        0u64 ->
-            ArgViewPlan {
-                status: ARG_VIEW_OK,
-                allocated_bytes: 0u64,
-                used_mmap: false,
-                descriptor_count: 0u64,
-                stack_delta: LINUX_STACK_ALIGNMENT,
-                descriptors: descriptors
-            },
-        _ ->
-            match argc >= 0x1000000000000000u64 {
-                true ->
-                    ArgViewPlan {
-                        status: ARG_VIEW_BAD_ARGC_OVERFLOW,
-                        allocated_bytes: 0u64,
-                        used_mmap: false,
-                        descriptor_count: 0u64,
-                        stack_delta: 0u64,
-                        descriptors: descriptors
-                    },
-                false -> {
-                    let bytes: u64 = argc * LINUX_DESCRIPTOR_STRIDE;
-                    match mmap_return >= LINUX_MMAP_ERR_THRESHOLD {
-                        true ->
-                            ArgViewPlan {
-                                status: ARG_VIEW_BAD_MMAP_FAILURE,
-                                allocated_bytes: bytes,
-                                used_mmap: true,
-                                descriptor_count: 0u64,
-                                stack_delta: 0u64,
-                                descriptors: descriptors
-                            },
-                        false ->
-                            match argc > MAX_SIM_ARGS {
-                                true ->
-                                    ArgViewPlan {
-                                        status: ARG_VIEW_OK,
-                                        allocated_bytes: bytes,
-                                        used_mmap: true,
-                                        descriptor_count: argc,
-                                        stack_delta: LINUX_STACK_ALIGNMENT,
-                                        descriptors: descriptors
-                                    },
-                                false -> {
-                                    let ok: bool = populate_descriptors_loop(string_mem, string_mem_len, argv_ptrs, 0u64, argc, @mutable descriptors);
-                                    match ok {
-                                        false ->
-                                            ArgViewPlan {
-                                                status: ARG_VIEW_BAD_UNTERMINATED,
-                                                allocated_bytes: bytes,
-                                                used_mmap: true,
-                                                descriptor_count: 0u64,
-                                                stack_delta: 0u64,
-                                                descriptors: descriptors
-                                            },
-                                        true ->
-                                            ArgViewPlan {
-                                                status: ARG_VIEW_OK,
-                                                allocated_bytes: bytes,
-                                                used_mmap: true,
-                                                descriptor_count: argc,
-                                                stack_delta: LINUX_STACK_ALIGNMENT,
-                                                descriptors: descriptors
-                                            }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
+    let hdr: ArgViewPlanHeader = simulate_linux_argument_views_into(
+        argc,
+        mmap_return,
+        string_mem,
+        string_mem_len,
+        argv_ptrs,
+        @mutable descriptors[..]
+    );
+    ArgViewPlan {
+        status: hdr.status,
+        allocated_bytes: hdr.allocated_bytes,
+        used_mmap: hdr.used_mmap,
+        descriptor_count: hdr.descriptor_count,
+        stack_delta: hdr.stack_delta,
+        descriptors: descriptors
     }
 }

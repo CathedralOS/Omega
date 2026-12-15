@@ -94,59 +94,53 @@ public data UniqueDeclLookup [copy] {
 }
 
 machine find_unique_decl_loop(
-    decls: @[BoundaryDeclRow; 16],
-    count: u64,
+    decls: @[BoundaryDeclRow],
     id: u64,
     idx: u64,
     matched_idx: u64,
     found_one: bool
 ) -> UniqueDeclLookup
-    requires count <= MAX_DECLS
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= decls.length
+    terminates by decls.length - idx
 {
-    match idx == count {
-        true -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
-        _ ->
+    transition idx < decls.length {
+        false -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
+        true ->
             match decls[idx].boundary_id == id {
                 true ->
                     match found_one {
-                        false -> find_unique_decl_loop(decls, count, id, idx + 1u64, idx, true),
+                        false -> find_unique_decl_loop(decls, id, idx + 1u64, idx, true),
                         true -> UniqueDeclLookup { found_unique: false, idx: 0u64 }
                     },
-                _ -> find_unique_decl_loop(decls, count, id, idx + 1u64, matched_idx, found_one)
+                _ -> find_unique_decl_loop(decls, id, idx + 1u64, matched_idx, found_one)
             }
     }
 }
 
 machine validate_float_ops_loop(
-    ops: @[FloatOpRow; 16],
-    op_count: u64,
-    decls: @[BoundaryDeclRow; 16],
-    decl_count: u64,
+    ops: @[FloatOpRow],
+    decls: @[BoundaryDeclRow],
     idx: u64
 ) -> u8
-    requires op_count <= MAX_OPS
-    requires decl_count <= MAX_DECLS
-    requires idx <= op_count
-    terminates by op_count - idx
+    requires idx <= ops.length
+    terminates by ops.length - idx
 {
-    match idx == op_count {
-        true -> ERR_OK,
-        _ -> {
+    transition idx < ops.length {
+        false -> ERR_OK,
+        true -> {
             let op: FloatOpRow = ops[idx];
-            let lk: UniqueDeclLookup = find_unique_decl_loop(decls, decl_count, op.boundary_id, 0u64, 0u64, false);
-            match !lk.found_unique || lk.idx >= decl_count {
+            let lk: UniqueDeclLookup = find_unique_decl_loop(decls, op.boundary_id, 0u64, 0u64, false);
+            match !lk.found_unique || lk.idx >= decls.length {
                 true -> ERR_CUSTODY,
                 _ -> {
                     let d: BoundaryDeclRow = decls[lk.idx];
                     match d.is_qualified_scalar {
                         true ->
                             match op.realization_op == d.expected_exec_op && op.execution_op == d.expected_exec_op {
-                                true -> validate_float_ops_loop(ops, op_count, decls, decl_count, idx + 1u64),
+                                true -> validate_float_ops_loop(ops, decls, idx + 1u64),
                                 _ -> ERR_CUSTODY
                             },
-                        _ -> validate_float_ops_loop(ops, op_count, decls, decl_count, idx + 1u64)
+                        _ -> validate_float_ops_loop(ops, decls, idx + 1u64)
                     }
                 }
             }
@@ -157,17 +151,12 @@ machine validate_float_ops_loop(
 // Mirrors `call_origin.rs::validate_qualified_numeric_executions` with O(1)
 // empty fast path when no float ops are consumed.
 public machine validate_qualified_numeric_ops(
-    ops: @[FloatOpRow; 16],
-    op_count: u64,
-    decls: @[BoundaryDeclRow; 16],
-    decl_count: u64
-) -> u8
-    requires op_count <= MAX_OPS
-    requires decl_count <= MAX_DECLS
-{
-    match op_count == 0u64 {
+    ops: @[FloatOpRow],
+    decls: @[BoundaryDeclRow]
+) -> u8 {
+    match ops.length == 0u64 {
         true -> ERR_OK,
-        _ -> validate_float_ops_loop(ops, op_count, decls, decl_count, 0u64)
+        _ -> validate_float_ops_loop(ops, decls, 0u64)
     }
 }
 
@@ -239,19 +228,19 @@ public data AdmittedScopeRow [copy] {
 }
 
 machine find_unique_scope_loop(
-    scopes: @[AdmittedScopeRow; 16],
+    scopes: @[AdmittedScopeRow],
     remaining: u64,
     machine: u64,
     op: u64,
     matched_idx: u64,
     found_one: bool
 ) -> UniqueDeclLookup
-    requires remaining <= MAX_SCOPES
+    requires remaining <= scopes.length
     terminates by remaining
 {
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
             match scopes[idx].machine == machine && scopes[idx].operation == op {
                 true ->
@@ -266,37 +255,33 @@ machine find_unique_scope_loop(
 }
 
 machine authorize_interrupt_ops_loop(
-    ops: @[InterruptOpRow; 16],
-    op_count: u64,
-    scopes: @[AdmittedScopeRow; 16],
-    scope_count: u64,
+    ops: @[InterruptOpRow],
+    scopes: @[AdmittedScopeRow],
     idx: u64
 ) -> u8
-    requires op_count <= MAX_OPS
-    requires scope_count <= MAX_SCOPES
-    requires idx <= op_count
-    terminates by op_count - idx
+    requires idx <= ops.length
+    terminates by ops.length - idx
 {
-    match idx == op_count {
-        true -> ERR_OK,
-        _ -> {
+    transition idx < ops.length {
+        false -> ERR_OK,
+        true -> {
             let row: InterruptOpRow = ops[idx];
             match row.op_kind {
-                0u8 -> authorize_interrupt_ops_loop(ops, op_count, scopes, scope_count, idx + 1u64),
+                0u8 -> authorize_interrupt_ops_loop(ops, scopes, idx + 1u64),
                 1u8 ->
                     match row.helper_valid {
-                        true -> authorize_interrupt_ops_loop(ops, op_count, scopes, scope_count, idx + 1u64),
+                        true -> authorize_interrupt_ops_loop(ops, scopes, idx + 1u64),
                         _ -> ERR_INTERRUPT_HELPER_INVALID
                     },
                 2u8 -> {
-                    let lk: UniqueDeclLookup = find_unique_scope_loop(scopes, scope_count, row.machine, row.psi_operation, 0u64, false);
-                    match !lk.found_unique || lk.idx >= scope_count {
+                    let lk: UniqueDeclLookup = find_unique_scope_loop(scopes, scopes.length, row.machine, row.psi_operation, 0u64, false);
+                    match !lk.found_unique || lk.idx >= scopes.length {
                         true -> ERR_INTERRUPT_SCOPE_NON_UNIQUE,
                         _ -> {
                             let s: AdmittedScopeRow = scopes[lk.idx];
                             match (s.boundary_id == row.boundary_id && row.args_match_scope && row.call0_role == ROLE_VALIDATE && row.call0_callee == s.validator_callee
                                     && row.call1_role == ROLE_WORK && row.call1_callee == s.work_callee && row.decl_is_install) {
-                                true -> authorize_interrupt_ops_loop(ops, op_count, scopes, scope_count, idx + 1u64),
+                                true -> authorize_interrupt_ops_loop(ops, scopes, idx + 1u64),
                                 _ -> ERR_INTERRUPT_ROLES_MISMATCH
                             }
                         }
@@ -311,17 +296,12 @@ machine authorize_interrupt_ops_loop(
 public machine authorize_interrupt_target(
     cohort_psi: u64,
     target_psi: u64,
-    ops: @[InterruptOpRow; 16],
-    op_count: u64,
-    scopes: @[AdmittedScopeRow; 16],
-    scope_count: u64
-) -> u8
-    requires op_count <= MAX_OPS
-    requires scope_count <= MAX_SCOPES
-{
+    ops: @[InterruptOpRow],
+    scopes: @[AdmittedScopeRow]
+) -> u8 {
     match cohort_psi != target_psi {
         true -> ERR_INTERRUPT_PSI_MISMATCH,
-        _ -> authorize_interrupt_ops_loop(ops, op_count, scopes, scope_count, 0u64)
+        _ -> authorize_interrupt_ops_loop(ops, scopes, 0u64)
     }
 }
 
@@ -363,10 +343,12 @@ public machine route_aggregate_borrow_argument(
     spec: @AggregateBorrowSpec
 ) -> u8 {
     let borrow_access: bool = spec.decl_access == ACCESS_SHARED_BORROW || spec.decl_access == ACCESS_MUTABLE_BORROW || spec.decl_access == ACCESS_WRITE_ONLY_BORROW;
+    let ingress_is_borrow: bool = spec.ingress_access == ACCESS_SHARED_BORROW || spec.ingress_access == ACCESS_MUTABLE_BORROW
+        || spec.ingress_access == ACCESS_WRITE_ONLY_BORROW;
     match (!borrow_access || spec.decl_mult != MULT_UNRESTRICTED || !spec.decl_is_aggregate || spec.arg_access != spec.decl_access) {
         true -> ROUTE_INVALID,
         _ ->
-            match spec.in_address_joins || spec.in_block_views || (spec.has_ingress_param && spec.ingress_access != ACCESS_OWNED) {
+            match spec.in_address_joins || spec.in_block_views || (spec.has_ingress_param && ingress_is_borrow) {
                 true -> ROUTE_STORAGE_ARG,
                 _ ->
                     match !spec.selected_matches_decl {

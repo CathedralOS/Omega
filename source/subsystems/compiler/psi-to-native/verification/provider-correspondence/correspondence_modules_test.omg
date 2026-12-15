@@ -56,8 +56,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -103,8 +102,14 @@ public machine test_sealed_and_numeric_external_execution(
     // Wasm intrinsics succeed only on Wasm targets.
     let wasm_wait: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(|ep|::SEALED_WASM_ATOMIC_CELL_WAIT64, |ep|::TARGET_KIND_WASM);
     require_true(wasm_wait.status == |ep|::EXT_OK && wasm_wait.execution_id == |ep|::EXEC_WASM_ATOMIC_WAIT64);
+    let wasm_notify: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(|ep|::SEALED_WASM_ATOMIC_NOTIFY, |ep|::TARGET_KIND_WASM);
+    require_true(wasm_notify.status == |ep|::EXT_OK && wasm_notify.execution_id == |ep|::EXEC_WASM_ATOMIC_NOTIFY);
     let wasm_hosted: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(|ep|::SEALED_WASM_MEMORY_GROW, |ep|::TARGET_KIND_HOSTED);
     require_true(wasm_hosted.status == |ep|::EXT_ERR_WASM_TARGET);
+    let wasm_unknown: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(999u32, |ep|::TARGET_KIND_WASM);
+    require_true(wasm_unknown.status == |ep|::EXT_ERR_INVALID_RECORD && !wasm_unknown.has_execution);
+    let wasm_none: |ep|::ExecutionOutcome = |ep|::sealed_native_execution(|ep|::SEALED_NONE, |ep|::TARGET_KIND_WASM);
+    require_true(wasm_none.status == |ep|::EXT_ERR_INVALID_RECORD && !wasm_none.has_execution);
 
     // Numeric reconciliation.
     let num_exec: u32 = |ep|::numeric_to_execution(5u32);
@@ -460,7 +465,20 @@ public machine test_callbacks_and_callback_roots(
     );
     require_true(sel_cb.status == |cbr|::CBROOT_OK);
     require_true(sel_cb.roots_len == 1u64);
-    require_true(bufs.out_cb_roots[0u64] == 41u32)
+    require_true(bufs.out_cb_roots[0u64] == 41u32);
+
+    bufs.cb_uses[0u64].registration_kind = 99u8;
+    let sel_cb_bad: |cbr|::SelectCallbacksOutcome = |cbr|::select_callback_declarations(
+        @bufs.cb_uses[0u64..1u64],
+        @bufs.cb_calling_reqs[0u64..1u64],
+        true,
+        @bufs.cb_prepared[0u64..2u64],
+        @mutable bufs.out_cb_roots[..],
+        @mutable bufs.out_cb_diags[..]
+    );
+    require_true(sel_cb_bad.status == |cbr|::CBROOT_ERR_DIAGNOSTICS);
+    require_true(sel_cb_bad.diagnostics_len == 1u64);
+    require_true(bufs.out_cb_diags[0u64] == |cbr|::CBDIAG_REGISTRATION_ERROR)
 }
 
 // Test 4: intrinsic_selection demanded boundary matching & diagnostics.

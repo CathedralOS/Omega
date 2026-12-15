@@ -216,26 +216,26 @@ public machine validate_memory_access(
     }
 }
 
-public machine validate_contiguous_pieces(
+public machine validate_contiguous_pieces_with_scratch(
     pieces: @[ValuePiece],
-    expected_byte_size: u32
+    expected_byte_size: u32,
+    sorted: @mutable [ValuePiece]
 ) -> u8 {
-    match pieces.length > MAX_VALUE_PIECES {
+    match pieces.length > sorted.length {
         true -> BRIDGE_ERR_UNSUPPORTED,
         _ -> {
-            mutable sorted: [ValuePiece; 32];
-            insert_all(@mutable sorted, pieces, 0u64);
-            check_cover(@sorted, 0u64, pieces.length, 0u32, expected_byte_size)
+            insert_all(sorted, pieces, 0u64);
+            check_cover(sorted, 0u64, pieces.length, 0u32, expected_byte_size)
         }
     }
 
     machine find_slot(
-        sorted: @[ValuePiece; 32],
+        sorted: @[ValuePiece],
         i: u64,
         n: u64,
         voff: u32
     ) -> u64
-        requires n <= MAX_VALUE_PIECES && i <= n
+        requires n <= sorted.length && i <= n
         ensures result <= n
         terminates by n - i
     {
@@ -250,11 +250,11 @@ public machine validate_contiguous_pieces(
     }
 
     machine shift_right(
-        sorted: @mutable [ValuePiece; 32],
+        sorted: @mutable [ValuePiece],
         slot: u64,
         pos: u64
     )
-        requires slot <= pos && pos < MAX_VALUE_PIECES
+        requires slot <= pos && pos < sorted.length
         terminates by pos - slot
     {
         transition pos > slot {
@@ -262,17 +262,16 @@ public machine validate_contiguous_pieces(
                 sorted[pos] = sorted[pos - 1u64];
                 shift_right(sorted, slot, pos - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
     machine insert_all(
-        sorted: @mutable [ValuePiece; 32],
+        sorted: @mutable [ValuePiece],
         pieces: @[ValuePiece],
         i: u64
     )
-        requires pieces.length <= MAX_VALUE_PIECES && i <= pieces.length
+        requires pieces.length <= sorted.length && i <= pieces.length
         terminates by pieces.length - i
     {
         transition i < pieces.length {
@@ -283,26 +282,26 @@ public machine validate_contiguous_pieces(
                 sorted[slot] = p;
                 insert_all(sorted, pieces, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
     machine check_cover(
-        sorted: @[ValuePiece; 32],
+        sorted: @[ValuePiece],
         i: u64,
         n: u64,
         end: u32,
         expected: u32
     ) -> u8
-        requires n <= MAX_VALUE_PIECES && i <= n
+        requires n <= sorted.length && i <= n
         terminates by n - i
     {
         transition i < n {
             true -> {
                 let p: ValuePiece = sorted[i];
                 let sz: u32 = p.byte_size as u32;
-                match p.value_byte_offset != end {
+                let width_ok: bool = p.byte_size == 1u8 || p.byte_size == 2u8 || p.byte_size == 4u8 || p.byte_size == 8u8;
+                match p.loc_kind > LOC_STACK || !width_ok || p.value_byte_offset != end {
                     true -> BRIDGE_ERR_UNSUPPORTED,
                     _ ->
                         match sz > 4294967295u32 - end {
@@ -318,6 +317,14 @@ public machine validate_contiguous_pieces(
                 }
         }
     }
+}
+
+public machine validate_contiguous_pieces(
+    pieces: @[ValuePiece],
+    expected_byte_size: u32
+) -> u8 {
+    mutable sorted: [ValuePiece; 32];
+    validate_contiguous_pieces_with_scratch(pieces, expected_byte_size, @mutable sorted[..])
 }
 
 public machine pack_returning_job_homes(
@@ -428,7 +435,7 @@ public machine returning_job_homes_fit(
     length: u64
 ) -> bool {
     let align_u64: u64 = homes.alignment as u64;
-    match base == 0u64 || align_u64 == 0u64 {
+    match homes.status != BRIDGE_OK || base == 0u64 || align_u64 == 0u64 || !is_pow2_u16(homes.alignment) {
         true -> false,
         _ -> (base % align_u64) == 0u64 && (homes.byte_size as u64) <= length && length <= 18446744073709551615u64 - base
     }

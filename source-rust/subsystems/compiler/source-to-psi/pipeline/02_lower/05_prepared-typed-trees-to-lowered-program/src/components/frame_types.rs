@@ -494,7 +494,9 @@ impl FrameTypeMap {
                 match head {
                     AppliedHead::Type(ty) => *ty = self.value_type(*ty),
                     AppliedHead::Project(ty) => *ty = self.structural_type(*ty),
-                    AppliedHead::Parameter(_) | AppliedHead::Machine(_) => {}
+                    AppliedHead::Definition(_)
+                    | AppliedHead::Parameter(_)
+                    | AppliedHead::Machine(_) => {}
                 }
                 for argument in arguments {
                     self.rebind_expression(argument);

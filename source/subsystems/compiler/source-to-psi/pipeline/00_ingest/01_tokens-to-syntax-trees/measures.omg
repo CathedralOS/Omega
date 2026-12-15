@@ -3,7 +3,7 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/paths.omg;
 use {stage01_parameters_and_properties}/callable.omg;
-use {stage01_machines_and_math_bindings}/ranking.omg;
+use {stage01_types_and_cast_entries}/expression_lists.omg as lists;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
@@ -71,31 +71,24 @@ machine body(
     tables: @mutable |trees|::SyntaxTreeTables,
     header: |decl|::MeasureDefinition
 ) -> Result {
-    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
-        false -> Result::Refused {
-                error: |expected|::token(stream, cursor, |input|::PUNCT_LEFT_BRACE)
-            },
-        true -> {
-            mutable item: |decl|::MeasureDefinition = header;
-            let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let kind: |ranking|::ListKind = match item.lexicographic {
-                true -> |ranking|::ListKind::Lexicographic,
-                false -> |ranking|::ListKind::Computed
-            };
-            transition |ranking|::expression_list(source, stream, first, generation, kind, tables, @mutable item.body) {
-                |ranking|::Result::Parsed { rest } -> {
-                    transition rest.pos >= start {
-                        true -> {
-                            item.token_count = rest.pos - start;
-                            Result::Parsed { declaration: item, rest: rest }
-                        },
-                        false -> Result::Incomplete
-                    }
+    let kind: |lists|::ListKind = match header.lexicographic {
+        true -> |lists|::ListKind::Lexicographic,
+        false -> |lists|::ListKind::Computed
+    };
+    transition |lists|::parse_expression_list(source, stream, cursor, generation, kind, tables) {
+        |lists|::Result::Parsed { span, rest } -> {
+            transition rest.pos >= start {
+                true -> {
+                    mutable item: |decl|::MeasureDefinition = header;
+                    item.body = span;
+                    item.token_count = rest.pos - start;
+                    Result::Parsed { declaration: item, rest: rest }
                 },
-                |ranking|::Result::Expected { code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
-                |ranking|::Result::Expression { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },
-                _ -> Result::Incomplete
+                false -> Result::Incomplete
             }
-        }
+        },
+        |lists|::Result::Expected { code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
+        |lists|::Result::Expression { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },
+        |lists|::Result::Incomplete -> Result::Incomplete
     }
 }

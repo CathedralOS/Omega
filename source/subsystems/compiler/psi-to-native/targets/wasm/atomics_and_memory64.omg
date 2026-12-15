@@ -542,7 +542,11 @@ machine push_addr_const(
 {
     match is_memory64 {
         true -> push_op(out, state, wasm_op_i64(OP_I64_CONST, address)),
-        _ -> push_op(out, state, wasm_op_u32(OP_I32_CONST, (address & 0xFFFFFFFFu64) as u32))
+        _ ->
+            match address <= 0xFFFFFFFFu64 {
+                true -> push_op(out, state, wasm_op_u32(OP_I32_CONST, address as u32)),
+                _ -> EmitStreamResult { ok: false, count: state.count }
+            }
     }
 }
 
@@ -563,24 +567,29 @@ public machine emit_trap_if_unaligned(
         true -> init,
         _ -> {
             let mask: u64 = align_bytes - 1u64;
-            let s1: EmitStreamResult = push_op(out, init, wasm_op_u32(OP_LOCAL_GET, addr_local));
-            let s5: EmitStreamResult = match is_memory64 {
-                true -> {
-                    let s2: EmitStreamResult = push_op(out, s1, wasm_op_i64(OP_I64_CONST, mask));
-                    let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I64_AND));
-                    let s4: EmitStreamResult = push_op(out, s3, wasm_op_i64(OP_I64_CONST, 0u64));
-                    push_op(out, s4, wasm_op_simple(OP_I64_NE))
-                },
+            match (align_bytes & mask) != 0u64 || (!is_memory64 && align_bytes > 0xFFFFFFFFu64) {
+                true -> EmitStreamResult { ok: false, count: start_count },
                 _ -> {
-                    let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_I32_CONST, (mask & 0xFFFFFFFFu64) as u32));
-                    let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I32_AND));
-                    let s4: EmitStreamResult = push_op(out, s3, wasm_op_u32(OP_I32_CONST, 0u32));
-                    push_op(out, s4, wasm_op_simple(OP_I32_NE))
+                    let s1: EmitStreamResult = push_op(out, init, wasm_op_u32(OP_LOCAL_GET, addr_local));
+                    let s5: EmitStreamResult = match is_memory64 {
+                        true -> {
+                            let s2: EmitStreamResult = push_op(out, s1, wasm_op_i64(OP_I64_CONST, mask));
+                            let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I64_AND));
+                            let s4: EmitStreamResult = push_op(out, s3, wasm_op_i64(OP_I64_CONST, 0u64));
+                            push_op(out, s4, wasm_op_simple(OP_I64_NE))
+                        },
+                        _ -> {
+                            let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_I32_CONST, mask as u32));
+                            let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I32_AND));
+                            let s4: EmitStreamResult = push_op(out, s3, wasm_op_u32(OP_I32_CONST, 0u32));
+                            push_op(out, s4, wasm_op_simple(OP_I32_NE))
+                        }
+                    };
+                    let s6: EmitStreamResult = push_op(out, s5, wasm_op_block(OP_IF, BLOCK_EMPTY));
+                    let s7: EmitStreamResult = push_op(out, s6, wasm_op_simple(OP_UNREACHABLE));
+                    push_op(out, s7, wasm_op_simple(OP_END))
                 }
-            };
-            let s6: EmitStreamResult = push_op(out, s5, wasm_op_block(OP_IF, BLOCK_EMPTY));
-            let s7: EmitStreamResult = push_op(out, s6, wasm_op_simple(OP_UNREACHABLE));
-            push_op(out, s7, wasm_op_simple(OP_END))
+            }
         }
     }
 }

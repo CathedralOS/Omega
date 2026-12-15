@@ -48,7 +48,7 @@ public machine reach_arg_same_identity(
     a: ClosedReachArg,
     b: ClosedReachArg
 ) -> bool {
-    match a.kind != b.kind || a.identity == 0u32 || b.identity == 0u32 {
+    match a.kind != b.kind || a.kind > ARG_CONFORMANCE || a.identity == 0u32 || b.identity == 0u32 {
         true -> false,
         false ->
             match a.kind == ARG_MACHINE {

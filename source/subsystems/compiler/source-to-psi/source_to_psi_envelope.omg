@@ -1,25 +1,7 @@
-use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as stp_sub_00;
-use {compiler_compile_time_fixed_layouts_schema}/schema.omg as stp_sub_01;
-use {checked_program_to_psi}/checked_program_to_psi.omg as stp_sub_02;
-use {source_to_psi_compile_time_invocations}/compile_time_invocations.omg as stp_sub_03;
-use {source_to_psi_driver}/source_to_psi_driver.omg as stp_sub_04;
-use {stage00_bitmask_index}/bitmask_index.omg;
-use {source_lexer_simd_masks}/simd_masks.omg as stp_sub_06;
-use {stage01_parameters_and_properties}/generic_parameters.omg;
-use {stage01_nested_data_and_bodies}/machine_bodies.omg as stp_sub_08;
-use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as stp_sub_09;
-use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as stp_sub_10;
-use {syntax_trees_to_symbol_resolved_trees}/syntax_trees_to_symbol_resolved_trees.omg as stp_sub_11;
-use {symbol_resolved_trees_to_typed_trees}/symbol_resolved_trees_to_typed_trees.omg as stp_sub_12;
-use {typed_trees_to_prepared_typed_trees}/typed_trees_to_prepared_typed_trees.omg as stp_sub_13;
-use {prepared_typed_trees_to_lowered_program}/prepared_typed_trees_to_lowered_program.omg as stp_sub_14;
-use {lowered_program_to_checked_program}/lowered_program_to_checked_program.omg as stp_sub_15;
-use {stage01_assembly_and_signatures}/assembly_contracts.omg as stp_sub_16;
 use source-syntax/source_syntax.omg as syntax;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
 use source-syntax/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
@@ -33,73 +15,12 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
-use {published_target_program}/published_psi_artifact.omg as pubpsi;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
-use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
+use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg as stage03_type;
 use source-syntax/prepare_source_batch.omg as prepare_batch;
-use {prepared_typed_trees_to_lowered_program}/lower_syntax.omg as stage05_lower;
+use source-syntax/lower_source_batch.omg as lower_batch;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
-use {checked_program_to_psi}/publish_psi.omg as stage07_publish;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
-
-public const STP_SUB_ENVELOPE_OK: u64 = 0u64;
-
-public data SourceToPsiEnvelopeResult [copy] {
-    status: u64;
-    checked_subpackages: u64;
-}
-
-machine touch_syntax(
-    syntax: |generic_parameters|::Syntax
-) -> |generic_parameters|::Syntax {
-    syntax
-}
-
-machine touch_u32(
-    value: u32
-) -> u32 {
-    value
-}
-machine touch_u64(
-    value: u64
-) -> u64 {
-    value
-}
-machine touch_u8(
-    value: u8
-) -> u8 {
-    value
-}
-
-public machine validate_source_to_psi_envelope(
-    enabled: bool
-) -> SourceToPsiEnvelopeResult {
-    transition !enabled {
-        true -> {
-            SourceToPsiEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
-        },
-        false -> {
-            _ = touch_u64(|stp_sub_00|::DEPTH_LIMIT);
-            _ = touch_u64(|stp_sub_01|::FIELD_CAPACITY);
-            _ = touch_u64(|stp_sub_02|::STAGE07_OK);
-            _ = touch_u64(|stp_sub_03|::ENVELOPE_OK);
-            _ = touch_u64(|stp_sub_04|::DRIVER_OK);
-            _ = |bitmask_index|::trailing_zeros_u64(1u64);
-            _ = |stp_sub_06|::prefix_xor_u64(0u64);
-            _ = touch_syntax(|generic_parameters|::Syntax::MachineDeclaration);
-            _ = touch_u8(|stp_sub_08|::BODY_MEMBER_STATEMENT);
-            _ = touch_u32(|stp_sub_09|::TOKEN_EOF);
-            _ = touch_u8(|stp_sub_10|::PREFIX_NONE);
-            _ = touch_u64(|stp_sub_11|::STAGE02_OK);
-            _ = touch_u64(|stp_sub_12|::STAGE_OK);
-            _ = touch_u64(|stp_sub_13|::STAGE_OK);
-            _ = touch_u64(|stp_sub_14|::STAGE05_OK);
-            _ = touch_u64(|stp_sub_15|::STAGE06_OK);
-            _ = touch_u32(|stp_sub_16|::ASSEMBLY_CLAUSE_OTHER);
-            SourceToPsiEnvelopeResult { status: STP_SUB_ENVELOPE_OK, checked_subpackages: 17u64 }
-        }
-    }
-}
 
 public data ParseAndResolveResult [copy] {
     case Complete;
@@ -269,7 +190,12 @@ public machine parse_through_prepare_text(
                     transition |tside|::is_ok(@workspace.typed) {
                         false -> ParseThroughPrepareResult::TypeRefused { refusal: workspace.typed.refusal },
                         true -> {
-                            |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @workspace.typed, @mutable workspace.prepared);
+                            |prepare_batch|::prepare_typed_file(
+                                @workspace.parsed.roots,
+                                @workspace.resolved,
+                                @mutable workspace.typed,
+                                @mutable workspace.prepared
+                            );
                             transition |pside|::is_ok(@workspace.prepared) {
                                 true -> ParseThroughPrepareResult::Complete,
                                 false -> ParseThroughPrepareResult::PrepareRefused { refusal: workspace.prepared.refusal }
@@ -326,64 +252,6 @@ public data Stage05Workspace {
     lowered: |lpir|::LoweredProgram;
 }
 
-// Stage 05 driver adapter lowering all concrete machines from Stage 00-04
-// representations into flat SSA/CFG `LoweredProgram` IR.
-public machine lower_prepared_file(
-    source: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    program: @mutable |lpir|::LoweredProgram
-) {
-    |stage05_lower|::init_lowered_program(program);
-    let item_count: u64 = roots.count;
-    transition item_count <= roots.items.length {
-        false -> {},
-        true -> lower_roots(source, roots, resolved, typed, prepared, 0u64, item_count, program)
-    }
-
-    machine lower_roots(
-        source: @[u8],
-        roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        root_index: u64,
-        limit: u64,
-        program: @mutable |lpir|::LoweredProgram
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
-    {
-        transition root_index < limit && |stage05_lower|::is_ok(program) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                match root_entry {
-                    |parser|::Root::Machine { declaration } -> {
-                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
-                        |stage05_lower|::lower_machine(
-                            source,
-                            @roots.tables,
-                            resolved,
-                            typed,
-                            prepared,
-                            @roots.parameters,
-                            @roots.clauses,
-                            declaration,
-                            machine_sym,
-                            program
-                        );
-                    },
-                    _ -> {}
-                };
-                lower_roots(source, roots, resolved, typed, prepared, root_index + 1u64, limit, program)
-            },
-            false -> {}
-        }
-    }
-}
-
 public machine parse_through_lower_text(
     source: @[u8],
     workspace: @mutable Stage05Workspace
@@ -401,13 +269,18 @@ public machine parse_through_lower_text(
                     transition |tside|::is_ok(@workspace.typed) {
                         false -> ParseThroughLowerResult::TypeRefused { refusal: workspace.typed.refusal },
                         true -> {
-                            |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @workspace.typed, @mutable workspace.prepared);
+                            |prepare_batch|::prepare_typed_file(
+                                @workspace.parsed.roots,
+                                @workspace.resolved,
+                                @mutable workspace.typed,
+                                @mutable workspace.prepared
+                            );
                             transition |pside|::is_ok(@workspace.prepared) {
                                 false -> ParseThroughLowerResult::PrepareRefused { refusal: workspace.prepared.refusal },
                                 true -> {
-                                    lower_prepared_file(
+                                    |lower_batch|::lower_prepared_file(
                                         source,
-                                        @workspace.parsed.roots,
+                                        @workspace.parsed,
                                         @workspace.resolved,
                                         @workspace.typed,
                                         @workspace.prepared,
@@ -453,6 +326,17 @@ public data Stage06Workspace {
     verdict: |cverdict|::CheckedProgramVerdict;
 }
 
+// Stage 06 consumes the shared type pool and the complete lowered program.
+// All frontends retain the same checked verdict for publication or execution.
+public machine check_lowered(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> bool {
+    |stage06_check|::check_lowered_program(program, typed, verdict);
+    |stage06_check|::is_admitted(verdict)
+}
+
 public machine parse_through_check_text(
     source: @[u8],
     workspace: @mutable Stage06Workspace
@@ -462,7 +346,10 @@ public machine parse_through_check_text(
     let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> check_parsed_text(source, workspace),
-        _ -> ParseThroughCheckResult::ParseFailed { result: parse_result }
+        _ -> {
+            workspace.verdict.admitted = false;
+            ParseThroughCheckResult::ParseFailed { result: parse_result }
+        }
     }
 }
 
@@ -474,6 +361,9 @@ public machine check_parsed_text(
 ) -> ParseThroughCheckResult
     crashes? Trap
 {
+    // A reused workspace can still hold a checked program. A refusal before
+    // Stage 06 must leave no permission to publish that earlier program.
+    workspace.verdict.admitted = false;
     resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
     transition |rside|::is_ok(@workspace.resolved) {
         false -> ParseThroughCheckResult::ResolveRefused { refusal: workspace.resolved.refusal },
@@ -482,13 +372,13 @@ public machine check_parsed_text(
             transition |tside|::is_ok(@workspace.typed) {
                 false -> ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
                 true -> {
-                    |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @workspace.typed, @mutable workspace.prepared);
+                    |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared);
                     transition |pside|::is_ok(@workspace.prepared) {
                         false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
                         true -> {
-                            lower_prepared_file(
+                            |lower_batch|::lower_prepared_file(
                                 source,
-                                @workspace.parsed.roots,
+                                @workspace.parsed,
                                 @workspace.resolved,
                                 @workspace.typed,
                                 @workspace.prepared,
@@ -497,8 +387,7 @@ public machine check_parsed_text(
                             transition |lpir|::is_ok(@workspace.lowered) {
                                 false -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
                                 true -> {
-                                    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
-                                    transition |stage06_check|::is_admitted(@workspace.verdict) {
+                                    transition check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) {
                                         true -> ParseThroughCheckResult::Complete,
                                         false -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
                                     }
@@ -514,95 +403,6 @@ public machine check_parsed_text(
 
 public const STAGE06_REFUSAL_IMMUTABLE_STORE: u8 = |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE;
 public const STAGE06_REFUSAL_DIV_BY_ZERO: u8 = |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO;
-
-public data ParseAndPublishResult [copy] {
-    case Complete;
-    case ParseFailed(result: |syntax|::ParseResult);
-    case ResolveRefused(refusal: |rside|::ResolveRefusal);
-    case TypeRefused(refusal: |tside|::TypeRefusal);
-    case PrepareRefused(refusal: |pside|::PrepareRefusal);
-    case LowerRefused(refusal: |lpir|::LowerRefusal);
-    case CheckRefused(refusal: |cverdict|::CheckRefusal);
-    case PublishRefused(refusal: |pubpsi|::PublishRefusal);
-}
-
-public data Stage07Workspace {
-    parsed: |syntax|::ParsedText;
-    resolved: |rside|::ResolvedSyntaxSideTable;
-    typed: |tside|::TypedSyntaxSideTable;
-    prepared: |pside|::PreparedSyntaxSideTable;
-    lowered: |lpir|::LoweredProgram;
-    verdict: |cverdict|::CheckedProgramVerdict;
-    artifact: |pubpsi|::PublishedPsiArtifact;
-}
-
-// Complete 8-stage `source-to-psi` frontend pipeline (Stage 00 -> Stage 07):
-// lex -> parse -> resolve -> typecheck -> prepare -> lower -> check -> publish `PSITERM\0`.
-public machine parse_and_publish_psi_text(
-    source: @[u8],
-    workspace: @mutable Stage07Workspace
-) -> ParseAndPublishResult
-    crashes? Trap
-{
-    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
-    transition parse_result {
-        |syntax|::ParseResult::Complete -> {
-            resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
-            transition |rside|::is_ok(@workspace.resolved) {
-                false -> ParseAndPublishResult::ResolveRefused { refusal: workspace.resolved.refusal },
-                true -> {
-                    type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
-                    transition |tside|::is_ok(@workspace.typed) {
-                        false -> ParseAndPublishResult::TypeRefused { refusal: workspace.typed.refusal },
-                        true -> {
-                            |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @workspace.typed, @mutable workspace.prepared);
-                            transition |pside|::is_ok(@workspace.prepared) {
-                                false -> ParseAndPublishResult::PrepareRefused { refusal: workspace.prepared.refusal },
-                                true -> {
-                                    lower_prepared_file(
-                                        source,
-                                        @workspace.parsed.roots,
-                                        @workspace.resolved,
-                                        @workspace.typed,
-                                        @workspace.prepared,
-                                        @mutable workspace.lowered
-                                    );
-                                    transition |lpir|::is_ok(@workspace.lowered) {
-                                        false -> ParseAndPublishResult::LowerRefused { refusal: workspace.lowered.refusal },
-                                        true -> {
-                                            |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
-                                            transition |stage06_check|::is_admitted(@workspace.verdict) {
-                                                false -> ParseAndPublishResult::CheckRefused { refusal: workspace.verdict.refusal },
-                                                true -> {
-                                                    |stage07_publish|::publish_checked_program(
-                                                        @workspace.lowered,
-                                                        @workspace.verdict,
-                                                        @mutable workspace.artifact
-                                                    );
-                                                    transition |stage07_publish|::is_published(@workspace.artifact) {
-                                                        true -> ParseAndPublishResult::Complete,
-                                                        false -> ParseAndPublishResult::PublishRefused { refusal: workspace.artifact.refusal }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> ParseAndPublishResult::ParseFailed { result: parse_result }
-    }
-}
-
-public machine verify_published_artifact(
-    workspace: @Stage07Workspace
-) -> bool {
-    |pubpsi|::verify_published_psi_bytes(@workspace.artifact)
-}
 
 public data CanonicalPsiartWorkspace = |stage07_canonical|::CanonicalPsiPublishWorkspace;
 public data CanonicalPsiartResult = |stage07_canonical|::CanonicalPsiPublishResult;
@@ -642,7 +442,7 @@ public machine compile_source_to_canonical_psiart_v4(
 }
 
 // The single-file path has no package resolver or service bindings. Keep
-// declarations and bodies outside the scalar publisher's coverage
+// declarations and bodies outside the canonical publisher's coverage
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
     roots: @|parser|::ParsedRootItems,
@@ -653,21 +453,18 @@ machine direct_application(
     terminates by roots.count - index
 {
     transition {
-        index == roots.count -> supported_statements(roots, workspace, 0),
+        index == roots.count -> supported_helpers(roots, 0) && supported_statements(roots, workspace, 0),
         index >= roots.items.length -> false,
         _ -> {
             let root: |parser|::Root = roots.items[index];
             let supported: bool = match root {
+                |parser|::Root::Data { item } ->
+                    |lower_batch|::direct_storage(roots, index as u32, item, @workspace.resolved, @workspace.typed, @workspace.lowered),
                 |parser|::Root::Domain { declaration } ->
                     // An executable test does not establish a qualification on a stored value.
                     roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
-                |parser|::Root::Machine { declaration } ->
-                    !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
-                        && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
-                        @roots.clauses,
-                        declaration.clauses.start.arena_index as u64,
-                        declaration.clauses.count as u64
-                    ) && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0 && declaration.nested_machines.count == 0,
+                |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
+                |parser|::Root::Machine { declaration } -> supported_machine(roots, declaration),
                 _ -> false
             };
             transition supported {
@@ -676,6 +473,63 @@ machine direct_application(
             }
         }
     }
+}
+
+// Constant reads lower to ordinary scalar instructions. Require a completed
+// evaluation of every declaration, including constants with no runtime reads.
+machine supported_constant(
+    workspace: @Stage06Workspace,
+    declaration: u32
+) -> bool {
+    let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, declaration, |rside|::KIND_CONSTANT);
+    let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
+    let value: |pside|::ConstValue = |pside|::get_sym_const(@workspace.prepared, symbol);
+    transition {
+        |pside|::get_const_eval_state(@workspace.prepared, symbol) != |pside|::CONST_STATE_EVALUATED -> false,
+        value.kind == |pside|::CONST_BOOL -> carrier == |tside|::TYPE_BOOL,
+        value.kind == |pside|::CONST_UINT -> integer_scalar(carrier),
+        value.kind == |pside|::CONST_INT -> signed_scalar(carrier),
+        _ -> false
+    }
+}
+
+// The parser stores all descendants on one page. Check each helper once,
+// including uncalled siblings. Their bodies share the file's statement
+// and expression tables, and entry selection still requires a root symbol.
+machine supported_helpers(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> bool
+    requires index <= roots.tables.nested_machines.items.length
+    terminates by roots.tables.nested_machines.items.length - index
+{
+    transition {
+        index == roots.tables.nested_machines.used as u64 -> true,
+        index >= roots.tables.nested_machines.items.length -> false,
+        _ -> {
+            let helper: |machine_decl|::Machine = roots.tables.nested_machines.items[index];
+            transition helper.is_public || !supported_machine(roots, helper) {
+                true -> false,
+                false -> supported_helpers(roots, index + 1)
+            }
+        }
+    }
+}
+
+machine supported_machine(
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::Machine
+) -> bool {
+    let children: |rel|::PageHandleSpan = declaration.nested_machines;
+    let first: u64 = children.start.arena_index as u64;
+    let used: u64 = roots.tables.nested_machines.used as u64;
+    let valid_children: bool = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
+    valid_children && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
+        && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
+        @roots.clauses,
+        declaration.clauses.start.arena_index as u64,
+        declaration.clauses.count as u64
+    ) && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0
 }
 
 // Only unguarded possible crashes have a complete application contract.
@@ -715,6 +569,36 @@ machine names_local(
     }
 }
 
+machine local_receiver(
+    workspace: @Stage06Workspace,
+    receiver: u64
+) -> bool {
+    transition receiver > 0 && receiver <= workspace.resolved.expr_syms.length {
+        false -> false,
+        true -> {
+            let symbol: u32 = workspace.resolved.expr_syms[receiver - 1];
+            names_local(@workspace.resolved.symbol_kind, symbol)
+        }
+    }
+}
+
+// Only a named scalar field on a direct data value. The publisher
+// checks the field against the declared layout and the receiver's place.
+machine direct_field(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
+    member: |values|::TableMemberExpression,
+    ty: u32
+) -> bool {
+    let id: u64 = member.receiver.arena_index as u64;
+    transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
+            && scalar_value(ty) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+        false -> false,
+        true ->
+            roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name && |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA
+    }
+}
+
 // Stage 06 checks initialization, write permission and loans. Stage 07
 // remaps each scalar store to the value consumed by subsequent local loads.
 machine supported_local_store(
@@ -729,9 +613,39 @@ machine supported_local_store(
             let slot: u64 = target -1;
             let symbol: u32 = workspace.resolved.expr_syms[slot];
             let type_id: u32 = workspace.typed.expr_types[slot];
-            transition names_local(@workspace.resolved.symbol_kind, symbol) {
-                false -> false,
-                true -> roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && (type_id == |tside|::TYPE_BOOL || integer_scalar(type_id))
+            match roots.tables.expressions.nodes[slot] {
+                |values|::ExpressionNode::Name { .. } ->
+                    names_local(@workspace.resolved.symbol_kind, symbol) && (type_id == |tside|::TYPE_BOOL || local_integer(@workspace.typed, type_id)),
+                |values|::ExpressionNode::Member { value } -> {
+                    let receiver: u64 = value.receiver.arena_index as u64;
+                    local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Omitted initializers have no expression to check. Require the matching
+// lowered declaration to carry a successful default store, even if unused.
+machine supported_default(
+    workspace: @Stage06Workspace,
+    statement: u64
+) -> bool {
+    let symbol: u32 = |rside|::local_symbol(@workspace.resolved, statement);
+    let id: u64 = |lpir|::find_local_by_sym(@workspace.lowered, 0, workspace.lowered.local_count, symbol) as u64;
+    transition id > 0 && id <= workspace.lowered.locals.length {
+        false -> false,
+        true -> {
+            let local: |lpir|::LoweredLocal = workspace.lowered.locals[id - 1];
+            let ty: u32 = local.type_id;
+            let kind: u8 = |tside|::type_kind(@workspace.typed.pool, ty);
+            let element: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
+            local.defaulted && !local.is_param && match {
+                kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(@workspace.lowered, element),
+                kind == |tside|::TY_KIND_ARRAY ->
+                    scalar_value(element) && |tside|::scalar_array_extent(@workspace.typed.pool, ty) in |tside|::FixedArrayLength::Literal,
+                _ -> ty == |tside|::TYPE_BOOL || local_integer(@workspace.typed, ty)
             }
         }
     }
@@ -753,9 +667,9 @@ machine supported_statements(
             let supported: bool = match statement {
                 |flow|::StatementNode::Call { .. } -> true,
                 |flow|::StatementNode::Expression { .. } -> true,
-                |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0,
+                |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0 || supported_default(workspace, index),
                 |flow|::StatementNode::Assignment { value } -> supported_local_store(roots, workspace, value.target.arena_index as u64),
-                // Stage 05 refuses dispatches outside its two-arm terminal form.
+                // Stage 05 has already checked coverage and lowered the selected targets.
                 |flow|::StatementNode::Dispatch { .. } -> true,
                 // A bare tail value is stored as an unconditional transition.
                 |flow|::StatementNode::Transition { value } -> {
@@ -778,34 +692,14 @@ machine supported_statements(
     }
 }
 
-machine crash_arm(
-    table: @|flow|::StatementTable,
-    value: |values|::TableBlockExpression
+// A 128-bit local uses a pooled carrier, with both words available to
+// Stage 07. Leave declaration and transfer checks on their own widths.
+machine local_integer(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
 ) -> bool {
-    let start: u64 = value.statements.start.arena_index as u64;
-    transition {
-        value.tail.arena_index != 0 || value.statements.count != 1 || start == 0 || start > table.block_count as u64 || start > table.block_statements.length ->
-            false,
-        _ -> {
-            let id: u64 = table.block_statements[start - 1].arena_index as u64;
-            transition id > 0 && id <= table.count as u64 {
-                false -> false,
-                true -> {
-                    let slot: u64 = id - 1;
-                    transition slot < table.statements.length {
-                        false -> false,
-                        true -> {
-                            let statement: |flow|::StatementNode = table.statements[slot];
-                            match statement {
-                                |flow|::StatementNode::Transition { value as exit_stmt } -> exit_stmt.exit in |flow|::TransitionExit::Crash,
-                                _ -> false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    integer_scalar(type_id) || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, type_id) == 128
+        && |tside|::type_data_a(@typed.pool, type_id) <= 1)
 }
 
 machine signed_scalar(
@@ -964,47 +858,55 @@ machine supported_membership(
     }
 }
 
-machine supported_comparison(
+machine supported_boolean_operation(
     typed: @|tside|::TypedSyntaxSideTable,
     expression: |values|::TableBinaryExpression
 ) -> bool {
     let left: u64 = expression.left.arena_index as u64;
     let right: u64 = expression.right.arena_index as u64;
     let equality: bool = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
+    let logical: bool = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
     let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
         || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
     transition {
-        (!equality && !order) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
+        (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
         left == 0 || left > typed.expr_types.length || right == 0 || right > typed.expr_types.length -> false,
         _ -> {
             let lhs: u32 = typed.expr_types[left - 1];
             let rhs: u32 = typed.expr_types[right - 1];
             match {
-                lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality,
-                lhs == |tside|::TYPE_UNTYPED_INT -> integer_scalar(rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
-                rhs == |tside|::TYPE_UNTYPED_INT -> integer_scalar(lhs),
+                lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality || logical,
+                logical -> false,
+                lhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
+                rhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, lhs),
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
-                _ -> integer_scalar(lhs) && integer_scalar(rhs)
+                _ -> local_integer(typed, lhs) && local_integer(typed, rhs)
             }
         }
     }
 }
 
 machine supported_integer_operation(
+    typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32,
     expression: |values|::TableBinaryExpression
 ) -> bool {
     transition {
         expression.negation -> false,
-        !integer_scalar(type_id) -> false,
-        expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply ->
-            expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_EXACT,
-        expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
-            expression.policy == |numeric|::ARITH_WRAPPING,
+        !local_integer(typed, type_id) -> false,
+        expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply || expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
+            expression.policy == |numeric|::ARITH_TRAPPING || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING
+                || expression.policy == |numeric|::ARITH_EXACT,
         expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor ->
             expression.policy == |numeric|::ARITH_EXACT,
         _ -> false
     }
+}
+
+machine scalar_value(
+    type_id: u32
+) -> bool {
+    type_id == |tside|::TYPE_BOOL || integer_scalar(type_id)
 }
 
 machine supported_expressions(
@@ -1022,14 +924,57 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
+                |values|::ExpressionNode::Member { value } -> index < typed.expr_types.length && direct_field(roots, typed, value, typed.expr_types[index]),
+                // Stage 05 orders operands and Stage 07 binds the exact case or
+                // record fields. The declaration gate admits only plain storage.
+                |values|::ExpressionNode::StructLiteral { .. } ->
+                    index < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_DATA,
+                // Only primitive fixed arrays have an array producer here.
+                // Stage 07 also requires a constant projection and an immutable place.
+                |values|::ExpressionNode::ArrayLiteral { elements } -> {
+                    let array: u32 = typed.expr_types[index];
+                    match |tside|::array_length(@typed.pool, array) {
+                        |tside|::FixedArrayLength::Literal { value } -> value == elements.count as u64 && scalar_value(|tside|::type_data_a(@typed.pool, array)),
+                        _ -> false
+                    }
+                },
+                |values|::ExpressionNode::Indexed { expression } -> {
+                    let source: u64 = expression.collection.arena_index as u64;
+                    transition source > 0 && source <= typed.expr_types.length && index < typed.expr_types.length {
+                        false -> false,
+                        true -> {
+                            let array: u32 = typed.expr_types[source - 1];
+                            scalar_value(typed.expr_types[index]) && typed.expr_types[index] == |tside|::type_data_a(@typed.pool, array) && |tside|::array_length(
+                                @typed.pool,
+                                array
+                            ) in |tside|::FixedArrayLength::Literal
+                        }
+                    }
+                },
+                // Checked matches use the same block parameters and jump
+                // arguments as other scalar joins.
+                |values|::ExpressionNode::Match { .. } ->
+                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || scalar_value(typed.expr_types[index])),
+                // The parser keeps a binding template as well as its typed
+                // uses. Check the operand they all read, including unused bindings.
+                |values|::ExpressionNode::SavedSubject { value } -> {
+                    let original: |rel|::PageHandle = |values|::captured_subject(@roots.tables.expressions, value.capture, value.capture.generation);
+                    let id: u64 = original.arena_index as u64;
+                    value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS && id > 0 && id <= typed.expr_types.length
+                        && scalar_value(typed.expr_types[id - 1])
+                },
                 |values|::ExpressionNode::Membership { expression } -> supported_membership(typed, prepared, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
-                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_comparison(typed, expression))
-                        || supported_integer_operation(typed.expr_types[index], expression)),
+                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_boolean_operation(typed, expression))
+                        || supported_integer_operation(typed, typed.expr_types[index], expression)),
+                // Stage 07 admits identical carriers and integer widening.
+                |values|::ExpressionNode::Cast { expression } ->
+                    expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.domain == |numeric|::ARITH_EXACT && index < typed.expr_types.length
+                        && integer_scalar(typed.expr_types[index]),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
-                        || (integer_scalar(typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
-                |values|::ExpressionNode::Block { value } -> crash_arm(@roots.tables.statements, value),
+                        || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
+                |values|::ExpressionNode::Block { value } -> value.statements.count == 1 && |flow|::ends_in_crash(@roots.tables.statements, value),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),
@@ -1039,30 +984,6 @@ machine supported_expressions(
             transition supported {
                 true -> supported_expressions(roots, typed, prepared, index + 1),
                 false -> false
-            }
-        }
-    }
-}
-
-// Stage 05 uses suffix 1 for wrapping and 2 for saturation. Exact arithmetic
-// can use the wrapping operation only when Stage 06 proved no overflow.
-machine publishable_arithmetic(
-    workspace: @Stage06Workspace,
-    slot: u64
-) -> bool
-    requires slot <= |lpir|::MAX_LOWERED_INSTS
-    terminates by |lpir|::MAX_LOWERED_INSTS - slot
-{
-    transition {
-        slot == workspace.lowered.inst_count as u64 -> true,
-        slot >= |lpir|::MAX_LOWERED_INSTS -> false,
-        _ -> {
-            let inst: |lpir|::LoweredInst = workspace.lowered.insts[slot];
-            let arithmetic: bool = inst.op == |lpir|::OP_ADD || inst.op == |lpir|::OP_SUB || inst.op == |lpir|::OP_MUL;
-            transition {
-                arithmetic && inst.imm_u64 != 1 && inst.imm_u64 != 2 && (inst.imm_u64 != 0 || slot >= workspace.verdict.exact_arithmetic_proved.length || !workspace.verdict.exact_arithmetic_proved[slot]) ->
-                    false,
-                _ -> publishable_arithmetic(workspace, slot + 1)
             }
         }
     }
@@ -1115,7 +1036,7 @@ public machine publish_checked_application(
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = target as u32;
     custody.selection_target_id = target as u32;
-    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, workspace, 0) && publishable_arithmetic(workspace, 0) {
+    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, workspace, 0) {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
                 @workspace.resolved,
@@ -1135,6 +1056,78 @@ public machine publish_checked_application(
             }
         },
         false -> ApplicationPublication { ok: false, .. }
+    }
+}
+
+// A checked Build is compiled for the evaluator's host. Its bytes stay in
+// scratch, separate from any Product, and grant no right to lend a BuildPlan.
+public data BuildPublication [copy] {
+    case Refused(status: u8);
+    case Published(machine_id: u32, machine_symbol: u32, build_plan_symbol: u32, written: u64, fingerprint: [u8; 32]);
+}
+
+public machine publish_checked_build(
+    machine_id: u32,
+    machine_symbol: u32,
+    build_plan_symbol: u32,
+    host: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> BuildPublication
+    crashes? Trap
+{
+    transition host == 0 {
+        true -> BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_CUSTODY_REFUSED },
+        false -> {
+            mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+            custody.requested_target_id = host as u32;
+            custody.selection_target_id = host as u32;
+            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_build_entry(
+                @workspace.resolved,
+                @workspace.typed,
+                @workspace.lowered,
+                @workspace.verdict,
+                @custody,
+                machine_id,
+                machine_symbol,
+                build_plan_symbol,
+                @mutable publish_workspace.publication,
+                output
+            );
+            transition {
+                !published.result.ok -> BuildPublication::Refused { status: published.result.error_code },
+                published.result.entry_machine_id != (machine_id as u64) ->
+                    BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_INVALID_ENTRY },
+                published.result.written == 0 || published.result.written > output.length ->
+                    BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_ENCODE_FAILED },
+                _ ->
+                    BuildPublication::Published {
+                        machine_id: machine_id,
+                        machine_symbol: machine_symbol,
+                        build_plan_symbol: build_plan_symbol,
+                        written: published.result.written,
+                        fingerprint: published.fingerprint
+                    }
+            }
+        }
+    }
+}
+
+public machine build_publication_refusal(
+    status: u8
+) -> @[u8] {
+    transition status {
+        |stage07_canonical|::CANONICAL_PUB_INVALID_ENTRY -> "Build publication lost the selected entry or its BuildPlan receiver",
+        |stage07_canonical|::CANONICAL_PUB_UNSUPPORTED_TYPE -> "unsupported storage type in Build publication",
+        |stage07_canonical|::CANONICAL_PUB_UNSUPPORTED_OP -> "unsupported operation in Build publication",
+        |stage07_canonical|::CANONICAL_PUB_CAPACITY -> "Build publication exceeds hosted storage",
+        |stage07_canonical|::CANONICAL_PUB_BUFFER_TOO_SMALL -> "Build publication exceeds the output buffer",
+        |stage07_canonical|::CANONICAL_PUB_CUSTODY_REFUSED -> "could not establish Build publication custody for the host",
+        |stage07_canonical|::CANONICAL_PUB_INVALID_CFG -> "invalid control flow in Build publication",
+        |stage07_canonical|::CANONICAL_PUB_INVALID_OPERAND -> "invalid operand in Build publication",
+        |stage07_canonical|::CANONICAL_PUB_ENCODE_FAILED -> "could not encode or verify the selected Build program",
+        _ -> "could not publish the selected Build program to checked Psi"
     }
 }
 

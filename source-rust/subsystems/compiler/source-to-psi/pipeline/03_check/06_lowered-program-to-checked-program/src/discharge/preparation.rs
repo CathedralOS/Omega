@@ -189,6 +189,11 @@ pub(crate) struct PreparedMachine<'scope, 'analysis> {
         &'scope mut terminal_semantics::descriptor_results::DescriptorAnalysis<'analysis>,
 }
 
+pub(crate) struct JoinDecisions<'a> {
+    pub(super) verdicts: &'a mut [Option<Checked<Discharged>>],
+    pub(super) release_proofs: bool,
+}
+
 impl PreparedMachine<'_, '_> {
     /// Decides every arrival of this machine's joins into `decided`
     /// (`joins::check`) and returns the weakened joins.
@@ -196,7 +201,7 @@ impl PreparedMachine<'_, '_> {
     pub(crate) fn check_joins(
         &mut self,
         tables: &mut MachineTables,
-        decided: Option<&mut [Option<Checked<Discharged>>]>,
+        decided: Option<JoinDecisions<'_>>,
         counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
         unreached: &[ValueId],
         law_instances: equality::LawScope<'_>,
@@ -220,7 +225,8 @@ impl PreparedMachine<'_, '_> {
                 law_instances,
             },
             tables,
-            decided,
+            decided.as_ref().is_some_and(|output| output.release_proofs),
+            decided.map(|output| output.verdicts),
             counterexamples,
             activity,
             self.references,

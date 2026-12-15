@@ -50,7 +50,7 @@ def identity(data):
 
 
 def keyword_codes(closure, compile_delta, observe):
-    probe = compile_delta(closure + (FIXTURES / 'keyword_codes.delta').read_bytes(), 'keyword-codes')
+    probe = compile_delta(closure + (FIXTURES / 'lexing/keyword_codes.delta').read_bytes(), 'keyword-codes')
     words = [
         (10, b'boundary'), (11, b'trait'), (12, b'data'), (13, b'case'), (14, b'machine'),
         (16, b'transition'), (17, b'let'), (18, b'return'), (19, b'assert'), (20, b'true'),
@@ -80,7 +80,7 @@ def digit_scanner(base, boundary, program, observe, reference, compiler):
               + (base / 'source-to-tokens/byte_classes.epsilon').read_bytes()
               + lexer[:lexer.index(b'machine OmegaLexScan::reject(')]
               + methods(b'emit', b'span_equals') + methods(b'consume_digits', b'set_punctuation')
-              + boundary + (FIXTURES / 'lexer_digits_main.epsilon').read_bytes())
+              + boundary + (FIXTURES / 'lexing/lexer_digits_main.epsilon').read_bytes())
 
     def owner_span(name):
         start = source.index(b'data ' + name + b' {') + len(b'data ')
@@ -94,7 +94,7 @@ def digit_scanner(base, boundary, program, observe, reference, compiler):
 
     main_low, main_high = owner_span(b'Main')
     main_type = f'(EpsilonNamedType 0 0 (EpsilonNameSpan {main_low} {main_high}))'
-    entry = ((FIXTURES / 'lexer_digits_driver.delta').read_bytes()
+    entry = ((FIXTURES / 'lexing/lexer_digits_driver.delta').read_bytes()
              + f'(def main ((input Bytes)) Bytes (test_digits_entry {main_type} input))\n'.encode())
     target, report = program(source, 'lexer-digits', entry)
     expected = b'\0' + struct.pack('<i', 42)
@@ -135,7 +135,7 @@ def digit_scanner(base, boundary, program, observe, reference, compiler):
 
 def signature_source(library):
     """Keep the compiler declarations used by the unchanged signature program."""
-    fixture = (FIXTURES / 'signature_main.epsilon').read_bytes()
+    fixture = (FIXTURES / 'values/signature_main.epsilon').read_bytes()
     headers = list(re.finditer(rb'^(data|machine) ([A-Za-z_]\w*(?:::\w+)?)\b', library, re.M))
     declarations = {}
     methods = {}
@@ -173,7 +173,7 @@ def signature_source(library):
 
 
 def console_lines(boundary, program, observe, reference, compiler):
-    source = boundary + (FIXTURES / 'console_lines.epsilon').read_bytes()
+    source = boundary + (FIXTURES / 'programs/console_lines.epsilon').read_bytes()
     executable, report = program(source, 'console-lines')
     report['cases'] = []
     prefix = b'\n\x00\xff\n!'
@@ -207,8 +207,8 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     base = ROOT / 'bootstrap/omega/compiler'
     # Complete existing production owners, with no body extraction or rewriting.
     source = ((base / 'representations.epsilon').read_bytes()
-              + (base / 'request_and_utf8.epsilon').read_bytes() + boundary
-              + (FIXTURES / 'request_main.epsilon').read_bytes())
+              + (base / 'request/request_and_utf8.epsilon').read_bytes() + boundary
+              + (FIXTURES / 'programs/request_main.epsilon').read_bytes())
     executable, request_report = program(source, 'request-target')
     valid = ocreq_request(b'machine main() -> u8 { 42 }', b'program.omg')
     request_report['cases'] = []
@@ -226,6 +226,20 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         if name == 'surrogate':
             assert fields[12] == 0 and fields[13] == 0, fields
         request_report['cases'].append({'name': name, 'input': identity(payload), 'output': identity(actual)})
+
+    # Place either a bad lead or a valid four-byte scalar at each
+    # position in a group. A later error still uses its own lead.
+    for prefix in range(8, 16):
+        ascii_prefix = b'x' * prefix
+        mixed = ascii_prefix + b'\xf0\x90\x80\x80' + b'y' * 9
+        for payload, result in (
+                (ascii_prefix + b'\xff' + b'x' * 8, (0, prefix)),
+                (mixed, (1, 0)),
+                (mixed + b'\xed\xa0\x80', (0, len(mixed))),
+                (mixed + b'\xf0\x90\x80', (0, len(mixed)))):
+            reply = observe(executable, payload)
+            assert reply[:5] == b'\0' + struct.pack('<i', 42)
+            assert struct.unpack('<14i', reply[5:])[12:] == result, payload
 
     for label, payload, failure in ocreq_lineage_cases():
         reply = observe(executable, payload)
@@ -249,11 +263,11 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     lexer = (base / 'source-to-tokens/scan.epsilon').read_bytes()
     source = ((base / 'representations.epsilon').read_bytes()
               + lexer[:lexer.index(b'machine OmegaLexScan::scan_whitespace(')] + boundary
-              + (FIXTURES / 'lexer_diagnostic_main.epsilon').read_bytes())
+              + (FIXTURES / 'lexing/lexer_diagnostic_main.epsilon').read_bytes())
     main_start = source.index(b'Main::main(')
     span = f'{main_start} {main_start + len("Main")}'
     main_type = f'(EpsilonNamedType {span} (EpsilonNameSpan {span}))'
-    entry = ((FIXTURES / 'lexer_case_driver.delta').read_bytes()
+    entry = ((FIXTURES / 'lexing/lexer_case_driver.delta').read_bytes()
              + f'(def main ((input Bytes)) Bytes (test_lexer_entry {main_type} input))\n'.encode())
     executable, diagnostic_report = program(source, 'lexer-diagnostic', entry)
 
@@ -308,7 +322,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
 
     # Two transitions share a checked enum. The other enum reverses its
     # first two names. A sparse value selects only its own first case.
-    source = boundary + (FIXTURES / 'stored_enum_selectors.epsilon').read_bytes()
+    source = boundary + (FIXTURES / 'storage/stored_enum_selectors.epsilon').read_bytes()
     executable, selector_report = program(source, 'stored-enum-selectors')
     selector_report['cases'] = []
     for mode, (status, output) in enumerate([(42, b'A\1'), (42, b'A\3'), (42, b'A\2'), (7, b'A')]):
@@ -318,7 +332,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         assert actual == expected == reference(source, argument, f'stored-enum-reference-{mode}'), (mode, actual)
         selector_report['cases'].append(identity(actual))
 
-    payload_source = boundary + (FIXTURES / 'payload_sums_main.epsilon').read_bytes()
+    payload_source = boundary + (FIXTURES / 'values/payload_sums_main.epsilon').read_bytes()
     payload_exec, _ = program(payload_source, 'payload-sums-target')
     for name, payload_in, expected in [
         ('all', b'\0', b'\0' + struct.pack('<i', 42) + b'O'),
@@ -338,7 +352,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     assert observe(compiler, bad_pat) == b'rejected 19 ' + str(bad_pat_offset).encode()
     assert reference(bad_pat, b'', 'payload-sums-wrong-binder') == b'\x02\x13' + struct.pack('<I', bad_pat_offset)
 
-    source = boundary + (FIXTURES / 'storage_main.epsilon').read_bytes()
+    source = boundary + (FIXTURES / 'storage/storage_main.epsilon').read_bytes()
     executable, storage_report = program(source, 'storage-target')
     storage_report['cases'] = []
     for name, payload, expected in [('live', b'\2', b'\0' + struct.pack('<i', 42) + b'A'),
@@ -362,7 +376,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     assert observe(executable, b'\2') == reference(live, b'\2', 'stored-free-reference') == b'\1\10'
     # The first trap owns the output prefix. A skipped right operand must leave
     # the receiver untouched, and an ordinary name must read its current home.
-    source = boundary + (FIXTURES / 'stored_binary_operands.epsilon').read_bytes()
+    source = boundary + (FIXTURES / 'storage/stored_binary_operands.epsilon').read_bytes()
     executable, operand_report = program(source, 'stored-binary-operands')
     operand_report['cases'] = []
     for mode, expected in enumerate([
@@ -390,7 +404,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         operand_report['cases'].append(identity(native))
 
     # Read the backing after index effects. A failing base suppresses them.
-    source = boundary + (FIXTURES / 'stored_index_operands.epsilon').read_bytes()
+    source = boundary + (FIXTURES / 'storage/stored_index_operands.epsilon').read_bytes()
     executable, index_report = program(source, 'stored-index-operands')
     index_report['cases'] = []
     for argument, expected in [
@@ -411,7 +425,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
 
     # Repeated field spellings have different owners and sometimes different
     # types. A projected receiver must still refer to the selected instance.
-    source = boundary + (FIXTURES / 'stored_field_paths.epsilon').read_bytes()
+    source = boundary + (FIXTURES / 'storage/stored_field_paths.epsilon').read_bytes()
     executable, field_report = program(source, 'stored-field-paths')
     field_report['cases'] = []
     for mode, expected in enumerate([
@@ -435,7 +449,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
         assert observe(compiler, invalid) == f'rejected {reason} {offset}'.encode()
         assert reference(invalid, b'', f'stored-field-reject-{reason}') == struct.pack('<BBI', 2, reason, offset)
 
-    source = boundary + (FIXTURES / 'forwarded_arguments.epsilon').read_bytes()
+    source = boundary + (FIXTURES / 'values/forwarded_arguments.epsilon').read_bytes()
     executable, forward_report = program(source, 'forwarded-arguments')
     forward_report['cases'] = []
     for mode, expected in enumerate([b'\0' + struct.pack('<i', 42) + b'A',
@@ -451,7 +465,7 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     # delimiter and non-ASCII byte as data in the generated Delta program.
     octets = bytes(range(256))
     encoded = b''.join(f'\\x{byte:02x}'.encode() for byte in octets)
-    fixture = (FIXTURES / 'literal_bytes_main.epsilon').read_bytes()
+    fixture = (FIXTURES / 'lexing/literal_bytes_main.epsilon').read_bytes()
     assert fixture.count(b'"test bytes"') == 1
     source = CONSOLE + fixture.replace(b'"test bytes"', b'"' + encoded + b'"')
     executable, literal_report = program(source, 'literal-bytes')
@@ -532,13 +546,13 @@ def run(work, vm, producer, realize, seconds):
     try:
         closure = vm.pack('bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources', work / 'evaluator.delta')
         keyword_codes(closure, compile_delta, observe)
-        fields = compile_delta(closure + (FIXTURES / 'record_fields.delta').read_bytes(), 'record-fields')
+        fields = compile_delta(closure + (FIXTURES / 'storage/record_fields.delta').read_bytes(), 'record-fields')
         assert observe(fields) == b'\x01' * 4, 'record field updates or snapshots changed'
-        stores = compile_delta(closure + (FIXTURES / 'scalar_stores.delta').read_bytes(), 'scalar-stores')
+        stores = compile_delta(closure + (FIXTURES / 'storage/scalar_stores.delta').read_bytes(), 'scalar-stores')
         assert observe(stores) == bytes([1, 1, 1, 5]), 'scalar write changed storage or failure behavior'
-        homes = compile_delta(closure + (FIXTURES / 'root_stores.delta').read_bytes(), 'root-stores')
+        homes = compile_delta(closure + (FIXTURES / 'storage/root_stores.delta').read_bytes(), 'root-stores')
         assert observe(homes) == b'\x01', 'a write changed a neighboring home or the prior store'
-        windows = compile_delta(closure + (FIXTURES / 'sparse_array_windows.delta').read_bytes(), 'array-windows')
+        windows = compile_delta(closure + (FIXTURES / 'storage/sparse_array_windows.delta').read_bytes(), 'array-windows')
         assert observe(windows) == bytes([1]) * 13, 'sparse array windows lost a value or accepted corruption'
         compiler_source = composition.compiler_source(closure)
         compiler = compile_delta(compiler_source, 'compiler')
@@ -563,7 +577,7 @@ def run(work, vm, producer, realize, seconds):
         prefix = actual[:actual.index(b'machine omega_digit_in_base(')]
         source = prefix + CONSOLE + EMPTY_MAIN
         generated = compile_epsilon(source, 'lexical')
-        target = composition.program_source(generated, (FIXTURES / 'lexical_driver.delta').read_bytes())
+        target = composition.program_source(generated, (FIXTURES / 'lexing/lexical_driver.delta').read_bytes())
         executable = compile_delta(target, 'lexical-target')
         payload = bytes(range(256))
         result = observe(executable, payload)
@@ -579,7 +593,7 @@ def run(work, vm, producer, realize, seconds):
             (c - 48 if 48 <= c <= 57 else c - 87 if 97 <= c <= 102 else c - 55 if 65 <= c <= 70 else -1) + 1,
         ]) for c in range(256))
         assert result == expected
-        reference_source = prefix + CONSOLE + (FIXTURES / 'lexical_main.epsilon').read_bytes()
+        reference_source = prefix + CONSOLE + (FIXTURES / 'lexing/lexical_main.epsilon').read_bytes()
         observation = reference(reference_source, payload, 'lexical-reference')
         assert observation == b'\0' + struct.pack('<i', 42) + result, observation[:80]
         for label, edge_payload, expected_edge in (
@@ -591,13 +605,13 @@ def run(work, vm, producer, realize, seconds):
         report['eof_controls'] = 2
         report['stage'] = 'scalar-controls'
         checkpoint()
-        scalar_source = (FIXTURES / 'scalars.epsilon').read_bytes()
+        scalar_source = (FIXTURES / 'values/scalars.epsilon').read_bytes()
         generated = compile_epsilon(scalar_source + CONSOLE + EMPTY_MAIN, 'scalars')
         calls = [f'(ep_test_wire (ep_free_ep_test_{name} {argument}))' for name, argument, _ in CONTROLS]
         body = '""'
         for call in reversed(calls):
             body = f'(bytes_concat {call} {body})'
-        driver = (FIXTURES / 'scalar_driver.delta').read_bytes()
+        driver = (FIXTURES / 'values/scalar_driver.delta').read_bytes()
         driver += f'\n(def main ((source Bytes)) Bytes {body})\n'.encode()
         executable = compile_delta(composition.program_source(generated, driver), 'scalar-target')
         result = observe(executable)

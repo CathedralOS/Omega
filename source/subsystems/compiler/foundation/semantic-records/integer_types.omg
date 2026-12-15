@@ -4,6 +4,7 @@
 
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {wire}/codec_bytes.omg as cb;
+use numerics/arithmetic.omg;
 use numerics/integer_carrier.omg as ic;
 use semantic-records/scalars.omg as sc;
 use semantic-records/bit_ranges.omg as br;
@@ -455,6 +456,659 @@ public machine int_type_widen_val(
     }
 }
 
+// Little-endian magnitudes have no redundant high zero. Compact operands
+// use one limb (including zero) only when compared with a wide literal.
+public machine compare_signed_magnitudes(
+    left_negative: bool,
+    left: @[u64],
+    right_negative: bool,
+    right: @[u64]
+) -> u8 {
+    transition {
+        left.length == 0u64 || right.length == 0u64 -> INT_CMP_INVALID,
+        left_negative != right_negative -> order(left_negative),
+        left.length != right.length -> order((left.length < right.length) != left_negative),
+        _ -> compare_limbs(left, right, left_negative, left.length)
+    }
+
+    machine order(
+        smaller: bool
+    ) -> u8 {
+        match smaller {
+            true -> INT_CMP_LT,
+            false -> INT_CMP_GT
+        }
+    }
+
+    machine compare_limbs(
+        left: @[u64],
+        right: @[u64],
+        negative: bool,
+        remaining: u64
+    ) -> u8
+        requires remaining <= left.length && remaining <= right.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> INT_CMP_EQ,
+            _ -> {
+                let position: u64 = remaining - 1u64;
+                match left[position] == right[position] {
+                    true -> compare_limbs(left, right, negative, position),
+                    false -> order((left[position] < right[position]) != negative)
+                }
+            }
+        }
+    }
+}
+
+// A zero length means the inputs were unavailable or the result did
+// not fit the supplied storage. Mathematical zero has one zero limb.
+public data MagnitudeResult [copy] {
+    negative: bool;
+    length: u64;
+}
+
+public machine add_signed_magnitudes(
+    left_negative: bool,
+    left: @[u64],
+    right_negative: bool,
+    right: @[u64],
+    destination: @mutable [u64]
+) -> MagnitudeResult {
+    let subtract: bool = left_negative != right_negative;
+    let order: u8 = compare_signed_magnitudes(false, left, false, right);
+    transition {
+        order == INT_CMP_INVALID || left.length > destination.length || right.length > destination.length -> MagnitudeResult { negative: false, length: 0u64 },
+        order == INT_CMP_LT -> combine(right, left, right_negative, subtract, destination, 0u64, false, 0u64),
+        _ -> combine(left, right, left_negative, subtract, destination, 0u64, false, 0u64)
+    }
+
+    // The greater magnitude goes first so subtraction cannot finish
+    // with a borrow. Track the last nonzero limb as cancellation proceeds.
+    machine combine(
+        first: @[u64],
+        second: @[u64],
+        negative: bool,
+        subtract: bool,
+        destination: @mutable [u64],
+        position: u64,
+        carry: bool,
+        significant: u64
+    ) -> MagnitudeResult
+        requires position <= first.length && first.length <= destination.length
+        terminates by first.length - position
+    {
+        transition {
+            position < first.length -> {
+                let upper: u64 = first[position];
+                let lower: u64 = match position < second.length {
+                    true -> second[position],
+                    false -> 0u64
+                };
+                let incoming: u64 = match carry {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let limb: u64 = match subtract {
+                    true -> (upper -% lower) -% incoming,
+                    false -> (upper +% lower) +% incoming
+                };
+                let outgoing: bool = match subtract {
+                    true -> upper < lower || (carry && upper == lower),
+                    false -> limb < upper || (carry && limb == upper)
+                };
+                destination[position] = limb;
+                let length: u64 = match limb != 0u64 {
+                    true -> position + 1u64,
+                    false -> significant
+                };
+                combine(first, second, negative, subtract, destination, position + 1u64, outgoing, length)
+            },
+            carry && !subtract && position < destination.length -> {
+                destination[position] = 1u64;
+                MagnitudeResult { negative: negative, length: position + 1u64 }
+            },
+            carry -> MagnitudeResult { negative: false, length: 0u64 },
+            significant == 0u64 -> MagnitudeResult { negative: false, length: 1u64 },
+            _ -> MagnitudeResult { negative: negative, length: significant }
+        }
+    }
+}
+
+// Schoolbook multiplication of canonical little-endian magnitudes.
+// A nonzero product has either left.length + right.length limbs or
+// one fewer. Reject a missing operand before applying the zero rule.
+public machine multiply_signed_magnitudes(
+    left_negative: bool,
+    left: @[u64],
+    right_negative: bool,
+    right: @[u64],
+    destination: @mutable [u64]
+) -> MagnitudeResult {
+    transition {
+        left.length == 0u64 || right.length == 0u64 || destination.length == 0u64 -> unavailable(),
+        (left.length == 1u64 && left[0u64] == 0u64) || (right.length == 1u64 && right[0u64] == 0u64) -> {
+            destination[0u64] = 0u64;
+            MagnitudeResult { negative: false, length: 1u64 }
+        },
+        right.length > destination.length || left.length - 1u64 > destination.length - right.length -> unavailable(),
+        _ -> multiply_rows(left, right, left_negative != right_negative, destination, 0u64)
+    }
+
+    machine unavailable(
+    ) -> MagnitudeResult {
+        MagnitudeResult { negative: false, length: 0u64 }
+    }
+
+    machine multiply_rows(
+        left: @[u64],
+        right: @[u64],
+        negative: bool,
+        destination: @mutable [u64],
+        row: u64
+    ) -> MagnitudeResult
+        requires row < left.length
+        terminates by left.length - row
+    {
+        transition {
+            row > destination.length || right.length > destination.length - row -> unavailable(),
+            _ -> {
+                let end: u64 = row + right.length;
+                let carry: u64 = accumulate_row(left[row], right, @mutable destination[row..end], row != 0u64, 0u64, 0u64);
+                match end < destination.length {
+                    true -> {
+                        destination[end] = carry;
+                    },
+                    false -> {}
+                };
+                transition {
+                    row + 1u64 < left.length -> multiply_rows(left, right, negative, destination, row + 1u64),
+                    carry == 0u64 -> MagnitudeResult { negative: negative, length: end },
+                    end < destination.length -> MagnitudeResult { negative: negative, length: end + 1u64 },
+                    _ -> unavailable()
+                }
+            }
+        }
+    }
+
+    // Each step adds a 64-bit product, the previous row's word and
+    // the incoming carry. Each half-word sum fits in a word because
+    // (2^32 - 1)^2 + 2 * (2^32 - 1) = 2^64 - 1.
+    machine accumulate_row(
+        factor: u64,
+        right: @[u64],
+        destination: @mutable [u64],
+        has_previous: bool,
+        column: u64,
+        carry: u64
+    ) -> u64
+        requires column <= right.length && right.length <= destination.length
+        terminates by right.length - column
+    {
+        transition {
+            column == right.length -> carry,
+            _ -> {
+                let previous: u64 = match has_previous {
+                    true -> destination[column],
+                    false -> 0u64
+                };
+                let mask: u64 = 0xffffffffu64;
+                let left_low: u64 = factor & mask;
+                let left_high: u64 = factor >> 32u64;
+                let right_low: u64 = right[column] & mask;
+                let right_high: u64 = right[column] >> 32u64;
+                let low: u64 = (left_low *% right_low) +% (previous & mask) +% (carry & mask);
+                let first_cross: u64 = (left_low *% right_high) +% (previous >> 32u64) +% (low >> 32u64);
+                let second_cross: u64 = (left_high *% right_low) +% (carry >> 32u64) +% (first_cross & mask);
+                let high: u64 = (left_high *% right_high) +% (first_cross >> 32u64) +% (second_cross >> 32u64);
+                destination[column] = (low & mask) | ((second_cross & mask) << 32u64);
+                accumulate_row(factor, right, destination, has_previous, column + 1u64, high)
+            }
+        }
+    }
+}
+
+machine fits_carrier(
+    carrier: IntegerType,
+    negative: bool,
+    limbs: @[u64]
+) -> bool {
+    compact_from_magnitude(carrier, negative, limbs).some || int_type_admits_wide(carrier, negative, limbs)
+}
+
+machine trimmed(
+    words: @[u64],
+    count: u64,
+    negative: bool
+) -> MagnitudeResult
+    requires count <= words.length
+    terminates by count
+{
+    transition {
+        count == 0u64 -> MagnitudeResult { negative: false, length: 1u64 },
+        words[count - 1u64] != 0u64 -> MagnitudeResult { negative: negative, length: count },
+        _ -> trimmed(words, count - 1u64, negative)
+    }
+}
+
+machine magnitude_word(
+    value: @[u64],
+    position: u64
+) -> u64 {
+    match position < value.length {
+        true -> value[position],
+        false -> 0u64
+    }
+}
+
+machine word_bits(
+    word: u64,
+    negative: bool,
+    carry: bool
+) -> u64 {
+    transition {
+        !negative -> word,
+        carry -> 0u64 -% word,
+        _ -> ~word
+    }
+}
+
+// Decode exactly the carrier bits, ignoring any padding in the last word.
+machine decode_word_bits(
+    words: @mutable [u64],
+    width: u64,
+    signed: bool
+) -> MagnitudeResult
+    requires words.length > 0u64 && width > 0u64
+{
+    let count: u64 = words.length;
+    let top: u64 = words.length - 1u64;
+    let sign_bit: u64 = 1u64 << ((width - 1u64) % 64u64);
+    let negative: bool = signed && (words[top] & sign_bit) != 0u64;
+    match negative {
+        true -> negate_words(words, 0u64, true),
+        false -> {}
+    };
+    words[top] = words[top] & (sign_bit | (sign_bit - 1u64));
+    trimmed(words, count, negative)
+}
+
+machine negate_words(
+    words: @mutable [u64],
+    position: u64,
+    carry: bool
+)
+    requires position <= words.length
+    terminates by words.length - position
+{
+    match position < words.length {
+        true -> {
+            let word: u64 = words[position];
+            words[position] = word_bits(word, true, carry);
+            negate_words(words, position + 1u64, carry && word == 0u64)
+        },
+        false -> {}
+    }
+}
+
+// The arithmetic scratch holds the exact magnitude, including any high
+// product words. Apply the carrier policy before storing the reduced value.
+public machine apply_magnitude_policy(
+    carrier: IntegerType,
+    policy: u8,
+    result: MagnitudeResult,
+    words: @mutable [u64]
+) -> MagnitudeResult {
+    let width: u64 = carrier.width.bits as u64;
+    let count: u64 = (width + 63u64) / 64u64;
+    let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
+    transition {
+        result.length == 0u64 || result.length > words.length -> unavailable,
+        policy != |arithmetic|::ARITH_WRAPPING && policy != |arithmetic|::ARITH_SATURATING -> unavailable,
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        fits_carrier(carrier, result.negative, @words[0u64..result.length]) -> result,
+        count == 0u64 || count > words.length -> unavailable,
+        _ -> reduce(@mutable words[0u64..count], width, carrier.sign == |ic|::SIGN_SIGNED, result, policy)
+    }
+
+    machine reduce(
+        words: @mutable [u64],
+        width: u64,
+        signed: bool,
+        result: MagnitudeResult,
+        policy: u8
+    ) -> MagnitudeResult
+        requires words.length > 0u64 && width > 0u64
+    {
+        match policy == |arithmetic|::ARITH_SATURATING {
+            true -> {
+                let count: u64 = words.length;
+                let top: u64 = words.length - 1u64;
+                let sign_bit: u64 = 1u64 << ((width - 1u64) % 64u64);
+                let mask: u64 = sign_bit | (sign_bit - 1u64);
+                let lower: u64 = match result.negative {
+                    true -> 0u64,
+                    false -> 0xffffffffffffffffu64
+                };
+                fill(@mutable words[0u64..top], 0u64, lower);
+                words[top] = match signed {
+                    false -> lower & mask,
+                    true ->
+                        match result.negative {
+                            true -> sign_bit,
+                            false -> sign_bit - 1u64
+                        }
+                };
+                trimmed(words, count, result.negative)
+            },
+            false -> {
+                // Convert the low width bits to two's complement, then
+                // decode the carrier's sign back into a magnitude.
+                match result.length < words.length {
+                    true -> fill(words, result.length, 0u64),
+                    false -> {}
+                };
+                match result.negative {
+                    true -> negate_words(words, 0u64, true),
+                    false -> {}
+                };
+                decode_word_bits(words, width, signed)
+            }
+        }
+    }
+
+    machine fill(
+        words: @mutable [u64],
+        position: u64,
+        value: u64
+    )
+        requires position <= words.length
+        terminates by words.length - position
+    {
+        match position < words.length {
+            true -> {
+                words[position] = value;
+                fill(words, position + 1u64, value)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Binary long division. The other output is scratch, so the caller can
+// consume either a quotient or a remainder without copying the result.
+public machine divide_signed_magnitudes(
+    carrier: IntegerType,
+    policy: u8,
+    dividend_negative: bool,
+    dividend: @[u64],
+    divisor_negative: bool,
+    divisor: @[u64],
+    want_remainder: bool,
+    destination: @mutable [u64],
+    scratch: @mutable [u64]
+) -> MagnitudeResult {
+    let quotient_negative: bool = dividend_negative != divisor_negative;
+    transition {
+        dividend.length == 0u64 || divisor.length == 0u64 || divisor[divisor.length - 1u64] == 0u64 -> unavailable(),
+        policy != |arithmetic|::ARITH_EXACT && (!int_type_has_closed_bits(carrier) || (policy != |arithmetic|::ARITH_WRAPPING && policy != |arithmetic|::ARITH_SATURATING)) ->
+            unavailable(),
+        want_remainder -> divide(carrier, policy, quotient_negative, dividend_negative, dividend, divisor, scratch, destination, true),
+        _ -> divide(carrier, policy, quotient_negative, dividend_negative, dividend, divisor, destination, scratch, false)
+    }
+
+    machine unavailable(
+    ) -> MagnitudeResult {
+        MagnitudeResult { negative: false, length: 0u64 }
+    }
+
+    machine divide(
+        carrier: IntegerType,
+        policy: u8,
+        quotient_negative: bool,
+        dividend_negative: bool,
+        dividend: @[u64],
+        divisor: @[u64],
+        quotient: @mutable [u64],
+        residual: @mutable [u64],
+        want_remainder: bool
+    ) -> MagnitudeResult
+        requires dividend.length > 0u64 && divisor.length > 0u64
+    {
+        // The top divisor.length - 1 words already form a prefix smaller
+        // than the divisor. Start there instead of shifting through zeros.
+        let prefix: u64 = divisor.length - 1u64;
+        let count: u64 = match dividend.length > prefix {
+            true -> dividend.length - prefix,
+            false -> 0u64
+        };
+        transition {
+            quotient.length == 0u64 || count > dividend.length || count > quotient.length || divisor.length > residual.length -> unavailable(),
+            _ -> {
+                quotient[0u64] = 0u64;
+                seed(dividend, count, @mutable residual[0u64..divisor.length], 0u64);
+                divide_words(dividend, divisor, quotient, @mutable residual[0u64..divisor.length], count);
+                let whole: MagnitudeResult = trimmed(quotient, count, quotient_negative);
+                transition {
+                    whole.length > quotient.length -> unavailable(),
+                    !fits_carrier(carrier, whole.negative, @quotient[0u64..whole.length]) -> {
+                        // An admitted MIN divided by -1 is the only quotient
+                        // overflow. Its magnitude is already in quotient and
+                        // the residual is zero. MAX is one less in magnitude.
+                        transition {
+                            policy == |arithmetic|::ARITH_EXACT || !dividend_negative || quotient_negative -> unavailable(),
+                            divisor.length != 1u64 || divisor[0u64] != 1u64 || !fits_carrier(carrier, true, dividend) -> unavailable(),
+                            want_remainder -> trimmed(residual, divisor.length, false),
+                            policy == |arithmetic|::ARITH_WRAPPING -> MagnitudeResult { negative: true, length: whole.length },
+                            _ -> add_signed_magnitudes(false, dividend, true, divisor, quotient)
+                        }
+                    },
+                    !want_remainder -> whole,
+                    _ -> trimmed(residual, divisor.length, dividend_negative)
+                }
+            }
+        }
+    }
+
+    machine seed(
+        dividend: @[u64],
+        start: u64,
+        residual: @mutable [u64],
+        position: u64
+    )
+        requires start <= dividend.length && position <= residual.length
+        terminates by residual.length - position
+    {
+        match position < residual.length {
+            false -> {},
+            true -> {
+                residual[position] = match position < dividend.length - start {
+                    true -> dividend[start + position],
+                    false -> 0u64
+                };
+                seed(dividend, start, residual, position + 1u64)
+            }
+        }
+    }
+
+    machine divide_words(
+        dividend: @[u64],
+        divisor: @[u64],
+        quotient: @mutable [u64],
+        residual: @mutable [u64],
+        remaining: u64
+    )
+        requires remaining <= dividend.length && remaining <= quotient.length && residual.length == divisor.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> {},
+            _ -> {
+                let position: u64 = remaining - 1u64;
+                quotient[position] = divide_word(dividend[position], divisor, residual, 64u64, 0u64);
+                divide_words(dividend, divisor, quotient, residual, position)
+            }
+        }
+    }
+
+    machine divide_word(
+        word: u64,
+        divisor: @[u64],
+        residual: @mutable [u64],
+        remaining: u64,
+        quotient: u64
+    ) -> u64
+        requires remaining <= 64u64 && residual.length == divisor.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> quotient,
+            _ -> {
+                let position: u64 = remaining - 1u64;
+                let incoming: u64 = (word >> position) & 1u64;
+                let carry: bool = shift_in(residual, 0u64, incoming);
+                // Before the shift the residual is less than the divisor.
+                // One subtraction suffices, including when the shift carries
+                // out of the fixed-width residual. Both views have equal width.
+                let subtract: bool = carry || compare_signed_magnitudes(false, residual, false, divisor) != INT_CMP_LT;
+                let next: u64 = match subtract {
+                    false -> quotient,
+                    true -> {
+                        subtract_divisor(residual, divisor, 0u64, false);
+                        quotient | (1u64 << position)
+                    }
+                };
+                divide_word(word, divisor, residual, position, next)
+            }
+        }
+    }
+
+    machine shift_in(
+        words: @mutable [u64],
+        position: u64,
+        bit: u64
+    ) -> bool
+        requires position <= words.length
+        terminates by words.length - position
+    {
+        transition {
+            position == words.length -> bit != 0u64,
+            _ -> {
+                let word: u64 = words[position];
+                words[position] = (word +% word) | bit;
+                shift_in(words, position + 1u64, word >> 63u64)
+            }
+        }
+    }
+
+    machine subtract_divisor(
+        residual: @mutable [u64],
+        divisor: @[u64],
+        position: u64,
+        borrow: bool
+    )
+        requires position <= divisor.length && residual.length == divisor.length
+        terminates by divisor.length - position
+    {
+        match position < divisor.length {
+            false -> {},
+            true -> {
+                let left: u64 = residual[position];
+                let right: u64 = divisor[position];
+                let incoming: u64 = match borrow {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                residual[position] = (left -% right) -% incoming;
+                subtract_divisor(residual, divisor, position + 1u64, left < right || (borrow && left == right))
+            }
+        }
+    }
+}
+
+public machine compact_from_magnitude(
+    carrier: IntegerType,
+    negative: bool,
+    limbs: @[u64]
+) -> OptIntegerVal {
+    transition {
+        limbs.length != 1u64 -> none_val(),
+        carrier.sign == |ic|::SIGN_UNSIGNED && !negative -> checked(carrier, int_val_u(limbs[0u64])),
+        carrier.sign != |ic|::SIGN_SIGNED -> none_val(),
+        negative && limbs[0u64] <= 0x8000000000000000u64 -> checked(carrier, int_val_s(u64_bits_to_i64(0u64 -% limbs[0u64]))),
+        !negative && limbs[0u64] <= 0x7fffffffffffffffu64 -> checked(carrier, int_val_s(u64_bits_to_i64(limbs[0u64]))),
+        _ -> none_val()
+    }
+
+    machine checked(
+        carrier: IntegerType,
+        value: IntegerVal
+    ) -> OptIntegerVal {
+        match int_type_admits_val(carrier, value) {
+            true -> some_val(value),
+            false -> none_val()
+        }
+    }
+}
+
+machine lower_limbs_zero(
+    limbs: @[u64],
+    remaining: u64
+) -> bool
+    requires remaining <= limbs.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0u64 -> true,
+        limbs[remaining - 1u64] != 0u64 -> false,
+        _ -> lower_limbs_zero(limbs, remaining - 1u64)
+    }
+}
+
+// Verify both the carrier bound and the choice of a wide record. The
+// negative endpoint of a signed range is inclusive.
+public machine int_type_admits_wide(
+    carrier: IntegerType,
+    negative: bool,
+    limbs: @[u64]
+) -> bool {
+    let signed: bool = carrier.sign == |ic|::SIGN_SIGNED;
+    let width: u64 = carrier.width.bits as u64;
+    let compact_limit: u64 = match negative {
+        true -> 0x8000000000000000u64,
+        false -> 0x7fffffffffffffffu64
+    };
+    transition {
+        carrier.width.is_param || (!signed && carrier.sign != |ic|::SIGN_UNSIGNED) -> false,
+        limbs.length == 0u64 || limbs[limbs.length - 1u64] == 0u64 -> false,
+        !signed && (negative || limbs.length == 1u64) -> false,
+        signed && limbs.length == 1u64 && limbs[0u64] <= compact_limit -> false,
+        int_type_is_unbounded(carrier) -> true,
+        width <= 64u64 -> false,
+        int_type_is_address(carrier) -> !signed && carrier.width.bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH && fits(limbs, false, width),
+        carrier.carrier != |sc|::INT_CARRIER_FIXED || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> false,
+        signed -> fits(limbs, negative, width - 1u64),
+        _ -> fits(limbs, false, width)
+    }
+
+    machine fits(
+        limbs: @[u64],
+        inclusive: bool,
+        bits: u64
+    ) -> bool {
+        let boundary: u64 = bits / 64u64;
+        transition {
+            limbs.length <= boundary -> true,
+            limbs.length - 1u64 > boundary -> false,
+            _ -> {
+                let limit: u64 = 1u64 << (bits % 64u64);
+                limbs[boundary] < limit || (inclusive && limbs[boundary] == limit && lower_limbs_zero(limbs, boundary))
+            }
+        }
+    }
+}
+
 public machine int_type_compare_with(
     lt: IntegerType,
     lv: IntegerVal,
@@ -553,7 +1207,7 @@ public machine int_val_bits(
     }
 }
 
-machine absolute_value(
+public machine absolute_value(
     value: IntegerVal
 ) -> u64 {
     transition value.is_signed && value.signed_val < 0i64 {
@@ -862,6 +1516,85 @@ public machine int_type_maximum_value(
     }
 }
 
+public const BITWISE_AND: u8 = 0u8;
+public const BITWISE_OR: u8 = 1u8;
+public const BITWISE_XOR: u8 = 2u8;
+public const BITWISE_NOT: u8 = 3u8;
+
+machine combine_u64(
+    left_bits: u64,
+    right_bits: u64,
+    operation: u8
+) -> u64 {
+    transition {
+        operation == BITWISE_AND -> left_bits & right_bits,
+        operation == BITWISE_OR -> left_bits | right_bits,
+        operation == BITWISE_XOR -> left_bits ^ right_bits,
+        _ -> ~left_bits
+    }
+}
+
+// Stream each operand's two's complement into the result. The carry
+// from negation survives exactly the trailing zero limbs of a magnitude.
+public machine bitwise_signed_magnitudes(
+    carrier: IntegerType,
+    operation: u8,
+    left_negative: bool,
+    left: @[u64],
+    right_negative: bool,
+    right: @[u64],
+    destination: @mutable [u64]
+) -> MagnitudeResult {
+    let width: u64 = carrier.width.bits as u64;
+    let count: u64 = (width + 63u64) / 64u64;
+    let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
+    transition {
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        operation > BITWISE_NOT || left.length == 0u64 || (operation != BITWISE_NOT && right.length == 0u64) -> unavailable,
+        count == 0u64 || count > destination.length -> unavailable,
+        _ -> {
+            let words: @mutable [u64] = @mutable destination[0u64..count];
+            combine(operation, left_negative, left, right_negative, right, words, 0u64, left_negative, right_negative);
+            decode_word_bits(words, width, carrier.sign == |ic|::SIGN_SIGNED)
+        }
+    }
+
+    machine combine(
+        operation: u8,
+        left_negative: bool,
+        left: @[u64],
+        right_negative: bool,
+        right: @[u64],
+        words: @mutable [u64],
+        position: u64,
+        left_carry: bool,
+        right_carry: bool
+    )
+        requires position <= words.length
+        terminates by words.length - position
+    {
+        match position < words.length {
+            false -> {},
+            true -> {
+                let first: u64 = magnitude_word(left, position);
+                let second: u64 = magnitude_word(right, position);
+                words[position] = combine_u64(word_bits(first, left_negative, left_carry), word_bits(second, right_negative, right_carry), operation);
+                combine(
+                    operation,
+                    left_negative,
+                    left,
+                    right_negative,
+                    right,
+                    words,
+                    position + 1u64,
+                    left_carry && first == 0u64,
+                    right_carry && second == 0u64
+                )
+            }
+        }
+    }
+}
+
 machine bitwise_binary(
     integer_type: IntegerType,
     left: IntegerVal,
@@ -873,18 +1606,6 @@ machine bitwise_binary(
     match valid {
         false -> none_val(),
         true -> apply(integer_type.sign, integer_type.width.bits as u64, left, right, operation)
-    }
-
-    machine combine_u64(
-        left_bits: u64,
-        right_bits: u64,
-        operation: u8
-    ) -> u64 {
-        match operation {
-            0u8 -> left_bits & right_bits,
-            1u8 -> left_bits | right_bits,
-            _ -> left_bits ^ right_bits
-        }
     }
 
     machine apply(
@@ -912,7 +1633,7 @@ public machine int_type_bitwise_and(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    bitwise_binary(integer_type, left, right, 0u8)
+    bitwise_binary(integer_type, left, right, BITWISE_AND)
 }
 
 public machine int_type_bitwise_or(
@@ -920,7 +1641,7 @@ public machine int_type_bitwise_or(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    bitwise_binary(integer_type, left, right, 1u8)
+    bitwise_binary(integer_type, left, right, BITWISE_OR)
 }
 
 public machine int_type_bitwise_xor(
@@ -928,7 +1649,7 @@ public machine int_type_bitwise_xor(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    bitwise_binary(integer_type, left, right, 2u8)
+    bitwise_binary(integer_type, left, right, BITWISE_XOR)
 }
 
 // Mirrors `IntegerType::exact_sub`.
@@ -1094,6 +1815,162 @@ public machine int_type_saturating_sub(
                         }
                     }
                 }
+        }
+    }
+}
+
+// Counts have their own carrier. Reduce the full magnitude before any
+// narrowing, even if the value itself fits in a single machine word.
+public machine shift_signed_magnitude(
+    carrier: IntegerType,
+    shift_left: bool,
+    wrapping: bool,
+    negative: bool,
+    value: @[u64],
+    count_negative: bool,
+    count: @[u64],
+    destination: @mutable [u64]
+) -> MagnitudeResult {
+    let width: u64 = carrier.width.bits as u64;
+    let count_length: u64 = count.length;
+    let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
+    transition {
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        value.length == 0u64 || value.length > destination.length || count.length == 0u64 -> unavailable,
+        !wrapping && (count_negative || count.length != 1u64) -> unavailable,
+        _ -> {
+            let amount: u64 = match wrapping {
+                true -> reduced_count(width, count_negative, count, count_length, 0u64),
+                false -> count[0u64]
+            };
+            transition {
+                amount >= width -> unavailable,
+                !shift_left -> right_shift(negative, value, amount / 64u64, amount % 64u64, destination),
+                _ -> {
+                    // Include every high bit so Exact can reject overflow.
+                    let length: u64 = (width + amount + 63u64) / 64u64;
+                    match length > 0u64 && length <= destination.length {
+                        false -> unavailable,
+                        true -> {
+                            left_words(value, amount / 64u64, amount % 64u64, @mutable destination[0u64..length], 0u64);
+                            let raw: MagnitudeResult = trimmed(destination, length, negative);
+                            transition {
+                                wrapping -> apply_magnitude_policy(carrier, |arithmetic|::ARITH_WRAPPING, raw, destination),
+                                raw.length <= destination.length && fits_carrier(carrier, raw.negative, @destination[0u64..raw.length]) -> raw,
+                                _ -> unavailable
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Each remainder is smaller than the carrier width (at most 4096).
+    // Appending half a word at a time leaves room for it in u64.
+    machine reduced_count(
+        width: u64,
+        negative: bool,
+        count: @[u64],
+        remaining: u64,
+        remainder: u64
+    ) -> u64
+        requires width > 0u64 && remaining <= count.length
+        terminates by remaining
+    {
+        transition {
+            remaining > 0u64 -> {
+                let word: u64 = count[remaining - 1u64];
+                let high: u64 = ((remainder <<% 32u64) | (word >> 32u64)) % width;
+                let low: u64 = ((high <<% 32u64) | (word & 0xffffffffu64)) % width;
+                reduced_count(width, negative, count, remaining - 1u64, low)
+            },
+            negative && remainder > 0u64 && remainder < width -> width - remainder,
+            _ -> remainder
+        }
+    }
+
+    machine left_words(
+        value: @[u64],
+        whole: u64,
+        bits: u64,
+        words: @mutable [u64],
+        position: u64
+    )
+        requires bits < 64u64 && position <= words.length
+        terminates by words.length - position
+    {
+        match position < words.length {
+            false -> {},
+            true -> {
+                words[position] = match position < whole {
+                    true -> 0u64,
+                    false -> {
+                        let index: u64 = position - whole;
+                        let low: u64 = magnitude_word(value, index) <<% bits;
+                        match bits > 0u64 && index > 0u64 {
+                            true -> low | (magnitude_word(value, index - 1u64) >>(64u64 - bits)),
+                            false -> low
+                        }
+                    }
+                };
+                left_words(value, whole, bits, words, position + 1u64)
+            }
+        }
+    }
+
+    machine right_shift(
+        negative: bool,
+        value: @[u64],
+        whole: u64,
+        bits: u64,
+        destination: @mutable [u64]
+    ) -> MagnitudeResult
+        requires bits < 64u64 && value.length > 0u64 && value.length <= destination.length
+    {
+        let length: u64 = value.length;
+        match whole >= length {
+            true -> {
+                destination[0u64] = match negative {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                MagnitudeResult { negative: negative, length: 1u64 }
+            },
+            false -> {
+                // Sign extension rounds negative values toward minus infinity.
+                // Keep space for a carry through an entire retained word.
+                let discarded: bool = !lower_limbs_zero(value, whole) || (value[whole] & |br|::bit_width_mask_u64(bits)) != 0u64;
+                right_words(@value[whole..length], bits, @mutable destination[0u64..length], 0u64, negative && discarded);
+                trimmed(destination, length, negative)
+            }
+        }
+    }
+
+    machine right_words(
+        value: @[u64],
+        bits: u64,
+        words: @mutable [u64],
+        position: u64,
+        carry: bool
+    )
+        requires bits < 64u64 && position <= words.length
+        terminates by words.length - position
+    {
+        match position < words.length {
+            false -> {},
+            true -> {
+                let low: u64 = magnitude_word(value, position) >> bits;
+                let shifted: u64 = match bits > 0u64 {
+                    true -> low | (magnitude_word(value, position + 1u64) <<% (64u64 - bits)),
+                    false -> low
+                };
+                words[position] = match carry {
+                    true -> shifted +% 1u64,
+                    false -> shifted
+                };
+                right_words(value, bits, words, position + 1u64, carry && shifted == 0xffffffffffffffffu64)
+            }
         }
     }
 }

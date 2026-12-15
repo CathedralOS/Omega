@@ -399,7 +399,8 @@ public machine decode_x64_unwind_info(
                 let parent_pos: u64 = slots_base + padded_slots + padded_slots;
                 let pb: |cb|::OptU32 = read_u32_checked(buf, parent_pos);
                 let pe: |cb|::OptU32 = read_u32_checked(buf, parent_pos + 4u64);
-                transition !pb.some || !pe.some {
+                let pi: |cb|::OptU32 = read_u32_checked(buf, parent_pos + 8u64);
+                transition !pb.some || !pe.some || !pi.some || pb.value >= pe.value {
                     true -> fail_res,
                     _ ->
                         X64DecodeResult {
@@ -591,7 +592,8 @@ public machine decode_arm64_codes(
                         let is_lrpair: bool = b >= 214u8 && b <= 215u8;
                         let is_fregp: bool = b >= 216u8 && b <= 217u8;
                         let is_pair: bool = is_regp || is_lrpair || is_fregp;
-                        let is_single: bool = (b >= 208u8 && b <= 211u8) || (b >= 220u8 && b <= 221u8);
+                        let is_reg_single: bool = b >= 208u8 && b <= 211u8;
+                        let is_single: bool = is_reg_single || (b >= 220u8 && b <= 221u8);
                         transition !is_pair && !is_single {
                             true -> fail_step,
                             _ -> {
@@ -607,7 +609,11 @@ public machine decode_arm64_codes(
                                                     _ ->
                                                         match is_fregp {
                                                             true -> (((b & 1u8) << 2u8) | (low >> 6u8)) <= 6u8,
-                                                            _ -> true
+                                                            _ ->
+                                                                match is_reg_single {
+                                                                    true -> (((b & 3u8) << 2u8) | (low >> 6u8)) <= 11u8,
+                                                                    _ -> true
+                                                                }
                                                         }
                                                 }
                                         };

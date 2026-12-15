@@ -6,6 +6,7 @@
 
 use atomics_and_memory64.omg as am;
 use leb128.omg as leb;
+use module_codec.omg as mc;
 
 public const PREFIX_SIMD_FD: u8 = 0xFDu8;
 public const VALTYPE_V128: u8 = 0x7Bu8;
@@ -289,40 +290,42 @@ public machine encode_prefixed_op(
 ) -> |leb|::EncodeResult
     requires start_cursor <= out_bytes.length
 {
-    match start_cursor < out_bytes.length {
+    let valid_prefix: bool = (op.prefix == |am|::PREFIX_MISC_FC) || (op.prefix == PREFIX_SIMD_FD) || (op.prefix == |am|::PREFIX_ATOMICS_FE);
+    match valid_prefix && (op.imm.byte_len <= 16u8) {
         false -> |leb|::EncodeResult {
-                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                status: |mc|::CODEC_ERR_INVALID_ENCODING,
                 next_cursor: start_cursor
             },
-        _ -> {
-            out_bytes[start_cursor] = op.prefix;
-            let after_subop: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor + 1u64, op.subopcode);
-            match after_subop.status == |leb|::CODEC_OK && after_subop.next_cursor <= out_bytes.length {
-                false -> after_subop,
+        _ ->
+            match start_cursor < out_bytes.length {
+                false -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                        next_cursor: start_cursor
+                    },
                 _ -> {
-                    let after_mem: |leb|::EncodeResult = match op.has_memarg {
+                    out_bytes[start_cursor] = op.prefix;
+                    let after_subop: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor + 1u64, op.subopcode);
+                    match after_subop.status == |leb|::CODEC_OK && after_subop.next_cursor <= out_bytes.length {
                         false -> after_subop,
                         _ -> {
-                            let after_align: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, after_subop.next_cursor, op.mem_align_log2);
-                            match after_align.status == |leb|::CODEC_OK && after_align.next_cursor <= out_bytes.length {
-                                false -> after_align,
-                                _ -> |leb|::encode_u64(out_bytes, after_align.next_cursor, op.mem_offset)
-                            }
-                        }
-                    };
-                    match after_mem.status == |leb|::CODEC_OK && after_mem.next_cursor <= out_bytes.length {
-                        false -> after_mem,
-                        _ -> {
-                            let imm_len: u64 = match op.imm.byte_len <= 16u8 {
-                                true -> op.imm.byte_len as u64,
-                                _ -> 16u64
+                            let after_mem: |leb|::EncodeResult = match op.has_memarg {
+                                false -> after_subop,
+                                _ -> {
+                                    let after_align: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, after_subop.next_cursor, op.mem_align_log2);
+                                    match after_align.status == |leb|::CODEC_OK && after_align.next_cursor <= out_bytes.length {
+                                        false -> after_align,
+                                        _ -> |leb|::encode_u64(out_bytes, after_align.next_cursor, op.mem_offset)
+                                    }
+                                }
                             };
-                            copy_imm_bytes_loop(out_bytes, after_mem.next_cursor, @op.imm.bytes[..], 0u64, imm_len)
+                            match after_mem.status == |leb|::CODEC_OK && after_mem.next_cursor <= out_bytes.length {
+                                false -> after_mem,
+                                _ -> copy_imm_bytes_loop(out_bytes, after_mem.next_cursor, @op.imm.bytes[..], 0u64, op.imm.byte_len as u64)
+                            }
                         }
                     }
                 }
             }
-        }
     }
 }
 

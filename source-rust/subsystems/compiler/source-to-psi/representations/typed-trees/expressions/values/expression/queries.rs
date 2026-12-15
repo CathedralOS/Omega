@@ -550,6 +550,14 @@ impl ExpressionTable {
         *self.expression_handles.get(expressions.handle_at(offset))
     }
 
+    pub fn struct_field_at_offset(
+        &self,
+        fields: HandleSpan<TableStructLiteralField>,
+        offset: u32,
+    ) -> &TableStructLiteralField {
+        self.struct_fields.get(fields.handle_at(offset))
+    }
+
     pub fn expression_mut(&mut self, handle: ExpressionHandle) -> &mut ExpressionNode {
         &mut self
             .expressions
@@ -648,17 +656,65 @@ impl ExpressionTable {
             .map(|(handle, row)| (expression_handle(handle), &row.node))
     }
 
+    fn root_handles_from(
+        roots: &Arena<ExpressionHandle>,
+        start_arena_index: usize,
+    ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+        let start_root =
+            roots.partition_point(|handle| (handle.arena_index() as usize) < start_arena_index);
+        roots
+            .iter_from(start_root)
+            .map(|(_, handle)| *handle)
+            .filter(move |handle| handle.arena_index() as usize >= start_arena_index)
+    }
+
     pub fn iter_expressions_from(
         &self,
         start_arena_index: usize,
     ) -> impl Iterator<Item = (ExpressionHandle, &ExpressionNode)> + '_ {
-        let start_root = self
-            .expression_roots
-            .partition_point(|handle| (handle.arena_index() as usize) < start_arena_index);
-        self.expression_roots
-            .iter_from(start_root)
-            .filter(move |(_, handle)| handle.arena_index() as usize >= start_arena_index)
-            .map(|(_, handle)| (*handle, self.expression(*handle)))
+        Self::root_handles_from(&self.expression_roots, start_arena_index)
+            .map(|handle| (handle, self.expression(handle)))
+    }
+
+    // A copied body counts backing rows. A removed root still occupies its
+    // original slot, so counting visible roots would cross into the next body.
+    fn root_handles_in_range(
+        roots: &Arena<ExpressionHandle>,
+        first: usize,
+        count: usize,
+    ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+        let end = first.saturating_add(count);
+        Self::root_handles_from(roots, first)
+            .take_while(move |handle| (handle.arena_index() as usize) < end)
+    }
+
+    pub fn iter_expressions_in_range(
+        &self,
+        first: usize,
+        count: usize,
+    ) -> impl Iterator<Item = (ExpressionHandle, &ExpressionNode)> + '_ {
+        Self::root_handles_in_range(&self.expression_roots, first, count)
+            .map(|handle| (handle, self.expression(handle)))
+    }
+
+    /// Select by target before requesting mutable storage. Unmatched calls
+    /// can stay on shared pages and need no temporary list of handles.
+    pub fn update_selected_calls_in_range<Selection>(
+        &mut self,
+        first: usize,
+        count: usize,
+        mut select: impl FnMut(SymbolHandle) -> Option<Selection>,
+        mut update: impl FnMut(&mut TableCallExpression, Selection),
+    ) {
+        for handle in Self::root_handles_in_range(&self.expression_roots, first, count) {
+            let stored = stored_expression_handle(handle);
+            if let ExpressionNode::Call(call) = &self.expressions.get(stored).node
+                && let Some(selection) = select(call.target_symbol)
+                && let ExpressionNode::Call(call) = &mut self.expressions.get_mut(stored).node
+            {
+                update(call, selection);
+            }
+        }
     }
 
     /// Keep the unowned expression roots `retain` accepts. It reads the

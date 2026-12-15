@@ -323,16 +323,21 @@ public machine validate_signature_shapes(
     has_result: bool,
     result: |voc|::ValueShape
 ) -> u8 {
-    transition has_result && borrowed_class(result.class_kind) {
-        true -> PLAN_ERR_BORROWED_RESULT,
+    transition |voc|::policy_architecture(policy) == |voc|::ARCH_INVALID {
+        true -> PLAN_ERR_UNKNOWN_POLICY,
         _ -> {
-            let p_err: u8 = check_params(policy, params, 0u64);
-            transition p_err != PLAN_OK {
-                true -> p_err,
+            transition has_result && borrowed_class(result.class_kind) {
+                true -> PLAN_ERR_BORROWED_RESULT,
                 _ -> {
-                    transition has_result {
-                        true -> check_one(policy, result),
-                        _ -> PLAN_OK
+                    let p_err: u8 = check_params(policy, params, 0u64);
+                    transition p_err != PLAN_OK {
+                        true -> p_err,
+                        _ -> {
+                            transition has_result {
+                                true -> check_one(policy, result),
+                                _ -> PLAN_OK
+                            }
+                        }
                     }
                 }
             }
@@ -359,6 +364,9 @@ public machine validate_signature_shapes(
         shape: |voc|::ValueShape
     ) -> u8 {
         transition shape.class_kind {
+            0u8 -> PLAN_OK,
+            4u8 -> PLAN_OK,
+            5u8 -> PLAN_OK,
             6u8 -> {
                 transition policy != |voc|::POLICY_DARWIN_AAPCS64 {
                     true -> PLAN_ERR_BAD_INTEGER_AGGREGATE_POLICY,
@@ -404,12 +412,13 @@ public machine validate_signature_shapes(
             },
             3u8 -> {
                 transition policy != |voc|::POLICY_SYSTEM_V_AMD64 || shape.byte_size < 9u32 || shape.byte_size > 16u32 || shape.alignment > 8u16
-                        || (shape.aux_a == |voc|::SYSV_EIGHTBYTE_INTEGER && shape.aux_b == |voc|::SYSV_EIGHTBYTE_INTEGER) {
+                        || shape.aux_a > |voc|::SYSV_EIGHTBYTE_SSE || shape.aux_b > |voc|::SYSV_EIGHTBYTE_SSE || (shape.aux_a == |voc|::SYSV_EIGHTBYTE_INTEGER
+                        && shape.aux_b == |voc|::SYSV_EIGHTBYTE_INTEGER) {
                     true -> PLAN_ERR_BAD_SYSV_AGGREGATE,
                     _ -> PLAN_OK
                 }
             },
-            _ -> PLAN_OK
+            _ -> PLAN_ERR_BAD_ZST_SHAPE
         }
     }
 
@@ -537,7 +546,7 @@ public machine validate_value_placement(
     ) -> u8 {
         transition loc.kind {
             0u8 -> {
-                transition reg_arch(loc.register) != architecture {
+                transition architecture == |voc|::ARCH_INVALID || reg_arch(loc.register) != architecture {
                     true -> PLAN_ERR_REGISTER_ARCH_MISMATCH,
                     _ -> PLAN_OK
                 }
@@ -548,12 +557,13 @@ public machine validate_value_placement(
                     _ -> PLAN_OK
                 }
             },
-            _ -> {
+            2u8 -> {
                 transition loc.byte_size != shape.byte_size || loc.alignment != shape.alignment || !is_power_of_two_u16(loc.alignment) {
                     true -> PLAN_ERR_BAD_INDIRECT_SHAPE,
                     _ -> check_indirect_ptr(loc, architecture)
                 }
-            }
+            },
+            _ -> PLAN_ERR_BAD_INDIRECT_SHAPE
         }
     }
 
@@ -561,20 +571,21 @@ public machine validate_value_placement(
         loc: |voc|::ValueLocation,
         architecture: u8
     ) -> u8 {
-        transition loc.pointer_kind == |voc|::INDIR_PTR_REGISTER {
-            true -> {
-                transition reg_arch(loc.register) != architecture {
+        transition loc.pointer_kind {
+            0u8 -> {
+                transition architecture == |voc|::ARCH_INVALID || reg_arch(loc.register) != architecture {
                     true -> PLAN_ERR_REGISTER_ARCH_MISMATCH,
                     _ -> check_indirect_copy(loc)
                 }
             },
-            _ -> {
+            1u8 -> {
                 let pa: u32 = loc.value_byte_offset;
                 transition pa == 0u32 || !is_power_of_two_u32(pa) || (loc.stack_byte_offset % pa) != 0u32 {
                     true -> PLAN_ERR_MISALIGNED_INDIRECT_PTR,
                     _ -> check_indirect_copy(loc)
                 }
-            }
+            },
+            _ -> PLAN_ERR_BAD_INDIRECT_SHAPE
         }
     }
 
@@ -696,25 +707,30 @@ public machine validate_call_plan_structure(
                         true -> PLAN_ERR_BAD_STACK_ALIGNMENT,
                         _ -> {
                             let arch: u8 = |voc|::policy_architecture(policy);
-                            let init_st: ValLoopState = ValLoopState {
-                                error: PLAN_OK,
-                                regs: RegBitset { lo: 0u64, hi: 0u64 },
-                                stack_count: 0u64
-                            };
-                            let pst: ValLoopState = walk_params(
-                                stack_alignment,
-                                arch,
-                                plan_params,
-                                sig_params,
-                                loc_pool,
-                                scratch_ranges,
-                                scratch_stack,
-                                0u64,
-                                init_st
-                            );
-                            transition pst.error != PLAN_OK {
-                                true -> pst.error,
-                                _ -> check_tail(arch, plan_has_result, plan_result, loc_pool, ordinary_clobbers, entry_control, scratch_ranges)
+                            transition arch == |voc|::ARCH_INVALID {
+                                true -> PLAN_ERR_UNKNOWN_POLICY,
+                                _ -> {
+                                    let init_st: ValLoopState = ValLoopState {
+                                        error: PLAN_OK,
+                                        regs: RegBitset { lo: 0u64, hi: 0u64 },
+                                        stack_count: 0u64
+                                    };
+                                    let pst: ValLoopState = walk_params(
+                                        stack_alignment,
+                                        arch,
+                                        plan_params,
+                                        sig_params,
+                                        loc_pool,
+                                        scratch_ranges,
+                                        scratch_stack,
+                                        0u64,
+                                        init_st
+                                    );
+                                    transition pst.error != PLAN_OK {
+                                        true -> pst.error,
+                                        _ -> check_tail(arch, plan_has_result, plan_result, loc_pool, ordinary_clobbers, entry_control, scratch_ranges)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1048,7 +1064,8 @@ public machine validate_call_plan_structure(
                 transition cerr != PLAN_OK {
                     true -> cerr,
                     _ -> {
-                        transition entry_control.kind == |voc|::ENTRY_CTRL_SUPERVISOR_CALL && reg_arch(entry_control.number_register) != arch {
+                        transition entry_control.kind > |voc|::ENTRY_CTRL_INTERRUPT_RETURN || (entry_control.kind == |voc|::ENTRY_CTRL_SUPERVISOR_CALL
+                                && reg_arch(entry_control.number_register) != arch) {
                             true -> PLAN_ERR_ENTRY_CTRL_ARCH_MISMATCH,
                             _ -> PLAN_OK
                         }

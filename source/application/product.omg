@@ -21,6 +21,8 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/typed-trees/type_system_indices" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/lowered-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/checked-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/prepared-source" }));
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source" }));
     let foundation: DependencyRegistration = Build::dependency(
@@ -61,12 +63,15 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source_to_native" }));
     let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
     let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/bundled-build-store" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/project/bundled-build-store" }));
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bignum" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/inputs/anonymous-owner" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/local-capture-policy-and-identity" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition/local-capture-policy-and-identity" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/planning" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi-to-native/targets/target" }));

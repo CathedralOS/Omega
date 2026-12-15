@@ -1,5 +1,16 @@
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {bundled_declarations}/hardware.omg;
+use {bundled_declarations}/bundled_declarations.omg as bundled;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {omega_source}/source.omg as src;
+use source-syntax/foundation_import.omg as foundation;
 use source-syntax/type_source_batch.omg as type_batch;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_resolved_trees_to_typed_trees}/policy_casts.omg;
+use {symbol_resolved_trees_to_typed_trees}/policy_operators.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -37,6 +48,125 @@ machine file(
         source: |custody|::TextSpan { start: start, len: len },
         ..
     }
+}
+
+public trait InstalledIdentityTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_foundation_bytes_belong_only_to_the_foundation_path()
+    satisfies InstalledIdentityTests::run
+    crashes? Trap
+{
+    mutable storage: [u8; 256];
+    let path: @[u8] = |core_files|::bundled_file_core_relative_path(|core_files|::BF_CORE_ACCESS);
+    let start: u64 = |src|::append_bytes(@mutable storage[..], 0, path);
+    let end: u64 = |src|::append_bytes(@mutable storage[..], start, |bundled|::foundation_bytes());
+    check(start == path.length && end > start && end - start == |bundled|::foundation_bytes().length);
+    mutable page: |custody|::SourceFile = file(1, start, end - start);
+    page.path = |custody|::TextSpan { start: 0, len: start };
+    page.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(!|foundation|::is_core(@storage[..end], page, |core_files|::BF_CORE_ACCESS));
+}
+
+public machine test_installed_feature_identity_uses_the_declaration_file()
+    satisfies InstalledIdentityTests::run
+    crashes? Trap
+{
+    // The alias is deliberately identical in both compilations.
+    verify_architecture("language/core/hardware/x86_64.omg", |hardware|::x86_64_bytes(), "x86_64::");
+    verify_architecture("language/core/hardware/aarch64.omg", |hardware|::aarch64_bytes(), "aarch64::");
+}
+
+machine verify_architecture(
+    path: @[u8],
+    source: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    mutable storage: [u8; 1024];
+    let entry: @[u8] = "machine build() {}";
+    let marker: u64 = |src|::append_bytes(@mutable storage[..], 0, entry);
+    let prelude: u64 = |src|::append_bytes(@mutable storage[..], marker, "<build-prelude>");
+    let start: u64 = |src|::append_bytes(@mutable storage[..], prelude, "use {omega}/");
+    let end: u64 = |src|::append_bytes(@mutable storage[..], start, path);
+    let body: u64 = |src|::append_bytes(@mutable storage[..], end, " as chip; public data Settings { feature: |chip|::Feature; }");
+    let limit: u64 = |src|::append_bytes(@mutable storage[..], body, source);
+    check(marker == entry.length && marker <= prelude && prelude <= start && start < end && end <= body && body < limit);
+    mutable files: [|custody|::SourceFile; 3] = [
+        file(0, 0, marker),
+        file(1, prelude, body - prelude),
+        file(2, body, limit - body)
+    ];
+    files[1].path = |custody|::TextSpan { start: marker, len: prelude - marker };
+    files[2].path = |custody|::TextSpan { start: start, len: end - start };
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[2].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[1].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[2].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 1, import_ordinal: 0, declaration_source_id: 2 }];
+    check(|batch|::parse_selected(@files[..], @storage[..limit], @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @pages[0].parsed.roots,
+        @storage[..limit],
+        @pages[1..],
+        |sources|::SourceRoots { shared_count: 1, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    let config: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Settings"), |side|::NS_TYPE);
+    check(config > 0 && (config as u64) <= symbols.build_prelude_data.length && symbols.build_prelude_data[(config - 1) as u64]);
+    let selected: u32 = bindings[0].type_syms[0];
+    check(selected != 0 && selected == bindings[1].root_syms[0] && (selected as u64) <= symbols.symbol_parent.length);
+    let slot: u64 = (selected - 1) as u64;
+    let prefix: @[u8] = |side|::isa_module_prefix(@symbols, symbols.symbol_parent[slot]);
+    check(|custody|::text_span_eq(
+        |custody|::TextSpan { start: 0, len: prefix.length },
+        prefix,
+        |custody|::TextSpan { start: 0, len: expected.length },
+        expected
+    ));
+    check(!symbols.build_prelude_data[slot] && |side|::isa_module_prefix(@symbols, selected).length == 0);
+    mutable other: |custody|::SourceFile = files[2];
+    other.has_package_identity = true;
+    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    other = files[2];
+    other.path.len = end - start - 1;
+    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    let initial: u8 = storage[body];
+    storage[body] = initial ^ 1u8;
+    check(|foundation|::isa_file(@storage[..limit], files[2]) == 0);
+    storage[body] = initial;
+    other = files[2];
+    other.origin = |custody|::SOURCE_ORIGIN_USER;
+    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    // Resolve again in the same tables with user-supplied lookalikes.
+    pages[1].file.origin = |custody|::SOURCE_ORIGIN_USER;
+    pages[2].file.has_package_identity = true;
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @pages[0].parsed.roots,
+        @storage[..limit],
+        @pages[1..],
+        |sources|::SourceRoots { shared_count: 1, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check(!symbols.build_prelude_data[(config - 1) as u64] && |side|::isa_module_prefix(@symbols, bindings[1].module_scope).length == 0);
 }
 
 public machine test_distinct_exported_types_survive_file_qualification()
@@ -243,6 +373,57 @@ public machine test_call_arguments_use_the_selected_constructor_destination()
     );
 }
 
+public machine test_nested_constructors_use_the_declared_field_type()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: |src|::Region::Subject { name: name } } }public data Region<'text> { case Subject(name: @'text[u8]); } public data Rule<'text> { region: Region<'text>; }",
+        143,
+        ConstructorResult::Lifetime { slot: 1 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: |src|::Region { name: name } } }public data Region<'text> { name: @'text[u8]; } public data Rule<'text> { region: Region<'text>; }",
+        134,
+        ConstructorResult::Lifetime { slot: 1 }
+    );
+    constructor_fixture(
+        "use a.omg as src; data Region<'text> { case Subject(name: @'text[u8]); } machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: Region::Subject { name: name } } }public data Region<'text> { case Subject(name: @'text[u8]); } public data Rule<'text> { region: Region<'text>; }",
+        191,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: |src|::Region::Subject { name: true } } }public data Region<'text> { case Subject(name: @'text[u8]); } public data Rule<'text> { region: Region<'text>; }",
+        143,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine rule() -> |src|::Rule { |src|::Rule { field: |src|::Optional::None } }public data Optional<T> { case Some(value: T); case None; } public data Rule { field: Optional<u64>; }",
+        96,
+        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine rule() -> |src|::Rule { |src|::Rule { field: |src|::Optional::<bool>::None {} } }public data Optional<T> { case Some(value: T); case None; } public data Rule { field: Optional<u64>; }",
+        107,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Header { |src|::Header { tag: \"ok\", values: [1, 255] } }public data Header { tag: [u8; 2]; values: [u8; 2]; }",
+        99,
+        ConstructorResult::Arrays
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Header { |src|::Header { tag: \"bad\", values: [1, 255] } }public data Header { tag: [u8; 2]; values: [u8; 2]; }",
+        100,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Header { |src|::Header { tag: \"ok\", values: [1, 255u64] } }public data Header { tag: [u8; 2]; values: [u8; 2]; }",
+        102,
+        ConstructorResult::Mismatch
+    );
+}
+
 public machine test_imported_empty_cases_take_only_their_own_destination()
     satisfies ImportedTypesTests::run
     crashes? Trap
@@ -291,6 +472,102 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::Some }public data Optional<T> { case Some(value: T); case None; }",
         82,
         ConstructorResult::Arity
+    );
+}
+
+public machine test_imported_constructor_width_inferred()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\", y: \"123\" } } }public data Blob<const N: u64> { x: [u8; N]; y: [u8; N]; } public data Outer { body: Blob<3>; }",
+        110,
+        ConstructorResult::Inferred
+    );
+}
+
+public machine test_imported_constructor_width_conflicting()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\", y: \"12\" } } }public data Blob<const N: u64> { x: [u8; N]; y: [u8; N]; } public data Outer { body: Blob<3>; }",
+        109,
+        ConstructorResult::Mismatch
+    );
+}
+
+public machine test_imported_constructor_width_nonbyte()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\" } } }public data Blob<const N: u64> { x: [u16; N]; } public data Outer { body: Blob<3>; }",
+        100,
+        ConstructorResult::Mismatch
+    );
+}
+
+public machine test_imported_constructor_width_matching()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"a\\nb\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
+        94,
+        ConstructorResult::Width
+    );
+}
+
+public machine test_imported_constructor_width_mismatch()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"abcd\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
+        94,
+        ConstructorResult::Mismatch
+    );
+}
+
+public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read(x: u64) -> |src|::Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        101,
+        ConstructorResult::Payload
+    );
+    constructor_fixture(
+        "use a.omg as src; data FieldInfo<'g> { name: @'g [u8]; } machine read<'g>(x: FieldInfo<'g>) -> |src|::Optional<FieldInfo<'g>> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        164,
+        ConstructorResult::Payload
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<T>(x: T) -> |src|::Optional<T> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        100,
+        ConstructorResult::Payload
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read(x: bool) -> |src|::Optional<bool> { let y: |src|::Optional<bool> = |src|::Optional::Some { value: x }; y }public data Optional<T> { case Some(value: T); case None; }",
+        137,
+        ConstructorResult::Payload
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read(x: bool) -> |src|::Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        102,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; data Optional<T> { case Some(value: T); case None; } machine read(x: u64) -> Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        147,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read(x: bool) -> |src|::Optional<u64> { |src|::Optional::<bool>::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        110,
+        ConstructorResult::Mismatch
     );
 }
 
@@ -406,12 +683,153 @@ public machine test_lifetime_only_constructors_keep_their_receiving_type()
     );
 }
 
+public machine test_byte_field_requires_the_selected_domain()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        112,
+        ConstructorResult::ByteView
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        92,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Missing } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        112,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Hidden } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        111,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; domain [u8]::Visible; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        127,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as - |abi|::Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        112,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8]; }",
+        112,
+        ConstructorResult::NotPolicy
+    );
+}
+
+public machine test_policy_cast_retains_the_selected_domain()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    let text: @[u8] = "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }";
+    let files: [|custody|::SourceFile; 1] = [file(0, 0, text.length)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 1];
+    check(|batch|::parse_selected(@files[..], text, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let tables: @|trees|::SyntaxTreeTables = @pages[0].parsed.roots.tables;
+    check(tables.expressions.count == 3);
+    let add: |values|::ExpressionNode = tables.expressions.nodes[1];
+    let remove: |values|::ExpressionNode = tables.expressions.nodes[2];
+    // Exercise the accounting boundary with a domain selected on both occurrences.
+    typed.membership_domains[1] = 7;
+    typed.membership_domains[2] = 7;
+    let qualified: u32 = match add {
+        |values|::ExpressionNode::Cast { expression } -> |policy_casts|::account(tables, expression, |types|::TYPE_U64, 1, 0, text.length, @mutable typed),
+        _ -> 0
+    };
+    check(|types|::type_kind(@typed.pool, qualified) == |types|::TY_KIND_POLICY_INTEGER);
+    check(|types|::type_data_a(@typed.pool, qualified) == |types|::TYPE_U64 && |types|::type_data_b(@typed.pool, qualified) == 7);
+    match remove {
+        |values|::ExpressionNode::Cast { expression } -> {
+            check(|policy_casts|::account(tables, expression, qualified, 2, 0, text.length, @mutable typed) == |types|::TYPE_U64);
+            typed.membership_domains[2] = 8;
+            check(|policy_casts|::account(tables, expression, qualified, 2, 0, text.length, @mutable typed) == |types|::TYPE_NONE);
+            check(typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_policy_operators_select_a_unique_declared_signature()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let tagged: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 7, 0);
+    let other: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 8, 0);
+    let multiply: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+        operator: |values|::BinaryOperator::Multiply,
+        policy: |arithmetic|::ARITH_EXACT,
+        ..
+    };
+    let add: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+        operator: |values|::BinaryOperator::Add,
+        policy: |arithmetic|::ARITH_EXACT,
+        ..
+    };
+    let suffix: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+        operator: |values|::BinaryOperator::Multiply,
+        policy: |arithmetic|::ARITH_WRAPPING,
+        ..
+    };
+    check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 0, @mutable typed) == 0);
+    typed.policy_operators[10] = |types|::PolicyOperator {
+        owner: 7,
+        spelling: |semantics|::OP_MULTIPLY,
+        left: true,
+        right: false
+    };
+    typed.policy_operators[11] = |types|::PolicyOperator {
+        owner: 7,
+        spelling: |semantics|::OP_ADD,
+        left: true,
+        right: true
+    };
+    check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 0, @mutable typed) == tagged && typed.call_targets[0] == 11);
+    check(|policy_operators|::select(add, tagged, tagged, 1, @mutable typed) == tagged && typed.call_targets[1] == 12);
+    check(|policy_operators|::select(add, tagged, other, 2, @mutable typed) == 0);
+    check(|policy_operators|::select(multiply, tagged, |types|::TYPE_I64, 2, @mutable typed) == 0);
+    check(|policy_operators|::select(multiply, |types|::TYPE_U64, tagged, 2, @mutable typed) == 0);
+    check(|policy_operators|::select(suffix, tagged, |types|::TYPE_U64, 2, @mutable typed) == 0);
+    typed.policy_operators[12] = typed.policy_operators[10];
+    check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 2, @mutable typed) == 0 && typed.call_targets[2] == 0);
+}
+
+public machine test_imported_spelling_does_not_grant_policy_authority()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }public data Trapping {}",
+        95,
+        ConstructorResult::NotPolicy
+    );
+}
+
 data ConstructorResult [copy] {
+    case NotPolicy;
+    case ByteView;
     case Lifetime(slot: u64);
     case Missing;
     case InvalidApplication;
+    case Arrays;
+    case Width;
+    case Inferred;
     case Records;
     case CaseValue(argument: u32);
+    case Payload;
     case Mismatch;
     case Arity;
 }
@@ -484,6 +902,42 @@ machine constructor_fixture(
                     check(result in |type_batch|::ModuleResult::Complete);
                     check_lifetime_instance(@typed.pool, @output[0], bindings[0].root_syms[0], slot);
                 },
+                ConstructorResult::Inferred -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let id: u32 = output[0].expr_types[2];
+                    check(|types|::type_kind(@typed.pool, id) == |types|::TY_KIND_GENERIC_INSTANCE);
+                    check(|types|::type_data_c(@typed.pool, id) == 1);
+                    let offset: u64 = |types|::type_data_b(@typed.pool, id) as u64;
+                    let arg: u32 = match offset < typed.pool.args.length {
+                        true -> typed.pool.args[offset],
+                        false -> |types|::TYPE_NONE
+                    };
+                    match |types|::argument_extent(@typed.pool, arg) {
+                        |types|::FixedArrayLength::Literal { value } -> check(value == 3),
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
+                    check(output[0].expr_types[1] == output[0].expr_types[0]);
+                },
+                ConstructorResult::Width -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let id: u32 = output[0].expr_types[1];
+                    check(|types|::type_kind(@typed.pool, id) == |types|::TY_KIND_ARRAY);
+                    match |types|::array_length(@typed.pool, id) {
+                        |types|::FixedArrayLength::Literal { value } -> check(value == 3),
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
+                },
+                ConstructorResult::Arrays -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let tag: u32 = output[0].expr_types[0];
+                    check(|types|::type_kind(@typed.pool, tag) == |types|::TY_KIND_ARRAY);
+                    check(|types|::type_data_a(@typed.pool, tag) == |types|::TYPE_U8);
+                    check(output[0].expr_types[1] == |types|::TYPE_U8 && output[0].expr_types[2] == |types|::TYPE_U8);
+                },
                 ConstructorResult::Records -> {
                     check(result in |type_batch|::ModuleResult::Complete);
                     let shape: u32 = bindings[0].root_syms[0];
@@ -493,6 +947,16 @@ machine constructor_fixture(
                     check(first.expr_syms[0] == shape && first.expr_syms[1] == ready);
                     check(|types|::type_data_a(@typed.pool, output[0].expr_types[0]) == shape);
                     check(|types|::type_data_a(@typed.pool, output[0].expr_types[1]) == mode);
+                },
+                ConstructorResult::Payload -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    // The value precedes the variant literal in the expression table.
+                    let instance: u32 = output[0].expr_types[1];
+                    check(|types|::case_matches_subject(@typed, first.expr_syms[1], instance));
+                    check(|types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
+                    check(|types|::type_data_a(@typed.pool, instance) == bindings[0].root_syms[0] && |types|::type_data_c(@typed.pool, instance) == 1);
+                    let index: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
+                    check(index < typed.pool.args.length && typed.pool.args[index] == output[0].expr_types[0]);
                 },
                 ConstructorResult::CaseValue { argument } -> {
                     check(result in |type_batch|::ModuleResult::Complete);
@@ -510,6 +974,15 @@ machine constructor_fixture(
                     let index: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
                     check(index < typed.pool.args.length && typed.pool.args[index] == argument);
                 },
+                ConstructorResult::ByteView -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let selected: u32 = symbols.domains[0].symbol;
+                    check(selected != 0 && output[0].membership_domains[1] == selected);
+                    let view: u32 = output[0].expr_types[1];
+                    check(|types|::type_kind(@typed.pool, view) == |types|::TY_KIND_REFERENCE && view == output[0].expr_types[0]);
+                },
+                ConstructorResult::NotPolicy ->
+                    check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT),
                 ConstructorResult::Mismatch -> check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
                 ConstructorResult::Arity -> check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
                 _ -> {

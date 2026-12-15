@@ -133,9 +133,9 @@ public data ExpressionQualifier [copy] {
     alias: |rel|::SyntaxSpan;
 }
 
-// Array elements and call operands share one file-wide handle list.
 // Packed instruction selection uses over 4,900 operands in one file.
-public const EXPRESSION_HANDLE_CAPACITY: u64 = 5120u64;
+// Pool the 512 mathematical arguments with the 5,120 expression handles.
+public const EXPRESSION_HANDLE_CAPACITY: u64 = 5632u64;
 // Names, literals and operators also occupy nodes outside argument lists.
 // The saved Psi driver needs over 12,300 nodes and matching source spans.
 public const EXPRESSION_CAPACITY: u64 = 12544u64;
@@ -179,6 +179,9 @@ public data ExpressionTable {
     match_field_count: u32;
     evidence: [|identifiers|::Identifier; 128];
     static_arguments: [StaticMachineArgument; STATIC_ARGUMENT_CAPACITY];
+    // The delimiter ends the complete argument, including any nested types
+    // and selected members. Rewinding static_count drops both rows.
+    static_argument_ends: [u32; STATIC_ARGUMENT_CAPACITY];
     lifetimes: [|identifiers|::Identifier; 128];
     evidence_count: u32;
     static_count: u32;
@@ -397,6 +400,27 @@ public data SubjectCapturePurpose [copy] {
 public data MatchSubjectCapture [copy] {
     purpose: SubjectCapturePurpose;
     subject: |rel|::PageHandle;
+}
+
+// Saved uses and pattern bindings name the same capture. Resolve the
+// capture and its original operand in the same expression generation.
+public machine captured_subject(
+    table: @ExpressionTable,
+    capture: |rel|::PageHandle,
+    generation: u32
+) -> |rel|::PageHandle {
+    let at: u64 = capture.arena_index as u64;
+    transition generation != 0 && capture.generation == generation && at > 0 && at <= table.subject_count as u64 && at <= table.subjects.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let original: |rel|::PageHandle = table.subjects[at - 1].subject;
+            let index: u64 = original.arena_index as u64;
+            match original.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
+                true -> original,
+                false -> |rel|::PageHandle { .. }
+            }
+        }
+    }
 }
 
 // Page indices are one-based. Empty lists always have an invalid start.

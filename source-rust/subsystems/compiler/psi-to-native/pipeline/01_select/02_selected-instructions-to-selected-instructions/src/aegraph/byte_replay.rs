@@ -743,11 +743,17 @@ impl Corpus {
 
 #[test]
 fn compare_production_traces() {
-    let traces = std::env::var_os("OMEGA_DAG_TRACES").unwrap_or_else(|| {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/byte_oracle/positive/dot_product/selection.trace")
-            .into_os_string()
-    });
+    let supplied = std::env::var_os("OMEGA_DAG_TRACES");
+    let fixture = supplied.is_none();
+    let traces: Vec<_> = if let Some(paths) = supplied {
+        std::env::split_paths(&paths).collect()
+    } else {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/byte_oracle/positive/dot_product");
+        ["linux_arm64.trace.gz", "linux_x86_64.trace.gz"]
+            .map(|file| directory.join(file))
+            .into()
+    };
     let proof_scope = std::env::var_os("OMEGA_DAG_REQUIRE_LEAN");
     let mut copies = proof_scope.as_ref().map(|scope| {
         assert!(
@@ -775,24 +781,34 @@ fn compare_production_traces() {
     let audit_shifts = require_shifts
         || std::env::var_os("OMEGA_DAG_SHIFT_CATALOG").is_some_and(|value| value == "1");
     let mut shifts = super::byte_site_replay::ShiftCatalog::default();
-    for (file_index, path) in std::env::split_paths(&traces).enumerate() {
+    let mut pair = std::env::var_os("OMEGA_DAG_REQUIRE_PAIRED_INPUT")
+        .is_some_and(|value| value == "1")
+        .then(super::byte_site_replay::InputPair::default);
+    for (file_index, path) in traces.iter().enumerate() {
         let mut count = 0;
         let mut coverage = super::byte_site_replay::Coverage::default();
         if std::env::var_os("OMEGA_DAG_REQUIRE_SEALED").is_some_and(|value| value == "1") {
             coverage.require_sealed_invocations();
         }
-        if std::env::var_os("OMEGA_DAG_REQUIRE_VISITS").is_some_and(|value| value == "1") {
+        if pair.is_some()
+            || std::env::var_os("OMEGA_DAG_REQUIRE_VISITS").is_some_and(|value| value == "1")
+        {
             coverage.require_call_rosters();
         }
-        if std::env::var_os("OMEGA_DAG_REQUIRE_FINAL_OPERANDS").is_some_and(|value| value == "1") {
+        if pair.is_some()
+            || std::env::var_os("OMEGA_DAG_REQUIRE_FINAL_OPERANDS")
+                .is_some_and(|value| value == "1")
+        {
             coverage.require_final_operands();
         }
-        if std::env::var_os("OMEGA_DAG_REQUIRE_CALLS").is_some_and(|value| value == "1") {
+        if fixture || std::env::var_os("OMEGA_DAG_REQUIRE_CALLS").is_some_and(|value| value == "1")
+        {
             coverage.require_retained_calls();
         }
         coverage.require_entries =
             std::env::var_os("OMEGA_DAG_REQUIRE_PSI_ENTRIES").is_some_and(|value| value == "1");
-        if coverage.require_entries
+        if pair.is_some()
+            || coverage.require_entries
             || std::env::var_os("OMEGA_DAG_PSI_ENTRIES").is_some_and(|value| value == "1")
         {
             coverage.require_sealed_invocations();
@@ -801,10 +817,30 @@ fn compare_production_traces() {
         if audit_shifts {
             coverage.shift_catalog = Some(Default::default());
         }
+        if let Some(image) = std::env::var_os("OMEGA_DAG_MACHO_IMAGE") {
+            assert_eq!(traces.len(), 1, "expected one trace per image");
+            coverage.require_image(image.into());
+        }
         let mut failures = 0;
-        let input = BufReader::new(std::fs::File::open(&path).unwrap());
+        let file = std::fs::File::open(path).unwrap();
+        let input: Box<dyn BufRead> = if fixture {
+            use std::io::Read;
+            const LIMIT: u64 = 16 * 1024 * 1024;
+            let mut bytes = Vec::new();
+            flate2::read::MultiGzDecoder::new(file)
+                .take(LIMIT + 1)
+                .read_to_end(&mut bytes)
+                .unwrap();
+            assert!(bytes.len() as u64 <= LIMIT, "oversized dot product trace");
+            Box::new(std::io::Cursor::new(bytes))
+        } else {
+            Box::new(BufReader::new(file))
+        };
         for (offset, line) in input.lines().enumerate() {
             let line = line.unwrap();
+            if let Some(pair) = &mut pair {
+                pair.observe(&line);
+            }
             let Some((arch, region, verdict)) = coverage.audit(&line) else {
                 continue;
             };
@@ -837,12 +873,31 @@ fn compare_production_traces() {
                 eprintln!("DAG rejected {} {reason}", path.display());
                 failures += 1;
             }
+            if fixture {
+                assert_eq!(
+                    arch,
+                    ["Aarch64", "X86_64"][file_index],
+                    "wrong fixture architecture"
+                );
+            }
             match arch {
                 "X86_64" => x86.add(region),
                 "Aarch64" => arm.add(region),
                 _ => panic!("unsupported architecture {arch}"),
             }
             count += 1;
+        }
+        if fixture {
+            assert_eq!(count, 93, "incomplete dot product region inventory");
+            assert_eq!(
+                coverage.exact_inputs, 4,
+                "changed dot product exact population"
+            );
+            assert_eq!(
+                coverage.indexed_transports,
+                [0, 2][file_index],
+                "changed proof transport population"
+            );
         }
         let [checked, unsupported] = coverage.correspondence;
         if let Some(counts) = coverage.shift_catalog.take() {
@@ -864,10 +919,16 @@ fn compare_production_traces() {
         correspondence[1] += unsupported;
         rejected += failures;
         correspondence[2] += count - checked - unsupported - failures;
+        if let Some(pair) = &mut pair {
+            pair.check(&coverage);
+        }
         let final_gaps = coverage.finish();
         changed_origins += final_gaps.changed_origins;
         missing_literals += final_gaps.missing_literals;
         assert!(count > 0, "no observations in {}", path.display());
+    }
+    if let Some(pair) = pair {
+        pair.finish();
     }
     let [checked, unsupported, missing] = correspondence;
     let [input, retained, commuted, discharged] = proof_tokens;
@@ -929,7 +990,7 @@ fn compare_production_traces() {
     let require_exact =
         std::env::var_os("OMEGA_DAG_REQUIRE_EXACT").is_some_and(|value| value == "1");
     let require_lineage =
-        std::env::var_os("OMEGA_DAG_REQUIRE_LINEAGE").is_some_and(|value| value == "1");
+        fixture || std::env::var_os("OMEGA_DAG_REQUIRE_LINEAGE").is_some_and(|value| value == "1");
     if require_lineage {
         assert_eq!(legacy_regions, 0, "missing producer proof lineage");
         assert!(indexed_transports > 0, "no checked exact transports");

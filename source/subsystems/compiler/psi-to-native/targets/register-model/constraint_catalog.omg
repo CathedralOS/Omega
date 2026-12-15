@@ -8,6 +8,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/digest_encoder.omg as dde;
 use {backend_target}/aarch64_features.omg as af;
+use {backend_target}/target_profile.omg as tp;
 use register_vocabulary.omg as rv;
 use identities.omg as id;
 
@@ -132,10 +133,15 @@ public machine encode_constraint_key(
     pos: u64,
     key: RegisterConstraintKey
 ) -> |cb|::WriteResult {
-    let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, key.family);
-    transition !w1.ok {
-        true -> w1,
-        _ -> |cb|::write_u32(out, w1.next_pos, key.variant)
+    transition key.family > CONSTRAINT_FAMILY_INSTRUCTION {
+        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, key.family);
+            transition !w1.ok {
+                true -> w1,
+                _ -> |cb|::write_u32(out, w1.next_pos, key.variant)
+            }
+        }
     }
 }
 
@@ -225,9 +231,19 @@ machine constraint_ids_sequential(
 machine keys_strictly_sorted(
     keys: @[RegisterConstraintKey]
 ) -> bool {
-    transition keys.length <= 1u64 {
+    transition keys.length == 0u64 {
         true -> true,
-        _ -> walk(keys, 0u64)
+        _ -> {
+            transition keys[0u64].family > CONSTRAINT_FAMILY_INSTRUCTION {
+                true -> false,
+                _ -> {
+                    transition keys.length == 1u64 {
+                        true -> true,
+                        _ -> walk(keys, 0u64)
+                    }
+                }
+            }
+        }
     }
 
     machine walk(
@@ -239,7 +255,7 @@ machine keys_strictly_sorted(
     {
         transition key_index < keys.length - 1u64 {
             true -> {
-                transition constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) < 0i8 {
+                transition keys[key_index + 1u64].family <= CONSTRAINT_FAMILY_INSTRUCTION && constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) < 0i8 {
                     true -> walk(keys, key_index + 1u64),
                     _ -> false
                 }
@@ -252,9 +268,19 @@ machine keys_strictly_sorted(
 machine constraint_rows_keys_strictly_sorted(
     rows: @[RegisterInstructionConstraint]
 ) -> bool {
-    transition rows.length <= 1u64 {
+    transition rows.length == 0u64 {
         true -> true,
-        _ -> walk(rows, 0u64)
+        _ -> {
+            transition rows[0u64].key.family > CONSTRAINT_FAMILY_INSTRUCTION {
+                true -> false,
+                _ -> {
+                    transition rows.length == 1u64 {
+                        true -> true,
+                        _ -> walk(rows, 0u64)
+                    }
+                }
+            }
+        }
     }
 
     machine walk(
@@ -266,7 +292,10 @@ machine constraint_rows_keys_strictly_sorted(
     {
         transition row_index < rows.length - 1u64 {
             true -> {
-                transition constraint_key_cmp(rows[row_index].key, rows[row_index + 1u64].key) < 0i8 {
+                transition rows[row_index + 1u64].key.family <= CONSTRAINT_FAMILY_INSTRUCTION && constraint_key_cmp(
+                        rows[row_index].key,
+                        rows[row_index + 1u64].key
+                    ) < 0i8 {
                     true -> walk(rows, row_index + 1u64),
                     _ -> false
                 }
@@ -567,32 +596,37 @@ public machine compute_register_constraint_catalog_identity(
     operand_pool: @[RegisterOperandConstraint],
     unit_pool: @[u16]
 ) -> ConstraintCatalogResult {
-    let w0: |cb|::WriteResult = |cb|::write_bytes(scratch, 0u64, @physical_identity[..]);
-    transition !w0.ok {
-        true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
+    transition architecture > |tp|::ARCH_WASM64 {
+        true -> fail_cc(CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, zero_key()),
         _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_byte(scratch, w0.next_pos, architecture);
-            transition !w1.ok {
+            let w0: |cb|::WriteResult = |cb|::write_bytes(scratch, 0u64, @physical_identity[..]);
+            transition !w0.ok {
                 true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
                 _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_u64(scratch, w1.next_pos, required.length);
-                    let w3: |cb|::WriteResult = encode_keys(scratch, w2, required, 0u64);
-                    transition !w3.ok {
+                    let w1: |cb|::WriteResult = |cb|::write_byte(scratch, w0.next_pos, architecture);
+                    transition !w1.ok {
                         true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
                         _ -> {
-                            let w4: |cb|::WriteResult = |cb|::write_u64(scratch, w3.next_pos, constraints.length);
-                            let w5: |cb|::WriteResult = encode_rows(scratch, w4, constraints, operand_pool, unit_pool, 0u64);
-                            transition !w5.ok || w5.next_pos > scratch.length {
+                            let w2: |cb|::WriteResult = |cb|::write_u64(scratch, w1.next_pos, required.length);
+                            let w3: |cb|::WriteResult = encode_keys(scratch, w2, required, 0u64);
+                            transition !w3.ok {
                                 true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
                                 _ -> {
-                                    let domain: [u8; 46] = "omega.register-constraint-catalog-identity.v1\0";
-                                    let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
-                                    ConstraintCatalogResult {
-                                        error: CCAT_OK,
-                                        bad_constraint: 0u16,
-                                        bad_detail: 0u16,
-                                        bad_key: zero_key(),
-                                        identity: dig
+                                    let w4: |cb|::WriteResult = |cb|::write_u64(scratch, w3.next_pos, constraints.length);
+                                    let w5: |cb|::WriteResult = encode_rows(scratch, w4, constraints, operand_pool, unit_pool, 0u64);
+                                    transition !w5.ok || w5.next_pos > scratch.length {
+                                        true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
+                                        _ -> {
+                                            let domain: [u8; 46] = "omega.register-constraint-catalog-identity.v1\0";
+                                            let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
+                                            ConstraintCatalogResult {
+                                                error: CCAT_OK,
+                                                bad_constraint: 0u16,
+                                                bad_detail: 0u16,
+                                                bad_key: zero_key(),
+                                                identity: dig
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -634,32 +668,37 @@ public machine compute_register_constraint_catalog_identity(
             true -> cur,
             _ -> {
                 let op: RegisterOperandConstraint = ops[operand_index];
-                let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, op.operand);
-                transition !a.ok {
-                    true -> a,
+                transition op.access > OP_ACCESS_USE_DEF {
+                    true -> |cb|::WriteResult { ok: false, next_pos: cur.next_pos },
                     _ -> {
-                        let b: |cb|::WriteResult = |cb|::write_byte(out, a.next_pos, op.access);
-                        transition !b.ok {
-                            true -> b,
+                        let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, op.operand);
+                        transition !a.ok {
+                            true -> a,
                             _ -> {
-                                let c: |cb|::WriteResult = |cb|::write_u16(out, b.next_pos, op.class_id);
-                                transition !c.ok {
-                                    true -> c,
+                                let b: |cb|::WriteResult = |cb|::write_byte(out, a.next_pos, op.access);
+                                transition !b.ok {
+                                    true -> b,
                                     _ -> {
-                                        let d: |cb|::WriteResult = |id|::encode_optional_u16(out, c.next_pos, op.has_fixed_view, op.fixed_view);
-                                        transition !d.ok {
-                                            true -> d,
+                                        let c: |cb|::WriteResult = |cb|::write_u16(out, b.next_pos, op.class_id);
+                                        transition !c.ok {
+                                            true -> c,
                                             _ -> {
-                                                let e: |cb|::WriteResult = |id|::encode_optional_u16(out, d.next_pos, op.has_tied_to, op.tied_to);
-                                                transition !e.ok {
-                                                    true -> e,
+                                                let d: |cb|::WriteResult = |id|::encode_optional_u16(out, c.next_pos, op.has_fixed_view, op.fixed_view);
+                                                transition !d.ok {
+                                                    true -> d,
                                                     _ -> {
-                                                        let ec_b: u8 = match op.early_clobber {
-                                                            true -> 1u8,
-                                                            _ -> 0u8
-                                                        };
-                                                        let f: |cb|::WriteResult = |cb|::write_byte(out, e.next_pos, ec_b);
-                                                        encode_ops(out, f, ops, operand_index + 1u64)
+                                                        let e: |cb|::WriteResult = |id|::encode_optional_u16(out, d.next_pos, op.has_tied_to, op.tied_to);
+                                                        transition !e.ok {
+                                                            true -> e,
+                                                            _ -> {
+                                                                let ec_b: u8 = match op.early_clobber {
+                                                                    true -> 1u8,
+                                                                    _ -> 0u8
+                                                                };
+                                                                let f: |cb|::WriteResult = |cb|::write_byte(out, e.next_pos, ec_b);
+                                                                encode_ops(out, f, ops, operand_index + 1u64)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -686,7 +725,7 @@ public machine compute_register_constraint_catalog_identity(
                 let c0: |cb|::WriteResult = |cb|::write_u64(out, pos, ops.length);
                 encode_ops(out, c0, ops, 0u64)
             },
-            _ -> |cb|::write_u64(out, pos, 0u64)
+            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 
@@ -757,7 +796,7 @@ public machine validate_register_constraint_catalog(
     operand_pool: @[RegisterOperandConstraint],
     unit_pool: @[u16]
 ) -> ConstraintCatalogResult {
-    transition catalog_arch != model_arch {
+    transition catalog_arch > |tp|::ARCH_WASM64 || catalog_arch != model_arch {
         true -> fail_cc(CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, zero_key()),
         _ -> {
             transition !constraint_ids_sequential(constraints, 0u64) {
@@ -919,17 +958,22 @@ public machine validate_register_constraint_catalog(
         transition operand_index < ops.length {
             true -> {
                 let op: RegisterOperandConstraint = ops[operand_index];
-                let class_index: u64 = op.class_id as u64;
-                transition class_index >= model_classes.length {
-                    true -> fail_cc(CCAT_ERR_UNKNOWN_CLASS, cid, op.class_id, zero_key()),
+                transition op.access > OP_ACCESS_USE_DEF {
+                    true -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, cid, op.operand, zero_key()),
                     _ -> {
-                        let fv_res: ConstraintCatalogResult = check_op_domain(cid, op, model_views, model_classes[class_index], model_view_pool);
-                        transition fv_res.error != CCAT_OK {
-                            true -> fv_res,
+                        let class_index: u64 = op.class_id as u64;
+                        transition class_index >= model_classes.length {
+                            true -> fail_cc(CCAT_ERR_UNKNOWN_CLASS, cid, op.class_id, zero_key()),
                             _ -> {
-                                transition op.early_clobber && !operand_access_writes(op.access) {
-                                    true -> fail_cc(CCAT_ERR_INVALID_EARLY_CLOBBER, cid, op.operand, zero_key()),
-                                    _ -> check_operands(cid, ops, model_views, model_classes, model_view_pool, operand_index + 1u64)
+                                let fv_res: ConstraintCatalogResult = check_op_domain(cid, op, model_views, model_classes[class_index], model_view_pool);
+                                transition fv_res.error != CCAT_OK {
+                                    true -> fv_res,
+                                    _ -> {
+                                        transition op.early_clobber && !operand_access_writes(op.access) {
+                                            true -> fail_cc(CCAT_ERR_INVALID_EARLY_CLOBBER, cid, op.operand, zero_key()),
+                                            _ -> check_operands(cid, ops, model_views, model_classes, model_view_pool, operand_index + 1u64)
+                                        }
+                                    }
                                 }
                             }
                         }

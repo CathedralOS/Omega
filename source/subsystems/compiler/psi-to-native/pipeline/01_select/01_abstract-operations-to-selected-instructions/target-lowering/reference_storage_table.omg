@@ -66,6 +66,32 @@ public machine find_ref_row(
     find_row_loop(rows, count, place, path_hash, 0u64)
 }
 
+const MAX_MERGE_SIDE: u64 = 9223372036854775807u64;
+
+machine rows_strictly_sorted_loop(
+    rows: @[RefStorageRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            match next < count {
+                false -> true,
+                true ->
+                    match key_lt(rows[idx].place, rows[idx].path_hash, rows[next].place, rows[next].path_hash) {
+                        false -> false,
+                        true -> rows_strictly_sorted_loop(rows, count, next)
+                    }
+            }
+        }
+    }
+}
+
 machine merge_arrivals_loop(
     left: @[RefStorageRow],
     left_count: u64,
@@ -78,7 +104,6 @@ machine merge_arrivals_loop(
     rem: u64
 ) -> TableOpResult
     requires left_count <= left.length && right_count <= right.length
-    requires left_count <= 256u64 && right_count <= 256u64
     requires li <= left_count && ri <= right_count && oi <= out.length
     terminates by rem
 {
@@ -148,9 +173,12 @@ public machine merge_reference_arrivals(
     out: @mutable [RefStorageRow]
 ) -> TableOpResult
     requires left_count <= left.length && right_count <= right.length
-    requires left_count <= 256u64 && right_count <= 256u64
 {
-    merge_arrivals_loop(left, left_count, right, right_count, out, 0u64, 0u64, 0u64, left_count + right_count)
+    match left_count <= MAX_MERGE_SIDE && right_count <= MAX_MERGE_SIDE && rows_strictly_sorted_loop(left, left_count, 0u64)
+            && rows_strictly_sorted_loop(right, right_count, 0u64) {
+        false -> TableOpResult { ok: false, count: 0u64 },
+        true -> merge_arrivals_loop(left, left_count, right, right_count, out, 0u64, 0u64, 0u64, left_count + right_count)
+    }
 }
 
 machine is_moved_loop(

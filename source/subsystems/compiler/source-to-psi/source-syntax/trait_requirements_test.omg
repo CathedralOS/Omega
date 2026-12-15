@@ -27,7 +27,7 @@ public machine test_requirement_signatures_keep_their_declaring_scope()
     satisfies TraitRequirementTests::run
     crashes? Trap
 {
-    let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool reaches none; machine read(x: u64) -> u32 reaches none; } trait Other { machine read(x: bool) -> u64; }";
+    let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool reaches none; machine read(x: u64) -> u32 reaches none; } trait Other { machine read(x: bool) -> u64; } boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0; }";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -36,9 +36,10 @@ public machine test_requirement_signatures_keep_their_declaring_scope()
     check(|side|::is_ok(@resolved));
     |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
-    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::TYPE_BOOL);
-    requirement(@resolved, @typed, "Reader", 1, |types|::TYPE_U64, |types|::TYPE_U32);
-    requirement(@resolved, @typed, "Other", 2, |types|::TYPE_BOOL, |types|::TYPE_U64);
+    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::TYPE_BOOL, true);
+    requirement(@resolved, @typed, "Reader", 1, |types|::TYPE_U64, |types|::TYPE_U32, true);
+    requirement(@resolved, @typed, "Other", 2, |types|::TYPE_BOOL, |types|::TYPE_U64, false);
+    requirement(@resolved, @typed, "Checked", 3, |types|::TYPE_U64, |types|::TYPE_U64, false);
     check(|side|::lookup_lexical(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "x"), |side|::NS_VALUE) == 0);
     invalid("trait Broken { machine read(x: Missing); }", |side|::REFUSAL_UNDECLARED_TYPE);
     invalid("trait Broken { machine read(x: u32) -> Missing; }", |side|::REFUSAL_UNDECLARED_TYPE);
@@ -51,7 +52,8 @@ machine requirement(
     name: @[u8],
     ordinal: u32,
     parameter: u32,
-    output: u32
+    output: u32,
+    boundary: bool
 )
     crashes? Trap
 {
@@ -59,6 +61,7 @@ machine requirement(
     let member: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, ordinal, |side|::KIND_STATE);
     check(owner != 0 && member > 0 && (member as u64) <= typed.sym_types.length);
     let signature: u32 = typed.sym_types[(member - 1) as u64];
+    check((|types|::boundary_signature(typed, member) == signature) == boundary);
     check(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
     check(|types|::type_data_b(@typed.pool, signature) == 1 && |types|::type_data_c(@typed.pool, signature) == output);
     let start: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
@@ -76,4 +79,77 @@ machine invalid(
     check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
     |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
     check(resolved.refusal.kind == kind);
+}
+
+public machine test_static_requirement_calls_use_the_declared_trait()
+    satisfies TraitRequirementTests::run
+    crashes? Trap
+{
+    typed_call(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } public boundary trait Other { machine read(x: bool) -> bool reaches none; } machine read(x: bool) -> bool { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
+        |types|::TYPE_REFUSAL_NONE,
+        0
+    );
+    typed_call(
+        "public boundary trait Reader { machine read(x: bool) -> bool reaches none; machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
+        |types|::TYPE_REFUSAL_NONE,
+        1
+    );
+    invalid(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine missing(x: u64) -> u64 { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::missing(x) }",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    typed_call(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(true) }",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        0
+    );
+    typed_call(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read() }",
+        |types|::TYPE_REFUSAL_ARITY_MISMATCH,
+        0
+    );
+    typed_call(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> bool reaches Reader invokes Reader { Reader::read(x) }",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        0
+    );
+}
+
+machine typed_call(
+    source: @[u8],
+    refusal: u8,
+    ordinal: u32
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == refusal);
+    match refusal == |types|::TYPE_REFUSAL_NONE {
+        false -> {},
+        true -> {
+            let owner: u32 = |side|::find_child_by_name_and_kind(
+                @resolved,
+                |side|::ROOT_SYMBOL,
+                |side|::lookup_name_id(@resolved.names, "Reader"),
+                |side|::KIND_TRAIT
+            );
+            let member: u32 = |side|::find_child_by_decl_and_kind(@resolved, owner, ordinal, |side|::KIND_STATE);
+            let count: u64 = page.roots.tables.expressions.count;
+            check(owner != 0 && member != 0);
+            check(count > 0 && count <= resolved.expr_syms.length && count <= typed.call_targets.length && count <= typed.expr_types.length);
+            let slot: u64 = count - 1;
+            let selected: u32 = match typed.call_targets[slot] == 0 {
+                true -> resolved.expr_syms[slot],
+                false -> typed.call_targets[slot]
+            };
+            check(selected == member && typed.expr_types[slot] == |types|::TYPE_U64);
+        }
+    };
 }

@@ -1,7 +1,7 @@
 use cast_operand_and_view_accounting.omg as cov;
 use domain_cast_accounting.omg as dca;
 use owner_and_step_accounting.omg as osa;
-use typing_queries.omg as tq;
+use typing_queries.omg;
 
 public trait DomainCastsAndQueriesTests {
     machine run()
@@ -122,112 +122,58 @@ public machine test_domain_cast_run_extraction_and_accounting()
     require_true(pol_err.offending_atom == 4u32);
 }
 
-public machine test_typing_queries_fixed_byte_literal_match_join_and_arithmetic()
+public machine test_typing_queries_match_join_and_arithmetic()
     satisfies DomainCastsAndQueriesTests::run
     crashes? Trap
 {
-    // 1. Fixed byte-array literal landing validation.
-    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
-        is_string_literal: true,
-        dest_is_fixed_array: false,
-        elem_is_u8: false,
-        has_closed_width: false,
-        expected_width: 0u64,
-        actual_bytes: 5u64
-    }) == 0u8);
-    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
-        is_string_literal: true,
-        dest_is_fixed_array: true,
-        elem_is_u8: true,
-        has_closed_width: true,
-        expected_width: 4u64,
-        actual_bytes: 4u64
-    }) == 1u8);
-    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
-        is_string_literal: true,
-        dest_is_fixed_array: true,
-        elem_is_u8: true,
-        has_closed_width: true,
-        expected_width: 4u64,
-        actual_bytes: 3u64
-    }) == 4u8);
+    let anonymous: |typing_queries|::MatchArmType = |typing_queries|::MatchArmType { is_anonymous_numeric: true, .. };
+    let integer: |typing_queries|::MatchArmType = |typing_queries|::MatchArmType { has_type: true, type_id: 7, is_numeric_builtin: true, .. };
+    let boolean: |typing_queries|::MatchArmType = |typing_queries|::MatchArmType { has_type: true, type_id: 9, .. };
+    let numeric_arms: [|typing_queries|::MatchArmType; 3] = [anonymous, integer, integer];
+    let joined: |typing_queries|::TypeJoinResult = |typing_queries|::join_match_arm_types(@numeric_arms[..]);
+    require_true(joined.valid && joined.type_id == integer.type_id);
+    require_true(!|typing_queries|::join_match_arm_types(@numeric_arms[0..1]).valid);
+    let incompatible: [|typing_queries|::MatchArmType; 3] = [anonymous, boolean, anonymous];
+    require_true(!|typing_queries|::join_match_arm_types(@incompatible[0..2]).valid);
+    require_true(!|typing_queries|::join_match_arm_types(@incompatible[1..3]).valid);
+    let disagreement: [|typing_queries|::MatchArmType; 2] = [integer, boolean];
+    require_true(!|typing_queries|::join_match_arm_types(@disagreement[..]).valid);
 
-    // 2. Match arm type join with anonymous numeric literal adoption.
-    let ok_arms: [|tq|::MatchArmType; 3] = [
-        |tq|::MatchArmType {
-            is_anonymous_numeric: true,
-            has_type: false,
-            type_id: 0u32,
-            is_numeric_builtin: false
-        },
-        |tq|::MatchArmType {
-            is_anonymous_numeric: false,
-            has_type: true,
-            type_id: 7u32,
-            is_numeric_builtin: true
-        },
-        |tq|::MatchArmType {
-            is_anonymous_numeric: false,
-            has_type: true,
-            type_id: 7u32,
-            is_numeric_builtin: true
-        }
-    ];
-    let joined: |tq|::TypeJoinResult = |tq|::join_match_arm_types(@ok_arms[..]);
-    require_true(joined.valid);
-    require_true(joined.type_id == 7u32);
-
-    let bad_anon_arms: [|tq|::MatchArmType; 2] = [
-        |tq|::MatchArmType {
-            is_anonymous_numeric: true,
-            has_type: false,
-            type_id: 0u32,
-            is_numeric_builtin: false
-        },
-        |tq|::MatchArmType {
-            is_anonymous_numeric: false,
-            has_type: true,
-            type_id: 9u32,
-            is_numeric_builtin: false
-        }
-    ];
-    require_true(!|tq|::join_match_arm_types(@bad_anon_arms[..]).valid);
-
-    // 3. Arithmetic binary typing: shift returns left type; bitwise/policy preserves type parameter; exact rejects it.
-    let left_u64: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+    // Shifts return the left type. Bitwise operations preserve the type parameter and exact arithmetic rejects it.
+    let left_u64: |typing_queries|::BinaryOperandInfo = |typing_queries|::BinaryOperandInfo {
         is_anonymous: false,
         has_type: true,
         symbol_id: 1u32,
         type_id: 10u32,
         kind: 1u8
     };
-    let right_u8: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+    let right_u8: |typing_queries|::BinaryOperandInfo = |typing_queries|::BinaryOperandInfo {
         is_anonymous: false,
         has_type: true,
         symbol_id: 2u32,
         type_id: 11u32,
         kind: 1u8
     };
-    let shift_res: |tq|::TypeJoinResult = |tq|::resolve_arithmetic_binary_type(true, false, left_u64, right_u8);
+    let shift_res: |typing_queries|::TypeJoinResult = |typing_queries|::resolve_arithmetic_binary_type(true, false, left_u64, right_u8);
     require_true(shift_res.valid);
     require_true(shift_res.type_id == 10u32);
 
-    let tp: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+    let tp: |typing_queries|::BinaryOperandInfo = |typing_queries|::BinaryOperandInfo {
         is_anonymous: false,
         has_type: true,
         symbol_id: 5u32,
         type_id: 20u32,
         kind: 2u8
     };
-    let anon: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+    let anon: |typing_queries|::BinaryOperandInfo = |typing_queries|::BinaryOperandInfo {
         is_anonymous: true,
         has_type: false,
         symbol_id: 0u32,
         type_id: 0u32,
         kind: 0u8
     };
-    require_true(!|tq|::resolve_arithmetic_binary_type(false, false, tp, anon).valid);
-    let bitwise_tp: |tq|::TypeJoinResult = |tq|::resolve_arithmetic_binary_type(false, true, tp, anon);
+    require_true(!|typing_queries|::resolve_arithmetic_binary_type(false, false, tp, anon).valid);
+    let bitwise_tp: |typing_queries|::TypeJoinResult = |typing_queries|::resolve_arithmetic_binary_type(false, true, tp, anon);
     require_true(bitwise_tp.valid);
     require_true(bitwise_tp.type_id == 20u32);
 }

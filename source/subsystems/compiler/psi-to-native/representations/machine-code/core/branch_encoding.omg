@@ -14,6 +14,7 @@ public const PATCH_ERR_DISPLACEMENT_OVERFLOW: u8 = 1u8;
 public const PATCH_ERR_MISALIGNED_TARGET: u8 = 2u8;
 public const PATCH_ERR_FIELD_OUTSIDE_ENCODING: u8 = 3u8;
 public const PATCH_ERR_NONZERO_TEMPLATE_FIELD: u8 = 4u8;
+public const PATCH_ERR_INVALID_FIELD: u8 = 5u8;
 
 public data FieldGeometry [copy] {
     width: u64;
@@ -98,30 +99,35 @@ public machine compute_field_value(
     reference_offset: u32,
     displacement: i64
 ) -> FieldValueResult {
-    let ref_i64: i64 = reference_offset as i64;
-    transition (displacement < -4294967296i64 || displacement > 8589934592i64) {
-        true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
+    transition (field > FIELD_AARCH64_BRANCH26) {
+        true -> FieldValueResult { status: PATCH_ERR_INVALID_FIELD, value: 0i64 },
         false -> {
-            let delta: i64 = displacement - ref_i64;
-            let geom: FieldGeometry = field_geometry(field);
-            transition (geom.scale == 4i64) {
-                true -> {
-                    let rem: i64 = delta % 4i64;
-                    transition (rem != 0i64) {
-                        true -> FieldValueResult { status: PATCH_ERR_MISALIGNED_TARGET, value: 0i64 },
+            let ref_i64: i64 = reference_offset as i64;
+            transition (displacement < -4294967296i64 || displacement > 8589934592i64) {
+                true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
+                false -> {
+                    let delta: i64 = displacement - ref_i64;
+                    let geom: FieldGeometry = field_geometry(field);
+                    transition (geom.scale == 4i64) {
+                        true -> {
+                            let rem: i64 = delta % 4i64;
+                            transition (rem != 0i64) {
+                                true -> FieldValueResult { status: PATCH_ERR_MISALIGNED_TARGET, value: 0i64 },
+                                false -> {
+                                    let val: i64 = delta / 4i64;
+                                    transition (val < geom.min_val || val > geom.max_val) {
+                                        true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
+                                        false -> FieldValueResult { status: PATCH_OK, value: val }
+                                    }
+                                }
+                            }
+                        },
                         false -> {
-                            let val: i64 = delta / 4i64;
-                            transition (val < geom.min_val || val > geom.max_val) {
+                            transition (delta < geom.min_val || delta > geom.max_val) {
                                 true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
-                                false -> FieldValueResult { status: PATCH_OK, value: val }
+                                false -> FieldValueResult { status: PATCH_OK, value: delta }
                             }
                         }
-                    }
-                },
-                false -> {
-                    transition (delta < geom.min_val || delta > geom.max_val) {
-                        true -> FieldValueResult { status: PATCH_ERR_DISPLACEMENT_OVERFLOW, value: 0i64 },
-                        false -> FieldValueResult { status: PATCH_OK, value: delta }
                     }
                 }
             }
@@ -188,8 +194,7 @@ machine write_le_u64_width(
                     buf[start + 2u64] = ((val >> 16u64) & 255u64) as u8;
                     buf[start + 3u64] = ((val >> 24u64) & 255u64) as u8;
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -205,8 +210,7 @@ machine copy_bytes_loop(
     terminates by len - idx
 {
     transition (idx >= len || idx >= src.length || idx >= dst.length) {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[idx] = src[idx];
             copy_bytes_loop(src, len, idx + 1u64, dst)

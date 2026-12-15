@@ -111,10 +111,18 @@ public machine test_affinities_tuples_ties_and_receipt_counts(
     let cp: |ca|::CopyAffinity = |ca|::derive_copy_affinity(|ca|::INST_COPY_PAIR, 0u32, 1u32, @bufs.op_vregs[..], 2u64);
     require_true(cp.has_affinity && cp.source == 10u32 && cp.destination == 20u32);
 
+    // Float64ToVector128 / Vector128ToFloat64 bridge derives a copy affinity pair (#16430).
+    let bridge_cp: |ca|::CopyAffinity = |ca|::derive_copy_affinity(|ca|::INST_FLOAT_VECTOR_BRIDGE, 0u32, 5u32, @bufs.op_vregs[..], 2u64);
+    require_true(bridge_cp.has_affinity && bridge_cp.instruction == 5u32 && bridge_cp.source == 10u32 && bridge_cp.destination == 20u32);
+    let bad_len_bridge: |ca|::CopyAffinity = |ca|::derive_copy_affinity(|ca|::INST_FLOAT_VECTOR_BRIDGE, 0u32, 6u32, @bufs.op_vregs[..], 1u64);
+    require_true(!bad_len_bridge.has_affinity);
+
     // Self-copy produces no affinity
     bufs.op_vregs[1u64] = 10u32;
     let self_cp: |ca|::CopyAffinity = |ca|::derive_copy_affinity(|ca|::INST_COPY_PAIR, 0u32, 1u32, @bufs.op_vregs[..], 2u64);
     require_true(!self_cp.has_affinity);
+    let self_bridge: |ca|::CopyAffinity = |ca|::derive_copy_affinity(|ca|::INST_FLOAT_VECTOR_BRIDGE, 0u32, 7u32, @bufs.op_vregs[..], 2u64);
+    require_true(!self_bridge.has_affinity);
 
     // Consecutive tuple distinctness
     let t_ok: |ca|::ConsecutiveTuple = |ca|::build_consecutive_tuple(3u8, 1u32, 2u32, 3u32, 0u32);
@@ -553,4 +561,75 @@ public machine test_virtual_interferences_fail_closed_guards(
     // 4. vi_get rejects corrupted non-monotonic run_ends.
     mutable bad_ends: [u64; 2] = [3u64, 2u64];
     require_true(!|vi|::vi_get(@lower_ids[..], @bad_ends[..], @higher_ids[..], p3.header, 0u64).found);
+
+    // 5. vi_push rejects desynchronized header (run_count == 0 with nonzero edge_count, or run_ends mismatch).
+    let bad_h_empty: |vi|::VirtualInterferencesHeader = |vi|::VirtualInterferencesHeader { run_count: 0u64, edge_count: 1u64 };
+    require_true(!|vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        bad_h_empty,
+        |intf|::InterferencePair { lower: 1u32, higher: 2u32 }
+    ).ok);
+    require_true(!|vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable bad_ends[..],
+        @mutable higher_ids[..],
+        p3.header,
+        |intf|::InterferencePair { lower: 1u32, higher: 9u32 }
+    ).ok);
+
+    // 6. vi_contains_sorted fails closed (returns true) on corrupt run_ends or OOB header bounds for distinct pairs.
+    require_true(|vi|::vi_contains_sorted(@lower_ids[..], @bad_ends[..], @higher_ids[..], p3.header, |intf|::InterferencePair { lower: 1u32, higher: 7u32 }));
+    let oob_hdr: |vi|::VirtualInterferencesHeader = |vi|::VirtualInterferencesHeader { run_count: 9u64, edge_count: 3u64 };
+    require_true(|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], oob_hdr, |intf|::InterferencePair { lower: 1u32, higher: 7u32 }));
+
+    // 7. vi_sort_and_dedup_strict_lowers_in_place refuses corrupt run_ends without mutating higher_ids.
+    let strict_lowers: [u32; 2] = [1u32, 5u32];
+    mutable bad_dedup_ends: [u64; 2] = [3u64, 2u64];
+    mutable snap_highers: [u32; 4] = [9u32, 4u32, 8u32, 7u32];
+    let bad_dedup_hdr: |vi|::VirtualInterferencesHeader = |vi|::vi_sort_and_dedup_strict_lowers_in_place(
+        @strict_lowers[..],
+        @mutable bad_dedup_ends[..],
+        @mutable snap_highers[..],
+        p3.header
+    );
+    require_true(bad_dedup_hdr.edge_count == p3.header.edge_count && snap_highers[0u64] == 9u32 && snap_highers[1u64] == 4u32);
+
+    // 8. fragments: compute_block_domain rejects inverted first_position > last_position; append_point does not drop backward points.
+    let bad_dom: |fr|::BlockPointDomain = |fr|::compute_block_domain(0u32, 2u64, 5u32, 2u32);
+    require_true(bad_dom.status == |fr|::LR_ERR_BLOCK_DOMAIN_MISMATCH);
+    mutable pts: [|fr|::LiveRangeFragment; 4];
+    let ap1: |fr|::AppendResult = |fr|::append_point(@mutable pts[..], 0u64, 0u32, 5u32);
+    let ap2: |fr|::AppendResult = |fr|::append_point(@mutable pts[..], ap1.len, 0u32, 2u32);
+    require_true(ap1.status == |fr|::LR_OK && ap2.status == |fr|::LR_OK && ap2.len == 2u64 && pts[1u64].start == 2u32 && pts[1u64].end == 3u32);
+
+    // 9. interference: ranges_overlap fails closed on OOB spans; compute_interference rejects OOB spans, duplicate vregs, and output overflow.
+    let f3: [|fr|::LiveRangeFragment; 3] = [
+        |fr|::LiveRangeFragment { block: 0u32, start: 0u32, end: 5u32 },
+        |fr|::LiveRangeFragment { block: 0u32, start: 1u32, end: 6u32 },
+        |fr|::LiveRangeFragment { block: 0u32, start: 2u32, end: 7u32 }
+    ];
+    require_true(|intf|::ranges_overlap(@f3[..], 2u64, 5u64, 0u64, 0u64, 1u64));
+
+    let ok_headers: [|intf|::VregRangeHeader; 3] = [
+        |intf|::VregRangeHeader { virtual_register: 1u32, frags_start: 0u64, frags_len: 1u64 },
+        |intf|::VregRangeHeader { virtual_register: 2u32, frags_start: 1u64, frags_len: 1u64 },
+        |intf|::VregRangeHeader { virtual_register: 3u32, frags_start: 2u64, frags_len: 1u64 }
+    ];
+    mutable tiny_pairs: [|intf|::InterferencePair; 2];
+    require_true(|intf|::compute_interference(@ok_headers[..], 3u64, @f3[..], @mutable tiny_pairs[..]) == |intf|::INTERFERENCE_OVERFLOW);
+
+    let dup_headers: [|intf|::VregRangeHeader; 2] = [
+        |intf|::VregRangeHeader { virtual_register: 1u32, frags_start: 0u64, frags_len: 1u64 },
+        |intf|::VregRangeHeader { virtual_register: 1u32, frags_start: 1u64, frags_len: 1u64 }
+    ];
+    mutable big_pairs: [|intf|::InterferencePair; 4];
+    require_true(|intf|::compute_interference(@dup_headers[..], 2u64, @f3[..], @mutable big_pairs[..]) == |intf|::INTERFERENCE_OVERFLOW);
+
+    let oob_headers: [|intf|::VregRangeHeader; 2] = [
+        |intf|::VregRangeHeader { virtual_register: 1u32, frags_start: 0u64, frags_len: 1u64 },
+        |intf|::VregRangeHeader { virtual_register: 2u32, frags_start: 2u64, frags_len: 5u64 }
+    ];
+    require_true(|intf|::compute_interference(@oob_headers[..], 2u64, @f3[..], @mutable big_pairs[..]) == |intf|::INTERFERENCE_OVERFLOW);
 }

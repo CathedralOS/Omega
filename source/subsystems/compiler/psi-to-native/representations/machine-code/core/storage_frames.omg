@@ -85,7 +85,7 @@ public machine validate_frame_unwind(
     restores: @[FrameUnwindRestore],
     restore_len: u64
 ) -> bool {
-    transition (red_zone_resident_bytes > frame_size_bytes) {
+    transition (red_zone_resident_bytes > frame_size_bytes || restore_len > restores.length) {
         true -> false,
         false -> {
             transition (released_bytes != frame_size_bytes - red_zone_resident_bytes) {

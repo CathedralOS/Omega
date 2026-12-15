@@ -156,6 +156,29 @@ public machine test_admits_valid_x86_64_and_aarch64_inputs(
     require_ok(bufs.abstract_program.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64);
 }
 
+public machine test_uses_only_live_calling_policy_rows(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    // Both inactive rows look like matches. Neither can affect the default.
+    bufs.input_program.calling_policy.settled_count = 0;
+    bufs.input_program.calling_policy.policy_declaring_app_0 = 100;
+    let fallback: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(fallback == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && bufs.abstract_program.selected_application_id == 0);
+    bufs.input_program.calling_policy.policy_instance_count = 1;
+    let missing: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(missing == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+    bufs.input_program.calling_policy.settled_count = 1;
+    let selected: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(selected == |abstract_ir|::ADMIT_OK && bufs.abstract_program.selected_application_id == 501);
+    bufs.input_program.calling_policy.settled_count = 3;
+    let oversized: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(oversized == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+}
+
 public machine test_refuses_target_mismatch_and_invalid_arithmetic(
     bufs: @mutable AdmitTestBufs
 )
@@ -311,3 +334,103 @@ public machine test_admits_crash_terminator_and_refuses_dirty_fields(
     require_ok(bad == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR && !bufs.abstract_program.admitted);
 }
 
+public machine test_admits_min_max_and_refuses_non_integer_result(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_MIN;
+    bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    let min_ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(min_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_MIN);
+
+    bufs.input_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_MAX;
+    bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    let max_ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(max_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_MAX);
+
+    // Negative twin: boolean result type must fail closed.
+    bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    let bad: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(bad == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
+}
+
+public machine test_trapping_shift_preserves_the_independent_count_type(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operation_count = 3;
+    bufs.input_program.blocks[0].operations_len = 3;
+    bufs.input_program.blocks[0].terminator_value_id = 3;
+    bufs.input_program.operations[1] = bufs.input_program.operations[0];
+    bufs.input_program.operations[1].result_value_id = 2;
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    bufs.input_program.operations[2] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+        result_value_id: 3,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        left_value_id: 1,
+        right_value_id: 2,
+        trapping: |abstract_ir|::TrappingInteger {
+            psi_operation: 13,
+            primitive: |abstract_ir|::TRAPPING_SHIFT_LEFT,
+            value_bits: 64,
+            count_bits: 8,
+            count_signed: true
+        },
+        ..
+    };
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    let op: |abstract_ir|::AbstractOperationEntry = bufs.abstract_program.operations[2];
+    require_ok(op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && op.trapping.psi_operation == 13);
+    require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT && op.trapping.value_bits == 64);
+    require_ok(op.trapping.count_bits == 8 && op.trapping.count_signed && op.left_value_id == 1 && op.right_value_id == 2);
+    bufs.input_program.operations[2].trapping.count_bits = 7;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[2].trapping.count_bits = 8;
+    bufs.input_program.operations[2].trapping.value_bits = 32;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[2].trapping.value_bits = 64;
+    bufs.input_program.operations[2].trapping.primitive = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[2].trapping.primitive = |abstract_ir|::TRAPPING_SHIFT_LEFT;
+    bufs.input_program.operations[2].right_value_id = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[2].right_value_id = 2;
+    bufs.input_program.operations[2].has_obligation = true;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[2].has_obligation = false;
+    bufs.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHL;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+}
+
+public machine test_competing_applications_and_oversized_policy_instance_count(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    // The second slot holds a competing match but is outside the live slice.
+    bufs.input_program.calling_policy.settled_abi_1 = 7;
+    bufs.input_program.calling_policy.settled_target_1 = (|abstract_ir|::TARGET_ARCH_X86_64 as u64) + 1;
+    bufs.input_program.calling_policy.settled_owner_1 = 100;
+    bufs.input_program.calling_policy.settled_app_1 = 502;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.selected_application_id == 501);
+    bufs.input_program.calling_policy.settled_count = 2;
+    let competing: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(competing == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+
+    bufs.input_program.calling_policy.settled_count = 1;
+    bufs.input_program.calling_policy.policy_instance_count = 2;
+    let oversized: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(oversized == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+}

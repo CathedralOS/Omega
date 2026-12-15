@@ -216,18 +216,13 @@ pub(crate) fn emit(
             pointer,
             leaf_indices,
         )?;
-        let base_offset = if leaf_indices.is_empty() {
-            byte_offset
-        } else {
-            0
-        };
         return crate::instruction_selection::selection::construction::scalar_graph::wide_integer::storage::store_wide_to_memory(
             builder,
             row,
             src_slot,
             integer,
             address,
-            base_offset,
+            byte_offset,
         );
     }
     let (_, register, _, scalar) = builder

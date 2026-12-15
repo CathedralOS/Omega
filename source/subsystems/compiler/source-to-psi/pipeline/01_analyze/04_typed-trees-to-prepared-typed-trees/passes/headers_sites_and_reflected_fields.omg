@@ -6,7 +6,10 @@
 // - `passes/specialization/applications/application.rs`
 // - `passes/specialization/reflected_fields/reflected_fields.rs`
 
+use {typed_trees_selection_and_scoped_occurrences}/declaration_selection.omg as selection;
+use {compiler_checked_output}/counts.omg as output;
 use integer_families.omg as ifam;
+use quotients_and_propositions.omg as contracts;
 
 public const SYM_KIND_OTHER: u8 = 0u8;
 public const SYM_KIND_MACHINE: u8 = 1u8;
@@ -40,41 +43,48 @@ public const BINDING_OPEN: u8 = 2u8;
 public data ConformanceRowDecl [copy] {
     declaring_trait: u32;
     requirement: u32;
-    realization_machine: u32;
+    realization_machine: |selection|::SymbolKey;
     requirement_has_type_params: bool;
     keeps_declared_signatures: bool;
     operands_ok: bool;
+    closed_in_scope: bool;
+}
+
+// One-based start in the shared table of refined bounds, in parameter
+// order. The default span contributes no roots.
+public data RefinedBoundSpan [copy] {
+    start: u32;
+    count: u32;
 }
 
 public data ConformanceDecl [copy] {
-    symbol: u32;
-    type_param_len: u32;
-    lifetime_param_len: u32;
+    symbol: |selection|::SymbolKey;
+    type_parameter_count: u32;
+    lifetime_parameter_count: u32;
     row_start: u32;
-    row_len: u32;
-    refined_bound_symbol: u32;
-    has_refined_bound: bool;
+    row_count: u32;
+    refined_bounds: RefinedBoundSpan;
 }
 
 public data MachineEdgeDecl [copy] {
     trait_symbol: u32;
     requirement_symbol: u32;
-    has_args: bool;
+    has_arguments: bool;
     requirement_has_type_params: bool;
     keeps_declared_signatures: bool;
     operands_ok: bool;
+    closed_in_scope: bool;
 }
 
 public data MachineHeaderDecl [copy] {
-    symbol: u32;
+    symbol: |selection|::SymbolKey;
     edge_start: u32;
-    edge_len: u32;
-    const_refined_bound_symbol: u32;
-    has_const_refined_bound: bool;
+    edge_count: u32;
+    const_refined_bounds: RefinedBoundSpan;
 }
 
 public data HeaderRequest [copy] {
-    supplying_owner: u32;
+    supplying_owner: |selection|::SymbolKey;
     requirement: u32;
 }
 
@@ -83,456 +93,343 @@ public data HeaderPlanResult [copy] {
     root_count: u64;
 }
 
-data ConfPassResult [copy] {
-    req_len: u64;
-    conf_root_len: u64;
+public data HeaderPrefilterResult [copy] {
+    enqueued_count: u64;
+    skipped_closed_count: u64;
+    skipped_ineligible_count: u64;
 }
 
-machine bit_set(
-    mask: u64,
-    bit: u32
-) -> bool {
-    let shift: u64 = bit as u64;
-    match shift < 64u64 {
-        true -> ((mask >> shift) & 1u64) != 0u64,
-        _ -> false
-    }
-}
-
-machine conformance_is_demanded(
-    conf: ConformanceDecl,
+// Closure belongs to the receiving scope. Two rows for the same requirement
+// can differ even if both are eligible to receive a header.
+machine filter_header_rows(
+    owner: |selection|::SymbolKey,
     rows: @[ConformanceRowDecl],
-    demanded_mask: u64
-) -> bool {
-    match bit_set(demanded_mask, conf.symbol) {
-        true -> true,
-        _ -> scan(conf.row_start as u64, conf.row_len as u64, 0u64, rows, demanded_mask)
-    }
-
-    machine scan(
-        start: u64,
-        len: u64,
-        idx: u64,
-        rows: @[ConformanceRowDecl],
-        demanded_mask: u64
-    ) -> bool
-        requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
-        terminates by len - idx
-    {
-        transition idx < len {
-            true -> {
-                let pos: u64 = start + idx;
-                match pos < rows.length {
-                    true ->
-                        match bit_set(demanded_mask, rows[pos].realization_machine) {
-                            true -> true,
-                            _ -> scan(start, len, idx + 1u64, rows, demanded_mask)
-                        },
-                    _ -> scan(start, len, idx + 1u64, rows, demanded_mask)
-                }
+    requests: @mutable [HeaderRequest],
+    position: u64,
+    enqueued: u64,
+    closed: u64,
+    ineligible: u64
+) -> HeaderPrefilterResult
+    requires position <= rows.length, enqueued <= requests.length
+    requires closed <= position, ineligible <= position
+    ensures result.enqueued_count <= requests.length
+    terminates by rows.length - position
+{
+    transition position < rows.length {
+        false -> HeaderPrefilterResult {
+                enqueued_count: enqueued,
+                skipped_closed_count: closed,
+                skipped_ineligible_count: ineligible
             },
-            _ -> false
+        true -> {
+            let row: ConformanceRowDecl = rows[position];
+            transition {
+                row.requirement_has_type_params || row.keeps_declared_signatures || !row.operands_ok ->
+                    filter_header_rows(owner, rows, requests, position + 1u64, enqueued, closed, ineligible + 1u64),
+                row.closed_in_scope -> filter_header_rows(owner, rows, requests, position + 1u64, enqueued, closed + 1u64, ineligible),
+                enqueued < requests.length -> {
+                    requests[enqueued] = HeaderRequest { supplying_owner: owner, requirement: row.requirement };
+                    filter_header_rows(owner, rows, requests, position + 1u64, enqueued + 1u64, closed, ineligible)
+                },
+                _ -> filter_header_rows(owner, rows, requests, position + 1u64, enqueued, closed, ineligible)
+            }
         }
     }
 }
 
-machine push_conformance_row_requests(
-    conf_symbol: u32,
-    start: u64,
-    len: u64,
-    conf_rows: @[ConformanceRowDecl],
-    closed_req_mask: u64,
-    requests_out: @mutable [HeaderRequest],
-    req_len: u64
-) -> u64
-    requires start <= 4294967295u64 && len <= 4294967295u64 && req_len <= requests_out.length
-    ensures result <= requests_out.length
+public machine filter_open_header_requests_before_alloc(
+    owner: |selection|::SymbolKey,
+    rows: @[ConformanceRowDecl],
+    requests: @mutable [HeaderRequest]
+) -> HeaderPrefilterResult
+    ensures result.enqueued_count <= requests.length
 {
-    walk(conf_symbol, start, len, 0u64, conf_rows, closed_req_mask, requests_out, req_len)
+    filter_header_rows(owner, rows, requests, 0u64, 0u64, 0u64, 0u64)
+}
 
-    machine walk(
-        conf_symbol: u32,
-        start: u64,
-        len: u64,
-        idx: u64,
-        conf_rows: @[ConformanceRowDecl],
-        closed_req_mask: u64,
-        requests_out: @mutable [HeaderRequest],
-        req_len: u64
-    ) -> u64
-        requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len && req_len <= requests_out.length
-        ensures result <= requests_out.length
-        terminates by len - idx
-    {
-        transition idx < len {
-            true -> {
-                let pos: u64 = start + idx;
-                let next_len: u64 = match pos < conf_rows.length {
-                    true -> {
-                        let row: ConformanceRowDecl = conf_rows[pos];
-                        let eligible: bool = !row.requirement_has_type_params && !row.keeps_declared_signatures && row.operands_ok && !bit_set(
-                            closed_req_mask,
-                            row.requirement
-                        );
-                        match eligible && req_len < requests_out.length {
-                            true -> {
-                                requests_out[req_len] = HeaderRequest { supplying_owner: conf_symbol, requirement: row.requirement };
-                                req_len + 1u64
-                            },
-                            _ -> req_len
-                        }
-                    },
-                    _ -> req_len
-                };
-                walk(conf_symbol, start, len, idx + 1u64, conf_rows, closed_req_mask, requests_out, next_len)
-            },
-            _ -> req_len
+machine realization_is_demanded(
+    rows: @[ConformanceRowDecl],
+    excluded: bool,
+    symbols: @[|selection|::SymbolKey],
+    position: u64
+) -> bool
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position < rows.length {
+        false -> false,
+        true ->
+            match |selection|::selection_contains(excluded, symbols, symbols.length, rows[position].realization_machine) {
+                true -> true,
+                false -> realization_is_demanded(rows, excluded, symbols, position + 1u64)
+            }
+    }
+}
+
+machine append_root(
+    roots: @mutable [u32],
+    count: u64,
+    symbol: u32
+) -> u64
+    requires count <= roots.length
+    ensures result <= roots.length
+{
+    match symbol != 0u32 && count < roots.length {
+        true -> {
+            roots[count] = symbol;
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine append_refined_bounds(
+    bound_symbols: @[u32],
+    span: RefinedBoundSpan,
+    roots: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= roots.length
+    ensures result <= roots.length
+{
+    match span.start > 0u32 && span.count > 0u32 && count < roots.length {
+        false -> count,
+        true -> {
+            let start: u64 = (span.start as u64) - 1u64;
+            let end: u64 = start + (span.count as u64);
+            match start <= end && end <= bound_symbols.length {
+                true -> append_roots(@bound_symbols[start..end], roots, 0u64, count),
+                false -> count
+            }
+        }
+    }
+}
+
+machine append_conformance_requests(
+    owner: |selection|::SymbolKey,
+    members: @[ConformanceRowDecl],
+    requests: @mutable [HeaderRequest],
+    count: u64
+) -> u64
+    requires count <= requests.length
+    ensures result <= requests.length
+{
+    let filtered: HeaderPrefilterResult = filter_header_rows(owner, members, requests, 0u64, count, 0u64, 0u64);
+    filtered.enqueued_count
+}
+
+machine scan_conformance_headers(
+    conformances: @[ConformanceDecl],
+    rows: @[ConformanceRowDecl],
+    bound_symbols: @[u32],
+    original_count: u64,
+    excluded: bool,
+    symbols: @[|selection|::SymbolKey],
+    requests: @mutable [HeaderRequest],
+    roots: @mutable [u32],
+    position: u64,
+    request_count: u64,
+    root_count: u64
+) -> HeaderPlanResult
+    requires position <= conformances.length
+    requires request_count <= requests.length, root_count <= roots.length
+    ensures result.request_count <= requests.length, result.root_count <= roots.length
+    terminates by conformances.length - position
+{
+    transition position < conformances.length {
+        false -> HeaderPlanResult { request_count: request_count, root_count: root_count },
+        true -> {
+            let conformance: ConformanceDecl = conformances[position];
+            let start: u64 = conformance.row_start as u64;
+            let end: u64 = start + (conformance.row_count as u64);
+            let selected: bool = position >= original_count || |selection|::selection_contains(excluded, symbols, symbols.length, conformance.symbol)
+                || match start <= end && end <= rows.length {
+                true -> realization_is_demanded(@rows[start..end], excluded, symbols, 0u64),
+                false -> false
+            };
+            let next_request: u64 = match selected && conformance.type_parameter_count == 0u32 && conformance.lifetime_parameter_count == 0u32
+                    && start <= end && end <= rows.length {
+                true -> append_conformance_requests(conformance.symbol, @rows[start..end], requests, request_count),
+                false -> request_count
+            };
+            let next_root: u64 = match selected {
+                true -> append_refined_bounds(bound_symbols, conformance.refined_bounds, roots, root_count),
+                false -> root_count
+            };
+            scan_conformance_headers(
+                conformances,
+                rows,
+                bound_symbols,
+                original_count,
+                excluded,
+                symbols,
+                requests,
+                roots,
+                position + 1u64,
+                next_request,
+                next_root
+            )
         }
     }
 }
 
 machine push_machine_edge_requests(
-    machine_symbol: u32,
-    start: u64,
-    len: u64,
-    machine_edges: @[MachineEdgeDecl],
-    closed_req_mask: u64,
-    requests_out: @mutable [HeaderRequest],
-    req_len: u64
+    owner: |selection|::SymbolKey,
+    edges: @[MachineEdgeDecl],
+    requests: @mutable [HeaderRequest],
+    position: u64,
+    count: u64
 ) -> u64
-    requires start <= 4294967295u64 && len <= 4294967295u64 && req_len <= requests_out.length
-    ensures result <= requests_out.length
+    requires position <= edges.length, count <= requests.length
+    ensures result <= requests.length
+    terminates by edges.length - position
 {
-    walk(machine_symbol, start, len, 0u64, machine_edges, closed_req_mask, requests_out, req_len)
-
-    machine walk(
-        machine_symbol: u32,
-        start: u64,
-        len: u64,
-        idx: u64,
-        machine_edges: @[MachineEdgeDecl],
-        closed_req_mask: u64,
-        requests_out: @mutable [HeaderRequest],
-        req_len: u64
-    ) -> u64
-        requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len && req_len <= requests_out.length
-        ensures result <= requests_out.length
-        terminates by len - idx
-    {
-        transition idx < len {
-            true -> {
-                let pos: u64 = start + idx;
-                let next_len: u64 = match pos < machine_edges.length {
-                    true -> {
-                        let edge: MachineEdgeDecl = machine_edges[pos];
-                        let eligible: bool = edge.has_args && !edge.requirement_has_type_params && !edge.keeps_declared_signatures && edge.operands_ok
-                            && !bit_set(closed_req_mask, edge.requirement_symbol);
-                        match eligible && req_len < requests_out.length {
-                            true -> {
-                                requests_out[req_len] = HeaderRequest {
-                                    supplying_owner: machine_symbol,
-                                    requirement: edge.requirement_symbol
-                                };
-                                req_len + 1u64
-                            },
-                            _ -> req_len
-                        }
-                    },
-                    _ -> req_len
-                };
-                walk(machine_symbol, start, len, idx + 1u64, machine_edges, closed_req_mask, requests_out, next_len)
-            },
-            _ -> req_len
+    transition position < edges.length && count < requests.length {
+        false -> count,
+        true -> {
+            let edge: MachineEdgeDecl = edges[position];
+            let next: u64 = match edge.has_arguments && !edge.requirement_has_type_params && !edge.keeps_declared_signatures && edge.operands_ok
+                    && !edge.closed_in_scope {
+                true -> {
+                    requests[count] = HeaderRequest { supplying_owner: owner, requirement: edge.requirement_symbol };
+                    count + 1u64
+                },
+                false -> count
+            };
+            push_machine_edge_requests(owner, edges, requests, position + 1u64, next)
         }
     }
 }
 
-machine scan_conformances_pass(
-    conformances: @[ConformanceDecl],
-    conf_rows: @[ConformanceRowDecl],
-    original_conformances: u64,
-    has_demanded: bool,
-    demanded_mask: u64,
-    closed_req_mask: u64,
-    requests_out: @mutable [HeaderRequest],
-    conf_roots: @mutable [u32]
-) -> ConfPassResult
-    ensures result.req_len <= requests_out.length
-    ensures result.conf_root_len <= conf_roots.length
-{
-    walk(conformances, conf_rows, original_conformances, has_demanded, demanded_mask, closed_req_mask, 0u64, requests_out, 0u64, conf_roots, 0u64)
-
-    machine walk(
-        conformances: @[ConformanceDecl],
-        conf_rows: @[ConformanceRowDecl],
-        original_conformances: u64,
-        has_demanded: bool,
-        demanded_mask: u64,
-        closed_req_mask: u64,
-        ci: u64,
-        requests_out: @mutable [HeaderRequest],
-        req_len: u64,
-        conf_roots: @mutable [u32],
-        conf_root_len: u64
-    ) -> ConfPassResult
-        requires ci <= conformances.length && req_len <= requests_out.length && conf_root_len <= conf_roots.length
-        ensures result.req_len <= requests_out.length
-        ensures result.conf_root_len <= conf_roots.length
-        terminates by conformances.length - ci
-    {
-        transition ci < conformances.length {
-            true -> {
-                let conf: ConformanceDecl = conformances[ci];
-                let skip: bool = ci < original_conformances && has_demanded && !conformance_is_demanded(conf, conf_rows, demanded_mask);
-                match skip {
-                    true ->
-                        walk(
-                            conformances,
-                            conf_rows,
-                            original_conformances,
-                            has_demanded,
-                            demanded_mask,
-                            closed_req_mask,
-                            ci + 1u64,
-                            requests_out,
-                            req_len,
-                            conf_roots,
-                            conf_root_len
-                        ),
-                    _ -> {
-                        let next_req: u64 = match conf.type_param_len == 0u32 && conf.lifetime_param_len == 0u32 {
-                            true ->
-                                push_conformance_row_requests(
-                                    conf.symbol,
-                                    conf.row_start as u64,
-                                    conf.row_len as u64,
-                                    conf_rows,
-                                    closed_req_mask,
-                                    requests_out,
-                                    req_len
-                                ),
-                            _ -> req_len
-                        };
-                        let next_croot: u64 = match conf.has_refined_bound && conf_root_len < conf_roots.length {
-                            true -> {
-                                conf_roots[conf_root_len] = conf.refined_bound_symbol;
-                                conf_root_len + 1u64
-                            },
-                            _ -> conf_root_len
-                        };
-                        walk(
-                            conformances,
-                            conf_rows,
-                            original_conformances,
-                            has_demanded,
-                            demanded_mask,
-                            closed_req_mask,
-                            ci + 1u64,
-                            requests_out,
-                            next_req,
-                            conf_roots,
-                            next_croot
-                        )
-                    }
-                }
-            },
-            _ -> ConfPassResult { req_len: req_len, conf_root_len: conf_root_len }
-        }
-    }
-}
-
-machine scan_machines_pass(
+machine scan_machine_headers(
     machines: @[MachineHeaderDecl],
-    machine_edges: @[MachineEdgeDecl],
-    original_machines: u64,
-    has_demanded: bool,
-    demanded_mask: u64,
-    closed_req_mask: u64,
-    requests_out: @mutable [HeaderRequest],
-    req_len: u64,
-    roots_out: @mutable [u32]
+    edges: @[MachineEdgeDecl],
+    bound_symbols: @[u32],
+    original_count: u64,
+    excluded: bool,
+    symbols: @[|selection|::SymbolKey],
+    requests: @mutable [HeaderRequest],
+    roots: @mutable [u32],
+    position: u64,
+    request_count: u64,
+    root_count: u64
 ) -> HeaderPlanResult
-    requires req_len <= requests_out.length
-    ensures result.request_count <= requests_out.length
-    ensures result.root_count <= roots_out.length
+    requires position <= machines.length
+    requires request_count <= requests.length, root_count <= roots.length
+    ensures result.request_count <= requests.length, result.root_count <= roots.length
+    terminates by machines.length - position
 {
-    walk(machines, machine_edges, original_machines, has_demanded, demanded_mask, closed_req_mask, 0u64, requests_out, req_len, roots_out, 0u64)
-
-    machine walk(
-        machines: @[MachineHeaderDecl],
-        machine_edges: @[MachineEdgeDecl],
-        original_machines: u64,
-        has_demanded: bool,
-        demanded_mask: u64,
-        closed_req_mask: u64,
-        mi: u64,
-        requests_out: @mutable [HeaderRequest],
-        req_len: u64,
-        roots_out: @mutable [u32],
-        root_len: u64
-    ) -> HeaderPlanResult
-        requires mi <= machines.length && req_len <= requests_out.length && root_len <= roots_out.length
-        ensures result.request_count <= requests_out.length
-        ensures result.root_count <= roots_out.length
-        terminates by machines.length - mi
-    {
-        transition mi < machines.length {
-            true -> {
-                let m: MachineHeaderDecl = machines[mi];
-                let skip: bool = mi < original_machines && has_demanded && !bit_set(demanded_mask, m.symbol);
-                match skip {
-                    true ->
-                        walk(
-                            machines,
-                            machine_edges,
-                            original_machines,
-                            has_demanded,
-                            demanded_mask,
-                            closed_req_mask,
-                            mi + 1u64,
-                            requests_out,
-                            req_len,
-                            roots_out,
-                            root_len
-                        ),
-                    _ -> {
-                        let next_req: u64 = push_machine_edge_requests(
-                            m.symbol,
-                            m.edge_start as u64,
-                            m.edge_len as u64,
-                            machine_edges,
-                            closed_req_mask,
-                            requests_out,
-                            req_len
-                        );
-                        let next_root: u64 = match m.has_const_refined_bound && root_len < roots_out.length {
-                            true -> {
-                                roots_out[root_len] = m.const_refined_bound_symbol;
-                                root_len + 1u64
-                            },
-                            _ -> root_len
-                        };
-                        walk(
-                            machines,
-                            machine_edges,
-                            original_machines,
-                            has_demanded,
-                            demanded_mask,
-                            closed_req_mask,
-                            mi + 1u64,
-                            requests_out,
-                            next_req,
-                            roots_out,
-                            next_root
-                        )
-                    }
-                }
-            },
-            _ -> HeaderPlanResult { request_count: req_len, root_count: root_len }
+    transition position < machines.length {
+        false -> HeaderPlanResult { request_count: request_count, root_count: root_count },
+        true -> {
+            let declaration: MachineHeaderDecl = machines[position];
+            let start: u64 = declaration.edge_start as u64;
+            let end: u64 = start + (declaration.edge_count as u64);
+            let selected: bool = position >= original_count || |selection|::selection_contains(excluded, symbols, symbols.length, declaration.symbol);
+            let next_request: u64 = match selected && start <= end && end <= edges.length {
+                true -> push_machine_edge_requests(declaration.symbol, @edges[start..end], requests, 0u64, request_count),
+                false -> request_count
+            };
+            let next_root: u64 = match selected {
+                true -> append_refined_bounds(bound_symbols, declaration.const_refined_bounds, roots, root_count),
+                false -> root_count
+            };
+            scan_machine_headers(machines, edges, bound_symbols, original_count, excluded, symbols, requests, roots, position + 1u64, next_request, next_root)
         }
     }
 }
 
-machine append_u32_slice(
-    src: @[u32],
-    src_len: u64,
-    dst: @mutable [u32],
-    dst_len: u64
+machine append_roots(
+    bounds: @[u32],
+    roots: @mutable [u32],
+    position: u64,
+    count: u64
 ) -> u64
-    requires src_len <= src.length && dst_len <= dst.length
-    ensures result <= dst.length
+    requires position <= bounds.length, count <= roots.length
+    ensures result <= roots.length
+    terminates by bounds.length - position
 {
-    walk(src, src_len, 0u64, dst, dst_len)
-
-    machine walk(
-        src: @[u32],
-        src_len: u64,
-        ki: u64,
-        dst: @mutable [u32],
-        dst_len: u64
-    ) -> u64
-        requires src_len <= src.length && ki <= src_len && dst_len <= dst.length
-        ensures result <= dst.length
-        terminates by src_len - ki
-    {
-        transition ki < src_len {
-            true -> {
-                let next_dst: u64 = match dst_len < dst.length {
-                    true -> {
-                        dst[dst_len] = src[ki];
-                        dst_len + 1u64
-                    },
-                    _ -> dst_len
-                };
-                walk(src, src_len, ki + 1u64, dst, next_dst)
-            },
-            _ -> dst_len
+    transition position < bounds.length && count < roots.length {
+        false -> count,
+        true -> {
+            let next: u64 = append_root(roots, count, bounds[position]);
+            append_roots(bounds, roots, position + 1u64, next)
         }
     }
 }
 
-// Fused single-pass conformance header & refined-root planner mirroring
-// `conformance_headers::prepare`. Preserves exact request and root ordering:
-// requests from conformances then machine edges; roots from machines then conformances.
+// Each receipt names its resolved bounds in retained binding order.
+// Read them from the same arena as the declaration bounds.
+machine append_specialization_bounds(
+    bound_symbols: @[u32],
+    specialization_bounds: @[RefinedBoundSpan],
+    roots: @mutable [u32],
+    position: u64,
+    count: u64
+) -> u64
+    requires position <= specialization_bounds.length, count <= roots.length
+    ensures result <= roots.length
+    terminates by specialization_bounds.length - position
+{
+    transition position < specialization_bounds.length && count < roots.length {
+        false -> count,
+        true -> {
+            let next_count: u64 = append_refined_bounds(bound_symbols, specialization_bounds[position], roots, count);
+            append_specialization_bounds(bound_symbols, specialization_bounds, roots, position + 1u64, next_count)
+        }
+    }
+}
+
+// Use the sorted symbol selection from typed trees. An empty exclusion
+// selects everything. Synthesized declarations always participate.
+// Append refined bounds directly in Rust's conformance, machine, receipt order.
 public machine plan_conformance_headers(
     conformances: @[ConformanceDecl],
-    conf_rows: @[ConformanceRowDecl],
+    rows: @[ConformanceRowDecl],
     machines: @[MachineHeaderDecl],
-    machine_edges: @[MachineEdgeDecl],
+    edges: @[MachineEdgeDecl],
+    bound_symbols: @[u32],
     original_conformances: u64,
     original_machines: u64,
-    has_demanded: bool,
-    demanded_mask: u64,
-    closed_req_mask: u64,
-    requests_out: @mutable [HeaderRequest],
-    roots_out: @mutable [u32]
+    excluded: bool,
+    symbols: @[|selection|::SymbolKey],
+    specialization_bounds: @[RefinedBoundSpan],
+    requests: @mutable [HeaderRequest],
+    roots: @mutable [u32]
 ) -> HeaderPlanResult
-    requires conformances.length <= 4294967295u64
-    requires machines.length <= 4294967295u64
-    ensures result.request_count <= requests_out.length
-    ensures result.root_count <= roots_out.length
+    ensures result.request_count <= requests.length, result.root_count <= roots.length
 {
-    mutable conf_roots: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    let p1: ConfPassResult = scan_conformances_pass(
+    let after_conformances: HeaderPlanResult = scan_conformance_headers(
         conformances,
-        conf_rows,
+        rows,
+        bound_symbols,
         original_conformances,
-        has_demanded,
-        demanded_mask,
-        closed_req_mask,
-        requests_out,
-        @mutable conf_roots[..]
+        excluded,
+        symbols,
+        requests,
+        roots,
+        0u64,
+        0u64,
+        0u64
     );
-    let p2: HeaderPlanResult = scan_machines_pass(
+    let after_machines: HeaderPlanResult = scan_machine_headers(
         machines,
-        machine_edges,
+        edges,
+        bound_symbols,
         original_machines,
-        has_demanded,
-        demanded_mask,
-        closed_req_mask,
-        requests_out,
-        p1.req_len,
-        roots_out
+        excluded,
+        symbols,
+        requests,
+        roots,
+        0u64,
+        after_conformances.request_count,
+        after_conformances.root_count
     );
-    let total_roots: u64 = append_u32_slice(@conf_roots[..], p1.conf_root_len, roots_out, p2.root_count);
-    HeaderPlanResult { request_count: p2.request_count, root_count: total_roots }
+    let total: u64 = append_specialization_bounds(bound_symbols, specialization_bounds, roots, 0u64, after_machines.root_count);
+    HeaderPlanResult {
+        request_count: after_machines.request_count,
+        root_count: total
+    }
 }
 
 // --- Call-site discovery and finite-family peel (`sites.rs`) ---
@@ -569,103 +466,17 @@ public machine entered_machine(
     }
 }
 
-machine seen_contains(
-    seen: @[u32],
-    seen_len: u64,
-    needle: u32
-) -> bool
-    requires seen_len <= seen.length
-{
-    scan(seen, seen_len, 0u64, needle)
-
-    machine scan(
-        seen: @[u32],
-        seen_len: u64,
-        idx: u64,
-        needle: u32
-    ) -> bool
-        requires idx <= seen_len && seen_len <= seen.length
-        terminates by seen_len - idx
-    {
-        transition idx < seen_len {
-            true ->
-                match seen[idx] == needle {
-                    true -> true,
-                    _ -> scan(seen, seen_len, idx + 1u64, needle)
-                },
-            _ -> false
-        }
-    }
-}
-
-// Fast-path stack-checked peel of `Constrained` wrappers to check whether
-// `carrier` names a finite callable family (mirrors `sites::is_finite_family_machine_value`).
 public machine is_finite_family_machine_value(
-    type_refs: @[|ifam|::TypeRefNode],
-    finite_contract_mask: u64,
+    type_references: @[|ifam|::TypeRefNode],
+    finite_contract_words: @[u64],
     carrier: u32
 ) -> bool {
-    let c0: u64 = carrier as u64;
-    match c0 < type_refs.length {
-        false -> false,
-        _ -> {
-            let n0: |ifam|::TypeRefNode = type_refs[c0];
-            match n0.tag == |ifam|::TY_CALLABLE {
-                true -> bit_set(finite_contract_mask, n0.symbol),
-                _ ->
-                    match n0.tag == |ifam|::TY_CONSTRAINED {
-                        false -> false,
-                        _ -> {
-                            mutable seen: [u32; 8] = [carrier, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-                            peel(type_refs, finite_contract_mask, n0.inner_ref, @mutable seen[..], 1u64, 0u64)
-                        }
-                    }
-            }
-        }
-    }
-
-    machine peel(
-        type_refs: @[|ifam|::TypeRefNode],
-        finite_contract_mask: u64,
-        cur: u32,
-        seen: @mutable [u32],
-        seen_len: u64,
-        steps: u64
-    ) -> bool
-        requires seen_len <= seen.length && steps <= 8u64
-        terminates by 8u64 - steps
-    {
-        transition steps < 8u64 {
-            true -> {
-                let ci: u64 = cur as u64;
-                match ci < type_refs.length {
-                    false -> false,
-                    _ ->
-                        match seen_contains(seen, seen_len, cur) {
-                            true -> false,
-                            _ -> {
-                                let next_seen: u64 = match seen_len < seen.length {
-                                    true -> {
-                                        seen[seen_len] = cur;
-                                        seen_len + 1u64
-                                    },
-                                    _ -> seen_len
-                                };
-                                let node: |ifam|::TypeRefNode = type_refs[ci];
-                                match node.tag == |ifam|::TY_CALLABLE {
-                                    true -> bit_set(finite_contract_mask, node.symbol),
-                                    _ ->
-                                        match node.tag == |ifam|::TY_CONSTRAINED {
-                                            true -> peel(type_refs, finite_contract_mask, node.inner_ref, seen, next_seen, steps + 1u64),
-                                            _ -> false
-                                        }
-                                }
-                            }
-                        }
-                }
-            },
-            _ -> false
-        }
+    // Bit positions are arena indices. Bit zero is reserved for the invalid handle.
+    let contract: u64 = |contracts|::resolve_callable_contract(type_references, carrier) as u64;
+    let word_index: u64 = contract / 64u64;
+    match contract != 0u64 && word_index < finite_contract_words.length {
+        true -> ((finite_contract_words[word_index] >>(contract % 64u64)) & 1u64) != 0u64,
+        false -> false
     }
 }
 
@@ -710,117 +521,97 @@ public data DiscoveredSite [copy] {
     selected_otherwise: bool;
 }
 
-machine record_expr_site(
-    exprs: @[ExprNodeRow],
-    type_refs: @[|ifam|::TypeRefNode],
-    finite_contract_mask: u64,
+machine record_expression_site(
+    expressions: @[ExprNodeRow],
+    type_references: @[|ifam|::TypeRefNode],
+    finite_contract_words: @[u64],
     handle: u32,
-    out: @mutable [DiscoveredSite],
-    out_len: u64
-) -> u64
-    requires out_len <= out.length
-    ensures result <= out.length
+    sites: @mutable [DiscoveredSite],
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires site_count.written_count <= sites.length
+    ensures result.written_count <= sites.length
 {
-    let idx: u64 = handle as u64;
-    match idx < exprs.length && out_len < out.length {
-        false -> out_len,
-        _ -> {
-            let e: ExprNodeRow = exprs[idx];
-            match e.kind == EXPR_KIND_CALL {
+    let position: u64 = handle as u64;
+    match position < expressions.length {
+        false -> site_count,
+        true -> {
+            let expression: ExprNodeRow = expressions[position];
+            let is_call: bool = expression.kind == EXPR_KIND_CALL;
+            let is_machine_value: bool = expression.kind == EXPR_KIND_MACHINE_VALUE && ((expression.has_application && expression.has_app_args)
+                || is_finite_family_machine_value(type_references, finite_contract_words, expression.type_reference));
+            match is_call || is_machine_value {
+                false -> site_count,
                 true -> {
-                    out[out_len] = DiscoveredSite {
-                        kind: SITE_KIND_EXPRESSION,
-                        handle: handle,
-                        target_symbol: e.target_symbol,
-                        application: e.application,
-                        has_application: e.has_application,
-                        selected_otherwise: e.dispatch_elsewhere
-                    };
-                    out_len + 1u64
-                },
-                _ ->
-                    match e.kind == EXPR_KIND_MACHINE_VALUE {
+                    match site_count.written_count < sites.length {
                         true -> {
-                            let keep: bool = (e.has_application && e.has_app_args) || is_finite_family_machine_value(
-                                type_refs,
-                                finite_contract_mask,
-                                e.type_reference
-                            );
-                            match keep {
-                                true -> {
-                                    out[out_len] = DiscoveredSite {
-                                        kind: SITE_KIND_MACHINE_VALUE,
-                                        handle: handle,
-                                        target_symbol: e.target_symbol,
-                                        application: e.application,
-                                        has_application: e.has_application,
-                                        selected_otherwise: false
-                                    };
-                                    out_len + 1u64
+                            sites[site_count.written_count] = DiscoveredSite {
+                                kind: match is_call {
+                                    true -> SITE_KIND_EXPRESSION,
+                                    false -> SITE_KIND_MACHINE_VALUE
                                 },
-                                _ -> out_len
-                            }
+                                handle: handle,
+                                target_symbol: expression.target_symbol,
+                                application: expression.application,
+                                has_application: expression.has_application,
+                                selected_otherwise: is_call && expression.dispatch_elsewhere
+                            };
                         },
-                        _ -> out_len
-                    }
+                        false -> {}
+                    };
+                    |output|::include_row(site_count, sites.length)
+                }
             }
         }
     }
 }
 
-machine scan_stmt_sites_pass(
-    stmts: @[StmtNodeRow],
-    exprs: @[ExprNodeRow],
-    type_refs: @[|ifam|::TypeRefNode],
-    finite_contract_mask: u64,
-    out: @mutable [DiscoveredSite]
-) -> u64
-    requires stmts.length <= 4294967295u64
-    ensures result <= out.length
+machine scan_statement_sites(
+    statements: @[StmtNodeRow],
+    expressions: @[ExprNodeRow],
+    type_references: @[|ifam|::TypeRefNode],
+    finite_contract_words: @[u64],
+    position: u64,
+    sites: @mutable [DiscoveredSite],
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires statements.length <= 4294967295u64
+    requires position <= statements.length, site_count.written_count <= sites.length
+    ensures result.written_count <= sites.length
+    terminates by statements.length - position
 {
-    walk(stmts, exprs, type_refs, finite_contract_mask, 0u64, out, 0u64)
-
-    machine walk(
-        stmts: @[StmtNodeRow],
-        exprs: @[ExprNodeRow],
-        type_refs: @[|ifam|::TypeRefNode],
-        finite_contract_mask: u64,
-        si: u64,
-        out: @mutable [DiscoveredSite],
-        out_len: u64
-    ) -> u64
-        requires stmts.length <= 4294967295u64 && si <= stmts.length && out_len <= out.length
-        ensures result <= out.length
-        terminates by stmts.length - si
-    {
-        transition si < stmts.length {
-            true -> {
-                let st: StmtNodeRow = stmts[si];
-                let len1: u64 = match st.kind == STMT_KIND_CALL && out_len < out.length {
-                    true -> {
-                        out[out_len] = DiscoveredSite {
-                            kind: SITE_KIND_STATEMENT,
-                            handle: si as u32,
-                            target_symbol: st.target_symbol,
-                            application: st.application,
-                            has_application: st.has_application,
-                            selected_otherwise: st.dispatch_elsewhere
-                        };
-                        out_len + 1u64
-                    },
-                    _ -> out_len
-                };
-                let len2: u64 = match st.has_root_expr {
-                    true -> record_expr_site(exprs, type_refs, finite_contract_mask, st.root_expr, out, len1),
-                    _ -> len1
-                };
-                let len3: u64 = match st.kind == STMT_KIND_TRANSITION && st.has_pattern_cond {
-                    true -> record_expr_site(exprs, type_refs, finite_contract_mask, st.pattern_cond_expr, out, len2),
-                    _ -> len2
-                };
-                walk(stmts, exprs, type_refs, finite_contract_mask, si + 1u64, out, len3)
-            },
-            _ -> out_len
+    transition position < statements.length {
+        false -> site_count,
+        true -> {
+            let statement: StmtNodeRow = statements[position];
+            let after_statement: |output|::OutputCounts = match statement.kind == STMT_KIND_CALL {
+                true -> {
+                    match site_count.written_count < sites.length {
+                        true -> {
+                            sites[site_count.written_count] = DiscoveredSite {
+                                kind: SITE_KIND_STATEMENT,
+                                handle: position as u32,
+                                target_symbol: statement.target_symbol,
+                                application: statement.application,
+                                has_application: statement.has_application,
+                                selected_otherwise: statement.dispatch_elsewhere
+                            };
+                        },
+                        false -> {}
+                    };
+                    |output|::include_row(site_count, sites.length)
+                },
+                false -> site_count
+            };
+            let after_root: |output|::OutputCounts = match statement.has_root_expr {
+                true -> record_expression_site(expressions, type_references, finite_contract_words, statement.root_expr, sites, after_statement),
+                false -> after_statement
+            };
+            let after_pattern: |output|::OutputCounts = match statement.kind == STMT_KIND_TRANSITION && statement.has_pattern_cond {
+                true -> record_expression_site(expressions, type_references, finite_contract_words, statement.pattern_cond_expr, sites, after_root),
+                false -> after_root
+            };
+            scan_statement_sites(statements, expressions, type_references, finite_contract_words, position + 1u64, sites, after_pattern)
         }
     }
 }
@@ -831,10 +622,10 @@ machine scan_clause_sites_pass(
     machine_summaries: @[MachineParamSummary],
     clauses: @[ClauseExprRow],
     out: @mutable [DiscoveredSite],
-    out_len: u64
-) -> u64
-    requires out_len <= out.length
-    ensures result <= out.length
+    out_len: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires out_len.written_count <= out.length
+    ensures result.written_count <= out.length
 {
     walk(exprs, symbols, machine_summaries, clauses, 0u64, out, out_len)
 
@@ -845,17 +636,17 @@ machine scan_clause_sites_pass(
         clauses: @[ClauseExprRow],
         ci: u64,
         out: @mutable [DiscoveredSite],
-        out_len: u64
-    ) -> u64
-        requires ci <= clauses.length && out_len <= out.length
-        ensures result <= out.length
+        out_len: |output|::OutputCounts
+    ) -> |output|::OutputCounts
+        requires ci <= clauses.length && out_len.written_count <= out.length
+        ensures result.written_count <= out.length
         terminates by clauses.length - ci
     {
         transition ci < clauses.length {
             true -> {
                 let cl: ClauseExprRow = clauses[ci];
                 let eidx: u64 = cl.expr_handle as u64;
-                let next_len: u64 = match eidx < exprs.length && out_len < out.length {
+                let next_len: |output|::OutputCounts = match eidx < exprs.length {
                     true -> {
                         let e: ExprNodeRow = exprs[eidx];
                         match e.kind == EXPR_KIND_CALL {
@@ -867,15 +658,20 @@ machine scan_clause_sites_pass(
                                         let summ: MachineParamSummary = machine_summaries[midx];
                                         match summ.param_len > 0u32 && summ.all_type_or_scalar_const {
                                             true -> {
-                                                out[out_len] = DiscoveredSite {
-                                                    kind: SITE_KIND_EXPRESSION,
-                                                    handle: cl.expr_handle,
-                                                    target_symbol: e.target_symbol,
-                                                    application: e.application,
-                                                    has_application: e.has_application,
-                                                    selected_otherwise: e.dispatch_elsewhere
+                                                match out_len.written_count < out.length {
+                                                    true -> {
+                                                        out[out_len.written_count] = DiscoveredSite {
+                                                            kind: SITE_KIND_EXPRESSION,
+                                                            handle: cl.expr_handle,
+                                                            target_symbol: e.target_symbol,
+                                                            application: e.application,
+                                                            has_application: e.has_application,
+                                                            selected_otherwise: e.dispatch_elsewhere
+                                                        };
+                                                    },
+                                                    false -> {}
                                                 };
-                                                out_len + 1u64
+                                                |output|::include_row(out_len, out.length)
                                             },
                                             _ -> out_len
                                         }
@@ -898,62 +694,97 @@ machine scan_clause_sites_pass(
 // Discovers statement calls, expression/transition-pattern call & machine-value
 // sites, and clause sites (scanning machine-level clauses once rather than per state).
 public machine collect_machine_call_sites(
-    stmts: @[StmtNodeRow],
-    exprs: @[ExprNodeRow],
-    type_refs: @[|ifam|::TypeRefNode],
+    statements: @[StmtNodeRow],
+    expressions: @[ExprNodeRow],
+    type_references: @[|ifam|::TypeRefNode],
     symbols: @[SymbolEntry],
     machine_summaries: @[MachineParamSummary],
     clauses: @[ClauseExprRow],
-    finite_contract_mask: u64,
-    out: @mutable [DiscoveredSite]
-) -> u64
-    requires stmts.length <= 4294967295u64
-    ensures result <= out.length
+    finite_contract_words: @[u64],
+    sites: @mutable [DiscoveredSite]
+) -> |output|::OutputCounts
+    requires statements.length <= 4294967295u64
+    ensures result.written_count <= sites.length
 {
-    let after_stmts: u64 = scan_stmt_sites_pass(stmts, exprs, type_refs, finite_contract_mask, out);
-    scan_clause_sites_pass(exprs, symbols, machine_summaries, clauses, out, after_stmts)
+    let after_statements: |output|::OutputCounts = scan_statement_sites(
+        statements,
+        expressions,
+        type_references,
+        finite_contract_words,
+        0u64,
+        sites,
+        |output|::OutputCounts { .. }
+    );
+    scan_clause_sites_pass(expressions, symbols, machine_summaries, clauses, sites, after_statements)
 }
 
 public data RuntimeArgPlan [copy] {
-    has_runtime_args: bool;
+    required_count: u64;
     promoted_count: u64;
 }
 
-// Fast-path scan for `sites::enter_with_runtime_arguments`: avoids building a
-// prefix buffer when no binding is `BINDING_RUNTIME_VALUE`.
+// Only preflight a buffer that could be too short. Leave it untouched on refusal.
 public machine plan_runtime_argument_prefix(
     binding_kinds: @[u8],
-    binding_exprs: @[u32],
-    prefix_out: @mutable [u32]
+    binding_expressions: @[u32],
+    prefix: @mutable [u32]
 ) -> RuntimeArgPlan
-    requires binding_kinds.length == binding_exprs.length
-    ensures result.promoted_count <= prefix_out.length
+    requires binding_kinds.length == binding_expressions.length
+    ensures result.promoted_count <= prefix.length
 {
-    scan(binding_kinds, binding_exprs, 0u64, prefix_out, 0u64)
+    let required_count: u64 = match prefix.length < binding_kinds.length {
+        true -> count_runtime_bindings(binding_kinds, 0u64, 0u64),
+        false -> 0u64
+    };
+    match required_count > prefix.length {
+        true -> RuntimeArgPlan { required_count: required_count, .. },
+        false -> write_prefix(binding_kinds, binding_expressions, 0u64, prefix, 0u64)
+    }
 
-    machine scan(
+    machine count_runtime_bindings(
         binding_kinds: @[u8],
-        binding_exprs: @[u32],
-        idx: u64,
-        prefix_out: @mutable [u32],
+        position: u64,
+        count: u64
+    ) -> u64
+        requires position <= binding_kinds.length, count <= position
+        ensures result <= binding_kinds.length
+        terminates by binding_kinds.length - position
+    {
+        transition position < binding_kinds.length {
+            false -> count,
+            true -> {
+                let next_count: u64 = match binding_kinds[position] == BINDING_RUNTIME_VALUE {
+                    true -> count + 1u64,
+                    false -> count
+                };
+                count_runtime_bindings(binding_kinds, position + 1u64, next_count)
+            }
+        }
+    }
+
+    machine write_prefix(
+        binding_kinds: @[u8],
+        binding_expressions: @[u32],
+        position: u64,
+        prefix: @mutable [u32],
         count: u64
     ) -> RuntimeArgPlan
-        requires binding_kinds.length == binding_exprs.length && idx <= binding_kinds.length && count <= prefix_out.length
-        ensures result.promoted_count <= prefix_out.length
-        terminates by binding_kinds.length - idx
+        requires binding_kinds.length == binding_expressions.length && position <= binding_kinds.length && count <= prefix.length
+        ensures result.promoted_count <= prefix.length
+        terminates by binding_kinds.length - position
     {
-        transition idx < binding_kinds.length {
+        transition position < binding_kinds.length {
             true -> {
-                let next_count: u64 = match binding_kinds[idx] == BINDING_RUNTIME_VALUE && count < prefix_out.length {
+                let next_count: u64 = match binding_kinds[position] == BINDING_RUNTIME_VALUE && count < prefix.length {
                     true -> {
-                        prefix_out[count] = binding_exprs[idx];
+                        prefix[count] = binding_expressions[position];
                         count + 1u64
                     },
-                    _ -> count
+                    false -> count
                 };
-                scan(binding_kinds, binding_exprs, idx + 1u64, prefix_out, next_count)
+                write_prefix(binding_kinds, binding_expressions, position + 1u64, prefix, next_count)
             },
-            _ -> RuntimeArgPlan { has_runtime_args: count > 0u64, promoted_count: count }
+            false -> RuntimeArgPlan { required_count: count, promoted_count: count }
         }
     }
 }
@@ -971,107 +802,78 @@ public const APP_ACTION_REJECT_RUNTIME_IN_STATIC: u8 = 7u8;
 public const APP_ACTION_BIND_PROOF_ONLY: u8 = 8u8;
 public const APP_ACTION_LEAVE_OPEN: u8 = 9u8;
 public const APP_ACTION_GENERATE_OR_REUSE: u8 = 10u8;
+public const APP_ACTION_REJECT_ARITY: u8 = 11u8;
 
 public data ApplicationSiteInfo [copy] {
     selected_otherwise: bool;
     has_valid_application: bool;
     is_static_machine_contract: bool;
-    contract_param_len: u32;
+    contract_parameter_count: u32;
     is_closed_requirement: bool;
     is_bodyless_machine: bool;
     specializes_sealed_header: bool;
     is_trait_requirement: bool;
+    has_owned_proof_parameter: bool;
     is_erased_proof_machine: bool;
     allow_runtime_values: bool;
     open_map: bool;
     open_callback: bool;
-    arg_len: u32;
+    argument_count: u32;
 }
 
-// Classifies a call site and its parameter/binding kinds in one pass (mirroring
-// `application::serve` + `specialize_application_with_mode`).
+// Mirror serve before inspecting specialization operands. An empty call can
+// require an explicit proof even though there are no binding rows to read.
 public machine classify_application_site(
     info: ApplicationSiteInfo,
-    param_kinds: @[u8],
+    parameter_kinds: @[u8],
     binding_kinds: @[u8]
-) -> u8
-    requires param_kinds.length == binding_kinds.length
-{
-    match info.selected_otherwise {
-        true -> APP_ACTION_SKIP,
-        _ ->
-            match !info.has_valid_application {
-                true ->
-                    match info.is_static_machine_contract && info.contract_param_len > 0u32 {
-                        true -> APP_ACTION_REJECT_MISSING_ARGS,
-                        _ -> APP_ACTION_SKIP
-                    },
-                _ ->
-                    match info.is_closed_requirement {
-                        true -> APP_ACTION_VERIFY_CLOSED_REQ,
-                        _ ->
-                            match info.is_bodyless_machine && !info.specializes_sealed_header {
-                                true -> APP_ACTION_BODYLESS_PREPARE,
-                                _ ->
-                                    match info.is_trait_requirement {
-                                        true -> APP_ACTION_APPLY_REQUIREMENT,
-                                        _ ->
-                                            match info.is_static_machine_contract && (info.contract_param_len > 0u32 || info.arg_len > 0u32) {
-                                                true -> APP_ACTION_BIND_CALLABLE_PARAM,
-                                                _ -> scan_params(info, param_kinds, binding_kinds, 0u64, false, false, false)
-                                            }
-                                    }
-                            }
-                    }
-            }
+) -> u8 {
+    transition {
+        info.selected_otherwise -> APP_ACTION_SKIP,
+        !info.has_valid_application && info.is_static_machine_contract && info.contract_parameter_count > 0 -> APP_ACTION_REJECT_MISSING_ARGS,
+        !info.has_valid_application -> APP_ACTION_SKIP,
+        info.is_closed_requirement -> APP_ACTION_VERIFY_CLOSED_REQ,
+        info.is_bodyless_machine && !info.specializes_sealed_header -> APP_ACTION_BODYLESS_PREPARE,
+        info.is_trait_requirement -> APP_ACTION_APPLY_REQUIREMENT,
+        info.is_static_machine_contract && info.contract_parameter_count != info.argument_count -> APP_ACTION_REJECT_ARITY,
+        info.is_static_machine_contract && info.argument_count > 0 -> APP_ACTION_BIND_CALLABLE_PARAM,
+        info.argument_count == 0 && info.has_owned_proof_parameter -> APP_ACTION_REJECT_MISSING_PROOF,
+        info.argument_count == 0 && binding_kinds.length == 0 -> APP_ACTION_SKIP,
+        parameter_kinds.length != binding_kinds.length || parameter_kinds.length != (info.argument_count as u64) -> APP_ACTION_REJECT_ARITY,
+        _ -> scan_parameters(info, parameter_kinds, binding_kinds, 0, false, false, false)
     }
 
-    machine scan_params(
+    machine scan_parameters(
         info: ApplicationSiteInfo,
-        param_kinds: @[u8],
+        parameter_kinds: @[u8],
         binding_kinds: @[u8],
-        idx: u64,
+        position: u64,
         has_proof: bool,
-        has_runtime: bool,
-        has_open: bool
+        has_runtime_value: bool,
+        has_open_operand: bool
     ) -> u8
-        requires param_kinds.length == binding_kinds.length && idx <= param_kinds.length
-        terminates by param_kinds.length - idx
+        requires parameter_kinds.length == binding_kinds.length, position <= parameter_kinds.length
+        terminates by parameter_kinds.length - position
     {
-        transition idx < param_kinds.length {
-            true -> {
-                let pk: u8 = param_kinds[idx];
-                let bk: u8 = binding_kinds[idx];
-                let np: bool = has_proof || pk == PARAM_KIND_PROOF;
-                let nr: bool = has_runtime || (pk != PARAM_KIND_PROOF && bk == BINDING_RUNTIME_VALUE);
-                let no: bool = has_open || (pk != PARAM_KIND_PROOF && bk == BINDING_OPEN);
-                scan_params(info, param_kinds, binding_kinds, idx + 1u64, np, nr, no)
+        transition {
+            position < parameter_kinds.length -> {
+                let proof: bool = parameter_kinds[position] == PARAM_KIND_PROOF;
+                let binding: u8 = binding_kinds[position];
+                scan_parameters(
+                    info,
+                    parameter_kinds,
+                    binding_kinds,
+                    position + 1,
+                    has_proof || proof,
+                    has_runtime_value || (!proof && binding == BINDING_RUNTIME_VALUE),
+                    has_open_operand || (!proof && binding == BINDING_OPEN)
+                )
             },
-            _ ->
-                match info.arg_len == 0u32 {
-                    true ->
-                        match has_proof {
-                            true -> APP_ACTION_REJECT_MISSING_PROOF,
-                            _ -> APP_ACTION_SKIP
-                        },
-                    _ ->
-                        match has_runtime && !info.allow_runtime_values {
-                            true -> APP_ACTION_REJECT_RUNTIME_IN_STATIC,
-                            _ ->
-                                match has_runtime && info.is_erased_proof_machine {
-                                    true -> APP_ACTION_LEAVE_OPEN,
-                                    _ ->
-                                        match has_proof {
-                                            true -> APP_ACTION_BIND_PROOF_ONLY,
-                                            _ ->
-                                                match info.open_map || info.open_callback || has_open {
-                                                    true -> APP_ACTION_LEAVE_OPEN,
-                                                    _ -> APP_ACTION_GENERATE_OR_REUSE
-                                                }
-                                        }
-                                }
-                        }
-                }
+            has_runtime_value && !info.allow_runtime_values -> APP_ACTION_REJECT_RUNTIME_IN_STATIC,
+            has_runtime_value && info.is_erased_proof_machine -> APP_ACTION_LEAVE_OPEN,
+            has_proof -> APP_ACTION_BIND_PROOF_ONLY,
+            info.open_map || info.open_callback || has_open_operand -> APP_ACTION_LEAVE_OPEN,
+            _ -> APP_ACTION_GENERATE_OR_REUSE
         }
     }
 }
@@ -1273,86 +1075,6 @@ public machine plan_record_field_expansion(
                     resolved_context_identity: resolved_ctx,
                     included_field_count: out_len
                 }
-        }
-    }
-}
-
-public data HeaderPrefilterResult [copy] {
-    enqueued_count: u64;
-    skipped_closed_count: u64;
-    skipped_ineligible_count: u64;
-}
-
-// 1:1 port of Stage 04 `conformance_headers.rs` pre-enqueue closed-requirement
-// filtering: checks `closed_requirement_in_scope` before allocating
-// `TraitApplicationEnvironment` or cloning requirement names.
-public machine filter_open_header_requests_before_alloc(
-    conf_symbol: u32,
-    conf_rows: @[ConformanceRowDecl],
-    closed_req_mask: u64,
-    requests_out: @mutable [HeaderRequest]
-) -> HeaderPrefilterResult
-    requires conf_rows.length <= 4096u64
-    requires requests_out.length <= 1048576u64
-{
-    scan(conf_symbol, conf_rows, closed_req_mask, requests_out, 0u64, 0u64, 0u64, 0u64)
-
-    machine scan(
-        conf_symbol: u32,
-        conf_rows: @[ConformanceRowDecl],
-        closed_req_mask: u64,
-        requests_out: @mutable [HeaderRequest],
-        idx: u64,
-        enqueued: u64,
-        skipped_closed: u64,
-        skipped_ineligible: u64
-    ) -> HeaderPrefilterResult
-        requires conf_rows.length <= 4096u64
-        requires requests_out.length <= 1048576u64
-        requires idx <= conf_rows.length
-        requires enqueued <= requests_out.length
-        requires enqueued <= idx
-        requires skipped_closed <= idx
-        requires skipped_ineligible <= idx
-        terminates by conf_rows.length - idx
-    {
-        transition idx < conf_rows.length {
-            false -> HeaderPrefilterResult {
-                    enqueued_count: enqueued,
-                    skipped_closed_count: skipped_closed,
-                    skipped_ineligible_count: skipped_ineligible
-                },
-            true -> {
-                let row: ConformanceRowDecl = conf_rows[idx];
-                let basic_ok: bool = !row.requirement_has_type_params && !row.keeps_declared_signatures && row.operands_ok;
-                transition basic_ok {
-                    false -> scan(conf_symbol, conf_rows, closed_req_mask, requests_out, idx + 1u64, enqueued, skipped_closed, skipped_ineligible + 1u64),
-                    true -> {
-                        transition bit_set(closed_req_mask, row.requirement) {
-                            true -> scan(conf_symbol, conf_rows, closed_req_mask, requests_out, idx + 1u64, enqueued, skipped_closed + 1u64, skipped_ineligible),
-                            false -> {
-                                transition enqueued < requests_out.length {
-                                    true -> {
-                                        requests_out[enqueued] = HeaderRequest { supplying_owner: conf_symbol, requirement: row.requirement };
-                                        scan(
-                                            conf_symbol,
-                                            conf_rows,
-                                            closed_req_mask,
-                                            requests_out,
-                                            idx + 1u64,
-                                            enqueued + 1u64,
-                                            skipped_closed,
-                                            skipped_ineligible
-                                        )
-                                    },
-                                    false ->
-                                        scan(conf_symbol, conf_rows, closed_req_mask, requests_out, idx + 1u64, enqueued, skipped_closed, skipped_ineligible)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

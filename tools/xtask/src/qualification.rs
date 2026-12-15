@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 use serde_json::json;
 
 use crate::{execution, producer, samples};
+mod bridge;
+mod optimizer;
 
 /// The most sample programs one request may name.
 const SELECTION_BUDGET: usize = 200;
@@ -64,9 +66,12 @@ fn execute(
         &directory.join("source-archive-metadata.json"),
         &json!({"source": source, "path": archive, "sha256": execution::digest(&archive)?}),
     )?;
+    optimizer::verify(root, directory)?;
     let prepared = producer::prepare(root, &directory.join("producer"))?;
     let library = root.join("source/library");
     let result = (|| {
+        prepared.verify()?;
+        bridge::verify(root, directory, &prepared.cli, producer::host_target())?;
         let mut failures = Vec::new();
         let mut observations = Vec::new();
         for path in selection {

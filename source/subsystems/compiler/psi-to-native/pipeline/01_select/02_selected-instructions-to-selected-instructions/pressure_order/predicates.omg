@@ -1,0 +1,650 @@
+// Detached, straight-line predicate trace scheduling and optimality verification.
+// Input must establish a completed single-use snapshot at each marked position.
+// Mirrors `pressure_order/predicates.rs` 1:1.
+
+public const MAX_PRED_EVENTS: u64 = 256u64;
+public const MAX_PRED_TERMS: u64 = 32u64;
+public const MAX_PRED_STEPS: u64 = 288u64;
+
+public const EVENT_CALL: u8 = 0u8;
+public const EVENT_BARRIER: u8 = 1u8;
+public const EVENT_BOOLEAN: u8 = 2u8;
+public const EVENT_WORD: u8 = 3u8;
+
+public const PRED_OP_AND: u8 = 0u8;
+public const PRED_OP_OR: u8 = 1u8;
+
+public const STEP_ORIGINAL: u8 = 0u8;
+public const STEP_CONSUME: u8 = 1u8;
+
+public data PredicateTest [copy] {
+    event_pos: u64;
+    has_equals: bool;
+    equals_value: u64;
+}
+
+public data PredicateStep [copy] {
+    step_kind: u8;
+    event_pos: u64;
+    has_equals: bool;
+    equals_value: u64;
+}
+
+public data PredicateCheckResult [copy] {
+    valid: bool;
+    before_cost: u64;
+    after_cost: u64;
+    minimum_cost: u64;
+}
+
+public data PredicateScheduleResult [copy] {
+    improved: bool;
+    step_count: u64;
+    before_cost: u64;
+    after_cost: u64;
+}
+
+machine pred_test_eq(
+    left: PredicateTest,
+    right: PredicateTest
+) -> bool {
+    left.event_pos == right.event_pos && left.has_equals == right.has_equals && (!left.has_equals || left.equals_value == right.equals_value)
+}
+
+machine popcount_u64(
+    word: u64
+) -> u64 {
+    let c1: u64 = (word & 6148914691236517205u64) + ((word >> 1u64) & 6148914691236517205u64);
+    let c2: u64 = (c1 & 3689348814741910323u64) + ((c1 >> 2u64) & 3689348814741910323u64);
+    let c3: u64 = (c2 + (c2 >> 4u64)) & 1085102592571150095u64;
+    let c4: u64 = c3 + (c3 >> 8u64);
+    let c5: u64 = c4 + (c4 >> 16u64);
+    (c5 + (c5 >> 32u64)) & 127u64
+}
+
+machine trailing_zeros_u64(
+    word: u64
+) -> u64
+    ensures result <= 64u64
+{
+    match word == 0u64 {
+        true -> 64u64,
+        _ -> {
+            let b32: u64 = match (word & 4294967295u64) == 0u64 {
+                true -> 32u64,
+                _ -> 0u64
+            };
+            let w1: u64 = word >> b32;
+            let b16: u64 = match (w1 & 65535u64) == 0u64 {
+                true -> 16u64,
+                _ -> 0u64
+            };
+            let w2: u64 = w1 >> b16;
+            let b8: u64 = match (w2 & 255u64) == 0u64 {
+                true -> 8u64,
+                _ -> 0u64
+            };
+            let w3: u64 = w2 >> b8;
+            let b4: u64 = match (w3 & 15u64) == 0u64 {
+                true -> 4u64,
+                _ -> 0u64
+            };
+            let w4: u64 = w3 >> b4;
+            let b2: u64 = match (w4 & 3u64) == 0u64 {
+                true -> 2u64,
+                _ -> 0u64
+            };
+            let w5: u64 = w4 >> b2;
+            let b1: u64 = match (w5 & 1u64) == 0u64 {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            b32 + b16 + b8 + b4 + b2 + b1
+        }
+    }
+}
+
+machine trailing_ones_u64(
+    word: u64
+) -> u64
+    ensures result <= 64u64
+{
+    let all_ones: u64 = 18446744073709551615u64;
+    trailing_zeros_u64(word ^ all_ones)
+}
+
+machine sat_sub_1_u64(
+    value: u64
+) -> u64 {
+    match value == 0u64 {
+        true -> 0u64,
+        _ -> value - 1u64
+    }
+}
+
+machine sat_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match left > max_u64 - right {
+        true -> max_u64,
+        _ -> left + right
+    }
+}
+
+// Mirrors `Trace::fits`.
+public machine trace_fits_budget(
+    event_count: u64,
+    test_count: u64,
+    lazy_count: u64,
+    budget: u64
+) -> bool {
+    event_count <= MAX_PRED_EVENTS && test_count >= 2u64 && test_count <= MAX_PRED_TERMS && lazy_count <= MAX_PRED_TERMS && event_count + test_count + lazy_count <= budget
+}
+
+machine lazy_slices_equal(
+    left: @[u32],
+    right: @[u32],
+    count: u64,
+    elem_index: u64
+) -> bool
+    requires count <= left.length && count <= right.length && elem_index <= count
+    terminates by count - elem_index
+{
+    transition elem_index < count {
+        true ->
+            match left[elem_index] == right[elem_index] {
+                true -> lazy_slices_equal(left, right, count, elem_index + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine lazy_prefix_contains(
+    lazy: @[u32],
+    target: u32,
+    end_index: u64,
+    scan_index: u64
+) -> bool
+    requires end_index <= lazy.length && scan_index <= end_index
+    terminates by end_index - scan_index
+{
+    transition scan_index < end_index {
+        true ->
+            match lazy[scan_index] == target {
+                true -> true,
+                _ -> lazy_prefix_contains(lazy, target, end_index, scan_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine lazy_has_duplicate(
+    lazy: @[u32],
+    lazy_count: u64,
+    elem_index: u64
+) -> bool
+    requires lazy_count <= lazy.length && elem_index <= lazy_count
+    terminates by lazy_count - elem_index
+{
+    transition elem_index < lazy_count {
+        true ->
+            match lazy_prefix_contains(lazy, lazy[elem_index], elem_index, 0u64) {
+                true -> true,
+                _ -> lazy_has_duplicate(lazy, lazy_count, elem_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine zero_identities_loop(
+    identities: @mutable [u64],
+    pos_index: u64
+)
+    requires pos_index <= identities.length
+    terminates by identities.length - pos_index
+{
+    transition pos_index < identities.length {
+        true -> {
+            identities[pos_index] = 0u64;
+            zero_identities_loop(identities, pos_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine register_test_identities_loop(
+    events: @[u8],
+    event_count: u64,
+    tests: @[PredicateTest],
+    test_count: u64,
+    identities: @mutable [u64],
+    test_index: u64
+) -> bool
+    requires event_count <= events.length && event_count <= MAX_PRED_EVENTS && identities.length == 256u64
+    requires test_count <= tests.length && test_count <= MAX_PRED_TERMS && test_index <= test_count
+    terminates by test_count - test_index
+{
+    transition test_index < test_count {
+        true -> {
+            let pred_test: PredicateTest = tests[test_index];
+            let pos: u64 = pred_test.event_pos;
+            match pos < event_count && pos < 256u64 && pos < events.length {
+                true -> {
+                    let ev_kind: u8 = events[pos];
+                    let kind_matches: bool = (ev_kind == EVENT_BOOLEAN && !pred_test.has_equals) || (ev_kind == EVENT_WORD && pred_test.has_equals);
+                    match identities[pos] != 0u64 || !kind_matches {
+                        true -> false,
+                        _ -> {
+                            identities[pos] = 1u64 << test_index;
+                            register_test_identities_loop(events, event_count, tests, test_count, identities, test_index + 1u64)
+                        }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine replay_plan_steps_loop(
+    events: @[u8],
+    event_count: u64,
+    tests: @[PredicateTest],
+    test_count: u64,
+    identities: @[u64],
+    steps: @[PredicateStep],
+    step_count: u64,
+    step_index: u64,
+    next_event: u64,
+    consumed: u64,
+    ready_mask: u64,
+    before_cost: u64,
+    after_cost: u64,
+    minimum_cost: u64
+) -> PredicateCheckResult
+    requires event_count <= events.length && event_count <= MAX_PRED_EVENTS && identities.length == 256u64
+    requires test_count <= tests.length && test_count <= MAX_PRED_TERMS
+    requires step_count <= steps.length && step_index <= step_count
+    terminates by step_count - step_index
+{
+    let invalid: PredicateCheckResult = PredicateCheckResult {
+        valid: false,
+        before_cost: 0u64,
+        after_cost: 0u64,
+        minimum_cost: 0u64
+    };
+    transition step_index < step_count {
+        true -> {
+            let step: PredicateStep = steps[step_index];
+            match step.step_kind == STEP_ORIGINAL {
+                true ->
+                    match step.event_pos != next_event || next_event >= event_count || next_event >= 256u64 || next_event >= events.length {
+                        true -> invalid,
+                        _ -> {
+                            let ev_kind: u8 = events[next_event];
+                            match ev_kind == EVENT_CALL {
+                                true -> {
+                                    let available: u64 = popcount_u64(ready_mask);
+                                    let retired: u64 = sat_sub_1_u64(consumed);
+                                    let max_prefix_retired: u64 = sat_sub_1_u64(trailing_ones_u64(ready_mask));
+                                    match retired > available || max_prefix_retired > available {
+                                        true -> invalid,
+                                        _ -> {
+                                            let live: u64 = available - retired;
+                                            let min_live: u64 = available - max_prefix_retired;
+                                            replay_plan_steps_loop(
+                                                events,
+                                                event_count,
+                                                tests,
+                                                test_count,
+                                                identities,
+                                                steps,
+                                                step_count,
+                                                step_index + 1u64,
+                                                next_event + 1u64,
+                                                consumed,
+                                                ready_mask,
+                                                sat_add_u64(before_cost, available),
+                                                sat_add_u64(after_cost, live),
+                                                sat_add_u64(minimum_cost, min_live)
+                                            )
+                                        }
+                                    }
+                                },
+                                _ ->
+                                    match ev_kind == EVENT_BOOLEAN || ev_kind == EVENT_WORD {
+                                        true ->
+                                            match identities[next_event] == 0u64 {
+                                                true -> invalid,
+                                                _ ->
+                                                    replay_plan_steps_loop(
+                                                        events,
+                                                        event_count,
+                                                        tests,
+                                                        test_count,
+                                                        identities,
+                                                        steps,
+                                                        step_count,
+                                                        step_index + 1u64,
+                                                        next_event + 1u64,
+                                                        consumed,
+                                                        ready_mask | identities[next_event],
+                                                        before_cost,
+                                                        after_cost,
+                                                        minimum_cost
+                                                    )
+                                            },
+                                        _ ->
+                                            match ev_kind == EVENT_BARRIER {
+                                                false -> invalid,
+                                                true ->
+                                                    replay_plan_steps_loop(
+                                                        events,
+                                                        event_count,
+                                                        tests,
+                                                        test_count,
+                                                        identities,
+                                                        steps,
+                                                        step_count,
+                                                        step_index + 1u64,
+                                                        next_event + 1u64,
+                                                        consumed,
+                                                        ready_mask,
+                                                        before_cost,
+                                                        after_cost,
+                                                        minimum_cost
+                                                    )
+                                            }
+                                    }
+                            }
+                        }
+                    },
+                _ ->
+                    match step.step_kind == STEP_CONSUME {
+                        false -> invalid,
+                        true ->
+                            match consumed >= test_count || consumed >= tests.length || step.event_pos >= next_event {
+                                true -> invalid,
+                                _ -> {
+                                    let expected: PredicateTest = tests[consumed];
+                                    let actual: PredicateTest = PredicateTest {
+                                        event_pos: step.event_pos,
+                                        has_equals: step.has_equals,
+                                        equals_value: step.equals_value
+                                    };
+                                    match !pred_test_eq(expected, actual) {
+                                        true -> invalid,
+                                        _ ->
+                                            replay_plan_steps_loop(
+                                                events,
+                                                event_count,
+                                                tests,
+                                                test_count,
+                                                identities,
+                                                steps,
+                                                step_count,
+                                                step_index + 1u64,
+                                                next_event,
+                                                consumed + 1u64,
+                                                ready_mask,
+                                                before_cost,
+                                                after_cost,
+                                                minimum_cost
+                                            )
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        _ ->
+            match next_event == event_count && consumed == test_count {
+                true -> PredicateCheckResult {
+                        valid: true,
+                        before_cost: before_cost,
+                        after_cost: after_cost,
+                        minimum_cost: minimum_cost
+                    },
+                _ -> invalid
+            }
+    }
+}
+
+// Mirrors `pressure_order::predicates::check` 1:1.
+public machine check_predicate_plan(
+    events: @[u8],
+    event_count: u64,
+    trace_operator: u8,
+    tests: @[PredicateTest],
+    test_count: u64,
+    trace_lazy: @[u32],
+    trace_lazy_count: u64,
+    plan_steps: @[PredicateStep],
+    plan_step_count: u64,
+    plan_operator: u8,
+    plan_lazy: @[u32],
+    plan_lazy_count: u64,
+    budget: u64
+) -> PredicateCheckResult {
+    let invalid: PredicateCheckResult = PredicateCheckResult {
+        valid: false,
+        before_cost: 0u64,
+        after_cost: 0u64,
+        minimum_cost: 0u64
+    };
+    let operator_valid: bool = trace_operator == PRED_OP_AND || trace_operator == PRED_OP_OR;
+    match !operator_valid || event_count > events.length || event_count > MAX_PRED_EVENTS || test_count < 2u64 || test_count > tests.length || test_count > MAX_PRED_TERMS
+            || trace_lazy_count > trace_lazy.length || trace_lazy_count > MAX_PRED_TERMS || plan_lazy_count > plan_lazy.length || plan_step_count > plan_steps.length {
+        true -> invalid,
+        _ ->
+            match event_count + test_count + trace_lazy_count > budget || plan_step_count != event_count + test_count || trace_operator != plan_operator
+                    || trace_lazy_count != plan_lazy_count {
+                true -> invalid,
+                _ ->
+                    match !lazy_slices_equal(trace_lazy, plan_lazy, trace_lazy_count, 0u64) || lazy_has_duplicate(trace_lazy, trace_lazy_count, 0u64) {
+                        true -> invalid,
+                        _ -> {
+                            mutable identities: [u64; 256];
+                            zero_identities_loop(@mutable identities[..], 0u64);
+                            let ids_ok: bool = register_test_identities_loop(events, event_count, tests, test_count, @mutable identities[..], 0u64);
+                            match !ids_ok {
+                                true -> invalid,
+                                _ ->
+                                    replay_plan_steps_loop(
+                                        events,
+                                        event_count,
+                                        tests,
+                                        test_count,
+                                        @identities[..],
+                                        plan_steps,
+                                        plan_step_count,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    )
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `pressure_order::predicates::verify` 1:1.
+public machine verify_predicate_plan(
+    events: @[u8],
+    event_count: u64,
+    trace_operator: u8,
+    tests: @[PredicateTest],
+    test_count: u64,
+    trace_lazy: @[u32],
+    trace_lazy_count: u64,
+    plan_steps: @[PredicateStep],
+    plan_step_count: u64,
+    plan_operator: u8,
+    plan_lazy: @[u32],
+    plan_lazy_count: u64,
+    budget: u64
+) -> PredicateCheckResult {
+    let checked: PredicateCheckResult = check_predicate_plan(
+        events,
+        event_count,
+        trace_operator,
+        tests,
+        test_count,
+        trace_lazy,
+        trace_lazy_count,
+        plan_steps,
+        plan_step_count,
+        plan_operator,
+        plan_lazy,
+        plan_lazy_count,
+        budget
+    );
+    match checked.valid && checked.after_cost == checked.minimum_cost {
+        true -> checked,
+        _ -> PredicateCheckResult {
+                valid: false,
+                before_cost: 0u64,
+                after_cost: 0u64,
+                minimum_cost: 0u64
+            }
+    }
+}
+
+machine emit_ready_consumes_loop(
+    position: u64,
+    tests: @[PredicateTest],
+    test_count: u64,
+    pending_index: @mutable u64,
+    out_steps: @mutable [PredicateStep],
+    step_len: @mutable u64,
+    steps_remaining: u64
+)
+    requires test_count <= tests.length
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && $pending_index < test_count && $pending_index < tests.length && $step_len < out_steps.length {
+        true -> {
+            let pred_test: PredicateTest = tests[$pending_index];
+            match pred_test.event_pos <= position {
+                true -> {
+                    out_steps[$step_len] = PredicateStep {
+                        step_kind: STEP_CONSUME,
+                        event_pos: pred_test.event_pos,
+                        has_equals: pred_test.has_equals,
+                        equals_value: pred_test.equals_value
+                    };
+                    $step_len = $step_len + 1u64;
+                    $pending_index = $pending_index + 1u64;
+                    emit_ready_consumes_loop(position, tests, test_count, pending_index, out_steps, step_len, steps_remaining - 1u64)
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine build_schedule_steps_loop(
+    event_count: u64,
+    tests: @[PredicateTest],
+    test_count: u64,
+    pending_index: @mutable u64,
+    out_steps: @mutable [PredicateStep],
+    step_len: @mutable u64,
+    position: u64
+)
+    requires event_count <= MAX_PRED_EVENTS && test_count <= tests.length && test_count <= MAX_PRED_TERMS && position <= event_count
+    terminates by event_count - position
+{
+    transition position < event_count {
+        true -> {
+            match $step_len < out_steps.length {
+                true -> {
+                    out_steps[$step_len] = PredicateStep {
+                        step_kind: STEP_ORIGINAL,
+                        event_pos: position,
+                        has_equals: false,
+                        equals_value: 0u64
+                    };
+                    $step_len = $step_len + 1u64;
+                },
+                _ -> {}
+            };
+            emit_ready_consumes_loop(position, tests, test_count, pending_index, out_steps, step_len, MAX_PRED_TERMS);
+            build_schedule_steps_loop(event_count, tests, test_count, pending_index, out_steps, step_len, position + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Mirrors `pressure_order::predicates::schedule` 1:1.
+public machine schedule_predicate_trace(
+    events: @[u8],
+    event_count: u64,
+    trace_operator: u8,
+    tests: @[PredicateTest],
+    test_count: u64,
+    trace_lazy: @[u32],
+    trace_lazy_count: u64,
+    budget: u64,
+    out_steps: @mutable [PredicateStep]
+) -> PredicateScheduleResult {
+    let rejected: PredicateScheduleResult = PredicateScheduleResult {
+        improved: false,
+        step_count: 0u64,
+        before_cost: 0u64,
+        after_cost: 0u64
+    };
+    match event_count > events.length || event_count > MAX_PRED_EVENTS || test_count < 2u64 || test_count > tests.length || test_count > MAX_PRED_TERMS
+            || trace_lazy_count > trace_lazy.length || trace_lazy_count > MAX_PRED_TERMS {
+        true -> rejected,
+        _ ->
+            match event_count + test_count + trace_lazy_count > budget || event_count + test_count > out_steps.length {
+                true -> rejected,
+                _ -> {
+                    mutable pending_index: u64 = 0u64;
+                    mutable step_len: u64 = 0u64;
+                    build_schedule_steps_loop(event_count, tests, test_count, @mutable pending_index, out_steps, @mutable step_len, 0u64);
+                    match pending_index != test_count || step_len != event_count + test_count {
+                        true -> rejected,
+                        _ -> {
+                            let verified: PredicateCheckResult = verify_predicate_plan(
+                                events,
+                                event_count,
+                                trace_operator,
+                                tests,
+                                test_count,
+                                trace_lazy,
+                                trace_lazy_count,
+                                @out_steps[..],
+                                step_len,
+                                trace_operator,
+                                trace_lazy,
+                                trace_lazy_count,
+                                budget
+                            );
+                            match verified.valid && verified.after_cost < verified.before_cost {
+                                true ->
+                                    PredicateScheduleResult {
+                                        improved: true,
+                                        step_count: step_len,
+                                        before_cost: verified.before_cost,
+                                        after_cost: verified.after_cost
+                                    },
+                                _ -> rejected
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

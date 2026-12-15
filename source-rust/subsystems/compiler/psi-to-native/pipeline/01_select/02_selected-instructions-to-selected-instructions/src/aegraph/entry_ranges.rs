@@ -35,6 +35,57 @@ impl<'a> EntryRanges<'a> {
         self.selected
     }
 
+    /// Compaction retains entry parameters in order, but may change their IDs.
+    /// Keep only the same ABI word with the same typed source and definition.
+    /// Graph construction independently excludes multiply defined registers.
+    pub(crate) fn remap_parameters(
+        self,
+        before: &selected_instructions::SelectedFunctionContracts,
+        after: &SelectedFunction,
+    ) -> Option<SelectedValueRanges> {
+        let selected = self.selected?;
+        if before.machine != after.machine || selected.register_ranges.is_empty() {
+            return None;
+        }
+        let parameter = |register: &&VirtualRegister| {
+            matches!(
+                register.origin,
+                VirtualRegisterOrigin::EntryParameter { .. }
+            )
+        };
+        let mut retained = Vec::new();
+        for (original, current) in before
+            .virtual_registers
+            .iter()
+            .filter(parameter)
+            .zip(after.virtual_registers.iter().filter(parameter))
+        {
+            if let Some(range) = selected.register_range(original.id) {
+                let mut expected = original.clone();
+                expected.id = current.id;
+                if expected == *current {
+                    retained.push((current.id, range));
+                }
+            }
+        }
+        // Block-local refinements and results have no such identity guarantee.
+        (!retained.is_empty()).then(|| SelectedValueRanges {
+            register_ranges: retained.into(),
+            block_offsets: std::sync::Arc::from([]),
+            block_entries: std::sync::Arc::from([]),
+        })
+    }
+
+    pub(crate) fn with_remapped_parameters(
+        self,
+        selected: Option<&'a SelectedValueRanges>,
+    ) -> Option<Self> {
+        match selected {
+            Some(_) => Some(Self { selected, ..self }),
+            None => self.without_selected(),
+        }
+    }
+
     /// Drops `VirtualRegisterId`-keyed `SelectedValueRanges` after a structural
     /// rewrite or `renumber_function` invalidates Stage 05 register IDs, while
     /// keeping `ValueId`-keyed `MachineValueRanges`.

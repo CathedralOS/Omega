@@ -61,7 +61,9 @@ fn sorted_leaf_keys(
         .enumerate()
         .map(|(position, leaf)| (direct_leaf_key(leaf), position))
         .collect::<Vec<_>>();
-    keys.sort_unstable();
+    if !keys.is_sorted() {
+        keys.sort_unstable();
+    }
     keys
 }
 

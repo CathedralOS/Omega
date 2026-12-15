@@ -282,3 +282,25 @@ public machine test_saved_native_input()
         _ -> assert_true(false)
     }
 }
+
+public machine test_check_after_root_discovery()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { bare: true, check_only: true, offline: true, .. };
+    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::DiscoverRoot);
+    options.discovered_length = 24;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> {
+            assert_true(request.mode in |pb|::ProjectBuildModeKind::Check);
+            assert_true(request.root_arg_index == 0 && request.discovered_length == 24 && request.offline);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    options.bare = false;
+    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
+    options.check_only = false;
+    assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
+}

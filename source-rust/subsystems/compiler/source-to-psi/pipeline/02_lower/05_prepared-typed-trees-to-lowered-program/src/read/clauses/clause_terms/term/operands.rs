@@ -1,6 +1,98 @@
 use super::*;
 
 impl Program<'_> {
+    /// Both contracts and erased bodies apply the same transparent definition.
+    /// Only the written prefix becomes operands. Its remaining type must match
+    /// the requested callable exactly, without creating an executable closure.
+    pub(in crate::read) fn mathematical_prefix(
+        &mut self,
+        id: MachineId,
+        call: &crate::source_state::expression::TableCallExpression,
+        expected: Option<ValueType>,
+        origin: SourceOrigin,
+    ) -> Checked<Option<Vec<(ExpressionHandle, ValueType)>>> {
+        let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) = expected else {
+            return Ok(None);
+        };
+        if !self.mathematical {
+            return Ok(None);
+        }
+        let Some((_, definition)) = self.mathematical_definition(call.target_symbol) else {
+            return Ok(None);
+        };
+        if !matches!(
+            definition.body,
+            crate::source_state::mathematical::MathematicalBody::Definition(_)
+        ) || !definition.binders.is_empty()
+            || definition.application.is_some()
+        {
+            return Ok(None);
+        }
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let identity = |what| crate::publication::identity(id, what);
+        let violation = |what: &str| reject(id, origin, what);
+        use crate::source_state::mathematical::MathematicalType;
+        self.served(id, definition.symbol)?;
+        self.visible_declaration_to(id, definition.symbol, definition.is_public)?;
+        self.applies_nothing(
+            id,
+            call.target_symbol,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        if call.receiver.is_valid()
+            || !call.evidence_arguments.is_empty()
+            || call
+                .operational_acknowledgement
+                .has_waiting_acknowledgement()
+            || call.runtime_call.is_some()
+        {
+            return Err(violation(
+                "a mathematical prefix must be a direct mathematical application",
+            ));
+        }
+        let actuals = table.expression_handles(call.arguments);
+        let formals = typed.mathematical_parameters(definition.parameters);
+
+        if actuals.len() > formals.len() {
+            return Err(violation("too many arguments for a mathematical prefix"));
+        }
+        let ordinary = |this: &mut Self, ty| {
+            let MathematicalType::Ordinary(reference) = typed.mathematical_type(ty) else {
+                return Err(unavailable(
+                    "dependent mathematical prefix in a callable argument",
+                ));
+            };
+            this.value_type(id, *reference)
+        };
+        let result = ordinary(self, definition.result)?;
+        let domains = formals
+            .iter()
+            .skip(actuals.len())
+            .map(|formal| ordinary(self, formal.ty))
+            .collect::<Checked<Vec<_>>>()?;
+        let required = &self
+            .callables
+            .contracts
+            .get(contract)
+            .ok_or_else(|| identity("mathematical prefix lost its callable contract"))?
+            .signature;
+        if domains.is_empty() || required.parameters != domains || required.result != Some(result) {
+            return Err(violation(
+                "mathematical prefix does not match the required function type",
+            ));
+        }
+
+        formals
+            .iter()
+            .zip(actuals)
+            .map(|(formal, &actual)| Ok((actual, ordinary(self, formal.ty)?)))
+            .collect::<Checked<Vec<_>>>()
+            .map(Some)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn read_clause_operand(
         &mut self,
@@ -29,6 +121,28 @@ impl Program<'_> {
             _ => None,
         };
         let operand = match (table.expression(expression), expected) {
+            (ExpressionNode::Call(call), _)
+                if let Some(prefix) = self.mathematical_prefix(id, call, expected, origin)? =>
+            {
+                let mut arguments = Vec::with_capacity(prefix.len());
+                for (actual, domain) in prefix {
+                    arguments.push(
+                        self.clause_term(id, scope, actual, ClauseUse::Operand(domain, values))?
+                            .operand(id)?,
+                    );
+                }
+                ClauseOperand::Application {
+                    declaration: ClauseDeclaration::Source {
+                        member: (
+                            call.target_symbol.arena_index(),
+                            call.target_symbol.generation(),
+                        ),
+                        supplier: None,
+                    },
+                    arguments,
+                }
+            }
+
             // The value a for-every definition being read binds.
             (ExpressionNode::Name(path), _)
                 if !path.static_application.is_valid()

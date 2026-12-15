@@ -6,11 +6,11 @@ public trait TypedTreesToPreparedTypedTreesTests {
 }
 
 machine require_ok(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -22,14 +22,14 @@ public machine test_stage04_preparation_envelope()
     satisfies TypedTreesToPreparedTypedTreesTests::run
     crashes? Trap
 {
-    let ok_res: |stage|::StageEnvelopeResult = |stage|::validate_stage_envelope(1u64, 0u64);
-    require_ok(ok_res.status == |stage|::STAGE_OK);
-    require_ok(ok_res.gate_active);
-    require_ok(ok_res.checked_subpackages == 19u64);
+    let accepted: |stage|::StageEnvelopeResult = |stage|::validate_stage_envelope(1u64, 0u64);
+    require_ok(accepted.status == |stage|::STAGE_OK);
+    require_ok(accepted.gate_active);
+    require_ok(accepted.checked_subpackages == 18u64);
     require_ok(|stage|::stage04_typed_trees_to_prepared_typed_trees_ready());
 
     // Negative twin: zero type parameters and zero bounds must be refused by the gate.
-    let bad_res: |stage|::StageEnvelopeResult = |stage|::validate_stage_envelope(0u64, 0u64);
-    require_ok(bad_res.status == |stage|::STAGE_ERR_GATE);
-    require_ok(!bad_res.gate_active);
+    let refused: |stage|::StageEnvelopeResult = |stage|::validate_stage_envelope(0u64, 0u64);
+    require_ok(refused.status == |stage|::STAGE_ERR_GATE);
+    require_ok(!refused.gate_active);
 }

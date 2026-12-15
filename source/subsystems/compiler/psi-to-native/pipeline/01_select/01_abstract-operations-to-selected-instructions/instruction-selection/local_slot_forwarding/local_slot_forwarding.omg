@@ -130,16 +130,6 @@ public machine propagate_known_zero_ext_widths(
     }
 }
 
-machine saturating_add_u32(
-    a: u32,
-    b: u32
-) -> u32 {
-    match a <= MAX_U32 - b {
-        true -> a + b,
-        false -> MAX_U32
-    }
-}
-
 // Mirrors `invalidate_range`: compact `tracked[0..count]` in place, dropping any
 // entry on `slot_id` overlapping `[byte_offset, byte_offset + byte_size)`.
 public machine invalidate_tracked_range(
@@ -149,18 +139,19 @@ public machine invalidate_tracked_range(
     byte_offset: u32,
     byte_size: u32
 ) -> u64 {
-    let range_end: u32 = saturating_add_u32(byte_offset, byte_size);
+    let start64: u64 = byte_offset as u64;
+    let end64: u64 = start64 + (byte_size as u64);
     transition tracked_count <= tracked.length {
         false -> 0u64,
-        true -> compact(tracked, tracked_count, slot_id, byte_offset, range_end, 0u64, 0u64)
+        true -> compact(tracked, tracked_count, slot_id, start64, end64, 0u64, 0u64)
     }
 
     machine compact(
         items: @mutable [TrackedLocalValue],
         count: u64,
         slot_id: u32,
-        start_off: u32,
-        end_off: u32,
+        start_off: u64,
+        end_off: u64,
         read_index: u64,
         write_index: u64
     ) -> u64
@@ -172,8 +163,9 @@ public machine invalidate_tracked_range(
             false -> write_index,
             true -> {
                 let entry: TrackedLocalValue = items[read_index];
-                let entry_end: u32 = saturating_add_u32(entry.byte_offset, entry.byte_size);
-                let overlaps: bool = entry.slot_id == slot_id && entry.byte_offset < end_off && start_off < entry_end;
+                let entry_start: u64 = entry.byte_offset as u64;
+                let entry_end: u64 = entry_start + (entry.byte_size as u64);
+                let overlaps: bool = entry.slot_id == slot_id && entry_start < end_off && start_off < entry_end;
                 match overlaps {
                     true -> compact(items, count, slot_id, start_off, end_off, read_index + 1u64, write_index),
                     false -> {
@@ -198,9 +190,11 @@ public machine lookup_forwardable_local_value(
     load_size: u32,
     needs_return_fixed: bool
 ) -> ForwardLookupResult {
-    transition tracked_count <= tracked.length {
+    transition tracked_count <= tracked.length && load_size > 0u32 {
         false -> ForwardLookupResult { found: false, value_register: 0u32 },
-        true ->
+        true -> {
+            let load_start: u64 = byte_offset as u64;
+            let load_end: u64 = load_start + (load_size as u64);
             scan(
                 tracked,
                 tracked_count,
@@ -210,9 +204,15 @@ public machine lookup_forwardable_local_value(
                 slot_id,
                 byte_offset,
                 load_size,
+                load_start,
+                load_end,
                 needs_return_fixed,
-                0u64
+                0u64,
+                0u64,
+                false,
+                0u32
             )
+        }
     }
 
     machine scan(
@@ -224,31 +224,70 @@ public machine lookup_forwardable_local_value(
         slot_id: u32,
         byte_offset: u32,
         load_size: u32,
+        load_start: u64,
+        load_end: u64,
         needs_ret_fixed: bool,
-        item_index: u64
+        item_index: u64,
+        overlap_count: u64,
+        has_match: bool,
+        matched_vreg: u32
     ) -> ForwardLookupResult
-        requires count <= items.length && item_index <= count
+        requires count <= items.length && item_index <= count && overlap_count <= count
         terminates by count - item_index
     {
         transition item_index < count {
-            false -> ForwardLookupResult { found: false, value_register: 0u32 },
+            false ->
+                match overlap_count == 1u64 && has_match {
+                    true -> ForwardLookupResult { found: true, value_register: matched_vreg },
+                    false -> ForwardLookupResult { found: false, value_register: 0u32 }
+                },
             true -> {
                 let entry: TrackedLocalValue = items[item_index];
-                let reg_idx: u64 = entry.value_register as u64;
-                let known_w: u32 = match reg_idx < known_zero_ext.length {
-                    true -> known_zero_ext[reg_idx] as u32,
-                    false -> 8u32
+                let entry_start: u64 = entry.byte_offset as u64;
+                let entry_end: u64 = entry_start + (entry.byte_size as u64);
+                let overlaps: bool = entry.slot_id == slot_id && entry_start < load_end && load_start < entry_end;
+                let next_overlaps: u64 = match overlaps && overlap_count < count {
+                    true -> overlap_count + 1u64,
+                    false -> overlap_count
                 };
-                let width_ok: bool = entry.from_exact_load || load_size == 8u32 || known_w <= load_size;
-                let ret_ok: bool = match needs_ret_fixed {
-                    false -> true,
-                    true -> reg_idx < can_ret_fixed.length && reg_idx < fixed_assigned.length && can_ret_fixed[reg_idx] && !fixed_assigned[reg_idx]
-                };
-                let matched: bool = entry.slot_id == slot_id && entry.byte_offset == byte_offset && entry.byte_size == load_size && width_ok && ret_ok;
-                match matched {
-                    true -> ForwardLookupResult { found: true, value_register: entry.value_register },
-                    false ->
-                        scan(items, count, known_zero_ext, can_ret_fixed, fixed_assigned, slot_id, byte_offset, load_size, needs_ret_fixed, item_index + 1u64)
+                match next_overlaps > 1u64 {
+                    true -> ForwardLookupResult { found: false, value_register: 0u32 },
+                    false -> {
+                        let reg_idx: u64 = entry.value_register as u64;
+                        let known_w: u32 = match reg_idx < known_zero_ext.length {
+                            true -> known_zero_ext[reg_idx] as u32,
+                            false -> 8u32
+                        };
+                        let width_ok: bool = entry.from_exact_load || load_size == 8u32 || (known_w > 0u32 && known_w <= load_size);
+                        let ret_ok: bool = match needs_ret_fixed {
+                            false -> true,
+                            true -> reg_idx < can_ret_fixed.length && reg_idx < fixed_assigned.length && can_ret_fixed[reg_idx] && !fixed_assigned[reg_idx]
+                        };
+                        let matched: bool = entry.slot_id == slot_id && entry.byte_offset == byte_offset && entry.byte_size == load_size && width_ok
+                            && ret_ok;
+                        let next_has: bool = has_match || matched;
+                        let next_vreg: u32 = match matched {
+                            true -> entry.value_register,
+                            false -> matched_vreg
+                        };
+                        scan(
+                            items,
+                            count,
+                            known_zero_ext,
+                            can_ret_fixed,
+                            fixed_assigned,
+                            slot_id,
+                            byte_offset,
+                            load_size,
+                            load_start,
+                            load_end,
+                            needs_ret_fixed,
+                            item_index + 1u64,
+                            next_overlaps,
+                            next_has,
+                            next_vreg
+                        )
+                    }
                 }
             }
         }
@@ -358,7 +397,7 @@ public machine is_range_covered(
             false -> sweep_covered(@clipped[..], clipped_count, 0u64, start_off, end_off),
             true -> {
                 let w: WrittenByteRange = written[write_index];
-                let overlaps: bool = w.slot_id == slot_id && w.end_offset > start_off && w.start_offset < end_off;
+                let overlaps: bool = w.slot_id == slot_id && w.start_offset < w.end_offset && w.end_offset > start_off && w.start_offset < end_off;
                 match overlaps {
                     false -> collect_and_check(written, slot_id, start_off, end_off, write_index + 1u64, clipped, clipped_count),
                     true -> {
@@ -465,8 +504,7 @@ public machine build_non_escaping_slot_read_csr(
         terminates by len - idx
     {
         transition idx < len {
-            false -> {
-            },
+            false -> {},
             true -> {
                 offsets[idx] = 0u64;
                 zero_offsets(offsets, len, idx + 1u64)
@@ -500,8 +538,7 @@ public machine build_non_escaping_slot_read_csr(
                             true -> {
                                 offsets[rec.slot_index + 1u64] = cur + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         1u64
                     }
@@ -553,8 +590,7 @@ public machine build_non_escaping_slot_read_csr(
         terminates by raw_read_count - read_index
     {
         transition read_index < raw_read_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let rec: SlotReadRecord = raw_reads[read_index];
                 match rec.slot_index < slot_count && !escaped[rec.slot_index] {
@@ -565,12 +601,10 @@ public machine build_non_escaping_slot_read_csr(
                                 read_ranges_out[pos] = ClippedInterval { start_offset: rec.start_offset, end_offset: rec.end_offset };
                                 write_cursor[rec.slot_index] = pos + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 scatter_reads(slot_count, escaped, raw_reads, raw_read_count, write_cursor, read_ranges_out, read_index + 1u64)
             }

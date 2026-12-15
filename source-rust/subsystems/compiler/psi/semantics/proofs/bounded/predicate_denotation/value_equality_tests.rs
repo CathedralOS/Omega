@@ -12,6 +12,46 @@ use crate::proof::{assumption_proof, semantic_axiom_proof};
 use crate::{PrimitiveJudgment, ProofNode, ProofRule, proof_node, value_context};
 
 #[test]
+fn projected_float_bits_fold_equally_inside_a_value_definition() {
+    use semantic_vocabulary::IeeeFloatValue::{Binary32, Binary64};
+
+    for literal in [Binary32(0x80000000), Binary64(0xfff8000000000042)] {
+        let format = literal.format();
+        let float_type = ScalarType::IeeeFloat(format);
+        let bits_type = ScalarType::Integer(format.bits_type());
+        let source_id = ValueId::new(1).unwrap();
+        let read_id = ValueId::new(2).unwrap();
+        let context =
+            PropositionContext::from_value_types([(source_id, float_type), (read_id, bits_type)])
+                .unwrap();
+        let source = ScalarTerm::value(source_id, float_type);
+        let read = ScalarTerm::value(read_id, bits_type);
+        let projection = ScalarTerm::ieee_float_bits(format, source.clone()).unwrap();
+        let value = ScalarTerm::IeeeFloatLiteral(literal);
+        let expected = ScalarTerm::ieee_float_bits(format, value.clone()).unwrap();
+        let binding = Proposition::Equal(source, value);
+        let definition = Proposition::Equal(read.clone(), projection.clone());
+        let goal = Proposition::Equal(read, expected.clone());
+        let direct = Proposition::Equal(projection, expected.clone());
+
+        assert_eq!(
+            check_value_equality_substitution(&context, &goal, [&definition]).unwrap(),
+            direct
+        );
+        let folded = check_value_equality_substitution(&context, &direct, [&binding]).unwrap();
+        assert_eq!(folded, Proposition::Equal(expected.clone(), expected));
+        assert_eq!(
+            check_value_equality_substitution(&context, &goal, [&definition, &binding]).unwrap(),
+            folded
+        );
+        assert_eq!(
+            check_value_equality_denotation(&context, &goal, [&binding, &definition]).unwrap(),
+            Proposition::Truth
+        );
+    }
+}
+
+#[test]
 fn value_substitution_preserves_boolean_structure_for_reusable_join_predicates() {
     let context = PropositionContext::from_value_types([
         (ValueId::new(1).unwrap(), ScalarType::Boolean),

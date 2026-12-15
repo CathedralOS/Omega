@@ -58,6 +58,9 @@ public const SEL_OP_TEST_RI: u8 = 42u8;
 public const SEL_OP_ROR_RI: u8 = 43u8;
 public const SEL_OP_CSEL: u8 = 44u8;
 public const SEL_OP_MNEG: u8 = 45u8;
+public const SEL_OP_UBFX: u8 = 46u8;
+public const SEL_OP_SBFX: u8 = 47u8;
+public const SEL_OP_TRAPPING_INTEGER: u8 = 48u8;
 
 // Auxiliary tags (`auxiliary_kind`) for saturating 64-bit arithmetic and signed/unsigned division.
 public const SEL_ARITH_WRAPPING: u8 = 0u8;
@@ -65,6 +68,25 @@ public const SEL_ARITH_SAT_U64: u8 = 1u8;
 public const SEL_ARITH_SAT_I64: u8 = 2u8;
 public const SEL_DIV_UNSIGNED: u8 = 0u8;
 public const SEL_DIV_SIGNED: u8 = 1u8;
+
+// Conditional-select variants (`shift_amount` on `SEL_OP_CSEL`; non-zero variants are AArch64-only).
+public const SEL_CSEL_PLAIN: u8 = 0u8;
+public const SEL_CSEL_INC: u8 = 1u8;
+public const SEL_CSEL_INV: u8 = 2u8;
+public const SEL_CSEL_NEG: u8 = 3u8;
+public const SEL_CSEL_ZERO: u8 = 4u8; // cond ? lhs : 0  (CSEL Xd, Xn, XZR, cond)
+public const SEL_CSEL_ONE: u8 = 5u8; // cond ? lhs : 1  (CSINC Xd, Xn, XZR, cond)
+public const SEL_CSEL_ALL_ONES: u8 = 6u8; // cond ? lhs : !0 (CSINV Xd, Xn, XZR, cond)
+
+// Compare-register variants (`auxiliary_kind` on `SEL_OP_CMP_RR`; non-zero variants are AArch64-only).
+public const SEL_CMP_RR_PLAIN: u8 = 0u8;
+public const SEL_CMP_RR_SHIFTED: u8 = 1u8; // shift_amount = (shift_kind<<6)|imm6, shift_kind in {0=LSL,1=LSR,2=ASR}
+public const SEL_CMP_RR_EXTENDED: u8 = 2u8; // shift_amount = (option<<3)|imm3, option in {0..2,4..6}, imm3 in 0..=4
+
+// Bit-test register variants (`auxiliary_kind` on `SEL_OP_TEST_RR`; non-zero variants are AArch64-only).
+public const SEL_TEST_RR_PLAIN: u8 = 0u8;
+public const SEL_TEST_RR_SHIFTED: u8 = 1u8; // shift_amount = (shift_kind<<6)|imm6, shift_kind in {0=LSL,1=LSR,2=ASR,3=ROR}
+public const SEL_TEST_RR_BICS: u8 = 2u8; // BICS XZR, Xn, Xm, <shift> #imm6 (a & ~(b <shift> imm6))
 
 // Selected terminator kinds.
 public const SEL_TERM_RETURN_VALUE: u8 = 1u8;
@@ -99,8 +121,8 @@ public const REWRITE_REFUSAL_INVALID_SPAN: u32 = 204u32;
 public const REWRITE_REFUSAL_INVALID_CONDITION: u32 = 205u32;
 
 public const MAX_SELECTED_FUNCTIONS: u64 = 8u64;
-public const MAX_SELECTED_BLOCKS: u64 = 16u64;
-public const MAX_SELECTED_INSTRUCTIONS: u64 = 64u64;
+public const MAX_SELECTED_INSTRUCTIONS: u64 = MAX_SELECTED_FUNCTIONS * 64u64;
+public const MAX_SELECTED_BLOCKS: u64 = MAX_SELECTED_INSTRUCTIONS;
 
 public data SelectedFunctionEntry [copy] {
     machine_id: u64;
@@ -119,8 +141,20 @@ public data SelectedBlockEntry [copy] {
     conditional_bool_source: u8;
 }
 
+// The value and count can have different carriers even for one shift.
+// Keep the original Psi operation site through physical register binding.
+public data TrappingShift [copy] {
+    psi_operation: u64;
+    left: bool;
+    value_bits: u16;
+    value_signed: bool;
+    count_bits: u16;
+    count_signed: bool;
+}
+
 public data SelectedInstructionEntry [copy] {
     opcode: u8;
+    trapping_shift: TrappingShift;
     register_class: u8;
     destination_vreg: u64;
     source_left_vreg: u64;
@@ -140,6 +174,10 @@ public data SelectedInstructionEntry [copy] {
     call_arg_1_vreg: u64;
     call_arg_2_vreg: u64;
     call_arg_3_vreg: u64;
+    call_arg_4_vreg: u64;
+    call_arg_5_vreg: u64;
+    call_arg_6_vreg: u64;
+    call_arg_7_vreg: u64;
     call_slot_kind: u64;
     call_abi_order_digest: u64;
     reads_flags: bool;
@@ -175,9 +213,9 @@ public data SelectedInstructionProgram {
     published_flag_units: u64;
     body_facts_digest: u64;
     functions: [SelectedFunctionEntry; 8];
-    blocks: [SelectedBlockEntry; 16];
-    instructions: [SelectedInstructionEntry; 64];
-    terminators: [SelectedTerminatorEntry; 16];
+    blocks: [SelectedBlockEntry; MAX_SELECTED_BLOCKS];
+    instructions: [SelectedInstructionEntry; MAX_SELECTED_INSTRUCTIONS];
+    terminators: [SelectedTerminatorEntry; MAX_SELECTED_BLOCKS];
 }
 
 public machine selected_program_has_opcode(

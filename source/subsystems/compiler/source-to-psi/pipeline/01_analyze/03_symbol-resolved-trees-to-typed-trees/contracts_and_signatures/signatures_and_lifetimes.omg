@@ -1,8 +1,10 @@
 // Stage 03 callable signatures, invocation lifetime binding, lexical capture
 // chains, and static parameter contract validation.
 // Mirrors `declarations/contracts_and_signatures/signatures.rs`.
-
-public const SIG_ABSENT: u32 = 4294967295u32;
+// Symbol handles use zero for an invalid declaration. Ordinal zero is valid.
+public const SIG_ABSENT: u32 = 0;
+// Every zero-based ordinal must fit the u32 field on LifetimeIdentityRow.
+const LIFETIME_ORDINAL_COUNT: u64 = 4294967296;
 
 public const PIN_STATUS_OK: u32 = 0u32;
 public const PIN_STATUS_ERR_NO_TARGET: u32 = 1u32;
@@ -42,118 +44,114 @@ public data LexicalMachineNode [copy] {
     lexical_parent_index: u32;
 }
 
-machine find_lifetime_param_ordinal(
-    own_params: @[u32],
+machine find_lifetime_parameter_ordinal(
+    parameters: @[u32],
     tag: u32,
-    cursor: u64
+    position: u64
 ) -> u64
-    requires cursor <= own_params.length
-    ensures result <= own_params.length
-    terminates by own_params.length - cursor
+    requires position <= parameters.length
+    ensures result <= parameters.length
+    terminates by parameters.length - position
 {
-    transition cursor == own_params.length {
-        true -> own_params.length,
-        false -> {
-            transition own_params[cursor] == tag {
-                true -> cursor,
-                false -> find_lifetime_param_ordinal(own_params, tag, cursor + 1u64)
-            }
-        }
+    transition {
+        position == parameters.length -> parameters.length,
+        parameters[position] == tag -> position,
+        _ -> find_lifetime_parameter_ordinal(parameters, tag, position + 1)
     }
 }
 
-machine any_slot_binds_own_lifetime(
-    own_params: @[u32],
-    tags: @[u32],
+machine retained_identity(
     retained: @[LifetimeIdentityRow],
-    cursor: u64
-) -> bool
-    requires cursor <= tags.length
-    terminates by tags.length - cursor
-{
-    transition cursor == tags.length {
-        true -> false,
-        false -> {
-            let already_bound: bool = (cursor < retained.length) && (retained[cursor].declaration_symbol != SIG_ABSENT);
-            transition already_bound {
-                true -> any_slot_binds_own_lifetime(own_params, tags, retained, cursor + 1u64),
-                false -> {
-                    let ord: u64 = find_lifetime_param_ordinal(own_params, tags[cursor], 0u64);
-                    transition ord < own_params.length {
-                        true -> true,
-                        false -> any_slot_binds_own_lifetime(own_params, tags, retained, cursor + 1u64)
-                    }
-                }
-            }
-        }
+    slot: u64
+) -> LifetimeIdentityRow {
+    match slot < retained.length {
+        true -> retained[slot],
+        false -> LifetimeIdentityRow { .. }
     }
 }
 
-machine fill_bound_lifetimes(
-    signature_symbol: u32,
-    own_params: @[u32],
-    tags: @[u32],
+machine copy_retained_prefix(
     retained: @[LifetimeIdentityRow],
-    out_regions: @mutable [LifetimeIdentityRow],
-    cursor: u64
+    regions: @mutable [LifetimeIdentityRow],
+    remaining: u64
 )
-    requires own_params.length <= 1048576u64
-    requires tags.length <= out_regions.length
-    requires cursor <= tags.length
-    terminates by tags.length - cursor
+    requires remaining <= regions.length
+    terminates by remaining
 {
-    transition cursor == tags.length {
-        true -> {},
-        false -> {
-            let orig: LifetimeIdentityRow = match cursor < retained.length {
-                true -> retained[cursor],
-                false -> LifetimeIdentityRow { declaration_symbol: SIG_ABSENT, ordinal: 0u32 }
-            };
-            transition orig.declaration_symbol != SIG_ABSENT {
-                true -> {
-                    out_regions[cursor] = orig;
-                    fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
-                },
-                false -> {
-                    let ord: u64 = find_lifetime_param_ordinal(own_params, tags[cursor], 0u64);
-                    transition ord < own_params.length {
-                        true -> {
-                            out_regions[cursor] = LifetimeIdentityRow { declaration_symbol: signature_symbol, ordinal: ord as u32 };
-                            fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
-                        },
-                        false -> {
-                            out_regions[cursor] = orig;
-                            fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
-                        }
-                    }
-                }
-            }
-        }
+    transition remaining > 0 {
+        true -> {
+            let slot: u64 = remaining - 1;
+            regions[slot] = retained_identity(retained, slot);
+            copy_retained_prefix(retained, regions, slot)
+        },
+        false -> {}
     }
 }
 
-// Mirrors `callable_signature::bind_invocation_lifetimes`: pre-checks whether
-// any unbound slot matches an own invocation lifetime before populating output.
+// Mirror TypeReferenceTable::bind_operand_lifetimes_from. Start the output
+// only at the first new binding. All earlier slots keep their original identity.
 public machine bind_invocation_lifetime_slots(
     signature_symbol: u32,
-    own_params: @[u32],
+    parameters: @[u32],
     tags: @[u32],
     retained: @[LifetimeIdentityRow],
-    out_regions: @mutable [LifetimeIdentityRow]
+    regions: @mutable [LifetimeIdentityRow]
 ) -> LifetimeBindResult
-    requires own_params.length <= 1048576u64
-    requires tags.length <= out_regions.length
+    requires parameters.length <= LIFETIME_ORDINAL_COUNT
+    requires tags.length <= regions.length
 {
-    let empty_work: bool = (own_params.length == 0u64) || (tags.length == 0u64);
-    transition empty_work {
-        true -> LifetimeBindResult { changed: false, written_count: 0u64 },
-        false -> {
-            transition any_slot_binds_own_lifetime(own_params, tags, retained, 0u64) {
-                false -> LifetimeBindResult { changed: false, written_count: 0u64 },
-                true -> {
-                    fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, 0u64);
-                    LifetimeBindResult { changed: true, written_count: tags.length }
-                }
+    transition {
+        signature_symbol == SIG_ABSENT || parameters.length == 0 -> LifetimeBindResult { .. },
+        _ -> bind_slots(signature_symbol, parameters, tags, retained, regions, 0, false)
+    }
+
+    machine bind_slots(
+        signature_symbol: u32,
+        parameters: @[u32],
+        tags: @[u32],
+        retained: @[LifetimeIdentityRow],
+        regions: @mutable [LifetimeIdentityRow],
+        slot: u64,
+        changed: bool
+    ) -> LifetimeBindResult
+        requires parameters.length <= LIFETIME_ORDINAL_COUNT
+        requires tags.length <= regions.length
+        requires slot <= tags.length
+        terminates by tags.length - slot
+    {
+        transition slot == tags.length {
+            true ->
+                LifetimeBindResult {
+                    changed: changed,
+                    written_count: match changed {
+                        true -> tags.length,
+                        false -> 0
+                    }
+                },
+            false -> {
+                let original: LifetimeIdentityRow = retained_identity(retained, slot);
+                let ordinal: u64 = match original.declaration_symbol == SIG_ABSENT {
+                    true -> find_lifetime_parameter_ordinal(parameters, tags[slot], 0),
+                    false -> parameters.length
+                };
+                let binds: bool = ordinal < parameters.length;
+                match binds && !changed {
+                    true -> copy_retained_prefix(retained, regions, slot),
+                    false -> {}
+                };
+                match changed || binds {
+                    true -> {
+                        regions[slot] = match binds {
+                            true -> LifetimeIdentityRow {
+                                    declaration_symbol: signature_symbol,
+                                    ordinal: ordinal as u32
+                                },
+                            false -> original
+                        };
+                    },
+                    false -> {}
+                };
+                bind_slots(signature_symbol, parameters, tags, retained, regions, slot + 1, changed || binds)
             }
         }
     }
@@ -170,106 +168,81 @@ public machine validate_pinned_call_lifetimes(
     declared_lifetime_count: u64,
     written_lifetime_count: u64
 ) -> PinLifetimeCheck {
-    let target_ok: bool = has_source && target_valid;
-    transition target_ok {
-        false -> PinLifetimeCheck {
-                status: PIN_STATUS_ERR_NO_TARGET,
-                declaration_symbol: SIG_ABSENT
+    let declaration: u32 = match target_is_state {
+        true -> target_parent_symbol,
+        false -> target_symbol
+    };
+    transition {
+        !has_source || !target_valid || target_symbol == SIG_ABSENT || declaration == SIG_ABSENT -> PinLifetimeCheck { status: PIN_STATUS_ERR_NO_TARGET, .. },
+        !has_declared_lifetimes -> PinLifetimeCheck {
+                status: PIN_STATUS_ERR_NO_LIFETIMES,
+                declaration_symbol: declaration
             },
-        true -> {
-            let decl: u32 = match target_is_state {
-                true -> target_parent_symbol,
-                false -> target_symbol
-            };
-            transition has_declared_lifetimes {
-                false -> PinLifetimeCheck {
-                        status: PIN_STATUS_ERR_NO_LIFETIMES,
-                        declaration_symbol: decl
-                    },
-                true -> {
-                    transition written_lifetime_count == declared_lifetime_count {
-                        true -> PinLifetimeCheck { status: PIN_STATUS_OK, declaration_symbol: decl },
-                        false -> PinLifetimeCheck {
-                                status: PIN_STATUS_ERR_COUNT_MISMATCH,
-                                declaration_symbol: decl
-                            }
-                    }
-                }
-            }
-        }
+        written_lifetime_count != declared_lifetime_count -> PinLifetimeCheck {
+                status: PIN_STATUS_ERR_COUNT_MISMATCH,
+                declaration_symbol: declaration
+            },
+        _ -> PinLifetimeCheck { status: PIN_STATUS_OK, declaration_symbol: declaration }
     }
 }
 
-machine walk_lexical_parents(
-    machines: @[LexicalMachineNode],
-    current_index: u32,
-    out_parents: @mutable [u32],
-    count: u64
-) -> u64
-    requires count <= out_parents.length
-    ensures result <= out_parents.length
-    terminates by out_parents.length - count
-{
-    transition count == out_parents.length {
-        true -> count,
-        false -> {
-            let idx: u64 = current_index as u64;
-            transition idx >= machines.length {
-                true -> count,
-                false -> {
-                    let node: LexicalMachineNode = machines[idx];
-                    transition node.has_lexical_parent {
-                        false -> count,
-                        true -> {
-                            let p_idx: u64 = node.lexical_parent_index as u64;
-                            transition p_idx >= machines.length {
-                                true -> count,
-                                false -> {
-                                    out_parents[count] = machines[p_idx].machine_symbol;
-                                    walk_lexical_parents(machines, node.lexical_parent_index, out_parents, count + 1u64)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine reverse_u32_prefix(
-    buf: @mutable [u32],
-    left: u64,
-    right: u64
-)
-    requires buf.length <= 1048576u64
-    requires left <= right
-    requires right <= buf.length
-    terminates by right - left
-{
-    transition (left + 1u64) >= right {
-        true -> {},
-        false -> {
-            let hi: u64 = right - 1u64;
-            let tmp: u32 = buf[left];
-            buf[left] = buf[hi];
-            buf[hi] = tmp;
-            reverse_u32_prefix(buf, left + 1u64, hi)
-        }
-    }
-}
-
-// Mirrors single-pass `enclosing_declarations` in outer-to-inner order.
+// Mirror lexical_context::enclosing_declarations. The caller owns the
+// destination, so check the complete chain before writing. A short slice,
+// missing node or cycle returns zero and leaves the previous chain intact.
 public machine collect_enclosing_lexical_chain(
     machines: @[LexicalMachineNode],
     start_machine_index: u32,
-    out_outer_to_inner: @mutable [u32]
+    parents: @mutable [u32]
 ) -> u64
-    requires out_outer_to_inner.length <= 1048576u64
+    ensures result <= parents.length
 {
-    let count: u64 = walk_lexical_parents(machines, start_machine_index, out_outer_to_inner, 0u64);
-    reverse_u32_prefix(out_outer_to_inner, 0u64, count);
+    let start: u64 = start_machine_index as u64;
+    let count: u64 = count_parents(machines, start, parents.length, 0);
+    write_parents(machines, start, parents, count);
     count
+
+    machine count_parents(
+        machines: @[LexicalMachineNode],
+        current: u64,
+        capacity: u64,
+        depth: u64
+    ) -> u64
+        requires depth <= capacity
+        requires depth <= machines.length
+        ensures result <= capacity
+        terminates by machines.length - depth
+    {
+        transition {
+            current >= machines.length || depth == machines.length -> 0,
+            !machines[current].has_lexical_parent -> depth,
+            depth == capacity -> 0,
+            _ -> count_parents(machines, machines[current].lexical_parent_index as u64, capacity, depth + 1)
+        }
+    }
+
+    machine write_parents(
+        machines: @[LexicalMachineNode],
+        current: u64,
+        parents: @mutable [u32],
+        remaining: u64
+    )
+        requires remaining <= parents.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || current >= machines.length -> {},
+            _ -> {
+                let parent: u64 = machines[current].lexical_parent_index as u64;
+                transition parent < machines.length {
+                    true -> {
+                        parents[remaining - 1] = machines[parent].machine_symbol;
+                        write_parents(machines, parent, parents, remaining - 1)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
 }
 
 // Mirrors `type_parameters::lower_type_parameter_kind` contract validation.
@@ -316,9 +289,11 @@ public data SignatureLoweringPlan [copy] {
     needs_invocation_lifetime_bind: bool;
 }
 
-public data CapturedArgsPlan [copy] {
-    total_captured: u64;
-    needs_reverse_and_alloc: bool;
+public data StaticArgumentLayout [copy] {
+    valid: bool;
+    bound_start: u64;
+    authored_start: u64;
+    argument_count: u64;
 }
 
 // Mirrors `callable_signature::lower_state_signature`: skips empty bounds,
@@ -341,44 +316,55 @@ public machine plan_state_signature_fast_paths(
     }
 }
 
-machine sum_captured_counts(
-    type_param_counts: @[u32],
+const MAX_ARGUMENT_COUNT: u64 = 18446744073709551615u64;
+
+// Mirror lexical_context::application_arguments. Each group follows
+// outer-to-inner lexical order. An empty application has a valid layout.
+public machine plan_application_arguments(
+    parameter_counts: @[u32],
     bound_counts: @[u32],
-    cursor: u64,
-    acc: u64
-) -> u64
-    requires type_param_counts.length <= 4096u64
-    requires bound_counts.length == type_param_counts.length
-    requires cursor <= type_param_counts.length
-    requires acc <= 100000000000000u64
-    terminates by type_param_counts.length - cursor
+    authored_count: u64
+) -> StaticArgumentLayout
+    requires parameter_counts.length == bound_counts.length
 {
-    transition cursor == type_param_counts.length {
-        true -> acc,
-        false -> {
-            let add_tp: u64 = type_param_counts[cursor] as u64;
-            let add_bd: u64 = bound_counts[cursor] as u64;
-            let next_acc: u64 = acc + add_tp + add_bd;
-            transition next_acc <= 100000000000000u64 {
-                true -> sum_captured_counts(type_param_counts, bound_counts, cursor + 1u64, next_acc),
-                false -> sum_captured_counts(type_param_counts, bound_counts, cursor + 1u64, 100000000000000u64)
+    count_arguments(parameter_counts, bound_counts, authored_count, 0, 0, 0)
+
+    machine count_arguments(
+        parameter_counts: @[u32],
+        bound_counts: @[u32],
+        authored_count: u64,
+        ancestor: u64,
+        parameter_count: u64,
+        captured_count: u64
+    ) -> StaticArgumentLayout
+        requires parameter_counts.length == bound_counts.length
+        requires ancestor <= parameter_counts.length
+        terminates by parameter_counts.length - ancestor
+    {
+        transition {
+            ancestor == parameter_counts.length -> {
+                transition authored_count <= MAX_ARGUMENT_COUNT - captured_count {
+                    true ->
+                        StaticArgumentLayout {
+                            valid: true,
+                            bound_start: parameter_count,
+                            authored_start: captured_count,
+                            argument_count: captured_count + authored_count
+                        },
+                    false -> StaticArgumentLayout { .. }
+                }
+            },
+            _ -> {
+                let parameters: u64 = parameter_counts[ancestor] as u64;
+                let additional: u64 = parameters + (bound_counts[ancestor] as u64);
+                transition parameters <= MAX_ARGUMENT_COUNT - parameter_count && additional <= MAX_ARGUMENT_COUNT - captured_count {
+                    true ->
+                        count_arguments(parameter_counts, bound_counts, authored_count, ancestor + 1, parameter_count + parameters, captured_count + additional),
+                    false -> StaticArgumentLayout { .. }
+                }
             }
         }
     }
-}
-
-// Mirrors `lexical_context::captured_arguments` pre-sizing fast path: avoids
-// reversing the enclosing chain and allocating when ancestors have no static
-// parameters or conformance bounds.
-public machine plan_captured_arguments_capacity(
-    ancestor_type_param_counts: @[u32],
-    ancestor_bound_counts: @[u32]
-) -> CapturedArgsPlan
-    requires ancestor_type_param_counts.length <= 4096u64
-    requires ancestor_bound_counts.length == ancestor_type_param_counts.length
-{
-    let total: u64 = sum_captured_counts(ancestor_type_param_counts, ancestor_bound_counts, 0u64, 0u64);
-    CapturedArgsPlan { total_captured: total, needs_reverse_and_alloc: total > 0u64 }
 }
 
 // Mirrors `lexical_context::call_arguments`: only retains new type owners when

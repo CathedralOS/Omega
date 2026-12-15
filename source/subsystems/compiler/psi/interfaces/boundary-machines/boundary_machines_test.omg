@@ -12,8 +12,7 @@ machine expect(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -323,6 +322,23 @@ machine interface_queries_binary_search_and_uniqueness_test()
     expect(|q|::find_calling_abi_signature(@dense_abis[..], 2u64, 0u64) == 2u64);
     expect(|q|::find_calling_abi_signature(@dense_abis[..], 2u64, 9u64) == 2u64);
     expect(|q|::find_calling_abi_signature(@dense_abis[..], 0u64, 1u64) == 0u64);
+
+    // Unsorted non-adjacent duplicate calling signature [5, 2, 5] must still fail closed.
+    let unsorted_dup_sigs: [|q|::CallingSignatureRow; 3] = [
+        |q|::CallingSignatureRow { boundary: 5u64, has_application: true, application_id: 1u64 },
+        |q|::CallingSignatureRow { boundary: 2u64, has_application: true, application_id: 2u64 },
+        |q|::CallingSignatureRow { boundary: 5u64, has_application: true, application_id: 1u64 }
+    ];
+    expect(|q|::boundary_calling_abi(@unsorted_dup_sigs[..], 3u64, @dense_abis[..], 2u64, 5u64).status == |q|::ABI_LOOKUP_MISSING_OR_DUPLICATE);
+    expect(|q|::boundary_calling_abi(@unsorted_dup_sigs[..], 3u64, @dense_abis[..], 2u64, 2u64).status == |q|::ABI_LOOKUP_OK);
+
+    // Duplicate service ID in [3, 1, 3] must fail closed instead of hitting probe=2.
+    let dup_svcs: [|q|::ServiceRow; 3] = [
+        |q|::ServiceRow { id: 3u64, identity: 30u64 },
+        |q|::ServiceRow { id: 1u64, identity: 10u64 },
+        |q|::ServiceRow { id: 3u64, identity: 31u64 }
+    ];
+    expect(|q|::find_service(@dup_svcs[..], 3u64, 3u64) == 3u64);
 }
 
 machine root_introduction_report_identity_test()
@@ -457,4 +473,44 @@ machine root_introduction_report_identity_test()
     expect(h_interval_1 == h_interval_2);
     expect(h_counted != 0u64);
     expect(h_interval_1 != h_counted);
+
+    // Corrupt OOB span, unknown algebra_kind, and OOB node fail closed to 0u64.
+    let bad_span: |bm|::TextSpan = |bm|::TextSpan { start: 8u64, len: 9u64 };
+    expect(|bm|::root_introduction_compatibility_report_identity(
+        @domain_tag[..],
+        @text_buf[..],
+        bad_span,
+        qual_span,
+        car_span,
+        schema_interval,
+        @segments[..],
+        @nodes[..],
+        @intervals[..]
+    ) == 0u64);
+    mutable bad_schema: |bm|::RootIntroductionSchema = schema_counted;
+    bad_schema.algebra_kind = 9u8;
+    expect(|bm|::root_introduction_compatibility_report_identity(
+        @domain_tag[..],
+        @text_buf[..],
+        req_span,
+        qual_span,
+        car_span,
+        bad_schema,
+        @segments[..],
+        @nodes[..],
+        @intervals[..]
+    ) == 0u64);
+    bad_schema.algebra_kind = |bm|::ALGEBRA_COUNTED_QUANTITY;
+    bad_schema.magnitude_node = 99u64;
+    expect(|bm|::root_introduction_compatibility_report_identity(
+        @domain_tag[..],
+        @text_buf[..],
+        req_span,
+        qual_span,
+        car_span,
+        bad_schema,
+        @segments[..],
+        @nodes[..],
+        @intervals[..]
+    ) == 0u64);
 }

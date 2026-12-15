@@ -1317,7 +1317,16 @@ fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
 }
 
 #[test]
-fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
+fn x86_64_loop_header_after_elided_jump_preserves_branch_targets() {
+    check_loop_entry(true);
+}
+
+#[test]
+fn x86_64_loop_header_after_encoded_jump_stays_aligned() {
+    check_loop_entry(false);
+}
+
+fn check_loop_entry(elide_jump: bool) {
     let mut source = source_plan();
     let function = &mut source.functions[0];
     let b1 = SelectedBlockId(1);
@@ -1339,19 +1348,30 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
         family: MachineAlternativeFamily::Jump,
         variant: 0,
     };
-    let jump_enc = isa_x86_64::encode_x86_64_selected_jump_form(physical(), jump_alt, 0).unwrap();
-    let elided_jump = FunctionFragmentInstructionSpan {
+    // A jump to the adjacent header would itself be elided before layout.
+    // Jump across the six-byte loop to exercise a real encoded predecessor.
+    let jump_target = if elide_jump { b2 } else { b3 };
+    let displacement = if elide_jump { 0 } else { 6 };
+    let jump_enc =
+        isa_x86_64::encode_x86_64_selected_jump_form(physical(), jump_alt, displacement).unwrap();
+    let jump_bytes = if elide_jump {
+        Vec::new()
+    } else {
+        jump_enc.bytes().to_vec()
+    };
+    let header_offset = 3 + jump_bytes.len() as u64;
+    let entry_jump = FunctionFragmentInstructionSpan {
         instruction: SelectedInstructionId(20),
         alternative: jump_alt,
         offset: 3,
-        bytes: Vec::new(),
+        bytes: jump_bytes,
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
             machine_code::ResolvedJumpEvidence {
                 source_block: b1,
                 target_edge: Some(EdgeId::new(2).unwrap()),
-                target_block: b2,
-                target_offset: 3,
-                byte_displacement: 0,
+                target_block: jump_target,
+                target_offset: header_offset + displacement as u64,
+                byte_displacement: displacement,
                 decoded_effects: jump_enc.footprint().encoded.clone(),
             },
         ))),
@@ -1363,8 +1383,8 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
             successor: Box::new(machine_code::FunctionFragmentSuccessorProvenance {
                 role: selected_instructions::SelectedSuccessorRole::Semantic,
                 psi_edge: Some(EdgeId::new(2).unwrap()),
-                block: b2,
-                source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+                block: jump_target,
+                source_target: semantic_vocabulary::BlockId::new(u64::from(jump_target.0)).unwrap(),
                 bindings: vec![],
                 work: vec![],
             }),
@@ -1378,7 +1398,7 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
             family: MachineAlternativeFamily::CopyI64,
             variant: 0,
         },
-        offset: 3,
+        offset: header_offset,
         bytes: vec![0x48, 0x83, 0xe9, 0x01],
         branch: None,
         internal_machine_fixup: None,
@@ -1397,7 +1417,7 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
     let back_branch = FunctionFragmentInstructionSpan {
         instruction: SelectedInstructionId(22),
         alternative: cond_alt,
-        offset: 7,
+        offset: header_offset + 4,
         bytes: cond_enc.bytes().to_vec(),
         branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
             FunctionFragmentConditionalBranchEvidence {
@@ -1405,10 +1425,10 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
                 source_block: b2,
                 when_taken_edge: Some(EdgeId::new(3).unwrap()),
                 when_taken_block: b2,
-                when_taken_offset: 3,
+                when_taken_offset: header_offset,
                 when_fallthrough_edge: Some(EdgeId::new(4).unwrap()),
                 when_fallthrough_block: b3,
-                when_fallthrough_offset: 9,
+                when_fallthrough_offset: header_offset + 6,
                 byte_displacement: -6,
                 decoded_effects: cond_enc.footprint().encoded.clone(),
                 decoded_register_reads: cond_enc.footprint().register_reads.clone(),
@@ -1421,9 +1441,10 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
         control: FunctionFragmentControlProvenance::None,
     };
 
-    ret.offset = 9;
+    ret.offset = header_offset + 6;
     let mut all_bytes = Vec::new();
     all_bytes.extend_from_slice(&entry_row.bytes);
+    all_bytes.extend_from_slice(&entry_jump.bytes);
     all_bytes.extend_from_slice(&loop_body.bytes);
     all_bytes.extend_from_slice(&back_branch.bytes);
     all_bytes.extend_from_slice(&ret.bytes);
@@ -1434,18 +1455,18 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
         FunctionFragmentBlockSpan {
             block: b1,
             offset: 0,
-            byte_count: 3,
-            instructions: vec![entry_row, elided_jump],
+            byte_count: header_offset,
+            instructions: vec![entry_row, entry_jump],
         },
         FunctionFragmentBlockSpan {
             block: b2,
-            offset: 3,
+            offset: header_offset,
             byte_count: 6,
             instructions: vec![loop_body, back_branch],
         },
         FunctionFragmentBlockSpan {
             block: b3,
-            offset: 9,
+            offset: header_offset + 6,
             byte_count: ret.bytes.len() as u64,
             instructions: vec![ret],
         },
@@ -1462,10 +1483,18 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
     let b2_end = b2_off + fragment.blocks[1].byte_count;
     let b3_off = fragment.blocks[2].offset;
 
-    // Loop header B2 is 16-byte aligned with canonical multi-byte NOP padding.
-    assert_eq!(b2_off % 16, 0);
+    assert_eq!(
+        fragment.blocks[0].instructions[1].bytes.is_empty(),
+        elide_jump
+    );
     let pad_len = (b2_off - b1_end) as usize;
-    assert!(pad_len > 0 && pad_len < 16);
+    if elide_jump && cfg!(feature = "compact-loop-entry") {
+        assert_eq!(pad_len, 0);
+        assert_ne!(b2_off % 16, 0);
+    } else {
+        assert_eq!(b2_off % 16, 0);
+        assert!(pad_len > 0 && pad_len < 16);
+    }
     let mut expected_pad = Vec::new();
     crate::text_placement::append_x86_64_nop_padding(&mut expected_pad, pad_len);
     assert_eq!(
@@ -1476,7 +1505,7 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
     // Forward-only exit block B3 is NOT padded.
     assert_eq!(b3_off, b2_end);
 
-    // Backward branch targets aligned B2 with exact PC-relative displacement.
+    // Backward branch targets B2 with exact PC-relative displacement.
     let back_row = &fragment.blocks[1].instructions[1];
     let Some(FunctionFragmentBranchEvidence::Conditional(cond)) = back_row.branch.as_deref() else {
         panic!("expected conditional back-edge");
@@ -1488,7 +1517,7 @@ fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
         -(fragment.blocks[1].byte_count as i64)
     );
 
-    // Tampering with a padding byte must fail validation closed.
+    // Reject a modified padding byte or, without padding, a modified loop body.
     let mut tampered = placed.clone();
     tampered.fragments.functions[0].bytes[b1_end as usize] ^= 0xff;
     assert!(

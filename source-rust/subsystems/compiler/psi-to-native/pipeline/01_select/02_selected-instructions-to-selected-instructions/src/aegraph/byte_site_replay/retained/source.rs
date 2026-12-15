@@ -42,7 +42,7 @@ impl Source {
         assert!(fields.next().is_none());
     }
 
-    pub(super) fn decode(&self) -> &(TerminalModule, [u8; 32]) {
+    pub(in crate::aegraph::byte_site_replay) fn decode(&self) -> &(TerminalModule, [u8; 32]) {
         self.decoded.get_or_init(|| {
             assert_eq!(
                 self.length,
@@ -56,7 +56,7 @@ impl Source {
     }
 }
 
-pub(super) fn check_site(
+pub(in crate::aegraph::byte_site_replay) fn check_site(
     machine: &TerminalMachine,
     invocation: &terminal_psi::execution::callable_reach::CallableInvocation,
     site: semantic_vocabulary::InvocationSite,
@@ -140,7 +140,10 @@ pub(super) fn check_site(
     );
 }
 
-pub(super) fn definition(machine: &TerminalMachine, value: ValueId) -> Option<&OperationKind> {
+pub(in crate::aegraph::byte_site_replay) fn definition(
+    machine: &TerminalMachine,
+    value: ValueId,
+) -> Option<&OperationKind> {
     machine
         .operations()
         .find(|operation| {
@@ -206,7 +209,7 @@ pub(super) fn check_root(machine: &TerminalMachine, root: &super::super::binding
 // replaced only if every incoming edge supplies the same representative.
 // A self transfer preserves the incoming value. Require an independent
 // initializer and reject other cycles.
-pub(super) fn equivalent(
+pub(in crate::aegraph::byte_site_replay) fn equivalent(
     machine: &TerminalMachine,
     original: ValueId,
     selected: ValueId,

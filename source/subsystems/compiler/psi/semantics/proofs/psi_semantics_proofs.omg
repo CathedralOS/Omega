@@ -126,7 +126,7 @@ public machine validate_psi_semantics_proofs_envelope(
                 @e_28_1[..],
                 @e_28_2[..],
                 0u8,
-                0u8,
+                0u16,
                 false,
                 0u16,
                 0u16,

@@ -1238,3 +1238,75 @@ public machine loans_exist_in_local_slots_sorted(
 {
     check_loans_in_sorted_slots_loop(loans, loan_count, local_slots, slot_count, 0u64)
 }
+
+// Mirrors `frame-admission/src/frame_layout.rs::LocalFramePadding` (#17143):
+// tracks the latest alignment gap between physical locals and consumes it from
+// the high end so any remaining gap stays contiguous.
+public data LocalFramePadding [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data LocalPaddingTakeResult [copy] {
+    taken: bool;
+    offset: u64;
+    next: LocalFramePadding;
+}
+
+public machine local_frame_padding_empty(
+) -> LocalFramePadding
+    reaches none
+{
+    LocalFramePadding { start: 0u64, end: 0u64 }
+}
+
+public machine local_frame_padding_record(
+    padding: LocalFramePadding,
+    extent: u64,
+    aligned: u64
+) -> LocalFramePadding
+    reaches none
+{
+    transition extent < aligned {
+        true -> LocalFramePadding { start: extent, end: aligned },
+        false -> padding
+    }
+}
+
+public machine local_frame_padding_take(
+    padding: LocalFramePadding,
+    slot_size_bytes: u32,
+    slot_alignment_bytes: u16,
+    stack_alignment_bytes: u16
+) -> LocalPaddingTakeResult
+    reaches none
+{
+    transition slot_alignment_bytes == 0u16 || stack_alignment_bytes == 0u16 || padding.start > padding.end {
+        true -> LocalPaddingTakeResult { taken: false, offset: 0u64, next: padding },
+        false -> {
+            let extra: u64 = match slot_alignment_bytes > stack_alignment_bytes {
+                true -> (slot_alignment_bytes - stack_alignment_bytes) as u64,
+                false -> 0u64
+            };
+            let reserved: u64 = (slot_size_bytes as u64) + extra;
+            let eff_align: u64 = match slot_alignment_bytes < stack_alignment_bytes {
+                true -> slot_alignment_bytes as u64,
+                false -> stack_alignment_bytes as u64
+            };
+            transition reserved > padding.end - padding.start {
+                true -> LocalPaddingTakeResult { taken: false, offset: 0u64, next: padding },
+                false -> {
+                    let offset: u64 = padding.end - reserved;
+                    transition (offset % eff_align) != 0u64 {
+                        true -> LocalPaddingTakeResult { taken: false, offset: 0u64, next: padding },
+                        false -> LocalPaddingTakeResult {
+                                taken: true,
+                                offset: offset,
+                                next: LocalFramePadding { start: padding.start, end: offset }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

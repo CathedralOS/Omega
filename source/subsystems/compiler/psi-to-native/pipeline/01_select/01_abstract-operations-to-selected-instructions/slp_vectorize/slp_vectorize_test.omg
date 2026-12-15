@@ -65,8 +65,7 @@ public machine alternating_four_lanes()
     let count: u64 = |slp|::pack_window(true, true, @nodes[..], @facts[..], @stores[..], @mutable used[..], @mutable packed[..]);
     transition count == 4u64 && packed[0u64].op == |slp|::LOAD && packed[0u64].offset == 0u32 && packed[1u64].op == |slp|::LOAD && packed[1u64].offset == 16u32
             && packed[2u64].op == |slp|::ADD && packed[3u64].op == |slp|::STORE && packed[3u64].offset == 32u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -108,7 +107,178 @@ machine prepare_facts(
             };
             prepare_facts(facts, i + 1u64)
         },
+        _ -> {}
+    }
+}
+
+machine require_cond(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
         _ -> {
+            crash Trap;
         }
     }
+}
+
+machine binary_node(
+    op: u8,
+    left: u64,
+    right: u64
+) -> |slp|::TreeNode {
+    |slp|::TreeNode {
+        op: op,
+        left: left,
+        right: right,
+        base: 0u64,
+        place: 0u64,
+        origin: 0u64,
+        offset: 0u32
+    }
+}
+
+machine load_from(
+    base: u64,
+    place: u64,
+    offset: u32
+) -> |slp|::TreeNode {
+    |slp|::TreeNode {
+        op: |slp|::LOAD,
+        left: 0u64,
+        right: 0u64,
+        base: base,
+        place: place,
+        origin: 3u64,
+        offset: offset
+    }
+}
+
+public machine slp_fail_closed_guards()
+    satisfies SlpTests::run
+    crashes? Trap
+{
+    // encodable_offset boundaries: unscaled <= 255 or 16-byte aligned <= 65520.
+    require_cond(|slp|::encodable_offset(255u32));
+    require_cond(|slp|::encodable_offset(256u32));
+    require_cond(!|slp|::encodable_offset(257u32));
+    require_cond(|slp|::encodable_offset(65520u32));
+    require_cond(!|slp|::encodable_offset(65536u32));
+
+    // Distinct base register pointing to the same place as store must fail closed
+    // even if disjoint_place is erroneously marked true.
+    let alias_nodes: [|slp|::TreeNode; 6] = [
+        load_from(9u64, 2u64, 0u32),
+        load_from(9u64, 2u64, 16u32),
+        add(0u64, 1u64),
+        load_from(9u64, 2u64, 8u32),
+        load_from(9u64, 2u64, 24u32),
+        add(3u64, 4u64)
+    ];
+    let wide_stores: [|slp|::Store; 2] = [
+        |slp|::Store {
+            effects_preserved: true,
+            memory_contract: true,
+            stable_base: true,
+            root: 2u64,
+            base: 1u64,
+            place: 2u64,
+            origin: 3u64,
+            offset: 32u32,
+            width: 8u32
+        },
+        |slp|::Store {
+            effects_preserved: true,
+            memory_contract: true,
+            stable_base: true,
+            root: 5u64,
+            base: 1u64,
+            place: 2u64,
+            origin: 3u64,
+            offset: 40u32,
+            width: 8u32
+        }
+    ];
+    let disjoint_facts: [|slp|::NodeFacts; 6] = [
+        |slp|::NodeFacts {
+            occurrences: 2u64,
+            effects_preserved: true,
+            memory_contract: true,
+            disjoint_place: true,
+            stable_base: true
+        },
+        |slp|::NodeFacts {
+            occurrences: 2u64,
+            effects_preserved: true,
+            memory_contract: true,
+            disjoint_place: true,
+            stable_base: true
+        },
+        |slp|::NodeFacts {
+            occurrences: 2u64,
+            effects_preserved: true,
+            memory_contract: true,
+            disjoint_place: true,
+            stable_base: true
+        },
+        |slp|::NodeFacts {
+            occurrences: 2u64,
+            effects_preserved: true,
+            memory_contract: true,
+            disjoint_place: true,
+            stable_base: true
+        },
+        |slp|::NodeFacts {
+            occurrences: 2u64,
+            effects_preserved: true,
+            memory_contract: true,
+            disjoint_place: true,
+            stable_base: true
+        },
+        |slp|::NodeFacts {
+            occurrences: 2u64,
+            effects_preserved: true,
+            memory_contract: true,
+            disjoint_place: true,
+            stable_base: true
+        }
+    ];
+    mutable used6: [bool; 6];
+    mutable packed4: [|slp|::PackedRow; 4];
+    require_cond(|slp|::pack_window(true, true, @alias_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 0u64);
+
+    // Distinct base AND distinct place with disjoint_place=true succeeds.
+    let distinct_nodes: [|slp|::TreeNode; 6] = [
+        load_from(9u64, 7u64, 0u32),
+        load_from(9u64, 7u64, 16u32),
+        add(0u64, 1u64),
+        load_from(9u64, 7u64, 8u32),
+        load_from(9u64, 7u64, 24u32),
+        add(3u64, 4u64)
+    ];
+    require_cond(|slp|::pack_window(true, true, @distinct_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 4u64);
+
+    // 64-bit MUL (width == 8) is unsupported and must fail closed.
+    let mul64_nodes: [|slp|::TreeNode; 6] = [
+        load_from(9u64, 7u64, 0u32),
+        load_from(9u64, 7u64, 16u32),
+        binary_node(|slp|::MUL, 0u64, 1u64),
+        load_from(9u64, 7u64, 8u32),
+        load_from(9u64, 7u64, 24u32),
+        binary_node(|slp|::MUL, 3u64, 4u64)
+    ];
+    require_cond(|slp|::pack_window(true, true, @mul64_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 0u64);
+
+    // FLOAT_ADD must preserve IEEE operand order (non-commutative).
+    let fadd_swapped: [|slp|::TreeNode; 6] = [
+        load(0u32),
+        load(16u32),
+        binary_node(|slp|::FLOAT_ADD, 0u64, 1u64),
+        load(4u32),
+        load(20u32),
+        binary_node(|slp|::FLOAT_ADD, 4u64, 3u64)
+    ];
+    require_cond(!|slp|::matches_lane(@fadd_swapped[..], 2u64, 5u64, 4u32));
 }

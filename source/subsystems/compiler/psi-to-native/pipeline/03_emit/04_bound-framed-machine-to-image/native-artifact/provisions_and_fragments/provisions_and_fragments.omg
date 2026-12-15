@@ -95,11 +95,11 @@ public data PrivateRamRecipeRow [copy] {
 }
 
 machine check_access_view_pairs_loop(
-    loans: @[AccessViewLoanRow; 16],
-    recipes: @[PrivateRamRecipeRow; 16],
+    loans: @[AccessViewLoanRow],
+    recipes: @[PrivateRamRecipeRow],
     remaining: u64
 ) -> u8
-    requires remaining <= MAX_ITEMS
+    requires remaining <= loans.length && remaining <= recipes.length
     terminates by remaining
 {
     match remaining == 0u64 {
@@ -117,20 +117,15 @@ machine check_access_view_pairs_loop(
 }
 
 public machine validate_access_view_custody(
-    loans: @[AccessViewLoanRow; 16],
-    loan_count: u64,
-    recipes: @[PrivateRamRecipeRow; 16],
-    recipe_count: u64,
+    loans: @[AccessViewLoanRow],
+    recipes: @[PrivateRamRecipeRow],
     supports_hosted_receiver: bool,
     realization_matches_object: bool
-) -> u8
-    requires loan_count <= MAX_ITEMS
-    requires recipe_count <= MAX_ITEMS
-{
+) -> u8 {
     // O(1) length and hosted-receiver profile guards run before scanning loan/recipe pairs.
-    match (loan_count != recipe_count || (recipe_count > 0u64 && (!supports_hosted_receiver || !realization_matches_object))) {
+    match (loans.length != recipes.length || (recipes.length > 0u64 && (!supports_hosted_receiver || !realization_matches_object))) {
         true -> ERR_ACCESS_VIEW_CUSTODY,
-        _ -> check_access_view_pairs_loop(loans, recipes, loan_count)
+        _ -> check_access_view_pairs_loop(loans, recipes, loans.length)
     }
 }
 
@@ -159,17 +154,18 @@ public machine validate_emitted_receiver_binding(
             },
         _ ->
             match spec.owner_profile {
+                0u8 ->
+                    match !spec.has_physical_binding && spec.has_hosted_binding && spec.hosted_source_matches && spec.hosted_contract_matches {
+                        true -> ERR_OK,
+                        _ -> ERR_RECEIVER_BINDING
+                    },
                 1u8 ->
                     match (!spec.has_hosted_binding && spec.has_physical_binding && spec.physical_semantic_entry_matches && spec.physical_contract_matches
                             && spec.physical_plan_matches && spec.physical_stack_matches && spec.physical_machine_matches_object) {
                         true -> ERR_OK,
                         _ -> ERR_RECEIVER_BINDING
                     },
-                _ ->
-                    match spec.has_hosted_binding && spec.hosted_source_matches && spec.hosted_contract_matches {
-                        true -> ERR_OK,
-                        _ -> ERR_RECEIVER_BINDING
-                    }
+                _ -> ERR_RECEIVER_BINDING
             }
     }
 }
@@ -220,37 +216,30 @@ public data ForeignCallPlanRow [copy] {
 }
 
 machine replay_foreign_calls_loop(
-    plans: @[ForeignCallPlanRow; 16],
-    plan_count: u64,
-    expected: @[u64; 16],
-    expected_count: u64,
+    plans: @[ForeignCallPlanRow],
+    expected: @[u64],
     idx: u64,
-    remaining: u64,
     all_matched: bool
 ) -> u8
-    requires plan_count <= MAX_ITEMS
-    requires expected_count <= MAX_ITEMS
-    requires idx <= MAX_ITEMS
-    requires remaining <= MAX_ITEMS
-    requires idx + remaining <= plan_count
-    terminates by remaining
+    requires idx <= plans.length
+    terminates by plans.length - idx
 {
-    match remaining == 0u64 {
-        true ->
+    transition idx < plans.length {
+        false ->
             match all_matched {
                 true -> ERR_OK,
                 _ -> ERR_FOREIGN_CALL_MISMATCH
             },
-        _ -> {
+        true -> {
             let p: ForeignCallPlanRow = plans[idx];
             match !p.span_valid {
                 true -> ERR_FOREIGN_SPAN_FAILED,
                 _ -> {
-                    let next_matched: bool = match all_matched && idx < expected_count {
+                    let next_matched: bool = match all_matched && idx < expected.length {
                         true -> expected[idx] == p.placed_fingerprint,
                         _ -> false
                     };
-                    replay_foreign_calls_loop(plans, plan_count, expected, expected_count, idx + 1u64, remaining - 1u64, next_matched)
+                    replay_foreign_calls_loop(plans, expected, idx + 1u64, next_matched)
                 }
             }
         }
@@ -258,16 +247,11 @@ machine replay_foreign_calls_loop(
 }
 
 public machine replay_foreign_call_custody(
-    plans: @[ForeignCallPlanRow; 16],
-    plan_count: u64,
-    expected: @[u64; 16],
-    expected_count: u64
-) -> u8
-    requires plan_count <= MAX_ITEMS
-    requires expected_count <= MAX_ITEMS
-{
+    plans: @[ForeignCallPlanRow],
+    expected: @[u64]
+) -> u8 {
     // Zero-allocation streaming check preserving exact span-error precedence over mismatch.
-    replay_foreign_calls_loop(plans, plan_count, expected, expected_count, 0u64, plan_count, plan_count == expected_count)
+    replay_foreign_calls_loop(plans, expected, 0u64, plans.length == expected.length)
 }
 
 // ---------------------------------------------------------------------------
@@ -323,23 +307,29 @@ public data ComponentReceiptRow [copy] {
 }
 
 machine check_receipts_match_loop(
-    receipts: @[ComponentReceiptRow; 16],
-    components: @[ComponentProductRow; 16],
+    receipts: @[ComponentReceiptRow],
+    components: @[ComponentProductRow],
     remaining: u64
 ) -> u8
-    requires remaining <= MAX_ITEMS
+    requires remaining <= receipts.length && remaining <= components.length
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
             let idx: u64 = remaining - 1u64;
-            let r: ComponentProductRow = receipts[idx].product;
-            let c: ComponentProductRow = components[idx];
-            match (r.locator != c.locator || r.selection_id != c.selection_id || r.application_id != c.application_id || r.artifact_id != c.artifact_id
-                    || r.authority_id != c.authority_id) {
-                true -> ERR_COMPONENT_ROSTER_MISMATCH,
-                _ -> check_receipts_match_loop(receipts, components, idx)
+            let receipt: ComponentReceiptRow = receipts[idx];
+            match !receipt.contents_valid {
+                true -> ERR_RECEIPT_MISMATCH,
+                _ -> {
+                    let r: ComponentProductRow = receipt.product;
+                    let c: ComponentProductRow = components[idx];
+                    match (r.locator != c.locator || r.receiver_psi != c.receiver_psi || r.selection_id != c.selection_id || r.application_id != c.application_id
+                            || r.artifact_id != c.artifact_id || r.authority_id != c.authority_id) {
+                        true -> ERR_COMPONENT_ROSTER_MISMATCH,
+                        _ -> check_receipts_match_loop(receipts, components, idx)
+                    }
+                }
             }
         }
     }
@@ -347,28 +337,23 @@ machine check_receipts_match_loop(
 
 public machine record_component_publications(
     already_recorded: bool,
-    receipts: @[ComponentReceiptRow; 16],
-    receipt_count: u64,
-    components: @[ComponentProductRow; 16],
-    component_count: u64
-) -> u8
-    requires receipt_count <= MAX_ITEMS
-    requires component_count <= MAX_ITEMS
-{
-    match already_recorded || receipt_count != component_count {
+    receipts: @[ComponentReceiptRow],
+    components: @[ComponentProductRow]
+) -> u8 {
+    match already_recorded || receipts.length != components.length {
         true -> ERR_COMPONENT_ROSTER_MISMATCH,
-        _ -> check_receipts_match_loop(receipts, components, receipt_count)
+        _ -> check_receipts_match_loop(receipts, components, receipts.length)
     }
 }
 
 machine count_matching_products_loop(
-    components: @[ComponentProductRow; 16],
+    components: @[ComponentProductRow],
     remaining: u64,
     locator: u64,
     object_psi: u64,
     found_one: bool
 ) -> bool
-    requires remaining <= MAX_ITEMS
+    requires remaining <= components.length
     terminates by remaining
 {
     match remaining == 0u64 {
@@ -389,22 +374,20 @@ machine count_matching_products_loop(
 }
 
 machine check_imports_loop(
-    import_locators: @[u64; 16],
+    import_locators: @[u64],
     remaining: u64,
-    components: @[ComponentProductRow; 16],
-    component_count: u64,
+    components: @[ComponentProductRow],
     object_psi: u64
 ) -> u8
-    requires remaining <= MAX_ITEMS
-    requires component_count <= MAX_ITEMS
+    requires remaining <= import_locators.length
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
             let idx: u64 = remaining - 1u64;
-            match count_matching_products_loop(components, component_count, import_locators[idx], object_psi, false) {
-                true -> check_imports_loop(import_locators, idx, components, component_count, object_psi),
+            match count_matching_products_loop(components, components.length, import_locators[idx], object_psi, false) {
+                true -> check_imports_loop(import_locators, idx, components, object_psi),
                 _ -> ERR_COMPONENT_IMPORT_NON_UNIQUE
             }
         }
@@ -412,11 +395,11 @@ machine check_imports_loop(
 }
 
 machine contains_u64_loop(
-    items: @[u64; 16],
+    items: @[u64],
     remaining: u64,
     needle: u64
 ) -> bool
-    requires remaining <= MAX_ITEMS
+    requires remaining <= items.length
     terminates by remaining
 {
     match remaining == 0u64 {
@@ -432,21 +415,19 @@ machine contains_u64_loop(
 }
 
 machine check_calls_loop(
-    call_bindings: @[u64; 16],
+    call_bindings: @[u64],
     remaining: u64,
-    host_bindings: @[u64; 16],
-    host_count: u64
+    host_bindings: @[u64]
 ) -> u8
-    requires remaining <= MAX_ITEMS
-    requires host_count <= MAX_ITEMS
+    requires remaining <= call_bindings.length
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
             let idx: u64 = remaining - 1u64;
-            match contains_u64_loop(host_bindings, host_count, call_bindings[idx]) {
-                true -> check_calls_loop(call_bindings, idx, host_bindings, host_count),
+            match contains_u64_loop(host_bindings, host_bindings.length, call_bindings[idx]) {
+                true -> check_calls_loop(call_bindings, idx, host_bindings),
                 _ -> ERR_COMPONENT_CALL_UNSETTLED
             }
         }
@@ -455,33 +436,24 @@ machine check_calls_loop(
 
 public machine validate_component_imports(
     object_psi: u64,
-    import_locators: @[u64; 16],
-    import_count: u64,
-    call_bindings: @[u64; 16],
-    call_count: u64,
-    host_bindings: @[u64; 16],
-    host_count: u64,
-    components: @[ComponentProductRow; 16],
-    component_count: u64
-) -> u8
-    requires import_count <= MAX_ITEMS
-    requires call_count <= MAX_ITEMS
-    requires host_count <= MAX_ITEMS
-    requires component_count <= MAX_ITEMS
-{
-    let imp_status: u8 = check_imports_loop(import_locators, import_count, components, component_count, object_psi);
+    import_locators: @[u64],
+    call_bindings: @[u64],
+    host_bindings: @[u64],
+    components: @[ComponentProductRow]
+) -> u8 {
+    let imp_status: u8 = check_imports_loop(import_locators, import_locators.length, components, object_psi);
     match imp_status != ERR_OK {
         true -> imp_status,
-        _ -> check_calls_loop(call_bindings, call_count, host_bindings, host_count)
+        _ -> check_calls_loop(call_bindings, call_bindings.length, host_bindings)
     }
 }
 
 machine check_process_receipts_loop(
-    receipts: @[ComponentReceiptRow; 16],
+    receipts: @[ComponentReceiptRow],
     remaining: u64,
     root_dir_id: u64
 ) -> u8
-    requires remaining <= MAX_ITEMS
+    requires remaining <= receipts.length
     terminates by remaining
 {
     match remaining == 0u64 {
@@ -499,19 +471,15 @@ machine check_process_receipts_loop(
 
 public machine validate_component_process_inputs(
     component_count: u64,
-    receipts: @[ComponentReceiptRow; 16],
-    receipt_count: u64,
+    receipts: @[ComponentReceiptRow],
     root_dir_id: u64
-) -> u8
-    requires component_count <= MAX_ITEMS
-    requires receipt_count <= MAX_ITEMS
-{
-    match component_count == 0u64 {
-        true -> ERR_OK,
+) -> u8 {
+    match receipts.length != component_count {
+        true -> ERR_COMPONENT_ROSTER_MISMATCH,
         _ ->
-            match receipt_count != component_count {
-                true -> ERR_COMPONENT_ROSTER_MISMATCH,
-                _ -> check_process_receipts_loop(receipts, receipt_count, root_dir_id)
+            match component_count == 0u64 {
+                true -> ERR_OK,
+                _ -> check_process_receipts_loop(receipts, receipts.length, root_dir_id)
             }
     }
 }

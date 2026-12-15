@@ -100,11 +100,11 @@ def string_cases():
     return [(label, source, offset, result, b'') for label, source, offset, result in cases]
 
 
-def scan_source(root, fixtures, boundary, public, *, public_entry='lexer_public_main.epsilon'):
+def scan_source(root, fixtures, boundary, public, *, public_entry='lexing/lexer_public_main.epsilon'):
     base = root / 'bootstrap/omega/compiler'
     representations = (base / 'representations.epsilon').read_bytes()
     lexer = (base / 'source-to-tokens/scan.epsilon').read_bytes()
-    utf8 = (base / 'request_and_utf8.epsilon').read_bytes()
+    utf8 = (base / 'request/request_and_utf8.epsilon').read_bytes()
     # Complete authored declarations; the lexer receiver contains a UTF-8
     # validation field even when the customer enters only its string stage.
     utf8_type = representations[representations.index(b'data OmegaUtf8Validation {'):
@@ -119,8 +119,8 @@ def scan_source(root, fixtures, boundary, public, *, public_entry='lexer_public_
         implementation = (lexical + lexer[:lexer.index(b'machine OmegaLexScan::span_equals(')]
                           + lexer[lexer.index(b'machine OmegaLexScan::scan_string('):
                                   lexer.index(b'machine OmegaLexScan::consume_digits(')])
-        customer = fixtures / 'lexer_string_main.epsilon'
-    return utf8_type + token_types + implementation + boundary + (fixtures / 'lexer_scan_main.epsilon').read_bytes() + customer.read_bytes()
+        customer = fixtures / 'lexing/lexer_string_main.epsilon'
+    return utf8_type + token_types + implementation + boundary + (fixtures / 'lexing/lexer_scan_main.epsilon').read_bytes() + customer.read_bytes()
 
 
 def public_scan_source(root, entry):
@@ -130,13 +130,13 @@ def public_scan_source(root, entry):
 
 
 def public_scan_case(root):
-    source = public_scan_source(root, 'lexer_public_main.epsilon')
+    source = public_scan_source(root, 'lexing/lexer_public_main.epsilon')
     payload, expected = batch(lexical_cases())
     return source, payload, expected
 
 
 def punctuation_case(root):
-    source = public_scan_source(root, 'lexer_punctuation_main.epsilon')
+    source = public_scan_source(root, 'lexing/lexer_punctuation_main.epsilon')
     spellings = br"""& && ' -> * ^ : :: , . .. ..= = == ! != > >= >> # { [ (
                      < <= << - % | || + += -= *= /= %= } ] ) ; / ~ @ \ $""".split()
     request = bytearray()

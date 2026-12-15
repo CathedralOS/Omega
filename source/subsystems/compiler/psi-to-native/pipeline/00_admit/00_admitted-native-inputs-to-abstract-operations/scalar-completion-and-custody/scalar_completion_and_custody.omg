@@ -62,16 +62,15 @@ public data EntryPlanValidationSummary [copy] {
 }
 
 machine check_proposals_unchanged_loop(
-    previous_proposals: [ProviderProposalCustody; 8],
-    selected_proposals: [ProviderProposalCustody; 8],
-    proposal_count: u64,
+    previous_proposals: @[ProviderProposalCustody],
+    selected_proposals: @[ProviderProposalCustody],
     proposal_index: u64
 ) -> bool
-    requires proposal_count <= 8u64
-    requires proposal_index <= proposal_count
-    terminates by (proposal_count - proposal_index) -> |nat|::Nat::Descending
+    requires previous_proposals.length == selected_proposals.length
+    requires proposal_index <= selected_proposals.length
+    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending
 {
-    transition proposal_index >= proposal_count {
+    transition proposal_index >= selected_proposals.length {
         true -> {
             true
         },
@@ -83,7 +82,7 @@ machine check_proposals_unchanged_loop(
                 && previous.selection_digest == selected.selection_digest;
             transition unchanged {
                 true -> {
-                    check_proposals_unchanged_loop(previous_proposals, selected_proposals, proposal_count, proposal_index + 1u64)
+                    check_proposals_unchanged_loop(previous_proposals, selected_proposals, proposal_index + 1u64)
                 },
                 false -> {
                     false
@@ -99,19 +98,17 @@ data ProposalScopeCounts [copy] {
 }
 
 machine count_proposal_scopes_loop(
-    selected_proposals: [ProviderProposalCustody; 8],
-    proposal_count: u64,
+    selected_proposals: @[ProviderProposalCustody],
     proposal_index: u64,
     required_count: u64,
     root_count: u64
 ) -> ProposalScopeCounts
-    requires proposal_count <= 8u64
-    requires proposal_index <= proposal_count
+    requires proposal_index <= selected_proposals.length
     requires required_count <= proposal_index
     requires root_count <= proposal_index
-    terminates by (proposal_count - proposal_index) -> |nat|::Nat::Descending
+    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending
 {
-    transition proposal_index >= proposal_count {
+    transition proposal_index >= selected_proposals.length {
         true -> {
             ProposalScopeCounts { required_count: required_count, root_count: root_count }
         },
@@ -125,7 +122,7 @@ machine count_proposal_scopes_loop(
                 true -> root_count + 1u64,
                 false -> root_count
             };
-            count_proposal_scopes_loop(selected_proposals, proposal_count, proposal_index + 1u64, next_required, next_roots)
+            count_proposal_scopes_loop(selected_proposals, proposal_index + 1u64, next_required, next_roots)
         }
     }
 }
@@ -135,15 +132,10 @@ public machine validate_product_scalar_extend(
     requested_artifact_digest: u64,
     completed_primary_target: u64,
     requested_target: u64,
-    previous_proposals: [ProviderProposalCustody; 8],
-    previous_proposal_count: u64,
-    selected_proposals: [ProviderProposalCustody; 8],
-    selected_proposal_count: u64,
+    previous_proposals: @[ProviderProposalCustody],
+    selected_proposals: @[ProviderProposalCustody],
     has_demand: bool
-) -> ScalarExtendSummary
-    requires previous_proposal_count <= 8u64
-    requires selected_proposal_count <= 8u64
-{
+) -> ScalarExtendSummary {
     transition completed_artifact_digest != requested_artifact_digest || completed_primary_target != requested_target {
         true -> {
             ScalarExtendSummary {
@@ -153,12 +145,7 @@ public machine validate_product_scalar_extend(
             }
         },
         false -> {
-            transition previous_proposal_count != selected_proposal_count || !check_proposals_unchanged_loop(
-                    previous_proposals,
-                    selected_proposals,
-                    selected_proposal_count,
-                    0u64
-                ) {
+            transition previous_proposals.length != selected_proposals.length || !check_proposals_unchanged_loop(previous_proposals, selected_proposals, 0u64) {
                 true -> {
                     ScalarExtendSummary {
                         status_code: SCALAR_EXTEND_PROPOSAL_CHANGED,
@@ -176,7 +163,7 @@ public machine validate_product_scalar_extend(
                             }
                         },
                         false -> {
-                            let counts: ProposalScopeCounts = count_proposal_scopes_loop(selected_proposals, selected_proposal_count, 0u64, 0u64, 0u64);
+                            let counts: ProposalScopeCounts = count_proposal_scopes_loop(selected_proposals, 0u64, 0u64, 0u64);
                             let deployed_scopes: u64 = match counts.root_count > 0u64 {
                                 true -> counts.required_count,
                                 false -> 0u64
@@ -195,15 +182,13 @@ public machine validate_product_scalar_extend(
 }
 
 machine check_authored_machines_admitted_loop(
-    execution_machines: [ExecutionMachineRecord; 8],
-    machine_count: u64,
+    execution_machines: @[ExecutionMachineRecord],
     machine_index: u64
 ) -> bool
-    requires machine_count <= 8u64
-    requires machine_index <= machine_count
-    terminates by (machine_count - machine_index) -> |nat|::Nat::Descending
+    requires machine_index <= execution_machines.length
+    terminates by (execution_machines.length - machine_index) -> |nat|::Nat::Descending
 {
-    transition machine_index >= machine_count {
+    transition machine_index >= execution_machines.length {
         true -> {
             true
         },
@@ -214,7 +199,7 @@ machine check_authored_machines_admitted_loop(
                     false
                 },
                 false -> {
-                    check_authored_machines_admitted_loop(execution_machines, machine_count, machine_index + 1u64)
+                    check_authored_machines_admitted_loop(execution_machines, machine_index + 1u64)
                 }
             }
         }
@@ -222,15 +207,13 @@ machine check_authored_machines_admitted_loop(
 }
 
 machine check_scalar_target_inputs_loop(
-    target_inputs: [ScalarTargetInputRecord; 8],
-    input_count: u64,
+    target_inputs: @[ScalarTargetInputRecord],
     input_index: u64
 ) -> bool
-    requires input_count <= 8u64
-    requires input_index <= input_count
-    terminates by (input_count - input_index) -> |nat|::Nat::Descending
+    requires input_index <= target_inputs.length
+    terminates by (target_inputs.length - input_index) -> |nat|::Nat::Descending
 {
-    transition input_index >= input_count {
+    transition input_index >= target_inputs.length {
         true -> {
             true
         },
@@ -241,7 +224,7 @@ machine check_scalar_target_inputs_loop(
                     false
                 },
                 false -> {
-                    check_scalar_target_inputs_loop(target_inputs, input_count, input_index + 1u64)
+                    check_scalar_target_inputs_loop(target_inputs, input_index + 1u64)
                 }
             }
         }
@@ -249,16 +232,14 @@ machine check_scalar_target_inputs_loop(
 }
 
 machine contains_identifier_loop(
-    identifiers: [u64; 8],
-    identifier_count: u64,
+    identifiers: @[u64],
     needle: u64,
     identifier_index: u64
 ) -> bool
-    requires identifier_count <= 8u64
-    requires identifier_index <= identifier_count
-    terminates by (identifier_count - identifier_index) -> |nat|::Nat::Descending
+    requires identifier_index <= identifiers.length
+    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending
 {
-    transition identifier_index >= identifier_count {
+    transition identifier_index >= identifiers.length {
         true -> {
             false
         },
@@ -268,7 +249,7 @@ machine contains_identifier_loop(
                     true
                 },
                 false -> {
-                    contains_identifier_loop(identifiers, identifier_count, needle, identifier_index + 1u64)
+                    contains_identifier_loop(identifiers, needle, identifier_index + 1u64)
                 }
             }
         }
@@ -276,25 +257,21 @@ machine contains_identifier_loop(
 }
 
 machine check_all_contained_loop(
-    required_identifiers: [u64; 8],
-    required_count: u64,
-    available_identifiers: [u64; 8],
-    available_count: u64,
+    required_identifiers: @[u64],
+    available_identifiers: @[u64],
     required_index: u64
 ) -> bool
-    requires required_count <= 8u64
-    requires available_count <= 8u64
-    requires required_index <= required_count
-    terminates by (required_count - required_index) -> |nat|::Nat::Descending
+    requires required_index <= required_identifiers.length
+    terminates by (required_identifiers.length - required_index) -> |nat|::Nat::Descending
 {
-    transition required_index >= required_count {
+    transition required_index >= required_identifiers.length {
         true -> {
             true
         },
         false -> {
-            transition contains_identifier_loop(available_identifiers, available_count, required_identifiers[required_index], 0u64) {
+            transition contains_identifier_loop(available_identifiers, required_identifiers[required_index], 0u64) {
                 true -> {
-                    check_all_contained_loop(required_identifiers, required_count, available_identifiers, available_count, required_index + 1u64)
+                    check_all_contained_loop(required_identifiers, available_identifiers, required_index + 1u64)
                 },
                 false -> {
                     false
@@ -307,27 +284,14 @@ machine check_all_contained_loop(
 public machine validate_native_scalar_closure_bind(
     is_product_formed: bool,
     context_matches: bool,
-    execution_machines: [ExecutionMachineRecord; 8],
-    machine_count: u64,
-    target_inputs: [ScalarTargetInputRecord; 8],
-    target_input_count: u64,
+    execution_machines: @[ExecutionMachineRecord],
+    target_inputs: @[ScalarTargetInputRecord],
     provider_installation_matches: bool,
-    local_adapters: [u64; 8],
-    local_adapter_count: u64,
-    full_adapters: [u64; 8],
-    full_adapter_count: u64,
-    demanded_applications: [u64; 8],
-    demanded_count: u64,
-    completed_applications: [u64; 8],
-    completed_count: u64
-) -> u64
-    requires machine_count <= 8u64
-    requires target_input_count <= 8u64
-    requires local_adapter_count <= 8u64
-    requires full_adapter_count <= 8u64
-    requires demanded_count <= 8u64
-    requires completed_count <= 8u64
-{
+    local_adapters: @[u64],
+    full_adapters: @[u64],
+    demanded_applications: @[u64],
+    completed_applications: @[u64]
+) -> u64 {
     transition !is_product_formed {
         true -> {
             SCALAR_BIND_NOT_PRODUCT_FORMED
@@ -338,34 +302,22 @@ public machine validate_native_scalar_closure_bind(
                     SCALAR_BIND_CONTEXT_MISMATCH
                 },
                 false -> {
-                    transition !check_authored_machines_admitted_loop(execution_machines, machine_count, 0u64) {
+                    transition !check_authored_machines_admitted_loop(execution_machines, 0u64) {
                         true -> {
                             SCALAR_BIND_UNADMITTED_MACHINE
                         },
                         false -> {
-                            transition !check_scalar_target_inputs_loop(target_inputs, target_input_count, 0u64) {
+                            transition !check_scalar_target_inputs_loop(target_inputs, 0u64) {
                                 true -> {
                                     SCALAR_BIND_CARRIER_OR_ADDRESS_MISMATCH
                                 },
                                 false -> {
-                                    transition !provider_installation_matches || !check_all_contained_loop(
-                                            local_adapters,
-                                            local_adapter_count,
-                                            full_adapters,
-                                            full_adapter_count,
-                                            0u64
-                                        ) {
+                                    transition !provider_installation_matches || !check_all_contained_loop(local_adapters, full_adapters, 0u64) {
                                         true -> {
                                             SCALAR_BIND_PROVIDER_CUSTODY_MISMATCH
                                         },
                                         false -> {
-                                            transition !check_all_contained_loop(
-                                                    demanded_applications,
-                                                    demanded_count,
-                                                    completed_applications,
-                                                    completed_count,
-                                                    0u64
-                                                ) {
+                                            transition !check_all_contained_loop(demanded_applications, completed_applications, 0u64) {
                                                 true -> {
                                                     SCALAR_BIND_UNCOMPLETED_APPLICATION
                                                 },
@@ -392,8 +344,7 @@ data SinglePassMethodCounts [copy] {
 }
 
 machine scan_entry_schema_methods_once(
-    method_requirements: [u64; 8],
-    method_count: u64,
+    method_requirements: @[u64],
     semantic_requirement: u64,
     physical_requirement: u64,
     method_index: u64,
@@ -401,13 +352,12 @@ machine scan_entry_schema_methods_once(
     physical_count: u64,
     physical_method_index: u64
 ) -> SinglePassMethodCounts
-    requires method_count <= 8u64
-    requires method_index <= method_count
+    requires method_index <= method_requirements.length
     requires semantic_count <= method_index
     requires physical_count <= method_index
-    terminates by (method_count - method_index) -> |nat|::Nat::Descending
+    terminates by (method_requirements.length - method_index) -> |nat|::Nat::Descending
 {
-    transition method_index >= method_count {
+    transition method_index >= method_requirements.length {
         true -> {
             SinglePassMethodCounts {
                 semantic_count: semantic_count,
@@ -432,7 +382,6 @@ machine scan_entry_schema_methods_once(
             };
             scan_entry_schema_methods_once(
                 method_requirements,
-                method_count,
                 semantic_requirement,
                 physical_requirement,
                 method_index + 1u64,
@@ -445,32 +394,28 @@ machine scan_entry_schema_methods_once(
 }
 
 public machine validate_program_entry_calling_plan_rules(
-    method_requirements: [u64; 8],
-    method_count: u64,
+    method_requirements: @[u64],
     semantic_requirement: u64,
     physical_requirement: u64,
     is_direct_physical: bool,
     semantic_signature_identifier: u64,
     physical_signature_identifier: u64,
     has_dispatch_only_formal: bool
-) -> EntryPlanValidationSummary
-    requires method_count <= 8u64
-{
+) -> EntryPlanValidationSummary {
     let counts: SinglePassMethodCounts = scan_entry_schema_methods_once(
         method_requirements,
-        method_count,
         semantic_requirement,
         physical_requirement,
         0u64,
         0u64,
         0u64,
-        method_count
+        method_requirements.length
     );
     transition counts.semantic_count != 1u64 {
         true -> {
             EntryPlanValidationSummary {
                 status_code: ENTRY_PLAN_SEMANTIC_METHOD_NOT_UNIQUE,
-                physical_method_index: method_count
+                physical_method_index: method_requirements.length
             }
         },
         false -> {
@@ -478,7 +423,7 @@ public machine validate_program_entry_calling_plan_rules(
                 true -> {
                     EntryPlanValidationSummary {
                         status_code: ENTRY_PLAN_PHYSICAL_METHOD_NOT_UNIQUE,
-                        physical_method_index: method_count
+                        physical_method_index: method_requirements.length
                     }
                 },
                 false -> {
@@ -490,7 +435,7 @@ public machine validate_program_entry_calling_plan_rules(
                             }
                         },
                         false -> {
-                            transition !is_direct_physical && semantic_signature_identifier == physical_signature_identifier {
+                            transition !is_direct_physical && (semantic_requirement == physical_requirement || semantic_signature_identifier == physical_signature_identifier) {
                                 true -> {
                                     EntryPlanValidationSummary {
                                         status_code: ENTRY_PLAN_PAIRED_SIGNATURE_COLLIDED,

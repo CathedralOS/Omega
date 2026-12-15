@@ -28,6 +28,11 @@ public const CHECK_REFUSAL_UNCOVERED_CRASH: u8 = 16;
 public const CHECK_REFUSAL_NORMAL_RETURN: u8 = 17;
 
 public const CHECK_REFUSAL_PRECONDITION: u8 = 18;
+public const CHECK_REFUSAL_POSTCONDITION: u8 = 19;
+
+// A missing operation proof is distinct from a demonstrated overflow.
+public const CHECK_REFUSAL_UNPROVED_ARITHMETIC: u8 = 20;
+public const CHECK_REFUSAL_DOMAIN_RESTORATION: u8 = 21;
 
 public data CheckRefusal [copy] {
     kind: u8;
@@ -37,17 +42,38 @@ public data CheckRefusal [copy] {
     related_id: u32;
 }
 
+// Mathematical endpoints for single-word signed and unsigned values.
+// Unknown intervals carry no proof, including at control-flow joins.
+public data Interval [copy] {
+    known: bool;
+    minimum: i128;
+    maximum: i128;
+}
+
+public machine unsigned_interval(
+    minimum: u64,
+    maximum: u64
+) -> Interval {
+    Interval {
+        known: minimum <= maximum,
+        minimum: minimum as i128,
+        maximum: maximum as i128
+    }
+}
+
 public data CheckedProgramVerdict {
     admitted: bool;
     checked_machine_count: u32;
     checked_block_count: u32;
     checked_inst_count: u32;
     discharged_obligations: u32;
-    value_min: [u64; MAX_CHECKED_VALUES];
-    value_max: [u64; MAX_CHECKED_VALUES];
-    value_has_bounds: [bool; MAX_CHECKED_VALUES];
-    // Exact arithmetic can be safe even when the result has no unsigned interval.
+    unproved_obligations: u64;
+    ranges: [Interval; MAX_CHECKED_VALUES];
+    // Definedness and a known result range are separate proof facts.
     exact_arithmetic_proved: [bool; MAX_CHECKED_VALUES];
+    // Indexed by SSA definition. Zero means no transfer. A move names
+    // the one-based argument slot that consumes the whole value.
+    moved_into_argument: [u32; MAX_CHECKED_VALUES];
     refusal: CheckRefusal;
 }
 
@@ -95,10 +121,9 @@ machine clear_bounds(
 {
     transition index < MAX_CHECKED_VALUES {
         true -> {
-            verdict.value_min[index] = 0u64;
-            verdict.value_max[index] = 0u64;
-            verdict.value_has_bounds[index] = false;
+            verdict.ranges[index] = Interval { .. };
             verdict.exact_arithmetic_proved[index] = false;
+            verdict.moved_into_argument[index] = 0;
             clear_bounds(verdict, index + 1u64)
         },
         false -> {}
@@ -113,6 +138,7 @@ public machine init_checked_verdict(
     verdict.checked_block_count = 0u32;
     verdict.checked_inst_count = 0u32;
     verdict.discharged_obligations = 0u32;
+    verdict.unproved_obligations = 0;
     clear_bounds(verdict, 0u64);
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
@@ -123,24 +149,16 @@ public machine init_checked_verdict(
     };
 }
 
-public machine set_value_bounds(
+public machine set_value_range(
     verdict: @mutable CheckedProgramVerdict,
     value_id: u32,
-    min_val: u64,
-    max_val: u64
+    range: Interval
 ) {
-    transition value_id == 0u32 {
-        true -> {},
-        false -> {
-            let slot: u64 = (value_id - 1u32) as u64;
-            transition slot < MAX_CHECKED_VALUES {
-                true -> {
-                    verdict.value_min[slot] = min_val;
-                    verdict.value_max[slot] = max_val;
-                    verdict.value_has_bounds[slot] = true;
-                },
-                false -> {}
-            }
-        }
+    let id: u64 = value_id as u64;
+    transition id > 0 && id <= verdict.ranges.length {
+        true -> {
+            verdict.ranges[id - 1] = range;
+        },
+        false -> {}
     }
 }

@@ -1,9 +1,12 @@
 /*
     Pure-Omega port of typed-trees `callables/machine_instances/machine_instances.rs`:
-    - `MachineInstantiation::entry_template` unique state correspondence check
-    - `specialization_binding_declaration` parameter-kind vs binding-value compatibility
+    - entry correspondence, instance state matching and enclosing invocation frames
+    - `specialization_binding_declaration` lexical ownership and binding compatibility
     - hoisted short-circuiting `supplied_invocation_type` matcher.
 */
+
+use {symbol_table}/storage.omg;
+use machine_specializations.omg as specializations;
 
 public const PARAM_TYPE: u8 = 0u8;
 public const PARAM_CONST: u8 = 1u8;
@@ -24,80 +27,277 @@ public const ENTRY_ERR_INCOMPLETE: u8 = 1u8;
 public const ENTRY_ERR_NOT_UNIQUE: u8 = 2u8;
 public const ENTRY_ERR_FOREIGN_STATE: u8 = 3u8;
 
-public data StateCorrespondenceRow [copy] {
-    template_state: u64;
-    instance_state: u64;
+public data CapturedMachineState [copy] {
+    template: |storage|::SymbolHandle;
+    instance: |storage|::SymbolHandle;
 }
 
 public data EntryTemplateResult [copy] {
     status: u8;
-    template_state: u64;
+    template_state: |storage|::SymbolHandle;
 }
 
-machine slice_contains_u64_loop(
-    items: @[u64],
-    target: u64,
-    idx: u64
+machine contains_symbol(
+    symbols: @[|storage|::SymbolHandle],
+    target: |storage|::SymbolHandle,
+    position: u64
 ) -> bool
-    requires idx <= items.length
-    terminates by items.length - idx
+    requires position <= symbols.length
+    terminates by symbols.length - position
 {
-    match idx < items.length {
+    transition position < symbols.length {
         false -> false,
         true ->
-            match items[idx] == target {
+            match |specializations|::same_symbol(symbols[position], target) {
                 true -> true,
-                false -> slice_contains_u64_loop(items, target, idx + 1u64)
+                false -> contains_symbol(symbols, target, position + 1u64)
             }
     }
 }
 
-machine find_unique_entry_mapping_loop(
-    rows: @[StateCorrespondenceRow],
-    entry_state: u64,
-    idx: u64,
-    found_template: u64,
-    match_count: u64
-) -> EntryTemplateResult
-    requires idx <= rows.length && match_count <= idx
-    terminates by rows.length - idx
+// The end position denotes a missing or ambiguous entry. Stop on the second match.
+machine unique_entry_position(
+    correspondence: @[CapturedMachineState],
+    entry: |storage|::SymbolHandle,
+    position: u64,
+    selected: u64
+) -> u64
+    requires position <= correspondence.length
+    terminates by correspondence.length - position
 {
-    match idx < rows.length {
-        false ->
-            match match_count == 1u64 {
-                true -> EntryTemplateResult { status: ENTRY_OK, template_state: found_template },
-                false -> EntryTemplateResult { status: ENTRY_ERR_NOT_UNIQUE, template_state: 0u64 }
-            },
+    transition position < correspondence.length {
+        false -> selected,
         true ->
-            match rows[idx].instance_state == entry_state {
-                false -> find_unique_entry_mapping_loop(rows, entry_state, idx + 1u64, found_template, match_count),
-                true -> find_unique_entry_mapping_loop(rows, entry_state, idx + 1u64, rows[idx].template_state, match_count + 1u64)
-            }
-    }
-}
-
-/*
-    Mirrors `MachineInstantiation::entry_template`.
-*/
-public machine resolve_entry_template(
-    correspondence: @[StateCorrespondenceRow],
-    source_states: @[u64],
-    instance_states: @[u64],
-    entry_state: u64
-) -> EntryTemplateResult {
-    match correspondence.length != source_states.length || correspondence.length != instance_states.length {
-        true -> EntryTemplateResult { status: ENTRY_ERR_INCOMPLETE, template_state: 0u64 },
-        false -> {
-            let mapped: EntryTemplateResult = find_unique_entry_mapping_loop(correspondence, entry_state, 0u64, 0u64, 0u64);
-            match mapped.status != ENTRY_OK {
-                true -> mapped,
-                false ->
-                    match slice_contains_u64_loop(instance_states, entry_state, 0u64) && slice_contains_u64_loop(source_states, mapped.template_state, 0u64) {
-                        true -> mapped,
-                        false -> EntryTemplateResult { status: ENTRY_ERR_FOREIGN_STATE, template_state: 0u64 }
+            match |specializations|::same_symbol(correspondence[position].instance, entry) {
+                false -> unique_entry_position(correspondence, entry, position + 1u64, selected),
+                true ->
+                    match selected < correspondence.length {
+                        true -> correspondence.length,
+                        false -> unique_entry_position(correspondence, entry, position + 1u64, position)
                     }
             }
+    }
+}
+
+// MachineInstantiation::entry_template checks both rosters at each copy.
+public machine entry_template(
+    correspondence: @[CapturedMachineState],
+    source_states: @[|storage|::SymbolHandle],
+    instance_states: @[|storage|::SymbolHandle],
+    entry: |storage|::SymbolHandle
+) -> EntryTemplateResult {
+    match correspondence.length == source_states.length && correspondence.length == instance_states.length {
+        false -> EntryTemplateResult { status: ENTRY_ERR_INCOMPLETE, .. },
+        true -> {
+            let selected: u64 = unique_entry_position(correspondence, entry, 0u64, correspondence.length);
+            match selected < correspondence.length {
+                false -> EntryTemplateResult { status: ENTRY_ERR_NOT_UNIQUE, .. },
+                true -> {
+                    let template_state: |storage|::SymbolHandle = correspondence[selected].template;
+                    match |storage|::sym_handle_is_valid_shape(entry) && |storage|::sym_handle_is_valid_shape(template_state) && contains_symbol(
+                            instance_states,
+                            entry,
+                            0u64
+                        ) && contains_symbol(source_states, template_state, 0u64) {
+                        true -> EntryTemplateResult { status: ENTRY_OK, template_state: template_state },
+                        false -> EntryTemplateResult { status: ENTRY_ERR_FOREIGN_STATE, .. }
+                    }
+                }
+            }
         }
+    }
+}
+
+machine receipt_entry(
+    receipt: |specializations|::InstantiationReceipt,
+    states: @[|storage|::SymbolHandle],
+    correspondence: @[CapturedMachineState],
+    entry: |storage|::SymbolHandle
+) -> |storage|::SymbolHandle {
+    match receipt.source_states.start > 0u32 && receipt.instance_states.start > 0u32 && receipt.correspondence.start > 0u32 {
+        false -> |storage|::sym_handle_invalid(),
+        true -> {
+            let source_start: u64 = (receipt.source_states.start as u64) - 1u64;
+            let source_end: u64 = source_start + (receipt.source_states.count as u64);
+            let instance_start: u64 = (receipt.instance_states.start as u64) - 1u64;
+            let instance_end: u64 = instance_start + (receipt.instance_states.count as u64);
+            let mapping_start: u64 = (receipt.correspondence.start as u64) - 1u64;
+            let mapping_end: u64 = mapping_start + (receipt.correspondence.count as u64);
+            match source_start <= source_end && source_end <= states.length && instance_start <= instance_end && instance_end <= states.length
+                    && mapping_start <= mapping_end && mapping_end <= correspondence.length {
+                false -> |storage|::sym_handle_invalid(),
+                true -> {
+                    let mapped: EntryTemplateResult = entry_template(
+                        @correspondence[mapping_start..mapping_end],
+                        @states[source_start..source_end],
+                        @states[instance_start..instance_end],
+                        entry
+                    );
+                    mapped.template_state
+                }
+            }
+        }
+    }
+}
+
+machine match_state_path(
+    receipts: @[|specializations|::InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @|specializations|::InstanceRuns,
+    states: @[|storage|::SymbolHandle],
+    correspondence: @[CapturedMachineState],
+    instance: |storage|::SymbolHandle,
+    template: |storage|::SymbolHandle,
+    source_state: |storage|::SymbolHandle,
+    instance_state: |storage|::SymbolHandle,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition |specializations|::same_symbol(instance, template) {
+        true -> |specializations|::same_symbol(instance_state, source_state),
+        false ->
+            match remaining > 0u64 {
+                false -> false,
+                true -> {
+                    let receipt: |specializations|::ReceiptLookup = |specializations|::find_receipt(receipts, by_instance, runs, instance);
+                    match receipt.position < receipts.length {
+                        false -> false,
+                        true -> {
+                            let selected: |specializations|::InstantiationReceipt = receipts[receipt.position];
+                            let mapped: |storage|::SymbolHandle = receipt_entry(selected, states, correspondence, instance_state);
+                            match |storage|::sym_handle_is_valid_shape(mapped) && |storage|::sym_handle_is_valid_shape(selected.template) {
+                                false -> false,
+                                true ->
+                                    match_state_path(
+                                        receipts,
+                                        by_instance,
+                                        runs,
+                                        states,
+                                        correspondence,
+                                        selected.template,
+                                        template,
+                                        source_state,
+                                        mapped,
+                                        remaining - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine instantiated_machine_state_matches(
+    receipts: @[|specializations|::InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @|specializations|::InstanceRuns,
+    states: @[|storage|::SymbolHandle],
+    correspondence: @[CapturedMachineState],
+    instance: |storage|::SymbolHandle,
+    template: |storage|::SymbolHandle,
+    source_state: |storage|::SymbolHandle,
+    instance_state: |storage|::SymbolHandle
+) -> bool {
+    |storage|::sym_handle_is_valid_shape(instance) && |storage|::sym_handle_is_valid_shape(template) && |storage|::sym_handle_is_valid_shape(source_state)
+        && |storage|::sym_handle_is_valid_shape(instance_state) && match_state_path(
+        receipts,
+        by_instance,
+        runs,
+        states,
+        correspondence,
+        instance,
+        template,
+        source_state,
+        instance_state,
+        receipts.length
+    )
+}
+
+public const FRAMES_OK: u8 = 0u8;
+public const FRAMES_OUTPUT_TOO_SMALL: u8 = 2u8;
+public const FRAMES_CYCLE: u8 = 6u8;
+public const FRAMES_AMBIGUOUS: u8 = 7u8;
+
+public data FrameWalkResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine append_enclosing_frames(
+    receipts: @[|specializations|::InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @|specializations|::InstanceRuns,
+    owner: |storage|::SymbolHandle,
+    owners: @mutable [|storage|::SymbolHandle],
+    count: u64
+) -> FrameWalkResult
+    requires count <= owners.length
+    ensures result.count <= owners.length
+    terminates by owners.length - count
+{
+    transition |storage|::sym_handle_is_valid_shape(owner) {
+        false -> FrameWalkResult { status: FRAMES_OK, count: count },
+        true ->
+            match contains_symbol(@owners[..count], owner, 0u64) {
+                true -> FrameWalkResult { status: FRAMES_CYCLE, .. },
+                false -> {
+                    let receipt: |specializations|::ReceiptLookup = |specializations|::find_receipt(receipts, by_instance, runs, owner);
+                    match receipt.ambiguous {
+                        true -> FrameWalkResult { status: FRAMES_AMBIGUOUS, .. },
+                        false ->
+                            match receipt.position < receipts.length {
+                                false -> FrameWalkResult { status: FRAMES_OK, count: count },
+                                true ->
+                                    match count < owners.length {
+                                        false -> FrameWalkResult { status: FRAMES_OUTPUT_TOO_SMALL, .. },
+                                        true -> {
+                                            let parent: |storage|::SymbolHandle = receipts[receipt.position].lexical_owner;
+                                            owners[count] = owner;
+                                            match |specializations|::same_symbol(parent, owner) {
+                                                true -> FrameWalkResult { status: FRAMES_OK, count: count + 1u64 },
+                                                false -> append_enclosing_frames(receipts, by_instance, runs, parent, owners, count + 1u64)
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine enclosing_invocation_frames(
+    receipts: @[|specializations|::InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @|specializations|::InstanceRuns,
+    owner: |storage|::SymbolHandle,
+    owners: @mutable [|storage|::SymbolHandle]
+) -> FrameWalkResult
+    ensures result.count <= owners.length
+{
+    append_enclosing_frames(receipts, by_instance, runs, owner, owners, 0u64)
+}
+
+// Check ownership after resolving the machine declarations. The lexical
+// supplier must be live, but the template determines the enclosing prefix.
+public machine specialization_binding_owner(
+    symbols: @[|storage|::SymbolNode],
+    generation: u32,
+    template: |storage|::SymbolHandle,
+    instance: |storage|::SymbolHandle,
+    declaration: |storage|::SymbolHandle,
+    supplier: |storage|::SymbolHandle
+) -> |storage|::SymbolHandle {
+    match |storage|::live_symbol(instance, generation, symbols.length) && |storage|::live_symbol(supplier, generation, symbols.length) && |storage|::has_lexical_inheritance_path(
+            symbols,
+            generation,
+            template,
+            declaration
+        ) {
+        true -> declaration,
+        false -> |storage|::sym_handle_invalid()
     }
 }
 
@@ -106,12 +306,12 @@ public machine resolve_entry_template(
     `specialization_binding_declaration`.
 */
 public machine binding_matches_parameter_kind(
-    param_kind: u8,
+    parameter_kind: u8,
     binding_kind: u8
 ) -> bool {
-    (param_kind == PARAM_TYPE && binding_kind == BIND_TYPE) || ((param_kind == PARAM_CONST || param_kind == PARAM_VALUE) && binding_kind == BIND_CONST)
-        || (param_kind == PARAM_VALUE && binding_kind == BIND_RUNTIME_VALUE) || (param_kind == PARAM_MACHINE && binding_kind == BIND_MACHINE)
-        || (param_kind == PARAM_IMPL && binding_kind == BIND_CONFORMANCE)
+    (parameter_kind == PARAM_TYPE && binding_kind == BIND_TYPE) || ((parameter_kind == PARAM_CONST || parameter_kind == PARAM_VALUE) && binding_kind == BIND_CONST)
+        || (parameter_kind == PARAM_VALUE && binding_kind == BIND_RUNTIME_VALUE) || (parameter_kind == PARAM_MACHINE && binding_kind == BIND_MACHINE)
+        || (parameter_kind == PARAM_IMPL && binding_kind == BIND_CONFORMANCE)
 }
 
 public data SuppliedTypeMeta [copy] {

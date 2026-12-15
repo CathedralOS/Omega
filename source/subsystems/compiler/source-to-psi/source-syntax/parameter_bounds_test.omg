@@ -1,5 +1,13 @@
 use source_to_psi_envelope.omg as pipeline;
+use source-syntax/lower_source_batch.omg as lower_batch;
 use {checked_program}/checked_program_verdict.omg as verdict;
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/relocation.omg as rel;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_to_checked_program}/check_lowered.omg as checker;
 
 public trait ParameterBoundsTests {
     machine run()
@@ -70,4 +78,350 @@ public machine test_discharge_parameter_intervals_at_calls()
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
+}
+
+// Exercise the prepared-file boundary directly. A parsed comparison gives
+// us two real parameter references. Install the typed fixed Identity call
+// over those subjects without requiring a source import in this fixture.
+machine identity(
+    workspace: @mutable |pipeline|::Stage06Workspace,
+    fact: u64,
+    authenticated: bool
+)
+    crashes? Trap
+{
+    let term: |rel|::PageHandle = match fact == 0 {
+        true -> workspace.typed.fact_values[0],
+        false -> workspace.typed.fact_values[1]
+    };
+    let index: u64 = term.arena_index as u64;
+    let first: u32 = workspace.parsed.roots.tables.expressions.handle_count;
+    let offset: u64 = first as u64;
+    let carrier: |rel|::PageHandle = |exprs|::insert_static_argument(
+        @mutable workspace.parsed.roots.tables.expressions,
+        term.generation,
+        |exprs|::StaticMachineArgument::Name { .. }
+    );
+    let argument: u64 = carrier.arena_index as u64;
+    let name: |rel|::PageHandle = |exprs|::insert(
+        @mutable workspace.parsed.roots.tables.expressions,
+        term.generation,
+        |rel|::SyntaxSourceSpan { .. },
+        |exprs|::ExpressionNode::Name { .. }
+    );
+    let head: u64 = name.arena_index as u64;
+    transition {
+        index == 0 || index > workspace.parsed.roots.tables.expressions.nodes.length || index > workspace.typed.call_targets.length || index > workspace.resolved.expr_syms.length || index > workspace.typed.expr_types.length -> {
+            crash Trap;
+        },
+        argument == 0 || argument > workspace.typed.static_types.length || head == 0 || head > workspace.resolved.expr_syms.length -> {
+            crash Trap;
+        },
+        offset >= |exprs|::EXPRESSION_HANDLE_CAPACITY - 1 || first >= 4294967294 -> {
+            crash Trap;
+        },
+        _ -> {
+            let slot: u64 = index - 1;
+            let node: |exprs|::ExpressionNode = workspace.parsed.roots.tables.expressions.nodes[slot];
+            transition node {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    workspace.parsed.roots.tables.expressions.expression_handles[offset] = expression.left;
+                    workspace.parsed.roots.tables.expressions.expression_handles[offset + 1] = expression.right;
+                    workspace.parsed.roots.tables.expressions.handle_count = first + 2;
+                    workspace.typed.static_types[argument - 1] = |types|::TYPE_U64;
+                    let arguments: |rel|::PageHandleSpan = |rel|::page_handle_span(first, first + 2, term.generation);
+                    let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+                        callee: name,
+                        target_is_static: true,
+                        operational_acknowledgement: |semantics|::ack_default(),
+                        arguments: arguments,
+                        machine_arguments: |rel|::PageHandleSpan { start: carrier, count: 1 },
+                        ..
+                    };
+                    workspace.parsed.roots.tables.expressions.nodes[slot] = |exprs|::ExpressionNode::Call { value: call };
+                    let core: u32 = workspace.resolved.first_fixed_core;
+                    let symbol: u32 = core +| (|builtin|::CORE_IDENTITY as u32);
+                    workspace.resolved.expr_syms[slot] = symbol;
+                    workspace.typed.call_targets[slot] = symbol;
+                    workspace.resolved.expr_syms[head - 1] = match authenticated {
+                        true -> symbol,
+                        false -> core
+                    };
+                    workspace.typed.expr_types[slot] = |types|::intern_type(
+                        @mutable workspace.typed.pool,
+                        |types|::TY_KIND_MATHEMATICAL_SORT,
+                        core +| (|builtin|::CORE_TYPE as u32),
+                        0,
+                        0
+                    );
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine test_field_bounds_retain_their_owners()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let source: @[u8] = "data Outer [copy] requires self.middle.cell.value <= 20 { middle: Middle; } data Middle [copy] requires 60 >= cell.value { cell: Cell; } data Cell [copy] { other: i32; value: i32; } machine main() {}";
+    expect(source, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.field_bound_count == 2);
+    let outer: |ir|::FieldBound = workspace.lowered.field_bounds[0];
+    let middle: |ir|::FieldBound = workspace.lowered.field_bounds[1];
+    check(outer.owner != 0 && middle.owner != 0 && outer.owner != middle.owner);
+    check(outer.depth == 3 && middle.depth == 2);
+    check(outer.upper && !outer.lower && !outer.strict && outer.endpoint == 20);
+    check(middle.upper && !middle.lower && !middle.strict && middle.endpoint == 60);
+    check(outer.offsets[0] == middle.offsets[0] && outer.offsets[1] == middle.offsets[1]);
+    expect("data Never requires false {} machine main() {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.field_bound_count == 1 && workspace.lowered.field_bounds[0].depth == 0);
+    expect("machine main() {}", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.field_bound_count == 0);
+}
+
+public machine test_enclosing_record_predicates_at_handback()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Cell [copy] { value: i32; } data Envelope [copy] requires self.cell.value <= 60 { cell: Cell; } machine corrupt(e: @write Envelope) { e.cell.value = 61; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "data Cell [copy] { value: i32; } data Middle [copy] requires self.cell.value <= 60 { cell: Cell; } data Outer [copy] requires self.middle.cell.value <= 20 { middle: Middle; } machine corrupt(e: @write Outer) { e.middle.cell.value = 30; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "data Cell [copy] { value: i32; } data Envelope [copy] requires self.cell.value <= 60 { cell: Cell; } machine repair(e: @write Envelope) { e.cell.value = 61; e.cell.value = 60; }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Cell [copy] { value: i32; } data Envelope [copy] requires self.left.value <= 60 { left: Cell; right: Cell; } machine other(e: @write Envelope) { e.left.value = 61; e.right.value = 60; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "data Cell [copy] { value: i32; } data Envelope [copy] requires self.left.value <= 60 { left: Cell; right: Cell; } machine other(e: @write Envelope) { e.right.value = 61; }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine identity_case(
+    source: @[u8],
+    count: u64,
+    residual: bool,
+    admit: bool,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    // The original equality of two names remains an unsupported predicate.
+    expect(source, |verdict|::CHECK_REFUSAL_PRECONDITION, workspace);
+    identity(workspace, 0, count > 0);
+    match count == 2 {
+        true -> identity(workspace, 1, true),
+        false -> {}
+    };
+    |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
+    check(|ir|::is_ok(@workspace.lowered) && workspace.lowered.identity_count == count && workspace.lowered.residual_requires[0] == residual);
+    |checker|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    transition admit {
+        true -> check(|checker|::is_admitted(@workspace.verdict)),
+        false -> check(workspace.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION)
+    }
+}
+
+public machine test_discharge_direct_parameter_identities()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    identity_case("machine f(z: u64, x: u64, y: u64) requires x == y { } machine g() { f(9u64, 3u64, 3u64); }", 1, false, true, @mutable workspace);
+    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 4u64); }", 1, false, false, @mutable workspace);
+    identity_case(
+        "machine f(x: u64, y: u64) requires x == y { } machine g(a: u64, b: u64) requires a < 4u64 requires b < 4u64 { f(a, b); }",
+        1,
+        false,
+        false,
+        @mutable workspace
+    );
+    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 3u64); }", 0, true, false, @mutable workspace);
+    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 3u64 { } machine g() { f(2u64, 2u64); }", 1, false, true, @mutable workspace);
+    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 3u64 { } machine g() { f(3u64, 3u64); }", 1, false, false, @mutable workspace);
+    identity_case(
+        "machine f(x: u64, y: u64) requires x == y requires x < 2u64 || y > 4u64 { } machine g() { f(3u64, 3u64); }",
+        1,
+        true,
+        false,
+        @mutable workspace
+    );
+    identity_case(
+        "machine f(x: u64, y: u64, z: u64) requires x == y requires y == z { } machine g() { f(2u64, 2u64, 1u64); }",
+        2,
+        false,
+        false,
+        @mutable workspace
+    );
+}
+
+public machine test_exact_arithmetic_on_copied_fields()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total - used }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total + 1u32 }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total * 2u32 }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total - total }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total * 1u32 }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total +% 1u32 }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; (total & 7u32) + 1u32 }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+public machine test_result_below_limit()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine pick() -> u64 ensures result < 69u64 { 68u64 }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+}
+
+public machine test_result_at_exclusive_limit()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine pick() -> u64 ensures result < 69u64 { 69u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
+public machine test_result_reversed_comparison()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine pick() -> u64 ensures 69u64 > result { 69u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
+public machine test_result_conditional_exit()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine pick(flag: bool) -> u64 ensures result < 69u64 { transition flag { true -> 1u64, false -> 69u64 } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_result_bounded_input()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine pick(number: u64) -> u64 requires number < 69u64 ensures result < 69u64 { number }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+}
+
+public machine test_result_unbounded_input()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine pick(number: u64) -> u64 ensures result < 69u64 { number }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
+public machine test_result_shadowed_name()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine pick(result: u64) -> u64 ensures result < 69u64 { 1u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
+public machine test_result_multiple_clauses()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine pick() -> u64 ensures result < 69u64 ensures result > 1u64 { 1u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
+public machine test_result_caller_uses_limit()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine pick() -> u64 ensures result < 69u64 { 1u64 } machine gap() -> u64 { 68u64 - pick() }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+}
+
+public machine test_result_caller_exceeds_limit()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine pick() -> u64 ensures result < 70u64 { 1u64 } machine gap() -> u64 { 68u64 - pick() }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}
+
+public machine test_result_unproved_call()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect("machine promised() -> bool { false } machine pick() -> u64 ensures promised() { 1u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
 }

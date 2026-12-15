@@ -221,8 +221,8 @@ pub(super) fn lower(
                             });
                         }
                     }
-                    if completion_claim_sources.len() > 1 {
-                        completion_claim_sources.sort();
+                    if !completion_claim_sources.is_sorted() {
+                        completion_claim_sources.sort_unstable();
                     }
                     completion_claim_sources
                 };

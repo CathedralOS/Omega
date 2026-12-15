@@ -54,6 +54,7 @@ public const OUT_ERR_SHARED_PSI_DISAGREE: u8 = 15u8;
 public const OUT_ERR_MISSING_FILENAME: u8 = 16u8;
 public const OUT_ERR_MANIFEST_MISMATCH: u8 = 17u8;
 public const OUT_ERR_SEMANTIC_MISMATCH: u8 = 18u8;
+public const OUT_ERR_COHORT_PUBLICATION_MISMATCH: u8 = 19u8;
 
 public data NativeApplicationMeta [copy] {
     name_hash: u64;
@@ -765,6 +766,37 @@ public machine verify_reloaded_psi_identity(
             match check_semantic && decoded_semantic_hash != expected_semantic_hash {
                 true -> OUT_ERR_SEMANTIC_MISMATCH,
                 _ -> OUT_OK
+            }
+    }
+}
+
+// 1:1 port of `RetainedPsiProgram::admit_publication` (#18028):
+// binds cohort runtime provisions to the exact Psi publication manifest and semantic
+// module before authorization or spill, refusing stale plans that share a semantic module
+// with a different manifest.
+public machine admit_retained_psi_publication(
+    main_admitted: bool,
+    has_runtime_provisions: bool,
+    artifact_manifest_hash: u64,
+    artifact_semantic_hash: u64,
+    provisions_manifest_hash: u64,
+    provisions_semantic_hash: u64,
+    components_admitted: bool
+) -> u8 {
+    match !main_admitted {
+        true -> OUT_ERR_UNCHECKED_PSI,
+        _ ->
+            match !has_runtime_provisions {
+                true -> OUT_OK,
+                _ ->
+                    match provisions_manifest_hash != artifact_manifest_hash || provisions_semantic_hash != artifact_semantic_hash {
+                        true -> OUT_ERR_COHORT_PUBLICATION_MISMATCH,
+                        _ ->
+                            match components_admitted {
+                                true -> OUT_OK,
+                                _ -> OUT_ERR_UNCHECKED_PSI
+                            }
+                    }
             }
     }
 }

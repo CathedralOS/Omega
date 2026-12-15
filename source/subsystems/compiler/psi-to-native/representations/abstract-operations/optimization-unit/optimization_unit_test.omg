@@ -35,8 +35,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -60,8 +59,7 @@ machine fill_chain65(
                 true -> {
                     chain_sources[i] = i + 1u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             fill_chain65(chain_blocks, chain_offsets, chain_sources, i + 1u64)
         },
@@ -89,13 +87,11 @@ machine check_chain65(
                 true -> {
                     require_ok(!|dom|::dom_contains(sets, chain_blocks[b], chain_blocks[b - 1u64]));
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             check_chain65(sets, chain_blocks, b + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -285,6 +281,33 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @recv_arena[..],
         @mutable bufs.sorted_facts
     ) == |pg|::ATTACH_INVALID_IDENTITY);
+
+    let id_bad_owner: [u8; 32] = |pg|::accepted_obligation_fact_identity(
+        @mutable bufs.enc,
+        psi1,
+        bundle_fp,
+        10u64,
+        99u8,
+        100u64,
+        1u64,
+        @prop_arena[0u64..4u64],
+        false,
+        @recv_arena[0u64..0u64]
+    );
+    mutable bad_owner_fact: |pg|::AcceptedObligationFactRecord;
+    bad_owner_fact = f_op;
+    bad_owner_fact.owner_kind = 99u8;
+    bad_owner_fact.identity = id_bad_owner;
+    let bad_owner_list: [|pg|::AcceptedObligationFactRecord; 1] = [bad_owner_fact];
+    require_ok(|pg|::attach_accepted_obligation_facts(
+        @mutable bufs.enc,
+        false,
+        psi1,
+        @bad_owner_list[..],
+        @prop_arena[..],
+        @recv_arena[..],
+        @mutable bufs.sorted_facts
+    ) == |pg|::ATTACH_INVALID_IDENTITY);
     let dup_list: [|pg|::AcceptedObligationFactRecord; 2] = [f_op, f_op];
     require_ok(|pg|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
@@ -421,6 +444,28 @@ public machine test_seed_order_unoptimized_and_structural_descent(
     ];
     let res_wo: |pg|::DescentResult = |pg|::descend_structural_path(1u64, @wo_path[..], @types[..], @fields[..], @cases[..]);
     require_ok(!res_wo.found);
+
+    let bad_access_types: [|pg|::StructuralTypeEntry; 2] = [
+        |pg|::StructuralTypeEntry {
+            type_id: 1u64,
+            shape_kind: |pg|::SHAPE_REFERENCE,
+            referent_or_element: 2u64,
+            access: 99u8,
+            member_offset: 0u64,
+            member_count: 0u64
+        },
+        |pg|::StructuralTypeEntry {
+            type_id: 2u64,
+            shape_kind: |pg|::SHAPE_RECORD,
+            referent_or_element: 0u64,
+            access: 0u8,
+            member_offset: 0u64,
+            member_count: 0u64
+        }
+    ];
+    let ref_only_path: [|pg|::PathSegment; 1] = [|pg|::PathSegment { kind: |pg|::SEG_REFERENT, id_or_index: 0u64 }];
+    let res_bad_access: |pg|::DescentResult = |pg|::descend_structural_path(1u64, @ref_only_path[..], @bad_access_types[..], @fields[..], @cases[..]);
+    require_ok(!res_bad_access.found);
 }
 
 public machine test_graph_queries_and_producers(
@@ -725,8 +770,10 @@ public machine test_identity_encoding_and_unoptimized_guards(
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_ADDRESS, true) == 4u8);
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_UNBOUNDED, true) == 5u8);
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_UNBOUNDED, false) == 6u8);
+    require_ok(|iu|::encode_integer_carrier_tag(99u8, false) == 0u8);
     require_ok(|iu|::encode_optional_access_tag(false, |iu|::ACCESS_OWNED_TAG) == 0u8);
     require_ok(|iu|::encode_optional_access_tag(true, |iu|::ACCESS_MUTABLE_BORROW_TAG) == 3u8);
+    require_ok(|iu|::encode_optional_access_tag(true, 99u8) == 0u8);
 
     mutable fp_a: [u8; 32];
     mutable fp_b: [u8; 32];
@@ -796,8 +843,7 @@ public machine test_identity_encoding_and_unoptimized_guards(
         terminates by buf.length - byte_index
     {
         transition byte_index < buf.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buf[byte_index] = value;
                 fill_byte(buf, value, byte_index + 1u64)

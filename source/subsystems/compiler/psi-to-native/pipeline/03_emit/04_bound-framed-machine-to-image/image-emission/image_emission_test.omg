@@ -179,6 +179,38 @@ public machine test_callback_stack_composition_diamond_and_cycle(
     let child_edge: [u64; 1] = [2u64];
     let ovf_child: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@child_ovf_roster[..], @child_edge[..], 0u64, @mutable bufs.ws);
     require_ok(ovf_child.status == |cs|::STATUS_OVERFLOW);
+
+    // Zero or non-power-of-two stack alignments must be rejected.
+    let zero_align_roster: [|cs|::CallbackBody; 1] = [|cs|::CallbackBody { identity: 1u64, entry_machine: 0u32, local_peak_bytes: 16u64, stack_alignment: 0u64, entry_cost: 0u64, callback_start: 0u64, callback_count: 0u64 }];
+    let zero_align_res: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@zero_align_roster[..], @empty_edges[..], 0u64, @mutable bufs.ws);
+    require_ok(zero_align_res.status == |cs|::STATUS_INVALID_ALIGNMENT);
+
+    let non_pow2_roster: [|cs|::CallbackBody; 2] = [
+        |cs|::CallbackBody {
+            identity: 1u64,
+            entry_machine: 0u32,
+            local_peak_bytes: 16u64,
+            stack_alignment: 8u64,
+            entry_cost: 0u64,
+            callback_start: 0u64,
+            callback_count: 1u64
+        },
+        |cs|::CallbackBody {
+            identity: 2u64,
+            entry_machine: 1u32,
+            local_peak_bytes: 12u64,
+            stack_alignment: 6u64,
+            entry_cost: 0u64,
+            callback_start: 1u64,
+            callback_count: 0u64
+        }
+    ];
+    let non_pow2_res: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@non_pow2_roster[..], @child_edge[..], 0u64, @mutable bufs.ws);
+    require_ok(non_pow2_res.status == |cs|::STATUS_INVALID_ALIGNMENT);
+
+    // Out-of-range root index reports STATUS_MISSING_BODY.
+    let missing_root: |cs|::CallbackStackResult = |cs|::derive_callback_stack_demand(@zero_align_roster[..], @empty_edges[..], 1u64, @mutable bufs.ws);
+    require_ok(missing_root.status == |cs|::STATUS_MISSING_BODY);
 }
 
 public machine test_semantic_attribution_coalescing_and_overlap_rejection(
@@ -240,6 +272,36 @@ public machine test_semantic_attribution_coalescing_and_overlap_rejection(
     };
     let bad_res: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 2u64);
     require_ok(bad_res.status == 1u32);
+    require_ok(!|ar|::validate_attributions_canonical(@bufs.bad_rows[..], 2u64));
+
+    // Overflowing single-row and trailing different-site spans must be rejected.
+    bufs.bad_rows[0u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 1u32,
+        operation_ordinal: 1u32,
+        code_offset: 18446744073709551615u64,
+        byte_count: 1u64
+    };
+    let single_ovf: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 1u64);
+    require_ok(single_ovf.status == 2u32);
+    require_ok(!|ar|::validate_attributions_canonical(@bufs.bad_rows[..], 1u64));
+
+    bufs.bad_rows[0u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 1u32,
+        operation_ordinal: 1u32,
+        code_offset: 0u64,
+        byte_count: 4u64
+    };
+    bufs.bad_rows[1u64] = |ar|::SemanticAttributionRow {
+        site_kind: 0u32,
+        site_id: 2u32,
+        operation_ordinal: 2u32,
+        code_offset: 18446744073709551612u64,
+        byte_count: 8u64
+    };
+    let tail_ovf: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 2u64);
+    require_ok(tail_ovf.status == 2u32);
     require_ok(!|ar|::validate_attributions_canonical(@bufs.bad_rows[..], 2u64));
 }
 

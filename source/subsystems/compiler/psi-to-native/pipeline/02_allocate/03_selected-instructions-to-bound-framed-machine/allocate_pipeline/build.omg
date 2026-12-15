@@ -8,8 +8,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/analyses" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/bound-framed-machine" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../frame-layout" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../frame-protocol" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../home-assignment" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../frame_planning/frame-layout" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../frame_planning/frame-protocol" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../allocation/home-assignment" }));
     _ = builder.tests.group::<|test|::AllocatePipelineTests::run, |test|::with_allocate_bufs>();
 }

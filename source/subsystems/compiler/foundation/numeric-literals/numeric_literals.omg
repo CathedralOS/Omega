@@ -444,6 +444,92 @@ machine checked_mul_add_radix(
     }
 }
 
+// IntegerLiteral::value_bignum and IntegerType::compact_literal. Recover
+// the two exact magnitude words from the source span retained by Stage 01.
+// The span excludes both the radix prefix and the explicit type suffix.
+public data Integer128 [copy] {
+    case Invalid;
+    case Bits(low: u64, high: u64);
+}
+
+public machine needs_integer128(
+    value: IntegerLiteral
+) -> bool {
+    value.is_large || (value.negative && value.magnitude > 9223372036854775808u64)
+}
+
+public machine integer128(
+    value: IntegerLiteral,
+    digits: @[u8]
+) -> Integer128 {
+    let radix: u8 = value.radix;
+    let carrier: |ic|::FixedInteger = value.landing.landed_type.carrier;
+    transition {
+        !value.has_landing || value.landing.landed_type.kind != LANDED_FIXED || carrier.width != 128 || value.landing.domain != |arith|::ARITH_EXACT ->
+            Integer128::Invalid,
+        radix != 2 && radix != 8 && radix != 10 && radix != 16 -> Integer128::Invalid,
+        _ -> scan(value, digits, radix, 0, 0, 0)
+    }
+
+    machine scan(
+        value: IntegerLiteral,
+        digits: @[u8],
+        radix: u8,
+        index: u64,
+        low: u64,
+        high: u64
+    ) -> Integer128
+        requires index <= digits.length && (radix == 2 || radix == 8 || radix == 10 || radix == 16)
+        terminates by digits.length - index
+    {
+        transition {
+            index == digits.length -> finish(value, low, high),
+            digits[index] == 95 -> scan(value, digits, radix, index + 1, low, high),
+            _ -> {
+                let digit: u8 = ascii_radix_digit(digits[index], radix);
+                let base: u64 = radix as u64;
+                // Each limb product and its incoming carry fit in 36 bits.
+                let first: u64 = (low % 4294967296u64) * base + (digit as u64);
+                let second: u64 = (low / 4294967296u64) * base + first / 4294967296u64;
+                let carry: u64 = second / 4294967296u64;
+                transition digit < radix && carry < base {
+                    false -> Integer128::Invalid,
+                    true -> {
+                        let upper: OptU64 = checked_mul_add_radix(high, radix, carry);
+                        transition upper.some {
+                            false -> Integer128::Invalid,
+                            true -> scan(value, digits, radix, index + 1, (low *% base) +% (digit as u64), upper.value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish(
+        value: IntegerLiteral,
+        low: u64,
+        high: u64
+    ) -> Integer128 {
+        let sign: u8 = value.landing.landed_type.carrier.sign;
+        let sign_bit: u64 = 9223372036854775808u64;
+        transition {
+            value.is_large != (high != 0) || (high == 0 && low != value.magnitude) -> Integer128::Invalid,
+            sign == |ic|::SIGN_UNSIGNED && !value.negative -> Integer128::Bits { low: low, high: high },
+            sign != |ic|::SIGN_SIGNED -> Integer128::Invalid,
+            high > sign_bit || (high == sign_bit && (!value.negative || low != 0)) -> Integer128::Invalid,
+            !value.negative -> Integer128::Bits { low: low, high: high },
+            _ -> {
+                let borrow: u64 = match low == 0 {
+                    true -> 0,
+                    false -> 1
+                };
+                Integer128::Bits { low: 0u64 -% low, high: 0u64 -% high -% borrow }
+            }
+        }
+    }
+}
+
 // Keep recognition independent of storage. A large magnitude retains
 // the significant digits in the input until a caller needs canonical text.
 public data IntegerDigits [copy] {

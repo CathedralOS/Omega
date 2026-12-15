@@ -24,8 +24,7 @@ machine require_true(
     crashes? Trap
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -394,6 +393,10 @@ public machine test_address_joins_and_referent_access()
     };
     require_true(|aj|::is_address_join(p_addr, @decls[0u64..5u64]));
     require_true(!|aj|::is_descriptor_join(p_addr, @decls[0u64..5u64]));
+
+    // Unknown structural shape kind fails closed in is_address_join.
+    let bad_decls: [|sch|::StructuralTypeDesc; 1] = [|sch|::StructuralTypeDesc { id: 5u64, identity: 15u32, shape_kind: 99u8, members_range: |sch|::PoolRange { start: 0u64, end: 0u64 }, target_type: 0u64, extent: 0u64, access_or_scalar: 0u8 }];
+    require_true(!|aj|::is_address_join(p_addr, @bad_decls[0u64..1u64]));
 }
 
 public machine test_storage_projection_and_access_validation()
@@ -609,4 +612,238 @@ public machine test_storage_projection_and_access_validation()
     require_true(form.found && form.field_identity == 200u32 && form.backing.kind == |ar|::BACKING_BORROWED_EXTENT && form.backing.owner == 10u64
         && form.backing.granted_domain == 77u64);
     require_true(|arv|::validate_backing(@decls[0u64..5u64], @fields[0u64..7u64], @plan, 10u64, form.backing, ok_roles) == |arv|::BACKING_OK);
+
+    // Duplicate lifecycle or access view plans must fail closed.
+    let dup_lifecycles: [|arv|::AccessLifecyclePlanDesc; 2] = [lifecycles[0u64], lifecycles[0u64]];
+    let dup_lc_form: |arv|::BorrowedViewFormationResult = |arv|::borrowed_view_formation(
+        @decls[0u64..5u64],
+        @fields[0u64..7u64],
+        @views[0u64..1u64],
+        @dup_lifecycles[0u64..2u64],
+        boundary,
+        20u64
+    );
+    require_true(!dup_lc_form.found);
+
+    let dup_views: [|arv|::AccessViewPlanDesc; 2] = [plan, plan];
+    let dup_view_form: |arv|::BorrowedViewFormationResult = |arv|::borrowed_view_formation(
+        @decls[0u64..5u64],
+        @fields[0u64..7u64],
+        @dup_views[0u64..2u64],
+        @lifecycles[0u64..1u64],
+        boundary,
+        20u64
+    );
+    require_true(!dup_view_form.found);
+
+    // Duplicate view slots inside the result record must fail closed.
+    let two_slot_fields: [|sch|::StructuralFieldDesc; 2] = [
+        |sch|::StructuralFieldDesc {
+            id: 200u64,
+            identity: 200u32,
+            erased: false,
+            kind: |sch|::FIELD_STRUCTURAL,
+            target_or_capacity: 30u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 201u64,
+            identity: 201u32,
+            erased: false,
+            kind: |sch|::FIELD_STRUCTURAL,
+            target_or_capacity: 30u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        }
+    ];
+    let two_slot_decls: [|sch|::StructuralTypeDesc; 2] = [
+        |sch|::StructuralTypeDesc {
+            id: 20u64,
+            identity: 30u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 0u64, end: 2u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        empty_decl(30u64, |sch|::SHAPE_BYTE_BORROWED_VIEW)
+    ];
+    let two_slot_form: |arv|::BorrowedViewFormationResult = |arv|::borrowed_view_formation(
+        @two_slot_decls[0u64..2u64],
+        @two_slot_fields[0u64..2u64],
+        @views[0u64..1u64],
+        @lifecycles[0u64..1u64],
+        boundary,
+        20u64
+    );
+    require_true(!two_slot_form.found);
+}
+
+public machine test_fail_closed_tags_and_uniqueness()
+    satisfies QueriesTests::run
+    crashes? Trap
+{
+    let fields: [|sch|::StructuralFieldDesc; 5] = [
+        |sch|::StructuralFieldDesc {
+            id: 1u64,
+            identity: 1u32,
+            erased: false,
+            kind: |sch|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: |sch|::SCALAR_U64,
+            predicates: 0u32
+        },
+        // Invalid scalar code (99)
+        |sch|::StructuralFieldDesc {
+            id: 2u64,
+            identity: 2u32,
+            erased: false,
+            kind: |sch|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: 99u8,
+            predicates: 0u32
+        },
+        // Non-erased FIELD_ERASED
+        |sch|::StructuralFieldDesc {
+            id: 3u64,
+            identity: 3u32,
+            erased: false,
+            kind: |sch|::FIELD_ERASED,
+            target_or_capacity: 0u64,
+            access_or_scalar: 0u8,
+            predicates: 0u32
+        },
+        // Duplicate field identity (1)
+        |sch|::StructuralFieldDesc {
+            id: 4u64,
+            identity: 1u32,
+            erased: false,
+            kind: |sch|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: |sch|::SCALAR_U64,
+            predicates: 0u32
+        },
+        |sch|::StructuralFieldDesc {
+            id: 5u64,
+            identity: 1u32,
+            erased: false,
+            kind: |sch|::FIELD_SCALAR,
+            target_or_capacity: 0u64,
+            access_or_scalar: |sch|::SCALAR_U64,
+            predicates: 0u32
+        }
+    ];
+    let cases: [|sch|::StructuralCaseDesc; 0] = [];
+    let decls: [|sch|::StructuralTypeDesc; 6] = [
+        |sch|::StructuralTypeDesc {
+            id: 1u64,
+            identity: 11u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 0u64, end: 1u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 2u64,
+            identity: 12u32,
+            shape_kind: |sch|::SHAPE_PRIMITIVE_SCALAR,
+            members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: |sch|::SCALAR_U64
+        },
+        |sch|::StructuralTypeDesc {
+            id: 3u64,
+            identity: 13u32,
+            shape_kind: |sch|::SHAPE_REFERENCE,
+            members_range: |sch|::PoolRange { start: 0u64, end: 0u64 },
+            target_type: 1u64,
+            extent: 0u64,
+            access_or_scalar: |stc|::ACCESS_MUTABLE_BORROW
+        },
+        |sch|::StructuralTypeDesc {
+            id: 4u64,
+            identity: 14u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 1u64, end: 2u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 5u64,
+            identity: 15u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 2u64, end: 3u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        },
+        |sch|::StructuralTypeDesc {
+            id: 6u64,
+            identity: 16u32,
+            shape_kind: |sch|::SHAPE_RECORD,
+            members_range: |sch|::PoolRange { start: 3u64, end: 5u64 },
+            target_type: 0u64,
+            extent: 0u64,
+            access_or_scalar: 0u8
+        }
+    ];
+    let p_field1: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIELD, tag_or_identity: 1u32, arg0: 0u64, arg1: 0u64 }];
+    let p_field2: [|sch|::PathSegment; 1] = [|sch|::PathSegment { kind: |sch|::SEG_FIELD, tag_or_identity: 2u32, arg0: 0u64, arg1: 0u64 }];
+    let p_ref_field1: [|sch|::PathSegment; 2] = [
+        |sch|::PathSegment {
+            kind: |sch|::SEG_REFERENT,
+            tag_or_identity: 0u32,
+            arg0: 0u64,
+            arg1: 0u64
+        },
+        |sch|::PathSegment {
+            kind: |sch|::SEG_FIELD,
+            tag_or_identity: 1u32,
+            arg0: 0u64,
+            arg1: 0u64
+        }
+    ];
+
+    // Unknown borrow access tag (99) rejected in borrowed_referent_type.
+    require_true(!|aj|::borrowed_referent_type(@decls[..], @fields[..], @cases[..], 1u64, @p_field1[..], 99u8).found);
+    // Unknown source access tag (99) must not be overwritten across SEG_REFERENT.
+    require_true(!|aj|::loan_access_permitted(@decls[..], @fields[..], @cases[..], 3u64, @p_ref_field1[..], 99u8, |stc|::ACCESS_MUTABLE_BORROW));
+    // Positive twin with valid mutable source succeeds.
+    require_true(|aj|::loan_access_permitted(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        3u64,
+        @p_ref_field1[..],
+        |stc|::ACCESS_MUTABLE_BORROW,
+        |stc|::ACCESS_MUTABLE_BORROW
+    ));
+
+    // Invalid scalar code (99) rejected in storage_projection and owner_loans.
+    require_true(|sp|::structural_storage_projection(@decls[..], @fields[..], @cases[..], 4u64, @p_field2[..]).kind == |sp|::PROJ_NONE);
+    let p_bad_scalar: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 4u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(!|ol|::is_shared_view_carrier_loan(p_bad_scalar, @decls[..], @fields[..]));
+
+    // Non-erased FIELD_ERASED rejected in owner_loans.
+    let p_bad_erased: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
+        structural_type: 5u64,
+        access: |stc|::ACCESS_SHARED_BORROW,
+        multiplicity: |sch|::MULT_UNRESTRICTED,
+        projected_qual_count: 0u32,
+        all_projected_are_element_membership: true
+    };
+    require_true(!|ol|::is_shared_view_carrier_loan(p_bad_erased, @decls[..], @fields[..]));
+
+    // Duplicate field identity fails closed in storage_projection.
+    require_true(|sp|::structural_storage_projection(@decls[..], @fields[..], @cases[..], 6u64, @p_field1[..]).kind == |sp|::PROJ_NONE);
 }

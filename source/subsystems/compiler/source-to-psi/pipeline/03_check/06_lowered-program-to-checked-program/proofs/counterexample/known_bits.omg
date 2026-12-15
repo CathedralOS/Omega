@@ -144,6 +144,36 @@ public machine kb_known_ones(
     kb.mask & kb.value
 }
 
+// A signed widening copies the sign bit into every new position.
+// When that bit is unknown, only the low positions retain known bits.
+public machine kb_widen(
+    source: KnownBits,
+    signed: bool,
+    width: u32
+) -> KnownBits {
+    transition source.width == 0 || source.width > width || width > 64 {
+        true -> kb_unknown(width),
+        false -> {
+            let low: u64 = all_bits_u64(source.width);
+            let high: u64 = all_bits_u64(width) ^ low;
+            let sign: u64 = low ^ (low >> 1u64);
+            let extension: u64 = match !signed || (source.mask & sign) != 0 {
+                true -> high,
+                false -> 0
+            };
+            let fill: u64 = match signed && (source.value & sign) != 0 {
+                true -> extension,
+                false -> 0
+            };
+            KnownBits {
+                width: width,
+                mask: (source.mask & low) | extension,
+                value: (kb_known_ones(source) & low) | fill
+            }
+        }
+    }
+}
+
 public machine kb_differing_bits(
     a: KnownBits,
     b: KnownBits

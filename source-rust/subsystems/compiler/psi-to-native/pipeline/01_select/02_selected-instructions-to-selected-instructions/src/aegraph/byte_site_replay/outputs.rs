@@ -9,7 +9,9 @@ use super::{
 
 #[derive(Default)]
 pub(super) struct Audit {
+    pub(super) image: Option<(std::path::PathBuf, Vec<super::bindings::image::Quote>)>,
     pub(super) strict: bool,
+    pub(super) expansions: super::bindings::expansions::Audit,
     pub(super) borrows: super::retained::Borrows,
     pending: Vec<Frame>,
     pub(super) incoming: super::bindings::incoming::Incoming,
@@ -30,7 +32,7 @@ struct Observation {
     machine: u64,
     target: usize,
     values: Vec<Value>,
-    pointers: Vec<u64>,
+    pointers: Vec<super::bindings::Pointer>,
 }
 
 struct Value {
@@ -156,7 +158,14 @@ impl Audit {
                 );
                 let input = Input::new(serial, 0, &frame.sites, &operands);
                 input.check_scalar_inputs(&scalars);
+                if let Some((_, quotes)) = &mut self.image {
+                    input.quotes(machine, &operands, quotes);
+                }
                 if TARGETS[stage.target] == "X86_64" {
+                    self.expansions.record(machine, &input, &operands);
+                    if let Some(arguments) = &plan(plans, stage.owner).arguments {
+                        arguments.published(machine, &input, &operands);
+                    }
                     self.incoming
                         .check(stage.owner, machine, &input, &operands, Some(tail));
                     frame.calls.match_incoming(stage.owner, &mut self.incoming);
@@ -164,7 +173,7 @@ impl Audit {
                 let pointers = frame.calls.verify_stack(
                     &input,
                     &operands,
-                    Some(((stage.owner, machine), &mut self.borrows)),
+                    Some(((stage.owner, machine, tail), &mut self.borrows)),
                 );
                 self.outputs.push(Observation {
                     serial,
@@ -193,10 +202,13 @@ impl Audit {
         input: &Input,
         scalars: &[ScalarInput],
         stream: &str,
-        pointers: Vec<u64>,
+        pointers: Vec<super::bindings::Pointer>,
     ) {
         let visit = self.visits.last_mut().unwrap();
         assert_eq!(visit.serial, input.serial);
+        if TARGETS[visit.target] == "X86_64" {
+            self.expansions.record(visit.machine, input, stream);
+        }
         visit.pointers = pointers;
         visit.values = values(input, scalars, stream, self.strict);
     }

@@ -136,12 +136,16 @@ public machine derive_completion_provider_custody(
     receipts: @[CompletionReceiptView],
     out_bindings: @mutable [CompletionProviderCustodyBinding]
 ) -> CustodyDeriveResult {
-    match exec_kind != BOUNDARY_EXEC_ADMITTED_PROVIDER {
-        true -> CustodyDeriveResult {
-                ok: sources.length == 0u64 && receipts.length == 0u64,
-                count: 0u64
+    match exec_kind == BOUNDARY_EXEC_ADMITTED_PROVIDER {
+        false ->
+            match exec_kind == BOUNDARY_EXEC_NATIVE_BINDING || exec_kind == BOUNDARY_EXEC_COMPILER_BUILTIN {
+                true -> CustodyDeriveResult {
+                        ok: sources.length == 0u64 && receipts.length == 0u64,
+                        count: 0u64
+                    },
+                false -> CustodyDeriveResult { ok: false, count: 0u64 }
             },
-        _ ->
+        true ->
             match receipts.length > out_bindings.length {
                 true -> CustodyDeriveResult { ok: false, count: 0u64 },
                 _ -> {

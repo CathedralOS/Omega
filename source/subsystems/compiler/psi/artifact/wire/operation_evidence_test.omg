@@ -39,7 +39,8 @@ machine limited(
         vocabulary_marker: 143,
         program_fingerprint: |loading|::bytes32_zero()
     };
-    |evidence|::read(data, module, slots, @mutable work)
+    mutable goals: [|evidence|::GoalLink; 1];
+    |evidence|::read(data, module, slots, @mutable goals[..], @mutable work)
 }
 
 machine invalid(

@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -206,4 +205,42 @@ machine prepared_owner_transfer_and_park_test()
     assert_true(|po|::checked_park_args_valid(true, false, 1u64, 1u64, true, 1u64, 0u32, true));
     assert_true(!|po|::checked_park_args_valid(true, false, 1u64, 1u64, true, 1u64, 1u32, true));
     assert_true(|po|::checked_park_args_valid(false, true, 2u64, 2u64, true, 0u64, 0u32, false));
+}
+
+machine boundary_invocations_fail_closed_tags_and_flags_test()
+    satisfies PsiSemanticsBoundaryInvocationsTests::run
+    crashes? Trap
+{
+    // Unknown accessor_kind (>= 3) must fail closed to EFFECT_OPAQUE even when plain_read_only_ok is true.
+    assert_true(|bnd|::classify_boundary_write_effect(
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        9u8,
+        false,
+        false,
+        true,
+        true,
+        true
+    ) == |bnd|::EFFECT_OPAQUE);
+
+    // Unknown access tag (>= 3) fails boundary_completion_preserves_storage even when actual == param.
+    let bad_args: [|bnd|::CompletionArgRow; 1] = [|bnd|::CompletionArgRow { actual_access: 3u8, param_access: 3u8, is_owned_shared_byte_desc: true, is_owned_plain_referent: true, path_empty_borrowed_bytes: true, path_empty_plain_elem_view: true, is_plain_owned: true }];
+    assert_true(!|bnd|::boundary_completion_preserves_storage(false, true, false, true, true, true, true, @bad_args[..]));
+
+    // Unknown transfer_kind returns ACT_INVALID instead of ACT_RESUME.
+    assert_true(|po|::transfer_activation_access(5u8) == |po|::ACT_INVALID);
+    assert_true(|po|::transfer_activation_access(|po|::XFER_RESUME_LEASE) == |po|::ACT_RESUME);
+
+    // Contradictory is_plain_park && is_lease_park fails closed.
+    assert_true(!|po|::checked_park_args_valid(true, true, 1u64, 1u64, true, 0u64, 0u32, false));
 }

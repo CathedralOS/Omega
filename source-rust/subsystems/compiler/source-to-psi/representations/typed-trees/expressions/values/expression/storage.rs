@@ -2,6 +2,28 @@
 //! static-machine application bindings on `ExpressionTable`.
 
 use super::*;
+use crate::source_state::static_applications::StaticMachineBindingValue;
+
+/// Validate the whole source span before appending. Handles stay valid when
+/// reserving starts a new page or moves the current page's storage.
+fn snapshot_span<Row: Default + Clone>(
+    arena: &mut Arena<Row>,
+    source: HandleSpan<Row>,
+    mut detach_members: impl FnMut(&mut Row),
+) -> HandleSpan<Row> {
+    let mut snapshot = HandleSpan::empty();
+    if source.is_empty() {
+        return snapshot;
+    }
+    let count = arena.span_or_empty(source).len();
+    arena.reserve(count);
+    for handle in source.handles() {
+        let mut row = arena.get(handle).clone();
+        detach_members(&mut row);
+        snapshot.push_contiguous(arena.append(row));
+    }
+    snapshot
+}
 
 impl ExpressionTable {
     pub fn insert_static_member(
@@ -336,21 +358,157 @@ impl ExpressionTable {
             .insert_many(arguments.iter().cloned());
         self.static_machine_applications
             .insert(StaticMachineApplication {
-                callable_contract_source: StaticMachineApplicationHandle::invalid(),
-                source_record_receiver: None,
                 registration_operation,
-                lexical_owner: SymbolHandle::invalid(),
                 target,
                 arguments,
-                input_selections: HandleSpan::empty(),
-                selected_machine_arguments: HandleSpan::empty(),
-                bindings: HandleSpan::empty(),
-                lifetime_bindings: HandleSpan::empty(),
-                lifetime_binding_declaration: SymbolHandle::invalid(),
-                binding_declaration: SymbolHandle::invalid(),
-                conformance_selection: None,
-                forwarded_machine_binders: Box::new([]),
+                ..Default::default()
             })
+    }
+
+    /// The selected member and the retained operands share one arena. Read
+    /// through the handle after reserving so growing the arena cannot move a
+    /// borrowed source. The authored member stays available to other readers.
+    pub fn retain_named_machine_application(
+        &mut self,
+        member: Handle<StaticMachineArgument>,
+        lexical_owner: SymbolHandle,
+        declaration: SymbolHandle,
+        target: Identifier,
+        lifetime_bindings: impl ExactSizeIterator<Item = StaticMachineLifetimeBinding>,
+    ) -> StaticMachineApplicationHandle {
+        let mut application = StaticMachineApplication {
+            registration_operation: declaration,
+            lexical_owner,
+            target,
+            binding_declaration: declaration,
+            ..Default::default()
+        };
+        if member.is_valid()
+            && let Some(authored) = &self.static_machine_arguments.get(member).application
+            && !authored.arguments.is_empty()
+        {
+            let count = authored.arguments.len();
+            self.static_machine_arguments.reserve(count);
+            for index in 0..count {
+                let authored = self
+                    .static_machine_arguments
+                    .get(member)
+                    .application
+                    .as_ref()
+                    .expect("selected member has arguments");
+                let argument = authored.arguments[index].clone();
+                application
+                    .arguments
+                    .push_contiguous(self.static_machine_arguments.append(argument));
+            }
+        }
+        if lifetime_bindings.len() != 0 {
+            application.lifetime_binding_declaration = declaration;
+            application.lifetime_bindings = self
+                .static_machine_lifetime_bindings
+                .insert_many(lifetime_bindings);
+        }
+        self.static_machine_applications.insert(application)
+    }
+
+    /// An expression owns its boxed operands. Copy them straight into the
+    /// application arena while the original call remains available to readers.
+    pub fn retain_call_expression_application(
+        &mut self,
+        expression: ExpressionHandle,
+    ) -> StaticMachineApplicationHandle {
+        let ExpressionNode::Call(call) = &self
+            .expressions
+            .get(stored_expression_handle(expression))
+            .node
+        else {
+            return StaticMachineApplicationHandle::invalid();
+        };
+        if call.authored_machine_application.is_valid() {
+            return call.authored_machine_application;
+        }
+        let arguments = self
+            .static_machine_arguments
+            .insert_many(call.machine_arguments.iter().cloned());
+        self.static_machine_applications
+            .insert(StaticMachineApplication {
+                registration_operation: call.target_symbol,
+                target: call.target.clone(),
+                arguments,
+                ..Default::default()
+            })
+    }
+
+    /// Consume the selected operands once. An explicit application records
+    /// its lifetime declaration even when it supplies only type arguments.
+    /// A mismatched lifetime list publishes neither operands nor a new row.
+    pub fn retain_cleanup_application(
+        &mut self,
+        owner: SymbolHandle,
+        selected: StaticMachineArgument,
+        lifetime_parameters: impl ExactSizeIterator<Item = Identifier>,
+    ) -> StaticMachineApplicationHandle {
+        let supplied = selected
+            .application
+            .as_ref()
+            .map_or(0, |authored| authored.lifetime_arguments.len());
+        if supplied != lifetime_parameters.len() {
+            return StaticMachineApplicationHandle::invalid();
+        }
+        let mut application = StaticMachineApplication {
+            registration_operation: selected.symbol,
+            target: selected.path.into_vec().pop().unwrap_or_default(),
+            lexical_owner: owner,
+            binding_declaration: selected.symbol,
+            ..Default::default()
+        };
+        if let Some(authored) = selected.application {
+            application.lifetime_binding_declaration = selected.symbol;
+            if !authored.arguments.is_empty() {
+                application.arguments = self
+                    .static_machine_arguments
+                    .insert_many(authored.arguments);
+            }
+            if !authored.lifetime_arguments.is_empty() {
+                let bindings = lifetime_parameters.zip(authored.lifetime_arguments).map(
+                    |(parameter, argument)| StaticMachineLifetimeBinding {
+                        parameter,
+                        argument,
+                    },
+                );
+                application.lifetime_bindings =
+                    self.static_machine_lifetime_bindings.insert_many(bindings);
+            }
+        }
+        self.static_machine_applications.insert(application)
+    }
+
+    /// Retain the substituted arguments and the original declaration selections.
+    /// Lifetime bindings can be overwritten in place, so each application
+    /// needs its own span even when no lifetime was substituted.
+    pub fn retain_applied_static_machine_application(
+        &mut self,
+        original: StaticMachineApplicationHandle,
+        lexical_owner: SymbolHandle,
+        arguments: impl IntoIterator<Item = StaticMachineArgument>,
+    ) -> StaticMachineApplicationHandle {
+        let source = self.static_machine_applications.get(original);
+        let lifetime_bindings = snapshot_span(
+            &mut self.static_machine_lifetime_bindings,
+            source.lifetime_bindings,
+            |_| {},
+        );
+        let applied = StaticMachineApplication {
+            registration_operation: source.registration_operation,
+            target: source.target.clone(),
+            lexical_owner,
+            arguments: self.static_machine_arguments.insert_many(arguments),
+            binding_declaration: source.binding_declaration,
+            lifetime_binding_declaration: source.lifetime_binding_declaration,
+            lifetime_bindings,
+            ..Default::default()
+        };
+        self.static_machine_applications.insert(applied)
     }
 
     /// Fill an inferred argument tuple without losing the application's
@@ -417,24 +575,25 @@ impl ExpressionTable {
         &mut self,
         application: StaticMachineApplicationHandle,
     ) -> HandleSpan<StaticMachineBinding> {
-        let existing = self.static_machine_application_bindings(application);
-        if existing.is_empty() {
-            return HandleSpan::empty();
-        }
-        let mut bindings = existing.to_vec();
-        for binding in &mut bindings {
-            if let crate::source_state::static_applications::StaticMachineBindingValue::Machine(argument)
-            | crate::source_state::static_applications::StaticMachineBindingValue::Proof(
-                argument,
-            )
-            | crate::source_state::static_applications::StaticMachineBindingValue::Conformance(
-                argument,
-            ) = &mut binding.value
-            {
-                *argument = self.copy_static_argument_from_self(argument);
-            }
-        }
-        self.static_machine_bindings.insert_many(bindings)
+        let source = self.static_machine_application(application).bindings;
+        snapshot_span(
+            &mut self.static_machine_bindings,
+            source,
+            |binding| match &mut binding.value {
+                StaticMachineBindingValue::Machine(argument)
+                | StaticMachineBindingValue::Proof(argument)
+                | StaticMachineBindingValue::Conformance(argument) => {
+                    Self::copy_static_argument_members_in_place(
+                        &mut self.static_machine_arguments,
+                        None,
+                        argument,
+                    );
+                }
+                StaticMachineBindingValue::Type(_)
+                | StaticMachineBindingValue::Const(_)
+                | StaticMachineBindingValue::RuntimeValue { .. } => {}
+            },
+        )
     }
 
     pub fn static_machine_binding_snapshot(
@@ -546,29 +705,58 @@ impl ExpressionTable {
         declaration: SymbolHandle,
         bindings: &[StaticMachineLifetimeBinding],
     ) {
-        let entry = self.static_machine_applications.get_mut(application);
-        if entry.lifetime_binding_declaration != declaration {
-            entry.lifetime_binding_declaration = declaration;
-        }
-        let previous = entry.lifetime_bindings;
         if self
-            .static_machine_lifetime_bindings
-            .span_or_empty(previous)
-            == bindings
+            .static_machine_application(application)
+            .lifetime_binding_declaration
+            == declaration
+            && self.static_machine_application_lifetimes(application) == bindings
         {
             return;
         }
-        if previous.len() == bindings.len() {
-            self.static_machine_lifetime_bindings
-                .span_mut_or_empty(previous)
-                .clone_from_slice(bindings);
-        } else {
-            let bindings = self
-                .static_machine_lifetime_bindings
-                .insert_many(bindings.iter().cloned());
+        self.set_static_machine_application_lifetimes_from(
+            application,
+            declaration,
+            bindings.iter().cloned(),
+        );
+    }
+
+    /// Stream a validated group into its final span. Equal-length updates
+    /// reuse the application's own rows.
+    pub fn set_static_machine_application_lifetimes_from(
+        &mut self,
+        application: StaticMachineApplicationHandle,
+        declaration: SymbolHandle,
+        bindings: impl ExactSizeIterator<Item = StaticMachineLifetimeBinding>,
+    ) {
+        let entry = self.static_machine_applications.get(application);
+        let previous = entry.lifetime_bindings;
+        if previous.len() != bindings.len() {
+            let span = self.static_machine_lifetime_bindings.insert_many(bindings);
+            let entry = self.static_machine_applications.get_mut(application);
+            entry.lifetime_binding_declaration = declaration;
+            entry.lifetime_bindings = span;
+            return;
+        }
+        if entry.lifetime_binding_declaration != declaration {
             self.static_machine_applications
                 .get_mut(application)
-                .lifetime_bindings = bindings;
+                .lifetime_binding_declaration = declaration;
+        }
+        // A mutable span detaches its retained page. Scan the matching prefix
+        // before taking that borrow so unchanged groups stay shared.
+        let existing = self
+            .static_machine_lifetime_bindings
+            .span_or_empty(previous);
+        let mut bindings = bindings.enumerate();
+        if let Some((first, binding)) = bindings.find(|(slot, binding)| existing[*slot] != *binding)
+        {
+            let rows = self
+                .static_machine_lifetime_bindings
+                .span_mut_or_empty(previous);
+            rows[first] = binding;
+            for (slot, binding) in bindings {
+                rows[slot] = binding;
+            }
         }
     }
 
@@ -597,6 +785,142 @@ impl ExpressionTable {
     ) {
         if self.metadata(expression).pattern_component != component {
             self.metadata_mut(expression).pattern_component = component;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn named_callable_keeps_the_authored_selection_across_shared_page_appends() {
+        let mut symbols = SymbolTableBuilder::default();
+        let declaration = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("read"));
+        let mut table = ExpressionTable::default();
+        let arguments = ["Storage", "Element"].map(|name| StaticMachineArgument {
+            path: Box::new([Identifier::from(name)]),
+            ..Default::default()
+        });
+        let selection = StaticMachineArgument {
+            application: Some(Box::new(StaticSymbolApplication {
+                member: Handle::invalid(),
+                lifetime_arguments: Box::new([Identifier::from("input")]),
+                arguments: Box::new(arguments.clone()),
+            })),
+            ..Default::default()
+        };
+        let member = table.insert_static_member(selection.clone());
+        let snapshot = table.clone();
+        let binding = StaticMachineLifetimeBinding {
+            parameter: Identifier::from("storage"),
+            argument: Identifier::from("input"),
+        };
+        let retained = table.retain_named_machine_application(
+            member,
+            SymbolHandle::invalid(),
+            declaration,
+            Identifier::from("read"),
+            std::iter::once(binding.clone()),
+        );
+        assert_eq!(
+            table.static_machine_application_arguments(retained),
+            arguments
+        );
+        assert_eq!(
+            table.static_machine_application_lifetimes(retained),
+            [binding]
+        );
+        table.static_machine_application_arguments_mut(retained)[0].path = Box::default();
+        assert_eq!(table.static_member(member), Some(&selection));
+        assert_eq!(snapshot.static_member(member), Some(&selection));
+        assert_eq!(snapshot.static_machine_applications().count(), 0);
+    }
+
+    #[test]
+    fn pinned_call_lifetimes_leave_matching_pages_shared_and_reuse_changed_spans() {
+        let mut symbols = SymbolTableBuilder::default();
+        let declaration = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("read"));
+        let mut table = ExpressionTable::default();
+        let application =
+            table.retain_static_machine_application(declaration, Identifier::from("read"), &[]);
+        let binding = |name: &'static str| StaticMachineLifetimeBinding {
+            parameter: Identifier::from(name),
+            argument: Identifier::from(name),
+        };
+        let original = [binding("input"), binding("output"), binding("view")];
+        table.set_static_machine_application_lifetimes(application, declaration, &original);
+        let snapshot = table.clone();
+        let span = table
+            .static_machine_application(application)
+            .lifetime_bindings;
+        let applications_revision = table.static_machine_applications.revision();
+        let bindings_revision = table.static_machine_lifetime_bindings.revision();
+        table.set_static_machine_application_lifetimes_from(
+            application,
+            declaration,
+            original.iter().cloned(),
+        );
+        assert_eq!(
+            table.static_machine_applications.revision(),
+            applications_revision
+        );
+        assert_eq!(
+            table.static_machine_lifetime_bindings.revision(),
+            bindings_revision
+        );
+        let mut changed = original.clone();
+        changed[1].argument = Identifier::from("input");
+        changed[2].argument = Identifier::from("output");
+        table.set_static_machine_application_lifetimes_from(
+            application,
+            declaration,
+            changed.iter().cloned(),
+        );
+        assert_eq!(
+            table
+                .static_machine_application(application)
+                .lifetime_bindings,
+            span
+        );
+        assert_eq!(
+            table.static_machine_application_lifetimes(application),
+            changed
+        );
+        assert_eq!(
+            snapshot.static_machine_application_lifetimes(application),
+            original
+        );
+    }
+
+    #[test]
+    fn cleanup_arity_refusal_keeps_all_operand_arenas_empty() {
+        let mut symbols = SymbolTableBuilder::default();
+        let owner = symbols.insert_root(SymbolKind::Data, SymbolNameRef::Static("Lease"));
+        let release = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("release"));
+        let mut table = ExpressionTable::default();
+        let applied = StaticSymbolApplication {
+            member: Handle::invalid(),
+            arguments: Box::from([StaticMachineArgument::default()]),
+            lifetime_arguments: Box::from([Identifier::from("storage"), Identifier::from("view")]),
+        };
+        for application in [None, Some(Box::new(applied))] {
+            let selection = StaticMachineArgument {
+                symbol: release,
+                application,
+                ..Default::default()
+            };
+            let handle = table.retain_cleanup_application(
+                owner,
+                selection,
+                std::iter::once(Identifier::from("source")),
+            );
+            assert!(!handle.is_valid());
+            assert!(table.static_machine_applications.is_empty());
+            assert!(table.static_machine_arguments.is_empty());
+            assert!(table.static_machine_lifetime_bindings.is_empty());
         }
     }
 }

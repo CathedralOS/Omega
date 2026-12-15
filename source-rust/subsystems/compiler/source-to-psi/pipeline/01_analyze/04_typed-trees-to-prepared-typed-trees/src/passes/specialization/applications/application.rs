@@ -1,7 +1,7 @@
 //! Call-site dispatch, static application closing, and copied-nested receipts.
 
 use crate::source_state::TypedTrees;
-use crate::source_state::data::TypeParameterKind;
+use crate::source_state::data::{TypeParameter, TypeParameterKind};
 use crate::source_state::expression::StaticMachineArgument;
 use crate::source_state::references::StaticArgumentRole;
 use crate::source_state::static_applications::{
@@ -44,9 +44,10 @@ pub(super) fn serve(
     generated: &mut GeneratedMachines,
     index: &mut super::SpecializationIndex,
 ) -> Served<()> {
-    if let Site::MachineValue(expr) = site {
+    if let Site::MachineValue(expression) = site {
         let before = program.machines().len();
-        let handled = super::finite_families::specialize_machine_value(program, expr, generated)?;
+        let handled =
+            super::finite_families::specialize_machine_value(program, expression, generated)?;
         if program.machines().len() != before {
             index.mark_closed_requirements_dirty();
         }
@@ -133,13 +134,13 @@ pub(super) fn serve(
         && let Some(contract) = program.retained_static_machine_contract(applied.target)
     {
         let declaration = contract.signature().symbol;
-        let param_slice = program.state_signature_type_parameters(contract.signature());
-        let arg_slice = program
+        let parameters = program.state_signature_type_parameters(contract.signature());
+        let arguments = program
             .expression_table
             .static_machine_application_arguments(applied.application);
-        if !param_slice.is_empty() || !arg_slice.is_empty() {
-            let parameters = param_slice.to_vec();
-            let arguments = arg_slice.to_vec();
+        if !parameters.is_empty() || !arguments.is_empty() {
+            let parameters = parameters.to_vec();
+            let arguments = arguments.to_vec();
             return bind_callable_parameter(
                 program,
                 &applied,
@@ -157,15 +158,14 @@ pub(super) fn serve(
         if let Some((callee, _)) = entered
             && index.has_proof_parameter(program, callee)
             && let Some(machine) = program.machine_by_symbol(callee)
-            && let Some(proof) =
-                program
-                    .machine_callable_parameters(machine)
-                    .iter()
-                    .find(|parameter| {
-                        matches!(parameter.kind, TypeParameterKind::Proof { .. })
-                            && program.symbols.symbols().nodes().is_valid(parameter.symbol)
-                            && program.symbols.get(parameter.symbol).parent == machine.symbol
-                    })
+            && let Some(proof) = program
+                .machine_type_parameters(machine)
+                .iter()
+                .find(|parameter| {
+                    matches!(parameter.kind, TypeParameterKind::Proof { .. })
+                        && program.symbols.symbols().nodes().is_valid(parameter.symbol)
+                        && program.symbols.get(parameter.symbol).parent == machine.symbol
+                })
         {
             return Err(Stop::Rejected(format!(
                 "call to `{}` must explicitly supply the proof argument `{}`",
@@ -182,20 +182,7 @@ pub(super) fn serve(
     let Some((callee, names_state)) = entered else {
         return Ok(());
     };
-    let machine = program.machine_by_symbol(callee);
-    if machine.is_some_and(|machine| !machine_has_callable_parameters(machine))
-        && program
-            .executable_application_template(callee)
-            .map_err(Stop::Defect)?
-            .is_some()
-    {
-        let arguments = program
-            .expression_table
-            .static_machine_application_arguments(applied.application)
-            .to_vec();
-        return enter_generated(program, site, &applied, callee, &arguments);
-    }
-    let Some(machine) = machine else {
+    let Some(machine) = program.machine_by_symbol(callee) else {
         let mut arguments = program
             .expression_table
             .static_machine_application_arguments(applied.application)
@@ -211,11 +198,19 @@ pub(super) fn serve(
         return result;
     };
     if !machine_has_callable_parameters(machine) {
-        return Ok(());
+        if program
+            .executable_application_template(callee)
+            .map_err(Stop::Defect)?
+            .is_none()
+        {
+            return Ok(());
+        }
+        let arguments = program
+            .expression_table
+            .static_machine_application_arguments(applied.application)
+            .to_vec();
+        return enter_generated(program, site, &applied, callee, &arguments);
     }
-    // Its type and value parameters, then each implementation parameter
-    // its bounds declare: the order a call's static arguments are given in.
-    let parameters = program.machine_callable_parameters(machine);
     // A declaration query reads its actual type or callable operand; it
     // does not execute this generic declaration's placeholder body. Check
     // that ownership only for requests that would otherwise specialize.
@@ -226,33 +221,20 @@ pub(super) fn serve(
     {
         return Ok(());
     }
+    // Collect the callable parameters only for a specialization request.
+    let parameters = program.machine_callable_parameters(machine);
     let mut arguments = program
         .expression_table
         .static_machine_application_arguments(applied.application)
         .to_vec();
     if parameters.len() != arguments.len() {
-        let old_len = arguments.len();
-        arguments = remaining_arguments(program, callee, &arguments)?;
-        let dropped = old_len.saturating_sub(arguments.len());
-        if dropped > 0 {
-            let entry = program
-                .expression_table
-                .static_machine_application_mut(applied.application);
-            if !entry.forwarded_machine_binders.is_empty() {
-                let shifted = entry
-                    .forwarded_machine_binders
-                    .iter()
-                    .filter_map(|&(pos, sym)| {
-                        pos.checked_sub(u32::try_from(dropped).ok()?)
-                            .map(|new_pos| (new_pos, sym))
-                    })
-                    .collect::<Vec<_>>();
-                entry.forwarded_machine_binders = shifted.into_boxed_slice();
-            }
-        }
-        program
-            .expression_table
-            .set_static_machine_application_arguments(applied.application, &arguments);
+        arguments = remaining_arguments(
+            program,
+            callee,
+            &parameters,
+            &arguments,
+            applied.application,
+        )?;
         if let Some(call) = site.static_fields_mut(program) {
             *call.arguments = arguments.clone().into_boxed_slice();
         }
@@ -319,7 +301,7 @@ pub(super) fn serve(
 pub(super) fn specialize_application(
     program: &mut TypedTrees,
     callee: SymbolHandle,
-    parameters: &[crate::source_state::data::TypeParameter],
+    parameters: &[TypeParameter],
     application: StaticMachineApplicationHandle,
     arguments: &mut [StaticMachineArgument],
     generated: &mut GeneratedMachines,
@@ -338,12 +320,28 @@ pub(super) fn specialize_application(
 pub(super) fn specialize_application_with_mode(
     program: &mut TypedTrees,
     callee: SymbolHandle,
-    parameters: &[crate::source_state::data::TypeParameter],
+    parameters: &[TypeParameter],
     application: StaticMachineApplicationHandle,
     arguments: &mut [StaticMachineArgument],
     generated: &mut GeneratedMachines,
     allow_runtime_values: bool,
 ) -> Served<Option<(SymbolHandle, SymbolHandle)>> {
+    // Closing a callback can generate a machine and rewrite the retained
+    // arguments. Validate both tuples before processing even the first pair.
+    let table = &program.expression_table;
+    if !table.static_machine_application_is_valid(application) {
+        return Err(unserved("specialization lost its static application"));
+    }
+    if parameters.len() != arguments.len()
+        || table
+            .static_machine_application_arguments(application)
+            .len()
+            != arguments.len()
+    {
+        return Err(unserved(
+            "specialization needs one argument for each declared static parameter",
+        ));
+    }
     let mut open_callback = false;
     let mut any_argument_changed = false;
     for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
@@ -826,7 +824,13 @@ pub(super) fn close_machine_argument_with_owner(
     }
     let parameters = program.machine_callable_parameters(machine);
     let mut arguments = if parameters.len() != selected.arguments.len() {
-        remaining_arguments(program, callee, &selected.arguments)?
+        remaining_arguments(
+            program,
+            callee,
+            &parameters,
+            &selected.arguments,
+            StaticMachineApplicationHandle::invalid(),
+        )?
     } else {
         selected.arguments.to_vec()
     };
@@ -920,10 +924,14 @@ pub(super) fn close_machine_argument_with_owner(
 /// Authenticate those arguments against its actual selection before removing
 /// them from this new call. Its independent binders keep their own arguments;
 /// the two applications retain the complete context through their receipts.
-fn remaining_arguments(
+/// A direct call also retains forwarded machine binders. A callback supplies
+/// its own argument tuple and has no call application to update.
+pub(super) fn remaining_arguments(
     program: &mut TypedTrees,
     callee: SymbolHandle,
+    copied_parameters: &[TypeParameter],
     arguments: &[StaticMachineArgument],
+    call_application: StaticMachineApplicationHandle,
 ) -> Served<Vec<StaticMachineArgument>> {
     let (template, template_parameters, binding_application) = {
         let mut rows = program.machine_specializations.for_instance(callee);
@@ -949,9 +957,16 @@ fn remaining_arguments(
             "a nested application lost its complete source argument tuple",
         ));
     }
-    let application = program
-        .expression_table
-        .static_machine_application(binding_application);
+    let table = &program.expression_table;
+    if call_application.is_valid() && !table.static_machine_application_is_valid(call_application) {
+        return Err(unserved("a nested call lost its static application"));
+    }
+    if !table.static_machine_application_is_valid(binding_application) {
+        return Err(unserved(
+            "a nested application lost its enclosing declaration",
+        ));
+    }
+    let application = table.static_machine_application(binding_application);
     let (owner, _) = entered_machine(program, application.registration_operation).ok_or(
         unserved("a nested application lost its enclosing declaration"),
     )?;
@@ -973,14 +988,23 @@ fn remaining_arguments(
         ));
     }
     let enclosing = program.machine_callable_parameters(source);
-    let machine = program
-        .machine_by_symbol(callee)
-        .ok_or(unserved("a nested application lost its copied declaration"))?;
-    let copied_parameters = program.machine_callable_parameters(machine);
+    let symbols = program.symbols.symbols().nodes();
+    if original_parameters
+        .iter()
+        .chain(copied_parameters)
+        .any(|parameter| !symbols.is_valid(parameter.symbol))
+    {
+        return Err(unserved(
+            "a nested application has no argument for its binder",
+        ));
+    }
+    let order = distinct_binder_order(&original_parameters, |parameter| parameter.symbol)
+        .ok_or_else(|| unserved("a nested application repeats a source binder"))?;
     let enclosing_is_prefix = enclosing.len() <= original_parameters.len()
-        && enclosing.iter().zip(original_parameters.iter()).all(
-            |(enclosing_param, original_param)| enclosing_param.symbol == original_param.symbol,
-        );
+        && enclosing
+            .iter()
+            .zip(original_parameters.iter())
+            .all(|(enclosing, original)| enclosing.symbol == original.symbol);
     let suffix = if enclosing_is_prefix {
         &original_parameters[enclosing.len()..]
     } else {
@@ -994,30 +1018,7 @@ fn remaining_arguments(
             .all(|(parameter, original)| {
                 program.symbols.get(parameter.symbol).generated_from == original.symbol
             });
-    let original_strictly_sorted = original_parameters.len() <= 1
-        || original_parameters
-            .windows(2)
-            .all(|pair| symbol_order(pair[0].symbol) < symbol_order(pair[1].symbol));
-    let fast_duplicate_free = if original_strictly_sorted {
-        true
-    } else if copied_is_suffix && original_parameters.len() <= 8 {
-        let mut unique = true;
-        'dup: for i in 0..original_parameters.len() {
-            for j in (i + 1)..original_parameters.len() {
-                if original_parameters[i].symbol == original_parameters[j].symbol {
-                    unique = false;
-                    break 'dup;
-                }
-            }
-        }
-        if !unique {
-            return Err(unserved("a nested application repeats a source binder"));
-        }
-        true
-    } else {
-        false
-    };
-    if copied_is_suffix && fast_duplicate_free {
+    if copied_is_suffix {
         for (parameter, original) in copied_parameters.iter().zip(suffix.iter()) {
             if parameter.kind != original.kind || parameter.bounds != original.bounds {
                 return Err(unserved(
@@ -1032,44 +1033,65 @@ fn remaining_arguments(
             binding_application,
             &arguments[..enclosing.len()],
         )?;
-        return Ok(arguments[enclosing.len()..].to_vec());
-    }
-    let mut positions = original_parameters
-        .iter()
-        .enumerate()
-        .map(|(position, parameter)| (symbol_order(parameter.symbol), position))
-        .collect::<Vec<_>>();
-    if positions.len() > 1 && !positions.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        positions.sort_unstable_by_key(|(symbol, _)| *symbol);
-        if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(unserved("a nested application repeats a source binder"));
+        let remaining = &arguments[enclosing.len()..];
+        if call_application.is_valid() {
+            let table = &mut program.expression_table;
+            let entry = table.static_machine_application_mut(call_application);
+            if !entry.forwarded_machine_binders.is_empty() {
+                let prefix_length = u32::try_from(enclosing.len()).map_err(|_| {
+                    unserved("a captured prefix exceeds the argument position range")
+                })?;
+                let mut forwarded = std::mem::take(&mut entry.forwarded_machine_binders).into_vec();
+                forwarded.retain_mut(|(position, _)| {
+                    let Some(adjusted) = position.checked_sub(prefix_length) else {
+                        return false;
+                    };
+                    *position = adjusted;
+                    (adjusted as usize) < remaining.len()
+                });
+                entry.forwarded_machine_binders = forwarded.into_boxed_slice();
+            }
+            table.set_static_machine_application_arguments(call_application, remaining);
         }
+        return Ok(remaining.to_vec());
     }
     let position_for = |symbol| {
-        let key = symbol_order(symbol);
-        if positions.len() == 1 {
-            return (positions[0].0 == key)
-                .then_some(positions[0].1)
-                .ok_or_else(|| unserved("a nested application has no argument for its binder"));
-        }
-        positions
-            .binary_search_by_key(&key, |(symbol, _)| *symbol)
-            .map(|position| positions[position].1)
-            .map_err(|_| unserved("a nested application has no argument for its binder"))
+        order
+            .position(&original_parameters, |parameter| parameter.symbol, symbol)
+            .ok_or_else(|| unserved("a nested application has no argument for its binder"))
     };
-    let remaining = copied_parameters
-        .iter()
-        .map(|parameter| {
-            let position = position_for(program.symbols.get(parameter.symbol).generated_from)?;
-            let original = &original_parameters[position];
-            if parameter.kind != original.kind || parameter.bounds != original.bounds {
-                return Err(unserved(
-                    "a nested application changed its independent binder's properties",
-                ));
-            }
-            Ok(arguments[position].clone())
-        })
-        .collect::<Served<Vec<_>>>()?;
+    // Substitution records caller binders in ascending source argument order.
+    // Follow the exact same permutation as the arguments, including repeated
+    // uses of the same caller symbol at different positions.
+    let forwarded = if call_application.is_valid() {
+        program
+            .expression_table
+            .static_machine_application(call_application)
+            .forwarded_machine_binders
+            .as_ref()
+    } else {
+        &[]
+    };
+    let mut remapped = Vec::with_capacity(forwarded.len().min(copied_parameters.len()));
+    let mut remaining = Vec::with_capacity(copied_parameters.len());
+    for parameter in copied_parameters {
+        let position = position_for(program.symbols.get(parameter.symbol).generated_from)?;
+        let original = &original_parameters[position];
+        if parameter.kind != original.kind || parameter.bounds != original.bounds {
+            return Err(unserved(
+                "a nested application changed its independent binder's properties",
+            ));
+        }
+        if !forwarded.is_empty()
+            && let Ok(index) = forwarded
+                .binary_search_by_key(&position, |&(source_position, _)| source_position as usize)
+        {
+            let destination = u32::try_from(remaining.len())
+                .map_err(|_| unserved("a copied binder exceeds the argument position range"))?;
+            remapped.push((destination, forwarded[index].1));
+        }
+        remaining.push(arguments[position].clone());
+    }
     if enclosing_is_prefix {
         bound_arguments(
             program,
@@ -1092,6 +1114,13 @@ fn remaining_arguments(
             binding_application,
             &enclosing_arguments,
         )?;
+    }
+    if call_application.is_valid() {
+        let table = &mut program.expression_table;
+        table
+            .static_machine_application_mut(call_application)
+            .forwarded_machine_binders = remapped.into_boxed_slice();
+        table.set_static_machine_application_arguments(call_application, &remaining);
     }
     Ok(remaining)
 }
@@ -1184,11 +1213,72 @@ fn enter_generated(
 /// Capturing a binder preserves its declaration. Copying carrier and contract
 /// type references does not create another binder or another application.
 fn same_declared_binders<'a>(
-    left: impl Iterator<Item = &'a crate::source_state::data::TypeParameter>,
-    right: impl Iterator<Item = &'a crate::source_state::data::TypeParameter>,
+    parameters: impl ExactSizeIterator<Item = &'a TypeParameter>,
+    source: impl ExactSizeIterator<Item = &'a TypeParameter>,
 ) -> bool {
-    left.map(|parameter| parameter.symbol)
-        .eq(right.map(|parameter| parameter.symbol))
+    parameters.len() == source.len()
+        && parameters.zip(source).all(|(parameter, original)| {
+            parameter.symbol.is_valid() && parameter.symbol == original.symbol
+        })
+}
+
+enum BinderOrder {
+    Increasing,
+    ShortPermutation,
+    Indexed(Box<[usize]>),
+}
+
+impl BinderOrder {
+    fn position<Row>(
+        &self,
+        rows: &[Row],
+        symbol: impl Fn(&Row) -> SymbolHandle,
+        requested: SymbolHandle,
+    ) -> Option<usize> {
+        let key = symbol_order(requested);
+        match self {
+            Self::Increasing => rows
+                .binary_search_by_key(&key, |row| symbol_order(symbol(row)))
+                .ok(),
+            Self::ShortPermutation => rows.iter().position(|row| symbol(row) == requested),
+            Self::Indexed(positions) => positions
+                .binary_search_by_key(&key, |&position| symbol_order(symbol(&rows[position])))
+                .ok()
+                .map(|index| positions[index]),
+        }
+    }
+}
+
+// Reject repeated declarations before comparing values, even for positional
+// selections. Only long permutations need an index. Store positions alone.
+fn distinct_binder_order<Row>(
+    rows: &[Row],
+    symbol: impl Fn(&Row) -> SymbolHandle,
+) -> Option<BinderOrder> {
+    let key = |position: usize| symbol_order(symbol(&rows[position]));
+    if (1..rows.len()).all(|position| key(position - 1) < key(position)) {
+        return Some(BinderOrder::Increasing);
+    }
+    if rows.len() <= 8 {
+        for (position, row) in rows.iter().enumerate() {
+            if rows[..position]
+                .iter()
+                .any(|earlier| symbol(earlier) == symbol(row))
+            {
+                return None;
+            }
+        }
+        return Some(BinderOrder::ShortPermutation);
+    }
+    let mut positions = (0..rows.len()).collect::<Box<[_]>>();
+    positions.sort_unstable_by_key(|&position| key(position));
+    if positions
+        .windows(2)
+        .any(|pair| key(pair[0]) == key(pair[1]))
+    {
+        return None;
+    }
+    Some(BinderOrder::Indexed(positions))
 }
 
 /// Compare a requested tuple with the complete original selection, including
@@ -1196,8 +1286,8 @@ fn same_declared_binders<'a>(
 /// the caller separately authenticates its source association.
 pub(super) fn bound_arguments(
     program: &mut TypedTrees,
-    parameters: &[crate::source_state::data::TypeParameter],
-    source_parameters: &[crate::source_state::data::TypeParameter],
+    parameters: &[TypeParameter],
+    source_parameters: &[TypeParameter],
     selection: StaticMachineApplicationHandle,
     arguments: &[StaticMachineArgument],
 ) -> Served<Vec<Operand>> {
@@ -1212,6 +1302,11 @@ pub(super) fn bound_arguments(
         ));
     }
     let table = &program.expression_table;
+    if !table.static_machine_application_is_valid(selection) {
+        return Err(unserved(
+            "a captured selection has incomplete argument bindings",
+        ));
+    }
     let actual_arguments = table.static_machine_application_arguments(selection);
     let bindings = table.static_machine_application_bindings(selection);
     if actual_arguments.len() != bindings.len() || bindings.len() != source_parameters.len() {
@@ -1226,47 +1321,27 @@ pub(super) fn bound_arguments(
         .iter()
         .zip(source_parameters)
         .all(|(binding, parameter)| binding.parameter == parameter.symbol);
-    let selected = if positional {
-        None
-    } else {
-        let mut selected = bindings
-            .iter()
-            .enumerate()
-            .map(|(index, binding)| (symbol_order(binding.parameter), index))
-            .collect::<Vec<_>>();
-        if selected.len() > 1 && !selected.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-            selected.sort_unstable_by_key(|(symbol, _)| *symbol);
-            if selected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                return Err(unserved("a captured selection repeats a static binder"));
-            }
-        }
-        Some(selected)
-    };
-    let supplying_owner = program
-        .expression_table
-        .static_machine_application(selection)
-        .lexical_owner;
+    let repeated_binder = || unserved("a captured selection repeats a static binder");
+    let order =
+        distinct_binder_order(bindings, |binding| binding.parameter).ok_or_else(repeated_binder)?;
+    if !positional {
+        distinct_binder_order(parameters, |parameter| parameter.symbol)
+            .ok_or_else(repeated_binder)?;
+    }
+    let supplying_owner = table.static_machine_application(selection).lexical_owner;
     let mut operands = Vec::with_capacity(parameters.len());
     for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
-        let actual_index = match selected.as_deref() {
-            None => index,
-            Some([(single_key, single_index)]) => {
-                let key = symbol_order(parameter.symbol);
-                (*single_key == key)
-                    .then_some(*single_index)
-                    .ok_or_else(|| {
-                        unserved("a captured selection has no argument for the requested binder")
-                    })?
-            }
-            Some(selected) => {
-                let key = symbol_order(parameter.symbol);
-                let position = selected
-                    .binary_search_by_key(&key, |(symbol, _)| *symbol)
-                    .map_err(|_| {
-                        unserved("a captured selection has no argument for the requested binder")
-                    })?;
-                selected[position].1
-            }
+        let actual_index = if positional {
+            index
+        } else {
+            let bindings = program
+                .expression_table
+                .static_machine_application_bindings(selection);
+            order
+                .position(bindings, |binding| binding.parameter, parameter.symbol)
+                .ok_or_else(|| {
+                    unserved("a captured selection has no argument for the requested binder")
+                })?
         };
         let actual = program
             .expression_table
@@ -1276,7 +1351,10 @@ pub(super) fn bound_arguments(
             Operand::read_after(program, parameter, argument, supplying_owner, &operands)?;
         let existing =
             Operand::read_after(program, parameter, &actual, supplying_owner, &operands)?;
-        if operand.is_open(program) || operand.identity != existing.identity {
+        if operand.is_open(program)
+            || operand.identity != existing.identity
+            || existing.is_open(program)
+        {
             return Err(unserved(
                 "a captured static argument is open or differs from its selected value",
             ));

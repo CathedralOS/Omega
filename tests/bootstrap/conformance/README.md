@@ -12,13 +12,13 @@ Copy this directory with the winning chain. Run the checks from any working dire
 
 A route supplies the adapter for the interface it implements. The compiled routes also use these vectors in their differential checks. The sources in `omega/` exercise the bootstrap compiler through its existing entries. The Epsilon evaluator entry binds its packed source digest. The executable-gate controls use comma-separated Omega transition arms.
 
-The portable [program](omega/program.omg) calls `helper()` twice. It [explicitly discards](../../../wiki/spec/language/effects.md) the first result and returns the second. The [negative case](omega/implicit_discard.omg) preserves the original 180-byte source. The checker must reject the implicit discard at byte 143 and leave the tape empty. The diagnostic entry reports rejection as guest exit 1. OCREQ V1 has no [assigned refusal code](../../../wiki/spec/build/compiler_request.md) for this violation.
+The portable [program](omega/program.omg) calls `helper()` twice. It [explicitly discards](../../../wiki/spec/language/effects.md) the first result and returns the second. The [negative case](omega/values/implicit_discard.omg) preserves the original 180-byte source. The checker must reject the implicit discard at byte 143 and leave the tape empty. The diagnostic entry reports rejection as guest exit 1. OCREQ V1 has no [assigned refusal code](../../../wiki/spec/build/compiler_request.md) for this violation.
 
 From the repository root, run the positive case through the whole successor chain and check the original source through the diagnostic entry.
 
 ```sh
-timeout 1250 python3 tests/bootstrap/independent/successor_test.py --seconds 360 --omega < /dev/null
-timeout 16200 sh tests/bootstrap/interpreted/omega-executable/run.sh --diagnostic --source tests/bootstrap/conformance/omega/implicit_discard.omg --expect-compile 1 < /dev/null
+timeout 1250 python3 tests/bootstrap/independent/native/successor_test.py --seconds 360 --omega < /dev/null
+timeout 16200 sh tests/bootstrap/interpreted/omega-executable/run.sh --diagnostic --source tests/bootstrap/conformance/omega/values/implicit_discard.omg --expect-compile 1 < /dev/null
 ```
 
 The checks wait for each observation to finish. Supply `--timeout N` after the rung name to limit each observation to N seconds.

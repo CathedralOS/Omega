@@ -65,20 +65,30 @@ public machine scalar_bin_is_comparison(
 }
 
 // A shift's count keeps its own policy; the value selects the operation.
-// Returns `ARITH_NONE` when left and right policies conflict.
+// Returns `ARITH_NONE` when op/policies are invalid or left and right policies conflict.
 public machine scalar_bin_selected_policy(
     op: u8,
     left: u8,
     right: u8
 ) -> u8 {
-    match scalar_bin_is_shift(op) || right == |arith|::ARITH_EXACT || right == left {
-        true -> left,
+    match scalar_bin_is_valid(op) && |arith|::arith_is_valid(left) && |arith|::arith_is_valid(right) {
+        false -> |arith|::ARITH_NONE,
         _ ->
-            match left == |arith|::ARITH_EXACT {
-                true -> right,
-                _ -> |arith|::ARITH_NONE
+            match scalar_bin_is_shift(op) || right == |arith|::ARITH_EXACT || right == left {
+                true -> left,
+                _ ->
+                    match left == |arith|::ARITH_EXACT {
+                        true -> right,
+                        _ -> |arith|::ARITH_NONE
+                    }
             }
     }
+}
+
+machine operand_is_valid(
+    op: CoreIntegerOperand
+) -> bool {
+    |arith|::arith_is_valid(op.policy) && (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64
 }
 
 public machine core_int_operand_eq(
@@ -110,7 +120,7 @@ public machine core_int_op_select(
     left: CoreIntegerOperand,
     right: CoreIntegerOperand
 ) -> OptCoreIntegerOperatorSignature {
-    match scalar_bin_is_valid(operation) {
+    match scalar_bin_is_valid(operation) && operand_is_valid(left) && operand_is_valid(right) {
         false -> empty_opt_sig(),
         true ->
             match left.policy == |arith|::ARITH_EXACT && right.policy == |arith|::ARITH_EXACT {

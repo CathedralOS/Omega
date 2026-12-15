@@ -787,4 +787,120 @@ public machine test_integrity_error_modes(
         @bufs.up_carrier_proofs[0u64..0u64]
     );
     require_true(multi_no_prf.kind == |oft|::INTEGRITY_ERR_MISSING_MULTI_ORIGIN_PROOF_IDENTITY);
+
+    // Out-of-range ValueOrder bits (> 7u8) fail closed in entry_order_provenance_has_canonical_identity.
+    let bad_order_row: |oft|::EntryContractOrderProvenance = |oft|::entry_order_provenance_new(
+        @mutable bufs.encoder,
+        5u64,
+        1u64,
+        1u64,
+        2u64,
+        |oft|::clause_origin_requires(0u32),
+        sample_digest(4u8),
+        |vr|::ValueOrder { bits: 8u8 }
+    );
+    require_true(!|oft|::entry_order_provenance_has_canonical_identity(@mutable bufs.encoder, bad_order_row));
+
+    // Unknown SealedSiteOwner kind and unknown fact_family fail closed in verify_table_canonical_identities.
+    bufs.up_sealed_sites[0u64] = |oft|::SealedSiteFact {
+        machine_id: 5u64,
+        owner: |oft|::SealedSiteOwner { kind: 99u8, site_id: 1u64 },
+        obligation_id: 1u64,
+        accepted_fact: sample_digest(5u8),
+        fact_family: |ft|::FAMILY_ARITHMETIC_RANGE,
+        subject: |ft|::subject_ssa_value(1u64),
+        validity_scope: |ft|::scope_machine_entry()
+    };
+    let bad_owner_site: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+        @mutable bufs.encoder,
+        @bufs.up_entry_ranges[0u64..0u64],
+        @bufs.up_entry_orders[0u64..0u64],
+        @bufs.up_sealed_sites[0u64..1u64],
+        @bufs.up_carrier_entries[0u64..0u64],
+        @bufs.up_carrier_subjects[0u64..0u64],
+        @bufs.up_carrier_proofs[0u64..0u64]
+    );
+    require_true(bad_owner_site.kind == |oft|::INTEGRITY_ERR_INVALID_SEALED_SITE_FACT);
+
+    bufs.up_sealed_sites[0u64].owner = |oft|::sealed_owner_operation(1u64);
+    bufs.up_sealed_sites[0u64].fact_family = 99u8;
+    let bad_family_site: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+        @mutable bufs.encoder,
+        @bufs.up_entry_ranges[0u64..0u64],
+        @bufs.up_entry_orders[0u64..0u64],
+        @bufs.up_sealed_sites[0u64..1u64],
+        @bufs.up_carrier_entries[0u64..0u64],
+        @bufs.up_carrier_subjects[0u64..0u64],
+        @bufs.up_carrier_proofs[0u64..0u64]
+    );
+    require_true(bad_family_site.kind == |oft|::INTEGRITY_ERR_INVALID_SEALED_SITE_FACT);
+
+    // merge_carrier_origin_batches zeros all output counts when a later batch fails.
+    bufs.raw_subjects[0u64] = |ft|::subject_ssa_value(1u64);
+    bufs.pending_batches[0u64] = |oft|::PendingCarrierBatch {
+        machine_id: 5u64,
+        carrier: |oft|::physical_carrier_virtual_register(1u32),
+        subject_offset: 0u32,
+        subject_len: 1u32,
+        proof_offset: 0u32,
+        proof_len: 0u32
+    };
+    bufs.pending_batches[1u64] = |oft|::PendingCarrierBatch {
+        machine_id: 5u64,
+        carrier: |oft|::physical_carrier_virtual_register(2u32),
+        subject_offset: 99u32,
+        subject_len: 1u32,
+        proof_offset: 0u32,
+        proof_len: 0u32
+    };
+    let bad_merge: |oft|::CarrierMergeResult = |oft|::merge_carrier_origin_batches(
+        @mutable bufs.pending_batches[..],
+        2u64,
+        @bufs.raw_subjects[0u64..1u64],
+        @bufs.raw_proofs[0u64..0u64],
+        @mutable bufs.up_carrier_entries[..],
+        @mutable bufs.up_carrier_subjects[..],
+        @mutable bufs.up_carrier_proofs[..],
+        @mutable bufs.scratch_subjects[..],
+        @mutable bufs.scratch_proofs[..]
+    );
+    require_true(!bad_merge.ok && bad_merge.entry_count == 0u64 && bad_merge.subject_count == 0u64 && bad_merge.proof_count == 0u64);
+
+    // account_proved_value_ranges_boundary marks overflow on OOB carrier entry spans.
+    bufs.up_ranges.count = 0u64;
+    bufs.down_ranges.count = 0u64;
+    bufs.up_carrier_entries[0u64] = |oft|::PhysicalCarrierEntry {
+        machine_id: 5u64,
+        carrier: |oft|::physical_carrier_virtual_register(1u32),
+        subject_offset: 99u32,
+        subject_len: 1u32,
+        proof_offset: 0u32,
+        proof_len: 0u32
+    };
+    let bad_acc: |oft|::BoundaryAccountingSummary = |oft|::account_proved_value_ranges_boundary(
+        @mutable bufs.encoder,
+        @bufs.up_ranges,
+        @bufs.up_param_orders[0u64..0u64],
+        @bufs.up_sealed_orders[0u64..0u64],
+        @bufs.up_entry_ranges[0u64..0u64],
+        @bufs.up_entry_orders[0u64..0u64],
+        @bufs.up_sealed_sites[0u64..0u64],
+        @bufs.up_carrier_entries[0u64..1u64],
+        @bufs.up_carrier_subjects[0u64..0u64],
+        @bufs.up_carrier_proofs[0u64..0u64],
+        @bufs.down_ranges,
+        @bufs.down_param_orders[0u64..0u64],
+        @bufs.down_sealed_orders[0u64..0u64],
+        @bufs.down_entry_ranges[0u64..0u64],
+        @bufs.down_entry_orders[0u64..0u64],
+        @bufs.down_sealed_sites[0u64..0u64],
+        @bufs.down_carrier_entries[0u64..0u64],
+        @bufs.down_carrier_subjects[0u64..0u64],
+        @bufs.down_carrier_proofs[0u64..0u64],
+        |ft|::stage_boundary_new(|ft|::STAGE_NATIVE_ADMIT_00, |ft|::STAGE_NATIVE_TARGET_LOWER_04),
+        @mutable bufs.facts_buf[..],
+        @mutable bufs.members_buf[..],
+        @mutable bufs.uses_buf[..]
+    );
+    require_true(!bad_acc.ok && bad_acc.overflowed);
 }

@@ -737,6 +737,57 @@ fn a_retained_type_parameter_stays_open_and_keeps_its_selected_declaration() {
 }
 
 #[test]
+fn missing_proof_arguments_only_reject_the_declaring_machine() {
+    let Source {
+        mut program,
+        main,
+        relay,
+        forward,
+        ..
+    } = source();
+    let main_position = program
+        .machines()
+        .iter()
+        .position(|machine| machine.symbol == main)
+        .unwrap();
+    let site = super::call_sites(&program, main_position)[0];
+    let application = site.applied(&program).unwrap().application;
+    program
+        .expression_table
+        .set_static_machine_application_arguments(application, &[]);
+    *site.static_fields_mut(&mut program).unwrap().arguments = Box::default();
+    let parameter = program
+        .machine_by_symbol(relay.machine)
+        .unwrap()
+        .type_parameters
+        .start();
+    for symbol in [SymbolHandle::invalid(), forward.parameter, relay.parameter] {
+        program
+            .data_type_parameters
+            .mutate_handle(parameter, |declaration| {
+                declaration.symbol = symbol;
+                declaration.name = Identifier::generated("Step");
+                declaration.kind = TypeParameterKind::Proof {
+                    contract: Box::default(),
+                };
+            });
+        let mut index = super::SpecializationIndex::new(&program);
+        let result = super::serve(
+            &mut program,
+            site,
+            &mut super::GeneratedMachines::default(),
+            &mut index,
+        );
+        if symbol == relay.parameter {
+            assert!(matches!(result, Err(super::Stop::Rejected(reason))
+                if reason == "call to `relay` must explicitly supply the proof argument `Step`"));
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
+#[test]
 fn a_closed_type_application_enters_one_generated_machine_per_argument_tuple() {
     let Source {
         mut program,
@@ -1490,6 +1541,147 @@ fn an_independent_child_type_keeps_its_captured_prefix_and_own_application() {
 }
 
 #[test]
+fn nested_arguments_require_distinct_source_binders_and_a_live_receipt() {
+    let Source {
+        mut program,
+        nested,
+        relay,
+        byte,
+        boolean,
+        ..
+    } = source_with_child_telescope("relay", true, true);
+    let nested = nested.unwrap();
+    prepare(&mut program).unwrap();
+    let receipt = program
+        .machine_specializations
+        .iter()
+        .find(|receipt| receipt.template == nested.machine)
+        .unwrap();
+    let child = receipt.instance;
+    let enclosing = program
+        .expression_table
+        .static_machine_application_arguments(receipt.binding_application)[0]
+        .clone();
+    let independent = if enclosing.symbol == byte {
+        argument(boolean, "bool")
+    } else {
+        argument(byte, "u8")
+    };
+    let arguments = [enclosing, independent];
+    let original = program
+        .machine_by_symbol(nested.machine)
+        .unwrap()
+        .type_parameters;
+    let captured = original.start();
+    let own = original.handles().next_back().unwrap();
+    let enclosing_symbol = program.data_type_parameters.get(captured).symbol;
+    let copied = program.machine_callable_parameters(program.machine_by_symbol(child).unwrap());
+    let application = program.expression_table.retain_static_machine_application(
+        child,
+        Identifier::generated("nested"),
+        &arguments,
+    );
+    let forwarded = [(0, nested.parameter), (1, enclosing_symbol)];
+    program
+        .expression_table
+        .static_machine_application_mut(application)
+        .forwarded_machine_binders = Box::new(forwarded);
+    let trim = |program: &mut TypedTrees| {
+        super::application::remaining_arguments(program, child, &copied, &arguments, application)
+    };
+    assert_eq!(trim(&mut program).unwrap(), arguments[1..]);
+    let check_retained = |program: &TypedTrees, symbol| {
+        let table = &program.expression_table;
+        assert_eq!(
+            table.static_machine_application_arguments(application),
+            &arguments[1..]
+        );
+        assert_eq!(
+            table
+                .static_machine_application(application)
+                .forwarded_machine_binders
+                .as_ref(),
+            &[(0, symbol)]
+        );
+    };
+    check_retained(&program, enclosing_symbol);
+
+    // Keep the captured declaration intact while moving it behind the child's
+    // own binder in the source tuple. Its argument moves with it.
+    let captured_parameters = program
+        .machine_by_symbol(relay.machine)
+        .unwrap()
+        .type_parameters;
+    program.machine_specializations.edit(|receipts| {
+        receipts
+            .iter_mut()
+            .find(|receipt| receipt.instance == child)
+            .unwrap()
+            .template_parameters = captured_parameters;
+    });
+    program
+        .data_type_parameters
+        .mutate_handle(captured, |parameter| parameter.symbol = nested.parameter);
+    program
+        .data_type_parameters
+        .mutate_handle(own, |parameter| parameter.symbol = enclosing_symbol);
+    let reordered = [arguments[1].clone(), arguments[0].clone()];
+    program
+        .expression_table
+        .set_static_machine_application_arguments(application, &reordered);
+    program
+        .expression_table
+        .static_machine_application_mut(application)
+        .forwarded_machine_binders = Box::new(forwarded);
+    assert_eq!(
+        super::application::remaining_arguments(
+            &mut program,
+            child,
+            &copied,
+            &reordered,
+            application
+        )
+        .unwrap(),
+        arguments[1..]
+    );
+    check_retained(&program, nested.parameter);
+    assert!(trim(&mut program).is_err());
+    check_retained(&program, nested.parameter);
+    program
+        .data_type_parameters
+        .mutate_handle(captured, |parameter| parameter.symbol = enclosing_symbol);
+    for invalid in [enclosing_symbol, SymbolHandle::invalid()] {
+        program
+            .data_type_parameters
+            .mutate_handle(own, |parameter| parameter.symbol = invalid);
+        assert!(trim(&mut program).is_err());
+    }
+    let mut ungenerated = copied.clone();
+    ungenerated[0].symbol = nested.parameter;
+    assert!(
+        super::application::remaining_arguments(
+            &mut program,
+            child,
+            &ungenerated,
+            &arguments,
+            application
+        )
+        .is_err()
+    );
+    program
+        .data_type_parameters
+        .mutate_handle(own, |parameter| parameter.symbol = nested.parameter);
+    program.machine_specializations.edit(|receipts| {
+        receipts
+            .iter_mut()
+            .find(|receipt| receipt.instance == child)
+            .unwrap()
+            .binding_application = Default::default();
+    });
+    assert!(trim(&mut program).is_err());
+}
+
+#[test]
 fn an_unserved_child_telescope_leaves_the_whole_specialization_unwritten() {
     let Source {
         mut program,
@@ -1625,8 +1817,15 @@ fn an_existing_nested_copy_does_not_accept_another_argument_or_source_selection(
     }
 }
 
-#[test]
-fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
+fn captured_type_parameters<const COUNT: usize>(
+    names: [&'static str; COUNT],
+) -> (
+    TypedTrees,
+    SymbolHandle,
+    [TypeParameter; COUNT],
+    SymbolHandle,
+    SymbolHandle,
+) {
     let mut builder = SymbolTableBuilder::default();
     let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
     let declarations = builder.insert_children(
@@ -1642,24 +1841,77 @@ fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
     let owner = declarations.handle_at(2);
     let binders = builder.insert_children(
         owner,
-        [
-            (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
-            (SymbolKind::TypeParameter, SymbolNameRef::Static("Unused")),
-        ],
+        names.map(|name| (SymbolKind::TypeParameter, SymbolNameRef::Static(name))),
     );
-    let parameters = binders
-        .handles()
-        .zip(["T", "Unused"])
-        .map(|(symbol, name)| TypeParameter {
-            symbol,
-            name: Identifier::generated(name),
-            ..Default::default()
-        })
-        .collect::<Vec<_>>();
-    let mut program = TypedTrees {
+    let parameters = std::array::from_fn(|position| TypeParameter {
+        symbol: binders.handle_at(position as u32),
+        name: Identifier::generated(names[position]),
+        ..Default::default()
+    });
+    let program = TypedTrees {
         symbols: builder.finish(),
         ..Default::default()
     };
+    (program, owner, parameters, byte, boolean)
+}
+
+#[test]
+fn an_already_bound_tuple_preserves_a_long_permutation() {
+    use typed_trees::static_operand_binding::{Operand, bind};
+    let (mut program, owner, parameters, byte, boolean) = captured_type_parameters([
+        "Input", "Output", "Item", "Key", "Value", "Index", "Count", "Error", "Storage",
+    ]);
+    let arguments = parameters.each_ref().map(|parameter| {
+        if parameter.symbol == parameters[0].symbol {
+            argument(byte, "u8")
+        } else {
+            argument(boolean, "bool")
+        }
+    });
+    let mut retained = arguments.clone();
+    retained.rotate_left(3);
+    let application = program.expression_table.retain_static_machine_application(
+        owner,
+        Identifier::generated("owner"),
+        &retained,
+    );
+    let mut selected = parameters
+        .iter()
+        .zip(&arguments)
+        .map(|(parameter, argument)| {
+            Operand::read(&mut program, parameter, argument, owner).unwrap()
+        })
+        .collect::<Vec<_>>();
+    selected.rotate_left(3);
+    bind(&mut program, application, &selected).unwrap();
+    let matched = super::application::bound_arguments(
+        &mut program,
+        &parameters,
+        &parameters,
+        application,
+        &arguments,
+    )
+    .unwrap();
+    assert!(
+        matched
+            .iter()
+            .map(|operand| operand.parameter)
+            .eq(parameters.iter().map(|parameter| parameter.symbol))
+    );
+    program
+        .expression_table
+        .static_machine_application_bindings_mut(application)[0]
+        .parameter = parameters[0].symbol;
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &parameters, &parameters, application, &arguments),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured selection repeats a static binder"
+    ));
+}
+
+#[test]
+fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
+    let (mut program, owner, parameters, byte, boolean) =
+        captured_type_parameters(["Item", "Unused"]);
     let actual = [argument(byte, "u8"), argument(boolean, "bool")];
     let application = program.expression_table.retain_static_machine_application(
         owner,
@@ -1690,6 +1942,10 @@ fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
         )
         .is_ok()
     );
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &parameters, &parameters, Default::default(), &actual),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured selection has incomplete argument bindings"
+    ));
     let different_unused = [argument(byte, "u8"), argument(byte, "u8")];
     assert!(matches!(
         super::application::bound_arguments(
@@ -1700,6 +1956,64 @@ fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
             &different_unused
         ),
         Err(super::Stop::Unserved(reason)) if reason == "a captured static argument is open or differs from its selected value"
+    ));
+
+    // Each retained binding travels with its argument. Matching works in
+    // both directions even when only one tuple is in declaration order.
+    let reversed_parameters = [parameters[1].clone(), parameters[0].clone()];
+    let reversed_arguments = [actual[1].clone(), actual[0].clone()];
+    let reordered = super::application::bound_arguments(
+        &mut program,
+        &reversed_parameters,
+        &reversed_parameters,
+        application,
+        &reversed_arguments,
+    )
+    .unwrap();
+    assert!(reordered[0].identity == selected[1].identity);
+    assert!(reordered[1].identity == selected[0].identity);
+    program
+        .expression_table
+        .static_machine_application_bindings_mut(application)
+        .reverse();
+    program
+        .expression_table
+        .static_machine_application_arguments_mut(application)
+        .reverse();
+    let reordered = super::application::bound_arguments(
+        &mut program,
+        &parameters,
+        &parameters,
+        application,
+        &actual,
+    )
+    .unwrap();
+    assert!(reordered[0].identity == selected[0].identity);
+    assert!(reordered[1].identity == selected[1].identity);
+
+    let mut missing = reversed_parameters;
+    missing[0].symbol = SymbolHandle::invalid();
+    program
+        .expression_table
+        .static_machine_application_bindings_mut(application)[0]
+        .parameter = SymbolHandle::invalid();
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &missing, &missing, application, &reversed_arguments),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured static argument tuple does not match its declared binders"
+    ));
+
+    let repeated = [parameters[0].clone(), parameters[0].clone()];
+    program
+        .expression_table
+        .static_machine_application_bindings_mut(application)[0]
+        .parameter = parameters[0].symbol;
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &repeated, &repeated, application, &reversed_arguments),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured selection repeats a static binder"
+    ));
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &parameters, &parameters, application, &actual),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured selection repeats a static binder"
     ));
 }
 
@@ -3089,6 +3403,80 @@ fn nested_const_callback_applications_keep_their_values_in_the_selected_tuple() 
 }
 
 #[test]
+fn specialization_checks_the_complete_tuple_before_closing_callbacks() {
+    let mut source = source();
+    let consumer = callback_consumer(&mut source);
+    let program = &mut source.program;
+    let parameters =
+        program.machine_callable_parameters(program.machine_by_symbol(consumer.machine).unwrap());
+    let supplied = [
+        argument(source.byte, "u8"),
+        applied_callback(
+            program,
+            source.forward.state,
+            vec![argument(source.byte, "u8")],
+        ),
+        argument(source.boolean, "bool"),
+    ];
+    let machine_count = program.machines().len();
+    // The callback in the matching prefix would generate a machine if read.
+    for (argument_count, retained_count) in [(3, 3), (1, 1), (2, 1), (2, 3)] {
+        let retained = &supplied[..retained_count];
+        let application = program.expression_table.retain_static_machine_application(
+            consumer.machine,
+            Identifier::from("consume"),
+            retained,
+        );
+        program
+            .expression_table
+            .static_machine_application_mut(application)
+            .lexical_owner = source.main;
+        let mut arguments = supplied[..argument_count].to_vec();
+        let result = super::application::specialize_application(
+            program,
+            consumer.machine,
+            &parameters,
+            application,
+            &mut arguments,
+            &mut super::GeneratedMachines::default(),
+        );
+        assert_eq!(program.machines().len(), machine_count);
+        assert!(matches!(result, Err(super::Stop::Unserved(_))));
+        assert_eq!(arguments, supplied[..argument_count]);
+        let table = &program.expression_table;
+        assert_eq!(
+            table.static_machine_application_arguments(application),
+            retained
+        );
+        assert!(
+            table
+                .static_machine_application_bindings(application)
+                .is_empty()
+        );
+        assert!(
+            !table
+                .static_machine_application(application)
+                .binding_declaration
+                .is_valid()
+        );
+    }
+    let mut arguments = [supplied[0].clone(), supplied[1].clone()];
+    assert!(matches!(
+        super::application::specialize_application(
+            program,
+            consumer.machine,
+            &parameters,
+            Default::default(),
+            &mut arguments,
+            &mut super::GeneratedMachines::default(),
+        ),
+        Err(super::Stop::Unserved(_))
+    ));
+    assert_eq!(arguments, supplied[..2]);
+    assert_eq!(program.machines().len(), machine_count);
+}
+
+#[test]
 fn open_callback_applications_retain_the_whole_binding_tuple() {
     use super::GeneratedMachines;
     use super::application::specialize_application;
@@ -3244,11 +3632,636 @@ fn constructed_type_arguments_keep_their_supplying_binders_open() {
     }
 }
 
-/// `Index<Count + 1>` copied into `indexed` specialized at a value of
-/// `Count`, whose literal carries the parameter's type. At `3u8` the argument
-/// settles to `4`; at `255u8` it has no `u8` value, so the application is
-/// refused rather than settled at `256`. A `u128` value past every host
-/// `i128` stays exact, and an unbound `Count` leaves the argument as written.
+#[test]
+fn static_parameter_lookup_preserves_binding_order_and_generation() {
+    use super::substitution::{ParameterBindings, substitute_values};
+    use typed_trees::static_operand_binding::{Operand, Value};
+
+    let parameter = SymbolHandle::from_parts(20, 1);
+    let next_generation = SymbolHandle::from_parts(20, 2);
+    let binding = |symbol, closed: Option<bool>| Operand {
+        parameter: symbol,
+        identity: closed.map_or(super::Identity::Declaration(symbol), |value| {
+            super::Identity::Scalar(value.to_string())
+        }),
+        argument: argument(symbol, "Enabled"),
+        value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
+        closed_value: closed.map(Value::Boolean),
+    };
+    let ordered = [
+        binding(parameter, None),
+        binding(next_generation, Some(true)),
+    ];
+    let bindings = ParameterBindings::new(&ordered);
+    let invalid = SymbolHandle::invalid();
+    let partial = [binding(invalid, None), binding(parameter, Some(true))];
+    assert!(ParameterBindings::new(&partial[..1]).get(invalid).is_none());
+    assert!(ParameterBindings::new(&partial).get(invalid).is_none());
+    assert!(bindings.get(parameter).unwrap().closed_value.is_none());
+    assert!(bindings.get(SymbolHandle::from_parts(20, 3)).is_none());
+    let mut program = TypedTrees::default();
+    let current = name(&mut program, parameter, "Enabled");
+    let replacement = name(&mut program, next_generation, "Enabled");
+    substitute_values(&mut program, 1, &bindings).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(current),
+        ExpressionNode::Name(_)
+    ));
+    assert!(matches!(
+        program.expression_table.expression(replacement),
+        ExpressionNode::Boolean(true)
+    ));
+
+    let mut repeated = [binding(parameter, None), binding(parameter, Some(false))];
+    substitute_values(&mut program, 1, &ParameterBindings::new(&repeated)).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(current),
+        ExpressionNode::Name(_)
+    ));
+    repeated.reverse();
+    substitute_values(&mut program, 1, &ParameterBindings::new(&repeated)).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(current),
+        ExpressionNode::Boolean(false)
+    ));
+}
+
+#[test]
+fn closed_overload_requires_a_formal_symbol_except_for_the_reserved_result() {
+    let mut builder = SymbolTableBuilder::new();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let caller = builder
+        .insert_children(
+            root,
+            builtin_type_symbols()
+                .into_iter()
+                .chain([(SymbolKind::Machine, SymbolNameRef::Static("caller"))]),
+        )
+        .handle_at(BUILTIN_TYPE_COUNT as u32);
+    let children = builder.insert_children(
+        caller,
+        [
+            (SymbolKind::State, SymbolNameRef::Static("entry")),
+            (SymbolKind::Machine, SymbolNameRef::Static("transform")),
+            (SymbolKind::Machine, SymbolNameRef::Static("transform")),
+        ],
+    );
+    let caller_state = children.handle_at(0);
+    let transform = children.handle_at(1);
+    let alternate = children.handle_at(2);
+    let inputs = builder.insert_children(
+        caller_state,
+        [
+            (SymbolKind::Parameter, SymbolNameRef::Static("input")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("untyped")),
+        ],
+    );
+    let input = inputs.handle_at(0);
+    let untyped = inputs.handle_at(1);
+    let [transform_state, alternate_state] = [transform, alternate].map(|machine| {
+        builder
+            .insert_children(
+                machine,
+                [(SymbolKind::State, SymbolNameRef::Static("entry"))],
+            )
+            .handle_at(0)
+    });
+    let mut program = TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    let byte = program
+        .symbols
+        .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(8)))
+        .unwrap();
+    let byte_type = named(&mut program, byte, "u8");
+    let formal = |symbol| StateParameter {
+        symbol,
+        type_reference: byte_type,
+        ..Default::default()
+    };
+    let parameters = program.state_parameters.insert_many([
+        formal(SymbolHandle::invalid()),
+        formal(input),
+        StateParameter {
+            symbol: untyped,
+            ..Default::default()
+        },
+    ]);
+    push_machine(
+        &mut program,
+        caller,
+        "caller",
+        HandleSpan::empty(),
+        HandleSpan::empty(),
+        State {
+            symbol: caller_state,
+            parameters,
+            return_type: byte_type,
+            ..Default::default()
+        },
+    );
+    let parameters = program
+        .state_parameters
+        .insert_many([formal(SymbolHandle::invalid())]);
+    let alternate_parameters = program
+        .state_parameters
+        .insert_many([StateParameter::default()]);
+    for (machine, state, parameters) in [
+        (transform, transform_state, parameters),
+        (alternate, alternate_state, alternate_parameters),
+    ] {
+        push_machine(
+            &mut program,
+            machine,
+            "transform",
+            HandleSpan::empty(),
+            HandleSpan::empty(),
+            State {
+                symbol: state,
+                parameters,
+                ..Default::default()
+            },
+        );
+    }
+
+    let unresolved = name(&mut program, SymbolHandle::invalid(), "missing");
+    let missing_type = name(&mut program, untyped, "untyped");
+    let argument = name(&mut program, input, "input");
+    let result = name(&mut program, SymbolHandle::invalid(), "result");
+    let table = &mut program.expression_table;
+    let ExpressionNode::Name(path) = table.expression_mut(result) else {
+        unreachable!()
+    };
+    path.reserved_result_of = caller;
+    let transform_call = |program: &mut TypedTrees, operand| {
+        let table = &mut program.expression_table;
+        let arguments = table.insert_expression_handles([operand]);
+        table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            target: Identifier::generated("transform"),
+            arguments,
+            ..Default::default()
+        })))
+    };
+    let start = table.expression_count() + 1;
+    let [missing_call, untyped_call, input_call, result_call] =
+        [unresolved, missing_type, argument, result]
+            .map(|operand| transform_call(&mut program, operand));
+    super::substitution::select_closed_overloads(&mut program, start, caller, caller).unwrap();
+    let target = |handle| {
+        program
+            .expression_table
+            .call_node(handle)
+            .unwrap()
+            .target_symbol
+    };
+    assert_eq!(target(input_call), transform);
+    assert_eq!(target(result_call), transform);
+    assert!(!target(missing_call).is_valid());
+    assert!(!target(untyped_call).is_valid());
+
+    // Once both signatures match, a fresh call has no unique target.
+    program
+        .state_parameters
+        .get_mut(alternate_parameters.handle_at(0))
+        .type_reference = byte_type;
+    let start = program.expression_table.expression_count() + 1;
+    let ambiguous = transform_call(&mut program, argument);
+    super::substitution::select_closed_overloads(&mut program, start, caller, caller).unwrap();
+    assert!(
+        !program
+            .expression_table
+            .call_node(ambiguous)
+            .unwrap()
+            .target_symbol
+            .is_valid()
+    );
+}
+
+#[test]
+fn forwarded_machine_binders_keep_original_positions_and_ignore_invalid_symbols() {
+    use crate::source_state::CopiedCallableBody;
+    use typed_trees::static_operand_binding::Operand;
+
+    let mut program = TypedTrees::default();
+    let holder = SymbolHandle::from_parts(10, 1);
+    let parameter = SymbolHandle::from_parts(20, 1);
+    let unrelated = SymbolHandle::from_parts(20, 2);
+    let selected = SymbolHandle::from_parts(30, 1);
+    let machine_binding = |parameter, machine| Operand {
+        parameter,
+        identity: super::Identity::Declaration(machine),
+        argument: argument(machine, "transform"),
+        value: StaticMachineBindingValue::Machine(argument(machine, "transform")),
+        closed_value: None,
+    };
+    let operands = [
+        machine_binding(parameter, selected),
+        machine_binding(SymbolHandle::invalid(), holder),
+        machine_binding(parameter, holder),
+    ];
+    let arguments = [
+        argument(parameter, "Transform"),
+        StaticMachineArgument::default(),
+        argument(unrelated, "Unrelated"),
+        argument(parameter, "Transform"),
+    ];
+    let table = &mut program.expression_table;
+    let application = table.retain_static_machine_application(
+        parameter,
+        Identifier::generated("Transform"),
+        &arguments,
+    );
+    let first_expression = table.expression_count() + 1;
+    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        target_symbol: parameter,
+        authored_machine_application: application,
+        machine_arguments: Box::new(arguments),
+        ..Default::default()
+    })));
+    let body = CopiedCallableBody {
+        first_expression,
+        expression_count: 1,
+        statements: Vec::new(),
+    };
+    let bindings = super::substitution::ParameterBindings::new(&operands);
+    super::substitution::substitute_arguments(&mut program, &body, holder, &bindings, &[]).unwrap();
+    let table = &program.expression_table;
+    let entry = table.static_machine_application(application);
+    assert_eq!(
+        entry.forwarded_machine_binders.as_ref(),
+        &[(0, parameter), (3, parameter)]
+    );
+    let call = table.call_node(call).unwrap();
+    assert_eq!(call.target_symbol, selected);
+    assert_eq!(call.static_machine_parameter, parameter);
+    assert_eq!(entry.registration_operation, selected);
+    let replaced = table.static_machine_application_arguments(application);
+    assert_eq!(replaced, call.machine_arguments.as_ref());
+    assert_eq!(replaced[0].symbol, selected);
+    assert!(!replaced[1].symbol.is_valid());
+    assert_eq!(replaced[2].symbol, unrelated);
+    assert_eq!(replaced[3].symbol, selected);
+}
+
+#[test]
+fn requirement_dispatch_respects_the_copied_range_and_first_valid_selection() {
+    use super::requirements::Selection;
+    use crate::source_state::{CopiedCallableBody, StaticRequirementDispatch};
+
+    let mut program = TypedTrees::default();
+    let placeholder = SymbolHandle::from_parts(10, 1);
+    let realization = SymbolHandle::from_parts(20, 1);
+    let selection = |placeholder, realization_state| Selection {
+        placeholder,
+        dispatch: StaticRequirementDispatch {
+            realization_state,
+            requirement: SymbolHandle::from_parts(30, 1),
+            ..Default::default()
+        },
+    };
+    let selections = [
+        selection(placeholder, realization),
+        selection(placeholder, SymbolHandle::from_parts(21, 1)),
+        selection(SymbolHandle::invalid(), realization),
+    ];
+    let table = &mut program.expression_table;
+    let receiver = table.insert(ExpressionNode::Boolean(true));
+    let call = |target_symbol| {
+        ExpressionNode::Call(Box::new(TableCallExpression {
+            target_symbol,
+            receiver,
+            ..Default::default()
+        }))
+    };
+    let first_expression = table.expression_count() + 1;
+    let hidden = table.insert(call(placeholder));
+    let selected = table.insert(call(placeholder));
+    let unresolved = table.insert(call(SymbolHandle::invalid()));
+    let expression_count = table.expression_count() + 1 - first_expression;
+    let next_body = table.insert(call(placeholder));
+    table.retain_expression_roots(|_, handle| handle != hidden);
+    assert!(
+        table
+            .iter_expressions_in_range(first_expression, expression_count)
+            .map(|(handle, _)| handle)
+            .eq([selected, unresolved])
+    );
+    let statement = program
+        .statement_table
+        .insert(StatementNode::Call(Box::new(TableCall {
+            target_symbol: placeholder,
+            receiver_root_symbol: placeholder,
+            receiver_symbol: placeholder,
+            ..Default::default()
+        })));
+    let body = CopiedCallableBody {
+        first_expression,
+        expression_count,
+        statements: vec![statement],
+    };
+    super::substitution::select_requirements(&mut program, &body, &selections);
+
+    let table = &program.expression_table;
+    let expression = table.call_node(selected).unwrap();
+    assert_eq!(expression.target_symbol, realization);
+    assert!(!expression.receiver.is_valid());
+    assert_eq!(
+        expression.static_requirement_dispatch.as_ref(),
+        Some(&selections[0].dispatch)
+    );
+    let statement = program
+        .statement_table
+        .statement(statement)
+        .as_call()
+        .unwrap();
+    assert_eq!(statement.target_symbol, realization);
+    assert!(!statement.receiver_root_symbol.is_valid() && !statement.receiver_symbol.is_valid());
+    assert_eq!(
+        statement.static_requirement_dispatch,
+        expression.static_requirement_dispatch
+    );
+    for handle in [hidden, unresolved, next_body] {
+        let untouched = table.call_node(handle).unwrap();
+        assert_eq!(untouched.receiver, receiver);
+        assert!(untouched.static_requirement_dispatch.is_none());
+    }
+}
+
+#[test]
+fn width_substitution_rejects_the_batch_before_installing_any_carrier() {
+    use super::substitution::substitute_widths;
+    use numeric_literals::IntegerLiteral;
+    use numerics::integer_carrier::IntegerSign;
+    use typed_trees::static_operand_binding::{Operand, Value};
+
+    let mut builder = SymbolTableBuilder::new();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let declarations = builder.insert_children(
+        root,
+        builtin_type_symbols().into_iter().chain([
+            (SymbolKind::TypeParameter, SymbolNameRef::Static("Bits")),
+            (SymbolKind::TypeParameter, SymbolNameRef::Static("Shift")),
+        ]),
+    );
+    let bits = declarations.handle_at(BUILTIN_TYPE_COUNT as u32);
+    let shift = declarations.handle_at(BUILTIN_TYPE_COUNT as u32 + 1);
+    let mut program = TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    program.symbols.install_integer_families();
+    let unsigned = program
+        .symbols
+        .integer_family_symbol(IntegerSign::Unsigned)
+        .unwrap();
+    let signed = program
+        .symbols
+        .integer_family_symbol(IntegerSign::Signed)
+        .unwrap();
+    // The copied signature already has the const reference for Bits.
+    let width = program
+        .expression_table
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(13)));
+    let bits_argument = program
+        .type_reference_table
+        .insert(TypeReferenceNode::ConstExpression(width));
+    let shift_argument = named(&mut program, shift, "Shift");
+    let table = &mut program.type_reference_table;
+    let start = table.type_reference_count();
+    let mut family = |base_symbol, spelling, argument| {
+        let arguments = table.insert_type_reference_handles([argument]);
+        table.insert(TypeReferenceNode::Generic {
+            base_symbol,
+            base_name: Identifier::generated(spelling),
+            lifetime_arguments: Vec::new(),
+            arguments,
+        })
+    };
+    let payload = family(unsigned, "u", bits_argument);
+    let offset = family(signed, "i", shift_argument);
+    let count = table.type_reference_count();
+    let operand = |parameter, spelling, width: i64| Operand {
+        parameter,
+        identity: super::Identity::Scalar(width.to_string()),
+        argument: argument(parameter, spelling),
+        value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
+        closed_value: Some(Value::Integer(IntegerLiteral::from_value(width))),
+    };
+    let mut operands = [operand(bits, "Bits", 13), operand(shift, "Shift", 0)];
+    operands[0].value = StaticMachineBindingValue::Const(bits_argument);
+    assert!(matches!(substitute_widths(&mut program, start, &operands),
+        Err(super::Stop::Rejected(reason)) if reason.contains("i<Shift>")));
+    assert_eq!(program.type_reference_table.type_reference_count(), count);
+    assert!(
+        program
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(13)))
+            .is_none()
+    );
+    for handle in [payload, offset] {
+        assert!(matches!(
+            program.type_reference_table.type_reference(handle),
+            TypeReferenceNode::Generic { .. }
+        ));
+    }
+
+    operands[1] = operand(shift, "Shift", 1);
+    substitute_widths(&mut program, start, &operands).unwrap();
+    let table = &program.type_reference_table;
+    for (handle, family, argument, carrier) in [
+        (payload, unsigned, bits_argument, FixedInteger::unsigned(13)),
+        (offset, signed, shift_argument, FixedInteger::signed(1)),
+    ] {
+        assert_eq!(
+            table.integer_family_argument(handle),
+            Some((family, argument))
+        );
+        assert!(
+            matches!(table.type_reference(handle), TypeReferenceNode::Named { symbol, .. }
+            if Some(*symbol) == program.symbols.builtin_atom_symbol(BuiltinTypeAtom::Integer(carrier)))
+        );
+    }
+}
+
+#[test]
+fn literal_projection_respects_selection_and_follows_earlier_values() {
+    use super::substitution::{ParameterBindings, substitute_values};
+    use crate::source_state::expression::{
+        CollectionMeasure, MemberSelection, TableIndexedExpression, TableMemberExpression,
+        TableStructLiteral, TableStructLiteralField,
+    };
+    use numeric_literals::IntegerLiteral;
+    use typed_trees::static_operand_binding::{Operand, Value};
+
+    let mut program = TypedTrees::default();
+    let table = &mut program.expression_table;
+    let parameter = SymbolHandle::from_parts(10, 1);
+    let operands = [Operand {
+        parameter,
+        identity: super::Identity::Scalar("true".into()),
+        argument: argument(parameter, "Enabled"),
+        value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
+        closed_value: Some(Value::Boolean(true)),
+    }];
+    let bindings = ParameterBindings::new(&operands);
+    let value = table.insert(ExpressionNode::Boolean(true));
+    let elements = table.insert_expression_handles([value]);
+    let collection = table.insert(ExpressionNode::ArrayLiteral(elements));
+    let index = table.insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let earlier = table.insert(ExpressionNode::Indexed(TableIndexedExpression {
+        collection,
+        index,
+    }));
+    let field = SymbolHandle::from_parts(20, 1);
+    let fields = table.insert_struct_fields([TableStructLiteralField {
+        name: Identifier::generated("length"),
+        field_symbol: field,
+        value: earlier,
+    }]);
+    let receiver = table.insert(ExpressionNode::StructLiteral(TableStructLiteral {
+        fields,
+        ..Default::default()
+    }));
+    let member = |selection, spelling| {
+        ExpressionNode::Member(TableMemberExpression {
+            receiver,
+            selection,
+            member: Identifier::generated(spelling),
+            case_variant: None,
+        })
+    };
+    let start = table.expression_count() + 1;
+    let selected = table.insert(member(MemberSelection::Field(field), "diagnostic"));
+    substitute_values(&mut program, start, &bindings).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(selected),
+        ExpressionNode::Boolean(true)
+    ));
+    assert!(matches!(
+        program.expression_table.expression(earlier),
+        ExpressionNode::Indexed(_)
+    ));
+
+    let table = &mut program.expression_table;
+    let start = table.expression_count() + 1;
+    let unresolved = table.insert(member(MemberSelection::Unresolved, "length"));
+    let unrelated = [
+        MemberSelection::Field(SymbolHandle::from_parts(20, 2)),
+        MemberSelection::Field(SymbolHandle::invalid()),
+        MemberSelection::CollectionMeasure(CollectionMeasure::Length),
+    ]
+    .map(|selection| table.insert(member(selection, "length")));
+    substitute_values(&mut program, start, &bindings).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(unresolved),
+        ExpressionNode::Boolean(true)
+    ));
+    for handle in unrelated {
+        assert!(matches!(
+            program.expression_table.expression(handle),
+            ExpressionNode::Member(_)
+        ));
+    }
+}
+
+#[test]
+fn aggregate_substitution_preserves_the_original_until_every_element_resolves() {
+    use super::substitution::substituted_const_aggregate;
+    use crate::source_state::expression::{TableStructLiteral, TableStructLiteralField};
+    use typed_trees::static_operand_binding::{Operand, Value};
+
+    let mut program = TypedTrees::default();
+    let binding = |slot, spelling, flag: bool| {
+        let parameter = SymbolHandle::from_parts(slot, 1);
+        Operand {
+            parameter,
+            argument: argument(parameter, spelling),
+            identity: super::Identity::Scalar(flag.to_string()),
+            value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
+            closed_value: Some(Value::Boolean(flag)),
+        }
+    };
+    let operands = [binding(10, "Enabled", true), binding(20, "Visible", false)];
+    let enabled = name(&mut program, operands[0].parameter, "Enabled");
+    let visible = name(&mut program, operands[1].parameter, "Visible");
+    let fields = program.expression_table.insert_struct_fields([
+        TableStructLiteralField {
+            name: Identifier::generated("enabled"),
+            value: enabled,
+            ..Default::default()
+        },
+        TableStructLiteralField {
+            name: Identifier::generated("visible"),
+            value: visible,
+            ..Default::default()
+        },
+    ]);
+    let record = program
+        .expression_table
+        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+            fields,
+            ..Default::default()
+        }));
+    let elements = program
+        .expression_table
+        .insert_expression_handles([enabled, visible]);
+    let array = program
+        .expression_table
+        .insert(ExpressionNode::ArrayLiteral(elements));
+
+    for aggregate in [record, array] {
+        assert!(
+            substituted_const_aggregate(&mut program, aggregate, &operands[..1])
+                .unwrap()
+                .is_none()
+        );
+        let folded = substituted_const_aggregate(&mut program, aggregate, &operands)
+            .unwrap()
+            .unwrap();
+        let table = &program.expression_table;
+        let values = match table.expression(folded) {
+            ExpressionNode::StructLiteral(literal) if aggregate == record => {
+                let fields = table.struct_fields(literal.fields);
+                assert_eq!(fields[0].name.as_str(), "enabled");
+                assert_eq!(fields[1].name.as_str(), "visible");
+                [fields[0].value, fields[1].value]
+            }
+            ExpressionNode::ArrayLiteral(span) if aggregate == array => {
+                table.expression_handles(*span).try_into().unwrap()
+            }
+            _ => panic!("folding changed the aggregate kind"),
+        };
+        assert!(matches!(
+            table.expression(values[0]),
+            ExpressionNode::Boolean(true)
+        ));
+        assert!(matches!(
+            table.expression(values[1]),
+            ExpressionNode::Boolean(false)
+        ));
+        assert!(
+            substituted_const_aggregate(&mut program, folded, &operands)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(
+        program.expression_table.struct_fields(fields)[0].value,
+        enabled
+    );
+    assert_eq!(
+        program.expression_table.struct_fields(fields)[1].value,
+        visible
+    );
+    assert_eq!(
+        program.expression_table.expression_handles(elements),
+        [enabled, visible]
+    );
+}
+
+/// `Index<Count + 1>` settles to `4` at `3u8` and overflows at `255u8`.
+/// A wide `u128` stays exact and an unbound `Count` leaves the argument open.
 #[test]
 fn a_substituted_const_expression_is_exact_in_its_parameter_type() {
     use crate::source_state::expression::{BinaryOperator, TableBinaryExpression};

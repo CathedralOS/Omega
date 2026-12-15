@@ -1,1 +1,0 @@
-machine main() -> u8 { 42 }

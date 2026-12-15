@@ -171,6 +171,7 @@ fn lower_symbol_resolved_trees_with_tables(
             Some(crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation),
         admits_contract_policy_operators: false,
         local_types: Default::default(),
+        pending_type_parameters: Vec::new(),
         pending_blocks: Vec::new(),
         block_captures: Vec::new(),
         pending_case_pattern_fields: std::collections::VecDeque::new(),
@@ -1139,6 +1140,8 @@ pub(crate) struct Lowerer<'source> {
     pub(crate) admits_contract_policy_operators: bool,
     /// The enclosing state’s published parameter and local types.
     pub(crate) local_types: crate::expressions::statement::LocalTypes,
+    /// Active declaration and nested signature parameters awaiting publication.
+    pub(crate) pending_type_parameters: Vec<crate::source_state::data::TypeParameter>,
     /// Blocks an expression lowering produced whose statements the enclosing
     /// statement's lowering still owes (`statement::complete_blocks`).
     pub(crate) pending_blocks: Vec<PendingBlock>,

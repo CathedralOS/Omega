@@ -6,6 +6,8 @@
     - single-pass streaming evidence requirement namespace validation and bound lookup.
 */
 
+use {symbol_table}/storage.omg;
+
 public const INVALID_U64: u64 = 18446744073709551615u64;
 
 public const TYPE_OTHER: u8 = 0u8;
@@ -181,11 +183,6 @@ public machine resolve_data_application(
     }
 }
 
-public data SymbolNode [copy] {
-    kind: u8;
-    parent: u64;
-}
-
 public data EvidenceChildResult [copy] {
     status: u8;
     ordinal: u64;
@@ -197,7 +194,7 @@ public data EvidenceChildResult [copy] {
     in a single pass without collecting a Vec.
 */
 machine scan_evidence_children_loop(
-    symbols: @[SymbolNode],
+    symbol_kinds: @[u8],
     child_ids: @[u64],
     target: u64,
     idx: u64,
@@ -213,15 +210,15 @@ machine scan_evidence_children_loop(
                 false -> EvidenceChildResult { status: EV_OK, ordinal: found_ordinal }
             },
         true -> {
-            let cid: u64 = child_ids[idx];
-            match cid < symbols.length && symbols[cid].kind == SYM_STATE {
+            let child_index: u64 = child_ids[idx];
+            match child_index < symbol_kinds.length && symbol_kinds[child_index] == SYM_STATE {
                 false -> EvidenceChildResult { status: EV_ERR_NAMESPACE_MISMATCH, ordinal: INVALID_U64 },
                 true -> {
-                    let next_ord: u64 = match cid == target {
+                    let next_ord: u64 = match child_index == target {
                         true -> idx,
                         false -> found_ordinal
                     };
-                    scan_evidence_children_loop(symbols, child_ids, target, idx + 1u64, next_ord)
+                    scan_evidence_children_loop(symbol_kinds, child_ids, target, idx + 1u64, next_ord)
                 }
             }
         }
@@ -229,14 +226,14 @@ machine scan_evidence_children_loop(
 }
 
 public machine resolve_evidence_child_ordinal(
-    symbols: @[SymbolNode],
+    symbol_kinds: @[u8],
     child_ids: @[u64],
     expected_req_count: u64,
     target: u64
 ) -> EvidenceChildResult {
     match child_ids.length != expected_req_count {
         true -> EvidenceChildResult { status: EV_ERR_NAMESPACE_MISMATCH, ordinal: INVALID_U64 },
-        false -> scan_evidence_children_loop(symbols, child_ids, target, 0u64, INVALID_U64)
+        false -> scan_evidence_children_loop(symbol_kinds, child_ids, target, 0u64, INVALID_U64)
     }
 }
 
@@ -273,55 +270,28 @@ machine find_unique_bound_loop(
 }
 
 public machine find_unique_receiver_bound(
-    symbols: @[SymbolNode],
+    symbol_kinds: @[u8],
     bound_binders: @[u64],
     receiver: u64
 ) -> EvidenceChildResult {
-    match receiver < symbols.length && symbols[receiver].kind == SYM_CONFORMANCE_PARAM {
+    match receiver < symbol_kinds.length && symbol_kinds[receiver] == SYM_CONFORMANCE_PARAM {
         false -> EvidenceChildResult { status: EV_NONE, ordinal: INVALID_U64 },
         true -> find_unique_bound_loop(bound_binders, receiver, 0u64, INVALID_U64)
     }
 }
 
-/*
-    Mirrors `static_record_parameter_schema` lexical parent climb with
-    `owner == declared_owner` fast path and cycle-bounded parent walk.
-*/
-machine lexical_ancestor_loop(
-    symbols: @[SymbolNode],
-    cur: u64,
-    target_owner: u64,
-    budget: u64
-) -> u8
-    terminates by budget
-{
-    match cur == target_owner {
+public machine check_lexical_inheritance_path(
+    symbols: @[|storage|::SymbolNode],
+    generation: u32,
+    owner: |storage|::SymbolHandle,
+    declared_owner: |storage|::SymbolHandle
+) -> u8 {
+    match |storage|::has_lexical_inheritance_path(symbols, generation, owner, declared_owner) {
         true -> EV_OK,
         false ->
-            match budget == 0u64 || cur >= symbols.length {
+            match |storage|::live_symbol(owner, generation, symbols.length) && |storage|::live_symbol(declared_owner, generation, symbols.length) {
                 true -> EV_ERR_NO_LEXICAL_PATH,
-                false -> {
-                    let parent: u64 = symbols[cur].parent;
-                    match parent == cur || parent >= symbols.length {
-                        true -> EV_ERR_NO_LEXICAL_PATH,
-                        false -> lexical_ancestor_loop(symbols, parent, target_owner, budget - 1u64)
-                    }
-                }
-            }
-    }
-}
-
-public machine check_lexical_inheritance_path(
-    symbols: @[SymbolNode],
-    owner: u64,
-    declared_owner: u64
-) -> u8 {
-    match owner >= symbols.length || declared_owner >= symbols.length {
-        true -> EV_ERR_INVALID_OWNER,
-        false ->
-            match owner == declared_owner {
-                true -> EV_OK,
-                false -> lexical_ancestor_loop(symbols, owner, declared_owner, symbols.length)
+                false -> EV_ERR_INVALID_OWNER
             }
     }
 }

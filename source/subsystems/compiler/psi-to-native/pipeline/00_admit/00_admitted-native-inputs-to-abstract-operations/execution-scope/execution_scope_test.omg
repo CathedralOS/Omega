@@ -37,8 +37,7 @@ machine require_true(
     crashes? Trap
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -390,4 +389,364 @@ public machine test_derive_target_reach_providers_callbacks_and_wasm(
         @mutable bufs.reach
     );
     require_true(r_wasm.status == |es|::SCOPE_ERR_WASM_PRIVILEGE_OP);
+}
+
+public machine test_pending_overflow_msr_and_competing_providers(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies ExecutionScopeTests::run
+    crashes? Trap
+{
+    let empty_u64: [u64; 0] = [];
+    let empty_bounds: [|es|::ScopeBoundaryDesc; 0] = [];
+    let empty_cands: [|es|::ScopeProviderCandidate; 0] = [];
+    let empty_adps: [|es|::ScopeSelectedAdapter; 0] = [];
+    let empty_cbs: [|es|::ScopeCallbackDesc; 0] = [];
+    let empty_helpers: [|es|::ScopeInstalledHelper; 0] = [];
+
+    // 1. OP_MSR_ENTRY_WRITE reaches its target machine on x86_64 and fails on Wasm.
+    let msr_ops: [|es|::ScopeOpDesc; 1] = [|es|::ScopeOpDesc { op_id: 1u64, kind: |es|::OP_MSR_ENTRY_WRITE, target_id: 2u64, descriptor_valid: true }];
+    let msr_machines: [|es|::ScopeMachineDesc; 2] = [
+        |es|::ScopeMachineDesc {
+            id: 1u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 0u64, end: 1u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        },
+        |es|::ScopeMachineDesc {
+            id: 2u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        }
+    ];
+    let r_msr_ok: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_X86_64,
+        1u64,
+        @empty_u64[..],
+        @msr_machines[..],
+        @msr_ops[..],
+        @empty_u64[..],
+        @empty_bounds[..],
+        @empty_cands[..],
+        @empty_adps[..],
+        @empty_cbs[..],
+        @empty_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r_msr_ok.status == |es|::SCOPE_OK && bufs.reach.machine_count == 2u64);
+    require_true(|ner|::reach_contains_machine(@bufs.reach, 2u64));
+
+    let r_msr_wasm: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_WASM32,
+        1u64,
+        @empty_u64[..],
+        @msr_machines[..],
+        @msr_ops[..],
+        @empty_u64[..],
+        @empty_bounds[..],
+        @empty_cands[..],
+        @empty_adps[..],
+        @empty_cbs[..],
+        @empty_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r_msr_wasm.status == |es|::SCOPE_ERR_WASM_PRIVILEGE_OP);
+
+    // 2. Pending-queue overflow via installed helper, callback, cleanup slice, or term_callee fails closed with SCOPE_ERR_CAPACITY.
+    // Fill pending with 127 extra_roots + entry (= 128). Popping entry (last element) leaves 127 pending entries.
+    // Then entry has 1 boundary call with 2 installed helpers -> 127 + 2 = 129 -> must fail closed!
+    let full_roots: [u64; 127] = [
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        1u64
+    ];
+    let ov_ops: [|es|::ScopeOpDesc; 1] = [|es|::ScopeOpDesc { op_id: 10u64, kind: |es|::OP_BOUNDARY_CALL, target_id: 100u64, descriptor_valid: true }];
+    let ov_bounds: [|es|::ScopeBoundaryDesc; 1] = [|es|::ScopeBoundaryDesc { id: 100u64, is_prepared_worker: false, worker_entry_machine: 0u64 }];
+    let two_helpers: [|es|::ScopeInstalledHelper; 2] = [
+        |es|::ScopeInstalledHelper { machine_id: 1u64, op_id: 10u64, helper_entry_machine: 2u64 },
+        |es|::ScopeInstalledHelper { machine_id: 1u64, op_id: 10u64, helper_entry_machine: 2u64 }
+    ];
+    let r_helper_ov: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_X86_64,
+        2u64,
+        @full_roots[..],
+        @msr_machines[..],
+        @ov_ops[..],
+        @empty_u64[..],
+        @ov_bounds[..],
+        @empty_cands[..],
+        @empty_adps[..],
+        @empty_cbs[..],
+        @two_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r_helper_ov.status == |es|::SCOPE_ERR_CAPACITY);
+
+    // Overflow via 2 callbacks on the same boundary op must also fail closed.
+    let two_cbs: [|es|::ScopeCallbackDesc; 2] = [
+        |es|::ScopeCallbackDesc {
+            registrar_machine: 1u64,
+            registrar_op: 10u64,
+            application_index: 0u32,
+            thunk_entry_machine: 2u64
+        },
+        |es|::ScopeCallbackDesc {
+            registrar_machine: 1u64,
+            registrar_op: 10u64,
+            application_index: 1u32,
+            thunk_entry_machine: 2u64
+        }
+    ];
+    let r_cb_ov: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_X86_64,
+        2u64,
+        @full_roots[..],
+        @msr_machines[..],
+        @ov_ops[..],
+        @empty_u64[..],
+        @ov_bounds[..],
+        @empty_cands[..],
+        @empty_adps[..],
+        @two_cbs[..],
+        @empty_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r_cb_ov.status == |es|::SCOPE_ERR_CAPACITY);
+
+    // Overflow via cleanup_machines + term_callee must fail closed.
+    let cleanups_one: [u64; 1] = [2u64];
+    let term_ov_machines: [|es|::ScopeMachineDesc; 2] = [
+        |es|::ScopeMachineDesc {
+            id: 1u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 1u64 },
+            has_term_callee: true,
+            term_callee: 2u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        },
+        |es|::ScopeMachineDesc {
+            id: 2u64,
+            assembly_target_req: |ar|::REG_TARGET_ANY,
+            has_assembly_exit: false,
+            ops_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            cleanup_machines_range: |es|::ScopeRange { start: 0u64, end: 0u64 },
+            has_term_callee: false,
+            term_callee: 0u64,
+            has_term_ext_boundary: false,
+            term_ext_boundary: 0u64
+        }
+    ];
+    let r_term_ov: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_X86_64,
+        2u64,
+        @full_roots[..],
+        @term_ov_machines[..],
+        @ov_ops[..],
+        @cleanups_one[..],
+        @empty_bounds[..],
+        @empty_cands[..],
+        @empty_adps[..],
+        @empty_cbs[..],
+        @empty_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r_term_ov.status == |es|::SCOPE_ERR_CAPACITY);
+
+    // 3. Competing selected checked providers fail with SCOPE_ERR_COMPETING_PROVIDERS.
+    let comp_cands: [|es|::ScopeProviderCandidate; 2] = [
+        |es|::ScopeProviderCandidate {
+            boundary_id: 100u64,
+            candidate_machine: 2u64,
+            requirement_hash: 11u64,
+            provider_hash: 22u64,
+            provider_decl_hash: 33u64,
+            machine_name_hash: 44u64
+        },
+        |es|::ScopeProviderCandidate {
+            boundary_id: 100u64,
+            candidate_machine: 2u64,
+            requirement_hash: 11u64,
+            provider_hash: 22u64,
+            provider_decl_hash: 33u64,
+            machine_name_hash: 44u64
+        }
+    ];
+    let comp_adps: [|es|::ScopeSelectedAdapter; 1] = [|es|::ScopeSelectedAdapter { requirement_hash: 11u64, provider_hash: 22u64, provider_decl_hash: 33u64, machine_name_hash: 44u64 }];
+    let r_comp: |es|::ScopeDeriveResult = |es|::derive_target_reach(
+        |tp|::ARCH_X86_64,
+        1u64,
+        @empty_u64[..],
+        @msr_machines[..],
+        @ov_ops[..],
+        @empty_u64[..],
+        @ov_bounds[..],
+        @comp_cands[..],
+        @comp_adps[..],
+        @empty_cbs[..],
+        @empty_helpers[..],
+        false,
+        0u64,
+        0u64,
+        @mutable bufs.work,
+        @mutable bufs.reach
+    );
+    require_true(r_comp.status == |es|::SCOPE_ERR_COMPETING_PROVIDERS);
 }

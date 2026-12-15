@@ -64,9 +64,13 @@ public machine encode_integer_carrier_tag(
                         true -> 4u8
                     },
                 false ->
-                    match is_signed {
-                        true -> 5u8,
-                        false -> 6u8
+                    match carrier_kind == CARRIER_UNBOUNDED {
+                        true ->
+                            match is_signed {
+                                true -> 5u8,
+                                false -> 6u8
+                            },
+                        false -> 0u8
                     }
             }
     }
@@ -79,7 +83,7 @@ public machine encode_optional_access_tag(
 ) -> u8
     reaches none
 {
-    match has_access {
+    match has_access && access_tag >= ACCESS_OWNED_TAG && access_tag <= ACCESS_WRITE_ONLY_BORROW_TAG {
         false -> 0u8,
         true -> access_tag
     }
@@ -157,8 +161,7 @@ public machine scalar_application_values_digest(
         terminates by 32u64 - byte_index
     {
         transition byte_index < 32u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 destination[byte_index] = source[byte_index];
                 copy_digest_bytes(source, destination, byte_index + 1u64)
@@ -228,8 +231,7 @@ public machine optimization_unit_header_digest(
         terminates by 32u64 - byte_index
     {
         transition byte_index < 32u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 destination[byte_index] = source[byte_index];
                 copy_digest_bytes(source, destination, byte_index + 1u64)

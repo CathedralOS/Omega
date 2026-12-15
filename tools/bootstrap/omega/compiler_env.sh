@@ -13,14 +13,14 @@
 # omega_compiler.epsilon.sources is the ordered source authority whose
 # EpsilonSourceClosureV1 rows bind every member length, digest, and path, and
 # repacking it reproduces the packed compiler bytes pinned in
-# bootstrap/omega/compiler/README.md. A digest here is an identity check that the
+# bootstrap/omega/compiler/REFERENCE.md. A digest here is an identity check that the
 # bytes being materialized are the bound ones; it is not a proof that D
 # implements Omega. Changing a member or the manifest invalidates the
 # dependent evidence and must update every record.
-OMEGA_COMPILER_MANIFEST_SIZE=13574
-OMEGA_COMPILER_MANIFEST_SHA256=6563954ac457b51c33ec71ec1e80237cb627dc1f7431b1c33019f6e992a0885f
-OMEGA_COMPILER_PACKED_SIZE=3617728
-OMEGA_COMPILER_PACKED_SHA256=80ed7e2bde8fa847d57dfcd33fcd21f74fd91f4f5e0ee8a5fd2b6c49b040b027
+OMEGA_COMPILER_MANIFEST_SIZE=14049
+OMEGA_COMPILER_MANIFEST_SHA256=437f3926c26a07a8c5f02e14c4df9b819b0fed38a7710d1b4dbeae640946ea4d
+OMEGA_COMPILER_PACKED_SIZE=3744500
+OMEGA_COMPILER_PACKED_SHA256=41ee8921e553ae4762caedad4105d0bf86b77f8fa38e8427718b1f22aab5dd93
 
 # Bound gate-local entries packed on top of the bound member bytes. Each
 # omega-* gate appends its own customer entry after the packed D closure —
@@ -58,8 +58,8 @@ OMEGA_EXECUTABLE_CONTROLS_F_ENTRY_SIZE=4491
 OMEGA_EXECUTABLE_CONTROLS_F_ENTRY_SHA256=cf7dd51f28fcd56a3f0e18733bc01990e9a1acc439023fa48e15a651d59cffe7
 OMEGA_EXECUTABLE_CONTROLS_G_ENTRY_SIZE=3201
 OMEGA_EXECUTABLE_CONTROLS_G_ENTRY_SHA256=74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a
-OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SIZE=7850
-OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SHA256=6dcb5b62b52096646664e1762e23052061c70e63fd4c704a93dc9a69cd636ba9
+OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SIZE=8390
+OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SHA256=3b751d84fc3c60a1fe10b6c3377ab89f1e1cbdb7338b8e4cced79f6f2f06144d
 OMEGA_EXECUTABLE_CONTROLS_I_ENTRY_SIZE=3780
 OMEGA_EXECUTABLE_CONTROLS_I_ENTRY_SHA256=8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a
 OMEGA_EXECUTABLE_CONTROLS_J_ENTRY_SIZE=5607
@@ -87,10 +87,10 @@ require_omega_compiler_identity() {
   require_bound_identity "omega_compiler.epsilon.sources" \
     "$OMEGA_PATH_OMEGA_COMPILER_SOURCES" \
     "$OMEGA_COMPILER_MANIFEST_SIZE" "$OMEGA_COMPILER_MANIFEST_SHA256" \
-    "bootstrap/omega/compiler/README.md" || return $?
+    "bootstrap/omega/compiler/REFERENCE.md" || return $?
   require_packed_closure_identity "$OMEGA_PATH_OMEGA_COMPILER_SOURCES" compiler.epsilon \
     "$OMEGA_COMPILER_PACKED_SIZE" "$OMEGA_COMPILER_PACKED_SHA256" \
-    "bootstrap/omega/compiler/README.md" "canonical Omega D closure" "Omega D source closure"
+    "bootstrap/omega/compiler/REFERENCE.md" "canonical Omega D closure" "Omega D source closure"
 }
 
 # materialize_omega_compiler DEST : write the canonical packed compiler D
@@ -154,16 +154,16 @@ require_omega_executable_entries_identity() {
   for OMEGA_EXECUTABLE_ENTRY in \
     "main.epsilon $OMEGA_EXECUTABLE_MAIN_ENTRY_SIZE $OMEGA_EXECUTABLE_MAIN_ENTRY_SHA256" \
     "main_ocreq.epsilon $OMEGA_EXECUTABLE_OCREQ_ENTRY_SIZE $OMEGA_EXECUTABLE_OCREQ_ENTRY_SHA256" \
-    "controls.epsilon $OMEGA_EXECUTABLE_CONTROLS_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_ENTRY_SHA256" \
-    "controls_b.epsilon $OMEGA_EXECUTABLE_CONTROLS_B_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_B_ENTRY_SHA256" \
-    "controls_c.epsilon $OMEGA_EXECUTABLE_CONTROLS_C_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_C_ENTRY_SHA256" \
-    "controls_d.epsilon $OMEGA_EXECUTABLE_CONTROLS_D_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_D_ENTRY_SHA256" \
-    "controls_e.epsilon $OMEGA_EXECUTABLE_CONTROLS_E_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_E_ENTRY_SHA256" \
-    "controls_f.epsilon $OMEGA_EXECUTABLE_CONTROLS_F_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_F_ENTRY_SHA256" \
-    "controls_g.epsilon $OMEGA_EXECUTABLE_CONTROLS_G_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_G_ENTRY_SHA256" \
-    "controls_h.epsilon $OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SHA256" \
-    "controls_i.epsilon $OMEGA_EXECUTABLE_CONTROLS_I_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_I_ENTRY_SHA256" \
-    "controls_j.epsilon $OMEGA_EXECUTABLE_CONTROLS_J_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_J_ENTRY_SHA256"
+    "matrix/controls.epsilon $OMEGA_EXECUTABLE_CONTROLS_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_ENTRY_SHA256" \
+    "matrix/controls_b.epsilon $OMEGA_EXECUTABLE_CONTROLS_B_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_B_ENTRY_SHA256" \
+    "matrix/controls_c.epsilon $OMEGA_EXECUTABLE_CONTROLS_C_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_C_ENTRY_SHA256" \
+    "matrix/controls_d.epsilon $OMEGA_EXECUTABLE_CONTROLS_D_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_D_ENTRY_SHA256" \
+    "matrix/controls_e.epsilon $OMEGA_EXECUTABLE_CONTROLS_E_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_E_ENTRY_SHA256" \
+    "matrix/controls_f.epsilon $OMEGA_EXECUTABLE_CONTROLS_F_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_F_ENTRY_SHA256" \
+    "matrix/controls_g.epsilon $OMEGA_EXECUTABLE_CONTROLS_G_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_G_ENTRY_SHA256" \
+    "matrix/controls_h.epsilon $OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_H_ENTRY_SHA256" \
+    "matrix/controls_i.epsilon $OMEGA_EXECUTABLE_CONTROLS_I_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_I_ENTRY_SHA256" \
+    "matrix/controls_j.epsilon $OMEGA_EXECUTABLE_CONTROLS_J_ENTRY_SIZE $OMEGA_EXECUTABLE_CONTROLS_J_ENTRY_SHA256"
   do
     set -- $OMEGA_EXECUTABLE_ENTRY
     require_bound_identity "$1" \

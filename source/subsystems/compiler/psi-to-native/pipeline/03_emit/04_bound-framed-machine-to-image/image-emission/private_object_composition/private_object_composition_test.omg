@@ -126,24 +126,47 @@ public machine test_transitive_demand_closure_and_custody_checks()
     let bad_priv_list: [|poc|::PrivateObjectSummary; 1] = [make_private(10u64, 20u64, 5u64)];
     require_true(|poc|::validate_private_object_composition(@root_10, @bad_priv_list[..]) == |poc|::COMP_ERR_CAPACITY);
 
-    // Transitive demand chain exceeding MAX_COMPOSITION_DEMANDS (16) must fail closed with COMP_ERR_CAPACITY.
+    // Transitive demand chain exceeding MAX_COMPOSITION_DEMANDS (16) fails closed on the fixed-16 wrapper...
     mutable long_chain: [|poc|::PrivateObjectSummary; 17];
-    fill_chain(@mutable long_chain, 0u64);
+    fill_chain(@mutable long_chain[..], 0u64);
     let root_chain: |poc|::RootObjectSummary = make_root(1u64, 1u64);
     require_true(|poc|::validate_private_object_composition(@root_chain, @long_chain[..]) == |poc|::COMP_ERR_CAPACITY);
 
-    machine fill_chain(
-        objs: @mutable [|poc|::PrivateObjectSummary; 17],
+    // ...but succeeds when given a 17-entry dirty scratch slice, and fails closed on a 16-entry scratch slice.
+    mutable wide_demands: [u64; 17];
+    poison_demands(@mutable wide_demands[..], 0u64);
+    require_true(|poc|::validate_private_object_composition_with_scratch(@root_chain, @long_chain[..], @mutable wide_demands[..]) == |poc|::COMP_OK);
+    mutable short_demands: [u64; 16];
+    require_true(|poc|::validate_private_object_composition_with_scratch(@root_chain, @long_chain[..], @mutable short_demands[..]) == |poc|::COMP_ERR_CAPACITY);
+
+    machine poison_demands(
+        demands: @mutable [u64],
         idx: u64
     )
-        requires idx <= 17u64
-        terminates by 17u64 - idx
+        requires idx <= demands.length
+        terminates by demands.length - idx
     {
-        transition idx < 17u64 {
+        transition idx < demands.length {
+            false -> {},
+            true -> {
+                demands[idx] = 999u64;
+                poison_demands(demands, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_chain(
+        objs: @mutable [|poc|::PrivateObjectSummary],
+        idx: u64
+    )
+        requires idx <= objs.length
+        terminates by objs.length - idx
+    {
+        transition idx < objs.length {
             false -> {},
             true -> {
                 let id: u64 = idx + 1u64;
-                let has_next: bool = idx + 1u64 < 17u64;
+                let has_next: bool = idx + 1u64 < objs.length;
                 let next_id: u64 = match has_next {
                     true -> id + 1u64,
                     false -> 0u64

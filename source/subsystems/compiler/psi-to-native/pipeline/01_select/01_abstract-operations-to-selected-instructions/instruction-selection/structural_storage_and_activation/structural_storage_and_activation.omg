@@ -64,7 +64,7 @@ public machine plan_establish_activation_claim(
         descriptor_len_offset: 0u64
     };
     match case_count != 2u64 || established_pos != 0u64 || rejected_pos != 1u64 || est_field_count != 1u64 || rej_field_count != 0u64 || !committed_is_u64
-            || layout_bytes > 2147483640u64 || bound > 2147483640u64 || descriptor_offset > 4294967287u64 {
+            || layout_bytes > 4294967288u64 || bound > 4294967295u64 || descriptor_offset > 4294967287u64 {
         true -> invalid,
         false -> {
             let backing_offset: u64 = ((layout_bytes + 7u64) / 8u64) * 8u64;
@@ -96,7 +96,7 @@ public machine plan_activation_division(
     case_count: u64,
     case0_field_count: u64
 ) -> ActivationDivisionPlan {
-    match tag_byte_size != 4u64 || !has_ordinal_tags || case_count != 2u64 || case0_field_count == 0u64 || case0_field_count > 65536u64 {
+    match tag_byte_size != 4u64 || !has_ordinal_tags || case_count != 2u64 || case0_field_count == 0u64 || case0_field_count > 4294967295u64 {
         true -> ActivationDivisionPlan { valid: false, fields_populated: 0u64, stores_emitted: 0u64 },
         false -> {
             let fields: u64 = match is_split {

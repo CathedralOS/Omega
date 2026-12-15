@@ -234,7 +234,7 @@ def main():
     work = args.output.resolve()
     work.mkdir(parents=True)
     reference, frozen = work / 'reference', work / 'frozen'
-    packet, manifest = construct.compiler_input(True, product_cli=True, revision=args.revision)
+    packet, manifest = construct.compiler_input(True, revision=args.revision)
     (work / 'product.bin').write_bytes(packet)
     roots = [row['root'] for row in manifest['packages']]
     deployment_origins.verify(construct.ROOT, args.revision, roots, packet,

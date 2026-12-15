@@ -42,6 +42,32 @@ machine root_lower_bound(
     }
 }
 
+machine roots_strictly_sorted_step(
+    rows: @[RootAlias],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> true,
+        true ->
+            match rows[idx - 1u64].root < rows[idx].root {
+                true -> roots_strictly_sorted_step(rows, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine roots_strictly_sorted(
+    rows: @[RootAlias]
+) -> bool {
+    match rows.length <= 1u64 {
+        true -> true,
+        false -> roots_strictly_sorted_step(rows, 1u64)
+    }
+}
+
 // Append ordered roots directly. Only an out-of-order declaration moves
 // existing rows. The caller provides one slot per place during initialization.
 public machine index_root(
@@ -53,7 +79,7 @@ public machine index_root(
     requires count < rows.length
     ensures result <= rows.length && result <= count + 1u64
 {
-    transition root == 0u64 || storage == RootStorage::Dependent {
+    transition root == 0u64 || storage == RootStorage::Dependent || !roots_strictly_sorted(@rows[..count]) {
         true -> count,
         false -> {
             let position: u64 = match count == 0u64 || rows[count - 1u64].root < root {
@@ -96,10 +122,15 @@ public machine root_storage(
     rows: @[RootAlias],
     root: u64
 ) -> RootStorage {
-    let position: u64 = root_lower_bound(rows, 0u64, rows.length, root);
-    match root != 0u64 && position < rows.length && rows[position].root == root {
-        true -> rows[position].storage,
-        false -> RootStorage::Dependent
+    transition root == 0u64 || !roots_strictly_sorted(rows) {
+        true -> RootStorage::Dependent,
+        false -> {
+            let position: u64 = root_lower_bound(rows, 0u64, rows.length, root);
+            match position < rows.length && rows[position].root == root {
+                true -> rows[position].storage,
+                false -> RootStorage::Dependent
+            }
+        }
     }
 }
 
@@ -222,6 +253,62 @@ public machine replace_alias_subtrees(
     apply_alias_updates(SlotWrite::ReplaceSubtrees, storage, existing, updates, output)
 }
 
+machine existing_paths_valid_and_sorted(
+    existing: @[|paths|::DestPath],
+    idx: u64
+) -> bool
+    requires idx <= existing.length
+    terminates by existing.length - idx
+{
+    transition idx < existing.length {
+        false -> true,
+        true -> {
+            let cur: |paths|::DestPath = existing[idx];
+            match cur.len > |paths|::RD_MAX_SEGMENTS {
+                true -> false,
+                false -> {
+                    let ordered: bool = match idx == 0u64 {
+                        true -> true,
+                        false -> |paths|::dest_path_cmp(existing[idx - 1u64], cur) < 0i8
+                    };
+                    match ordered {
+                        false -> false,
+                        true -> existing_paths_valid_and_sorted(existing, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine updates_valid_and_sorted(
+    updates: @[AliasUpdate],
+    idx: u64
+) -> bool
+    requires idx <= updates.length
+    terminates by updates.length - idx
+{
+    transition idx < updates.length {
+        false -> true,
+        true -> {
+            let cur: |paths|::DestPath = updates[idx].path;
+            match cur.len > |paths|::RD_MAX_SEGMENTS {
+                true -> false,
+                false -> {
+                    let ordered: bool = match idx == 0u64 {
+                        true -> true,
+                        false -> |paths|::dest_path_cmp(updates[idx - 1u64].path, cur) < 0i8
+                    };
+                    match ordered {
+                        false -> false,
+                        true -> updates_valid_and_sorted(updates, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Inspect first so an unchanged snapshot needs no output storage.
 // Only Written publishes the output prefix. NeedsOutput leaves scratch.
 machine apply_alias_updates(
@@ -231,10 +318,15 @@ machine apply_alias_updates(
     updates: @[AliasUpdate],
     output: @mutable [|paths|::DestPath]
 ) -> AliasBatch {
-    let result: AliasBatch = merge(operation, storage, existing, updates, @mutable output[..0u64], 0u64, 0u64, 0u64, 0u64, true);
-    match result {
-        AliasBatch::NeedsOutput -> merge(operation, storage, existing, updates, output, 0u64, 0u64, 0u64, 0u64, false),
-        _ -> result
+    transition existing_paths_valid_and_sorted(existing, 0u64) && updates_valid_and_sorted(updates, 0u64) {
+        false -> AliasBatch::InvalidPath,
+        true -> {
+            let result: AliasBatch = merge(operation, storage, existing, updates, @mutable output[..0u64], 0u64, 0u64, 0u64, 0u64, true);
+            match result {
+                AliasBatch::NeedsOutput -> merge(operation, storage, existing, updates, output, 0u64, 0u64, 0u64, 0u64, false),
+                _ -> result
+            }
+        }
     }
 
     machine merge(
@@ -571,6 +663,32 @@ machine contents_key_before(
     left_root < right_root || (left_root == right_root && left_tag < right_tag)
 }
 
+machine contents_strictly_sorted_step(
+    entries: @[ContentsEntry],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition idx < entries.length {
+        false -> true,
+        true ->
+            match contents_key_before(entries[idx - 1u64].root, entries[idx - 1u64].path_tag, entries[idx].root, entries[idx].path_tag) {
+                true -> contents_strictly_sorted_step(entries, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine contents_strictly_sorted(
+    entries: @[ContentsEntry]
+) -> bool {
+    match entries.length <= 1u64 {
+        true -> true,
+        false -> contents_strictly_sorted_step(entries, 1u64)
+    }
+}
+
 public machine contents_get(
     entries: @[ContentsEntry],
     len: u64,
@@ -579,19 +697,24 @@ public machine contents_get(
 ) -> ContentsHit
     requires len <= entries.length
 {
-    let position: u64 = contents_bound(@entries[..len], root, ContentsBound::BeforeTag { path_tag: path_tag }, 0u64, len);
-    match position < len {
-        false -> ContentsHit { found: false, idx: position, known: false, origin_mask: 0u64 },
+    transition contents_strictly_sorted(@entries[..len]) {
+        false -> ContentsHit { found: false, idx: 0u64, known: false, origin_mask: 0u64 },
         true -> {
-            let row: ContentsEntry = entries[position];
-            match row.root == root && row.path_tag == path_tag {
-                true -> ContentsHit {
-                        found: true,
-                        idx: position,
-                        known: row.known,
-                        origin_mask: row.origin_mask
-                    },
-                false -> ContentsHit { found: false, idx: position, known: false, origin_mask: 0u64 }
+            let position: u64 = contents_bound(@entries[..len], root, ContentsBound::BeforeTag { path_tag: path_tag }, 0u64, len);
+            match position < len {
+                false -> ContentsHit { found: false, idx: position, known: false, origin_mask: 0u64 },
+                true -> {
+                    let row: ContentsEntry = entries[position];
+                    match row.root == root && row.path_tag == path_tag {
+                        true -> ContentsHit {
+                                found: true,
+                                idx: position,
+                                known: row.known,
+                                origin_mask: row.origin_mask
+                            },
+                        false -> ContentsHit { found: false, idx: position, known: false, origin_mask: 0u64 }
+                    }
+                }
             }
         }
     }
@@ -605,12 +728,17 @@ public machine contents_for_root_range(
     requires count <= entries.length
     ensures result.start <= count && result.end <= count
 {
-    let start: u64 = contents_bound(@entries[..count], root, ContentsBound::BeforeTag { path_tag: 0u64 }, 0u64, count);
-    transition start < count && entries[start].root == root {
-        false -> ContentsRange { start: start, end: start },
+    transition contents_strictly_sorted(@entries[..count]) {
+        false -> ContentsRange { start: 0u64, end: 0u64 },
         true -> {
-            let end: u64 = contents_bound(@entries[..count], root, ContentsBound::AfterRoot, start, count - start);
-            ContentsRange { start: start, end: end }
+            let start: u64 = contents_bound(@entries[..count], root, ContentsBound::BeforeTag { path_tag: 0u64 }, 0u64, count);
+            transition start < count && entries[start].root == root {
+                false -> ContentsRange { start: start, end: start },
+                true -> {
+                    let end: u64 = contents_bound(@entries[..count], root, ContentsBound::AfterRoot, start, count - start);
+                    ContentsRange { start: start, end: end }
+                }
+            }
         }
     }
 }
@@ -625,8 +753,7 @@ machine contents_shift_right(
     terminates by cursor - position
 {
     match cursor > position {
-        false -> {
-        },
+        false -> {},
         true -> {
             entries[cursor] = entries[cursor - 1u64];
             contents_shift_right(entries, position, cursor - 1u64)
@@ -670,41 +797,46 @@ machine write_contents(
     requires count <= entries.length
     ensures result.new_len <= entries.length
 {
-    let position: u64 = write_position(@entries[..count], entry.root, entry.path_tag);
     let unchanged: ContentsUpsertResult = ContentsUpsertResult { new_len: count, changed: false, inserted: false };
-    transition {
-        position < count && entries[position].root == entry.root && entries[position].path_tag == entry.path_tag -> {
-            let previous: ContentsEntry = entries[position];
-            let updated: ContentsEntry = match {
-                operation == ContentsWrite::Replace -> entry,
-                !previous.known -> previous,
-                !entry.known -> ContentsEntry {
-                        root: entry.root,
-                        path_tag: entry.path_tag,
-                        known: false,
-                        origin_mask: 0u64
-                    },
-                _ -> ContentsEntry {
-                        root: entry.root,
-                        path_tag: entry.path_tag,
-                        known: true,
-                        origin_mask: previous.origin_mask | entry.origin_mask
+    transition contents_strictly_sorted(@entries[..count]) {
+        false -> unchanged,
+        true -> {
+            let position: u64 = write_position(@entries[..count], entry.root, entry.path_tag);
+            transition {
+                position < count && entries[position].root == entry.root && entries[position].path_tag == entry.path_tag -> {
+                    let previous: ContentsEntry = entries[position];
+                    let updated: ContentsEntry = match {
+                        operation == ContentsWrite::Replace -> entry,
+                        !previous.known -> previous,
+                        !entry.known -> ContentsEntry {
+                                root: entry.root,
+                                path_tag: entry.path_tag,
+                                known: false,
+                                origin_mask: 0u64
+                            },
+                        _ -> ContentsEntry {
+                                root: entry.root,
+                                path_tag: entry.path_tag,
+                                known: true,
+                                origin_mask: previous.origin_mask | entry.origin_mask
+                            }
+                    };
+                    transition previous.known == updated.known && previous.origin_mask == updated.origin_mask {
+                        true -> unchanged,
+                        false -> {
+                            entries[position] = updated;
+                            ContentsUpsertResult { new_len: count, changed: true, inserted: false }
+                        }
                     }
-            };
-            transition previous.known == updated.known && previous.origin_mask == updated.origin_mask {
-                true -> unchanged,
-                false -> {
-                    entries[position] = updated;
-                    ContentsUpsertResult { new_len: count, changed: true, inserted: false }
-                }
+                },
+                count < entries.length && position <= count -> {
+                    contents_shift_right(entries, position, count);
+                    entries[position] = entry;
+                    ContentsUpsertResult { new_len: count + 1u64, changed: true, inserted: true }
+                },
+                _ -> unchanged
             }
-        },
-        count < entries.length && position <= count -> {
-            contents_shift_right(entries, position, count);
-            entries[position] = entry;
-            ContentsUpsertResult { new_len: count + 1u64, changed: true, inserted: true }
-        },
-        _ -> unchanged
+        }
     }
 
     // Appends and repeated writes to the last key need no binary search.

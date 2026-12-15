@@ -1,0 +1,1625 @@
+// Native Stage 03 foreign call plan derivation:
+// floating-control save/restore envelopes and scalar register/stack argument spans.
+//
+// 1:1 Omega port of:
+// - frame_planning/foreign_call_plans/floating_control.rs
+// - frame_planning/foreign_call_plans/arguments.rs (scalar_argument_span)
+
+public const FC_OK: u64 = 0u64;
+public const FC_ERR_NO_OPERATION: u64 = 1u64;
+public const FC_ERR_NO_TRANSPORT: u64 = 2u64;
+public const FC_ERR_NO_RESTORE: u64 = 3u64;
+public const FC_ERR_INVALID_SAVE_ENVELOPE: u64 = 4u64;
+public const FC_ERR_RESTORE_OUTSIDE_BLOCK: u64 = 5u64;
+public const FC_ERR_SLOT_ABSENT_OR_DUP: u64 = 6u64;
+public const FC_ERR_PLACEMENT_ABSENT_OR_DUP: u64 = 7u64;
+public const FC_ERR_SLOT_EXTENT_OR_ALIGN: u64 = 8u64;
+public const FC_ERR_SLOT_PRECEDES_FRAME: u64 = 9u64;
+public const FC_ERR_SLOT_OFFSET_OVERFLOW: u64 = 10u64;
+public const FC_ERR_SPAN_CAPACITY: u64 = 11u64;
+public const FC_ERR_ARG_INVALID: u64 = 12u64;
+
+public const LOC_REGISTER: u64 = 0u64;
+public const LOC_STACK: u64 = 1u64;
+public const LOC_OTHER: u64 = 2u64;
+
+public const INST_OTHER: u64 = 0u64;
+public const INST_FRAME_ADDR_OUTGOING: u64 = 1u64;
+public const INST_STORE: u64 = 2u64;
+public const INST_REMAT_ARG: u64 = 3u64;
+
+public const VREG_OTHER: u64 = 0u64;
+public const VREG_INSTRUCTION_RESULT: u64 = 1u64;
+public const VREG_SCALAR_ABI_ADDRESS: u64 = 2u64;
+
+public const SPAN_BEFORE: u64 = 0u64;
+public const SPAN_CONTIGUOUS_RANGE: u64 = 1u64;
+
+public const U32_MAX_U64: u64 = 4294967295u64;
+
+// ---------------------------------------------------------------------------
+// Floating-control save/restore plan (floating_control.rs)
+// ---------------------------------------------------------------------------
+
+public data BoundaryLocalSlot [copy] {
+    is_boundary: bool;
+    operation: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data FrameLocalPlacement [copy] {
+    is_boundary: bool;
+    operation: u64;
+    size_bytes: u64;
+    alignment_bytes: u64;
+    frame_offset_bytes: u64;
+}
+
+public data FrameGeometrySummary [copy] {
+    frame_size_bytes: u64;
+    outgoing_abi_area_bytes: u64;
+    red_zone_resident_bytes: u64;
+}
+
+public data FloatingControlRequest [copy] {
+    operation: u64;
+    call_inst_id: u64;
+    call_position: u64;
+    restore_position: u64;
+    save_position: u64;
+    has_operation: bool;
+    has_transport: bool;
+    has_restore_position: bool;
+    has_save_position: bool;
+}
+
+public data SpanObligationRecord [copy] {
+    kind: u64;
+    first_inst_id: u64;
+    second_inst_id: u64;
+    range_start: u64;
+    range_len: u64;
+}
+
+public data FloatingControlPlanResult [copy] {
+    error_code: u64;
+    saved_slot_byte_offset: u64;
+    save_inst_id: u64;
+    restore_inst_id: u64;
+    span_count: u64;
+    seq_len: u64;
+}
+
+public machine empty_span_obligation(
+) -> SpanObligationRecord {
+    SpanObligationRecord {
+        kind: 0u64,
+        first_inst_id: 0u64,
+        second_inst_id: 0u64,
+        range_start: 0u64,
+        range_len: 0u64
+    }
+}
+
+data UniqueSlotHit [copy] {
+    found_count: u64;
+    index: u64;
+}
+
+machine find_unique_boundary_home(
+    homes: @[BoundaryLocalSlot],
+    count: u64,
+    home_index: u64,
+    operation: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueSlotHit
+    requires count <= homes.length
+    requires home_index <= count
+    requires found_count == 0u64 || found_index < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates by count - home_index
+{
+    match home_index < count {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
+        true -> {
+            let home: BoundaryLocalSlot = homes[home_index];
+            match home.is_boundary && home.operation == operation {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_boundary_home(homes, count, home_index + 1u64, operation, 1u64, home_index),
+                        false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_boundary_home(homes, count, home_index + 1u64, operation, found_count, found_index)
+            }
+        }
+    }
+}
+
+machine find_unique_boundary_placement(
+    placements: @[FrameLocalPlacement],
+    count: u64,
+    placement_index: u64,
+    operation: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueSlotHit
+    requires count <= placements.length
+    requires placement_index <= count
+    requires found_count == 0u64 || found_index < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates by count - placement_index
+{
+    match placement_index < count {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
+        true -> {
+            let placement: FrameLocalPlacement = placements[placement_index];
+            match placement.is_boundary && placement.operation == operation {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_boundary_placement(placements, count, placement_index + 1u64, operation, 1u64, placement_index),
+                        false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_boundary_placement(placements, count, placement_index + 1u64, operation, found_count, found_index)
+            }
+        }
+    }
+}
+
+machine copy_contiguous_inst_ids(
+    block_inst_ids: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    out_ids: @mutable [u64],
+    out_start: u64
+) -> u64
+    requires offset <= len
+    requires start <= block_inst_ids.length
+    requires len <= block_inst_ids.length - start
+    requires out_start <= out_ids.length
+    requires len <= out_ids.length - out_start
+    terminates by len - offset
+{
+    match offset < len {
+        true -> {
+            out_ids[out_start + offset] = block_inst_ids[start + offset];
+            copy_contiguous_inst_ids(block_inst_ids, start, len, offset + 1u64, out_ids, out_start)
+        },
+        false -> out_start + len
+    }
+}
+
+machine err_fc(
+    code: u64
+) -> FloatingControlPlanResult {
+    FloatingControlPlanResult {
+        error_code: code,
+        saved_slot_byte_offset: 0u64,
+        save_inst_id: 0u64,
+        restore_inst_id: 0u64,
+        span_count: 0u64,
+        seq_len: 0u64
+    }
+}
+
+public machine derive_floating_control_plan(
+    req: FloatingControlRequest,
+    frame: FrameGeometrySummary,
+    block_inst_ids: @[u64],
+    block_len: u64,
+    homes: @[BoundaryLocalSlot],
+    home_count: u64,
+    placements: @[FrameLocalPlacement],
+    placement_count: u64,
+    spans_out: @mutable [SpanObligationRecord],
+    span_pos: u64,
+    seq_ids_out: @mutable [u64],
+    seq_pos: u64
+) -> FloatingControlPlanResult
+    requires block_len <= block_inst_ids.length
+    requires home_count <= homes.length
+    requires placement_count <= placements.length
+    requires span_pos <= spans_out.length
+    requires seq_pos <= seq_ids_out.length
+{
+    match req.has_operation {
+        false -> err_fc(FC_ERR_NO_OPERATION),
+        true ->
+            match req.has_transport {
+                false -> err_fc(FC_ERR_NO_TRANSPORT),
+                true ->
+                    match req.has_restore_position {
+                        false -> err_fc(FC_ERR_NO_RESTORE),
+                        true ->
+                            match req.has_save_position && req.call_position < block_len && req.save_position < req.call_position {
+                                false -> err_fc(FC_ERR_INVALID_SAVE_ENVELOPE),
+                                true ->
+                                    match req.restore_position < block_len && req.call_position < req.restore_position && block_inst_ids[req.call_position] == req.call_inst_id {
+                                        false -> err_fc(FC_ERR_RESTORE_OUTSIDE_BLOCK),
+                                        true -> {
+                                            let save_id: u64 = block_inst_ids[req.save_position];
+                                            let restore_id: u64 = block_inst_ids[req.restore_position];
+                                            let home_hit: UniqueSlotHit = find_unique_boundary_home(homes, home_count, 0u64, req.operation, 0u64, 0u64);
+                                            match home_hit.found_count == 1u64 {
+                                                false -> err_fc(FC_ERR_SLOT_ABSENT_OR_DUP),
+                                                true -> {
+                                                    let place_hit: UniqueSlotHit = find_unique_boundary_placement(
+                                                        placements,
+                                                        placement_count,
+                                                        0u64,
+                                                        req.operation,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    match place_hit.found_count == 1u64 {
+                                                        false -> err_fc(FC_ERR_PLACEMENT_ABSENT_OR_DUP),
+                                                        true -> {
+                                                            let home: BoundaryLocalSlot = homes[home_hit.index];
+                                                            let place: FrameLocalPlacement = placements[place_hit.index];
+                                                            let extent_ok: bool = home.byte_size == 8u64 && home.alignment == 8u64 && place.size_bytes == 8u64
+                                                                && place.alignment_bytes == 8u64 && place.frame_offset_bytes >= frame.outgoing_abi_area_bytes
+                                                                && place.frame_offset_bytes % 8u64 == 0u64 && place.frame_offset_bytes <= frame.frame_size_bytes
+                                                                && 8u64 <= frame.frame_size_bytes - place.frame_offset_bytes;
+                                                            match extent_ok {
+                                                                false -> err_fc(FC_ERR_SLOT_EXTENT_OR_ALIGN),
+                                                                true ->
+                                                                    match place.frame_offset_bytes >= frame.red_zone_resident_bytes {
+                                                                        false -> err_fc(FC_ERR_SLOT_PRECEDES_FRAME),
+                                                                        true -> {
+                                                                            let committed: u64 = place.frame_offset_bytes - frame.red_zone_resident_bytes;
+                                                                            match committed <= U32_MAX_U64 {
+                                                                                false -> err_fc(FC_ERR_SLOT_OFFSET_OVERFLOW),
+                                                                                true -> {
+                                                                                    let range_len: u64 = (req.restore_position - req.call_position) + 1u64;
+                                                                                    let span_next: u64 = match span_pos < spans_out.length {
+                                                                                        true -> span_pos + 1u64,
+                                                                                        false -> spans_out.length
+                                                                                    };
+                                                                                    match span_pos < spans_out.length && span_next < spans_out.length
+                                                                                            && range_len <= block_inst_ids.length - req.call_position
+                                                                                            && range_len <= seq_ids_out.length - seq_pos {
+                                                                                        false -> err_fc(FC_ERR_SPAN_CAPACITY),
+                                                                                        true -> {
+                                                                                            let _copied: u64 = copy_contiguous_inst_ids(
+                                                                                                block_inst_ids,
+                                                                                                req.call_position,
+                                                                                                range_len,
+                                                                                                0u64,
+                                                                                                seq_ids_out,
+                                                                                                seq_pos
+                                                                                            );
+                                                                                            spans_out[span_pos] = SpanObligationRecord {
+                                                                                                kind: SPAN_BEFORE,
+                                                                                                first_inst_id: save_id,
+                                                                                                second_inst_id: req.call_inst_id,
+                                                                                                range_start: 0u64,
+                                                                                                range_len: 0u64
+                                                                                            };
+                                                                                            spans_out[span_next] = SpanObligationRecord {
+                                                                                                kind: SPAN_CONTIGUOUS_RANGE,
+                                                                                                first_inst_id: 0u64,
+                                                                                                second_inst_id: 0u64,
+                                                                                                range_start: seq_pos,
+                                                                                                range_len: range_len
+                                                                                            };
+                                                                                            FloatingControlPlanResult {
+                                                                                                error_code: FC_OK,
+                                                                                                saved_slot_byte_offset: committed,
+                                                                                                save_inst_id: save_id,
+                                                                                                restore_inst_id: restore_id,
+                                                                                                span_count: 2u64,
+                                                                                                seq_len: range_len
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scalar argument span derivation (arguments.rs::scalar_argument_span)
+// ---------------------------------------------------------------------------
+
+public data OutgoingArgSlotMeta [copy] {
+    invocation_site: u64;
+    argument_index: u64;
+    is_argument_role: bool;
+    abi_stack_byte_offset: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data ArgVirtualRegMeta [copy] {
+    origin_kind: u64;
+    origin_inst_id: u64;
+    origin_source_value: u64;
+}
+
+public data CallOperandMeta [copy] {
+    operand_slot: u64;
+    virtual_register: u64;
+    fixed_view_matches: bool;
+}
+
+public data ArgBlockInst [copy] {
+    id: u64;
+    kind: u64;
+    outgoing_invocation_site: u64;
+    outgoing_argument_index: u64;
+    byte_offset: u64;
+    byte_size: u64;
+    single_prov_value: u64;
+    op0_vreg: u64;
+    op1_vreg: u64;
+    outgoing_is_argument_role: bool;
+    invocation_prov_matches: bool;
+    single_prov_value_matches: bool;
+    has_op0: bool;
+    has_op1: bool;
+    rematerializes_expected_arg: bool;
+}
+
+public data ScalarArgSpec [copy] {
+    invocation_site: u64;
+    parameter_index: u64;
+    source_value: u64;
+    location_kind: u64;
+    value_byte_offset: u64;
+    location_byte_size: u64;
+    shape_byte_size: u64;
+    stack_byte_offset: u64;
+    alignment: u64;
+    register_operand_index: u64;
+}
+
+public data ArgSpanResult [copy] {
+    valid: bool;
+    span_len: u64;
+}
+
+machine find_unique_outgoing_slot(
+    slots: @[OutgoingArgSlotMeta],
+    count: u64,
+    slot_index: u64,
+    invocation_site: u64,
+    argument_index: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueSlotHit
+    requires count <= slots.length
+    requires slot_index <= count
+    requires found_count == 0u64 || found_index < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates by count - slot_index
+{
+    match slot_index < count {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
+        true -> {
+            let slot: OutgoingArgSlotMeta = slots[slot_index];
+            let matches: bool = slot.invocation_site == invocation_site && slot.argument_index == argument_index && slot.is_argument_role;
+            match matches {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_outgoing_slot(slots, count, slot_index + 1u64, invocation_site, argument_index, 1u64, slot_index),
+                        false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_outgoing_slot(slots, count, slot_index + 1u64, invocation_site, argument_index, found_count, found_index)
+            }
+        }
+    }
+}
+
+machine scan_unique_outgoing_address_inst(
+    block_insts: @[ArgBlockInst],
+    block_len: u64,
+    inst_index: u64,
+    invocation_site: u64,
+    argument_index: u64,
+    source_value: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueSlotHit
+    requires block_len <= block_insts.length
+    requires inst_index <= block_len
+    requires found_count == 0u64 || found_index < block_len
+    ensures result.found_count != 1u64 || result.index < block_len
+    terminates by block_len - inst_index
+{
+    match inst_index < block_len {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
+        true -> {
+            let cand: ArgBlockInst = block_insts[inst_index];
+            let ok: bool = cand.kind == INST_FRAME_ADDR_OUTGOING && cand.outgoing_invocation_site == invocation_site && cand.outgoing_argument_index == argument_index
+                && cand.outgoing_is_argument_role && cand.byte_offset == 0u64 && cand.invocation_prov_matches && cand.single_prov_value_matches
+                && cand.single_prov_value == source_value;
+            match ok {
+                true ->
+                    match found_count == 0u64 {
+                        true ->
+                            scan_unique_outgoing_address_inst(
+                                block_insts,
+                                block_len,
+                                inst_index + 1u64,
+                                invocation_site,
+                                argument_index,
+                                source_value,
+                                1u64,
+                                inst_index
+                            ),
+                        false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
+                    },
+                false ->
+                    scan_unique_outgoing_address_inst(
+                        block_insts,
+                        block_len,
+                        inst_index + 1u64,
+                        invocation_site,
+                        argument_index,
+                        source_value,
+                        found_count,
+                        found_index
+                    )
+            }
+        }
+    }
+}
+
+machine find_outgoing_address_inst(
+    block_insts: @[ArgBlockInst],
+    block_len: u64,
+    inst_index: u64,
+    invocation_site: u64,
+    argument_index: u64,
+    source_value: u64
+) -> u64
+    requires block_len <= block_insts.length
+    requires inst_index <= block_len
+    ensures result <= block_len
+{
+    let hit: UniqueSlotHit = scan_unique_outgoing_address_inst(block_insts, block_len, inst_index, invocation_site, argument_index, source_value, 0u64, 0u64);
+    match hit.found_count == 1u64 {
+        true -> hit.index,
+        false -> block_len
+    }
+}
+
+machine copy_arg_block_inst_ids(
+    block_insts: @[ArgBlockInst],
+    start: u64,
+    len: u64,
+    offset: u64,
+    out_ids: @mutable [u64]
+) -> u64
+    requires offset <= len
+    requires start <= block_insts.length
+    requires len <= block_insts.length - start
+    requires len <= out_ids.length
+    terminates by len - offset
+{
+    match offset < len {
+        true -> {
+            let inst: ArgBlockInst = block_insts[start + offset];
+            out_ids[offset] = inst.id;
+            copy_arg_block_inst_ids(block_insts, start, len, offset + 1u64, out_ids)
+        },
+        false -> len
+    }
+}
+
+public machine derive_scalar_argument_span(
+    arg: ScalarArgSpec,
+    call_operands: @[CallOperandMeta],
+    call_operand_count: u64,
+    vregs: @[ArgVirtualRegMeta],
+    vreg_count: u64,
+    outgoing_slots: @[OutgoingArgSlotMeta],
+    outgoing_count: u64,
+    block_insts: @[ArgBlockInst],
+    block_len: u64,
+    out_inst_ids: @mutable [u64]
+) -> ArgSpanResult
+    requires call_operand_count <= call_operands.length
+    requires vreg_count <= vregs.length
+    requires outgoing_count <= outgoing_slots.length
+    requires block_len <= block_insts.length
+{
+    match arg.value_byte_offset == 0u64 && arg.location_byte_size == arg.shape_byte_size {
+        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+        true ->
+            match arg.location_kind == LOC_REGISTER {
+                true ->
+                    match arg.register_operand_index < call_operand_count {
+                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                        true -> {
+                            let op: CallOperandMeta = call_operands[arg.register_operand_index];
+                            match op.operand_slot == arg.register_operand_index && op.fixed_view_matches && op.virtual_register < vreg_count {
+                                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                true -> {
+                                    let reg: ArgVirtualRegMeta = vregs[op.virtual_register];
+                                    match reg.origin_kind == VREG_INSTRUCTION_RESULT && reg.origin_source_value == arg.source_value && out_inst_ids.length >= 1u64 {
+                                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                        true -> {
+                                            out_inst_ids[0u64] = reg.origin_inst_id;
+                                            ArgSpanResult { valid: true, span_len: 1u64 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match arg.location_kind == LOC_STACK && arg.location_byte_size > 0u64 && arg.location_byte_size <= 255u64 && arg.alignment > 0u64 {
+                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                        true -> {
+                            let slot_hit: UniqueSlotHit = find_unique_outgoing_slot(
+                                outgoing_slots,
+                                outgoing_count,
+                                0u64,
+                                arg.invocation_site,
+                                arg.parameter_index,
+                                0u64,
+                                0u64
+                            );
+                            match slot_hit.found_count == 1u64 {
+                                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                true -> {
+                                    let slot: OutgoingArgSlotMeta = outgoing_slots[slot_hit.index];
+                                    let slot_ok: bool = slot.abi_stack_byte_offset == arg.stack_byte_offset && slot.byte_size == arg.location_byte_size
+                                        && slot.alignment == arg.alignment;
+                                    match slot_ok {
+                                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                        true -> {
+                                            let addr_idx: u64 = find_outgoing_address_inst(
+                                                block_insts,
+                                                block_len,
+                                                0u64,
+                                                arg.invocation_site,
+                                                arg.parameter_index,
+                                                arg.source_value
+                                            );
+                                            match addr_idx < block_len {
+                                                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                                true -> {
+                                                    let next_idx: u64 = addr_idx + 1u64;
+                                                    match next_idx < block_len {
+                                                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                                        true -> {
+                                                            let addr_inst: ArgBlockInst = block_insts[addr_idx];
+                                                            let next_inst: ArgBlockInst = block_insts[next_idx];
+                                                            let has_remat: bool = next_inst.has_op0 && next_inst.rematerializes_expected_arg && next_inst.op0_vreg < vreg_count;
+                                                            let remat_vreg: u64 = next_inst.op0_vreg;
+                                                            let store_idx: u64 = match has_remat {
+                                                                true -> next_idx + 1u64,
+                                                                false -> next_idx
+                                                            };
+                                                            match store_idx < block_len {
+                                                                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                                                true -> {
+                                                                    let store_inst: ArgBlockInst = block_insts[store_idx];
+                                                                    let store_ok: bool = store_inst.kind == INST_STORE && store_inst.byte_offset == 0u64
+                                                                        && store_inst.byte_size == arg.location_byte_size && store_inst.invocation_prov_matches
+                                                                        && store_inst.single_prov_value_matches && store_inst.single_prov_value == arg.source_value
+                                                                        && store_inst.has_op0 && store_inst.op0_vreg < vreg_count;
+                                                                    match store_ok && store_inst.op0_vreg < vreg_count && store_inst.op0_vreg < vregs.length {
+                                                                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                                                        true -> {
+                                                                            let addr_reg: ArgVirtualRegMeta = vregs[store_inst.op0_vreg];
+                                                                            let addr_reg_ok: bool = addr_reg.origin_kind == VREG_SCALAR_ABI_ADDRESS
+                                                                                && addr_reg.origin_inst_id == addr_inst.id && addr_reg.origin_source_value == arg.source_value;
+                                                                            let remat_ok: bool = match has_remat {
+                                                                                false -> true,
+                                                                                true -> store_inst.has_op1 && store_inst.op1_vreg == remat_vreg
+                                                                            };
+                                                                            let span_len: u64 = (store_idx - addr_idx) + 1u64;
+                                                                            match addr_reg_ok && remat_ok && addr_idx <= block_insts.length && span_len <= block_insts.length - addr_idx
+                                                                                    && span_len <= out_inst_ids.length {
+                                                                                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                                                                true -> {
+                                                                                    let written: u64 = copy_arg_block_inst_ids(
+                                                                                        block_insts,
+                                                                                        addr_idx,
+                                                                                        span_len,
+                                                                                        0u64,
+                                                                                        out_inst_ids
+                                                                                    );
+                                                                                    ArgSpanResult { valid: true, span_len: written }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hosted foreign-call private spill transport & argument reload validation
+// 1:1 Omega port of:
+// - selected-instructions/src/operations/calls/normalized_foreign/return_transport.rs
+// - frame_planning/foreign_call_plans/arguments.rs (`reloads_argument` integration)
+// ---------------------------------------------------------------------------
+
+public const RT_KIND_OTHER: u8 = 0u8;
+public const RT_KIND_SAVE_FLOAT_CTRL: u8 = 1u8;
+public const RT_KIND_COPY_I64: u8 = 2u8;
+public const RT_KIND_STORE64_SPILL: u8 = 3u8;
+public const RT_KIND_FRAME_ADDR_SPILL: u8 = 4u8;
+public const RT_KIND_STORE_FLOAT64_FRAME_SPILL: u8 = 5u8;
+public const RT_KIND_LOAD_FLOAT64_FRAME_SPILL: u8 = 6u8;
+public const RT_KIND_LOAD64_FRAME_SPILL: u8 = 7u8;
+public const RT_KIND_LOAD64: u8 = 8u8;
+
+public const RT_ACCESS_USE: u8 = 0u8;
+public const RT_ACCESS_DEF: u8 = 1u8;
+
+public const RT_SCALAR_INT: u8 = 0u8;
+public const RT_SCALAR_FLOAT32: u8 = 1u8;
+public const RT_SCALAR_FLOAT64: u8 = 2u8;
+
+public const RT_ORIGIN_OTHER: u8 = 0u8;
+public const RT_ORIGIN_ENTRY_PARAM: u8 = 1u8;
+public const RT_ORIGIN_BLOCK_PARAM: u8 = 2u8;
+public const RT_ORIGIN_INST_RESULT: u8 = 3u8;
+public const RT_ORIGIN_STRUCTURAL_OBS: u8 = 4u8;
+public const RT_ORIGIN_ABI_TRANSPORT: u8 = 5u8;
+public const RT_ORIGIN_STRUCTURAL_PARAM: u8 = 6u8;
+public const RT_ORIGIN_INST_SCRATCH: u8 = 7u8;
+public const RT_ORIGIN_SPILL_ADDR: u8 = 8u8;
+
+public data SpillRowSpec [copy] {
+    present: bool;
+    constraint_key: u64;
+    implicit_uses_hash: u64;
+    implicit_defs_empty: bool;
+    clobbers_hash: u64;
+    operand_count: u64;
+    op0_slot: u64;
+    op0_access: u8;
+    op0_class: u64;
+    op0_has_fixed_view: bool;
+    op0_has_tied_to: bool;
+    op0_early_clobber: bool;
+    op1_slot: u64;
+    op1_access: u8;
+    op1_class: u64;
+    op1_has_fixed_view: bool;
+    op1_has_tied_to: bool;
+    op1_early_clobber: bool;
+}
+
+public data SpillRows [copy] {
+    word: SpillRowSpec;
+    float_load: SpillRowSpec;
+    float_store: SpillRowSpec;
+}
+
+public data TransportOperand [copy] {
+    operand_slot: u64;
+    virtual_register: u64;
+    access: u8;
+    reg_class: u64;
+    has_fixed_view: bool;
+    has_tied_to: bool;
+    early_clobber: bool;
+}
+
+public data TransportVReg [copy] {
+    id: u64;
+    reg_class: u64;
+    scalar_kind: u8;
+    scalar_width_bits: u64;
+    definition_site: u64;
+    has_entry_fixed_view: bool;
+    origin_kind: u8;
+    origin_inst_id: u64;
+    origin_operand: u64;
+    origin_source_value: u64;
+    origin_place: u64;
+    origin_byte_offset: u64;
+}
+
+public data SpillSlotRecord [copy] {
+    spill_register: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data TransportBlockInst [copy] {
+    id: u64;
+    kind: u8;
+    constraint_key: u64;
+    slot_spill_register: u64;
+    slot_boundary_operation: u64;
+    byte_offset: u64;
+    writes_spill_slot: bool;
+    prov_op_count: u64;
+    prov_first_op: u64;
+    prov_edges_empty: bool;
+    prov_obligations_empty: bool;
+    prov_work_empty: bool;
+    prov_values_empty: bool;
+    implicit_uses_empty: bool;
+    implicit_uses_hash: u64;
+    implicit_defs_empty: bool;
+    clobbers_empty: bool;
+    clobbers_hash: u64;
+    has_memory_access: bool;
+    operand_count: u64;
+    op0: TransportOperand;
+    op1: TransportOperand;
+}
+
+public data SavePositionResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+public machine empty_spill_row_spec(
+) -> SpillRowSpec {
+    SpillRowSpec {
+        present: false,
+        constraint_key: 0u64,
+        implicit_uses_hash: 0u64,
+        implicit_defs_empty: true,
+        clobbers_hash: 0u64,
+        operand_count: 0u64,
+        op0_slot: 0u64,
+        op0_access: RT_ACCESS_DEF,
+        op0_class: 0u64,
+        op0_has_fixed_view: false,
+        op0_has_tied_to: false,
+        op0_early_clobber: false,
+        op1_slot: 1u64,
+        op1_access: RT_ACCESS_DEF,
+        op1_class: 0u64,
+        op1_has_fixed_view: false,
+        op1_has_tied_to: false,
+        op1_early_clobber: false
+    }
+}
+
+public machine empty_transport_operand(
+) -> TransportOperand {
+    TransportOperand {
+        operand_slot: 0u64,
+        virtual_register: 0u64,
+        access: RT_ACCESS_USE,
+        reg_class: 0u64,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    }
+}
+
+machine scan_unique_vreg_index_loop(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    target_id: u64,
+    idx: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueSlotHit
+    requires vreg_count <= vregs.length && idx <= vreg_count
+    requires found_count == 0u64 || found_index < vreg_count
+    ensures result.found_count != 1u64 || result.index < vreg_count
+    terminates by vreg_count - idx
+{
+    match idx < vreg_count {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
+        true ->
+            match vregs[idx].id == target_id {
+                true ->
+                    match found_count == 0u64 {
+                        true -> scan_unique_vreg_index_loop(vregs, vreg_count, target_id, idx + 1u64, 1u64, idx),
+                        false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> scan_unique_vreg_index_loop(vregs, vreg_count, target_id, idx + 1u64, found_count, found_index)
+            }
+    }
+}
+
+machine find_vreg_index_loop(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires vreg_count <= vregs.length && idx <= vreg_count
+    ensures result <= vreg_count
+{
+    let hit: UniqueSlotHit = scan_unique_vreg_index_loop(vregs, vreg_count, target_id, idx, 0u64, 0u64);
+    match hit.found_count == 1u64 {
+        true -> hit.index,
+        false -> vreg_count
+    }
+}
+
+machine scan_unique_word_spill_slot_loop(
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    spill_register: u64,
+    idx: u64,
+    found_count: u64,
+    valid_word: bool
+) -> bool
+    requires slot_count <= slots.length && idx <= slot_count
+    terminates by slot_count - idx
+{
+    match idx < slot_count {
+        false -> found_count == 1u64 && valid_word,
+        true -> {
+            let slot: SpillSlotRecord = slots[idx];
+            match slot.spill_register == spill_register {
+                true ->
+                    match found_count == 0u64 {
+                        true ->
+                            scan_unique_word_spill_slot_loop(
+                                slots,
+                                slot_count,
+                                spill_register,
+                                idx + 1u64,
+                                1u64,
+                                slot.byte_size == 8u64 && slot.alignment == 8u64
+                            ),
+                        false -> false
+                    },
+                false -> scan_unique_word_spill_slot_loop(slots, slot_count, spill_register, idx + 1u64, found_count, valid_word)
+            }
+        }
+    }
+}
+
+public machine find_word_spill_slot(
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    spill_register: u64,
+    idx: u64
+) -> bool
+    requires slot_count <= slots.length && idx <= slot_count
+{
+    scan_unique_word_spill_slot_loop(slots, slot_count, spill_register, idx, 0u64, false)
+}
+
+machine scan_unique_inst_position_by_id_loop(
+    block_insts: @[TransportBlockInst],
+    limit: u64,
+    target_id: u64,
+    idx: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueSlotHit
+    requires limit <= block_insts.length && idx <= limit
+    requires found_count == 0u64 || found_index < limit
+    ensures result.found_count != 1u64 || result.index < limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
+        true ->
+            match block_insts[idx].id == target_id {
+                true ->
+                    match found_count == 0u64 {
+                        true -> scan_unique_inst_position_by_id_loop(block_insts, limit, target_id, idx + 1u64, 1u64, idx),
+                        false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> scan_unique_inst_position_by_id_loop(block_insts, limit, target_id, idx + 1u64, found_count, found_index)
+            }
+    }
+}
+
+machine find_inst_position_by_id_loop(
+    block_insts: @[TransportBlockInst],
+    limit: u64,
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires limit <= block_insts.length && idx <= limit
+    ensures result <= limit
+{
+    let hit: UniqueSlotHit = scan_unique_inst_position_by_id_loop(block_insts, limit, target_id, idx, 0u64, 0u64);
+    match hit.found_count == 1u64 {
+        true -> hit.index,
+        false -> limit
+    }
+}
+
+machine find_last_spill_writer_loop(
+    block_insts: @[TransportBlockInst],
+    spill_register: u64,
+    limit: u64,
+    remaining: u64
+) -> u64
+    requires limit <= block_insts.length && remaining <= limit
+    ensures result <= limit
+    terminates by remaining
+{
+    match remaining > 0u64 {
+        false -> limit,
+        true -> {
+            let idx: u64 = remaining - 1u64;
+            let inst: TransportBlockInst = block_insts[idx];
+            match inst.writes_spill_slot && inst.slot_spill_register == spill_register {
+                true -> idx,
+                false -> find_last_spill_writer_loop(block_insts, spill_register, limit, idx)
+            }
+        }
+    }
+}
+
+public machine restates_spill_origin(
+    victim: TransportVReg,
+    reload: TransportVReg
+) -> bool {
+    let vk: u8 = victim.origin_kind;
+    let rk: u8 = reload.origin_kind;
+    match rk == RT_ORIGIN_INST_RESULT {
+        true ->
+            (vk == RT_ORIGIN_ENTRY_PARAM || vk == RT_ORIGIN_BLOCK_PARAM || vk == RT_ORIGIN_INST_RESULT) && victim.origin_source_value == reload.origin_source_value,
+        false ->
+            match rk == RT_ORIGIN_STRUCTURAL_OBS {
+                true ->
+                    match vk == RT_ORIGIN_STRUCTURAL_OBS || vk == RT_ORIGIN_ABI_TRANSPORT {
+                        true -> victim.origin_place == reload.origin_place && victim.origin_byte_offset == reload.origin_byte_offset,
+                        false -> vk == RT_ORIGIN_STRUCTURAL_PARAM && victim.origin_place == reload.origin_place && reload.origin_byte_offset == 0u64
+                    },
+                false -> rk == RT_ORIGIN_INST_SCRATCH && reload.origin_operand == 0u64 && vk == RT_ORIGIN_INST_SCRATCH
+            }
+    }
+}
+
+machine operand_matches_row_slot(
+    actual: TransportOperand,
+    expected_slot: u64,
+    expected_access: u8,
+    expected_class: u64,
+    expected_fixed: bool,
+    expected_tied: bool,
+    expected_early: bool,
+    required_slot: u64,
+    required_access: u8
+) -> bool {
+    actual.operand_slot == required_slot && expected_slot == actual.operand_slot && actual.access == required_access && expected_access == actual.access
+        && expected_class == actual.reg_class && !actual.has_fixed_view && !expected_fixed && !actual.has_tied_to && !expected_tied && !actual.early_clobber
+        && !expected_early
+}
+
+public machine matches_spill_row(
+    inst: TransportBlockInst,
+    row: SpillRowSpec,
+    data_access: u8
+) -> bool {
+    let header_ok: bool = row.present && inst.constraint_key == row.constraint_key && inst.implicit_uses_hash == row.implicit_uses_hash && inst.implicit_defs_empty
+        && row.implicit_defs_empty && inst.clobbers_hash == row.clobbers_hash && inst.operand_count == row.operand_count;
+    match header_ok {
+        false -> false,
+        true ->
+            match inst.operand_count == 1u64 {
+                true ->
+                    operand_matches_row_slot(
+                        inst.op0,
+                        row.op0_slot,
+                        row.op0_access,
+                        row.op0_class,
+                        row.op0_has_fixed_view,
+                        row.op0_has_tied_to,
+                        row.op0_early_clobber,
+                        0u64,
+                        data_access
+                    ),
+                false ->
+                    match inst.operand_count == 2u64 {
+                        true ->
+                            operand_matches_row_slot(
+                                inst.op0,
+                                row.op0_slot,
+                                row.op0_access,
+                                row.op0_class,
+                                row.op0_has_fixed_view,
+                                row.op0_has_tied_to,
+                                row.op0_early_clobber,
+                                0u64,
+                                data_access
+                            ) && operand_matches_row_slot(
+                                inst.op1,
+                                row.op1_slot,
+                                row.op1_access,
+                                row.op1_class,
+                                row.op1_has_fixed_view,
+                                row.op1_has_tied_to,
+                                row.op1_early_clobber,
+                                1u64,
+                                RT_ACCESS_DEF
+                            ),
+                        false -> false
+                    }
+            }
+    }
+}
+
+public machine validate_float_transfer(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    inst: TransportBlockInst,
+    row: SpillRowSpec,
+    access: u8
+) -> bool
+    requires vreg_count <= vregs.length
+{
+    match inst.operand_count == 2u64 && inst.prov_values_empty && !inst.has_memory_access && matches_spill_row(inst, row, access) {
+        false -> false,
+        true -> {
+            let data_idx: u64 = find_vreg_index_loop(vregs, vreg_count, inst.op0.virtual_register, 0u64);
+            let temp_idx: u64 = find_vreg_index_loop(vregs, vreg_count, inst.op1.virtual_register, 0u64);
+            match data_idx < vreg_count && data_idx < vregs.length && temp_idx < vreg_count && temp_idx < vregs.length {
+                false -> false,
+                true -> {
+                    let data_val: TransportVReg = vregs[data_idx];
+                    let temp_val: TransportVReg = vregs[temp_idx];
+                    let is_ieee_float: bool = data_val.scalar_kind == RT_SCALAR_FLOAT32 || data_val.scalar_kind == RT_SCALAR_FLOAT64;
+                    data_val.reg_class == inst.op0.reg_class && temp_val.reg_class == inst.op1.reg_class && is_ieee_float && data_val.id != temp_val.id
+                        && temp_val.origin_kind == RT_ORIGIN_INST_SCRATCH && temp_val.origin_inst_id == inst.id && temp_val.origin_operand == 1u64
+                }
+            }
+        }
+    }
+}
+
+machine prov_clean_for_transport(
+    inst: TransportBlockInst
+) -> bool {
+    inst.prov_op_count == 0u64 && inst.prov_edges_empty && inst.prov_obligations_empty && inst.prov_work_empty
+}
+
+machine validate_store64_spill_inst(
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    inst: TransportBlockInst
+) -> bool
+    requires slot_count <= slots.length
+{
+    prov_clean_for_transport(inst) && inst.kind == RT_KIND_STORE64_SPILL && inst.byte_offset == 0u64 && inst.operand_count == 2u64 && inst.prov_values_empty
+        && inst.op0.access == RT_ACCESS_USE && inst.op1.access == RT_ACCESS_DEF && inst.implicit_defs_empty && find_word_spill_slot(
+        slots,
+        slot_count,
+        inst.slot_spill_register,
+        0u64
+    )
+}
+
+machine validate_frame_addr_spill_inst(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    inst: TransportBlockInst
+) -> bool
+    requires vreg_count <= vregs.length && slot_count <= slots.length
+{
+    match prov_clean_for_transport(inst) && inst.kind == RT_KIND_FRAME_ADDR_SPILL && inst.byte_offset == 0u64 && inst.operand_count == 1u64 && inst.prov_values_empty
+            && inst.op0.access == RT_ACCESS_DEF && find_word_spill_slot(slots, slot_count, inst.slot_spill_register, 0u64) {
+        false -> false,
+        true -> {
+            let out_idx: u64 = find_vreg_index_loop(vregs, vreg_count, inst.op0.virtual_register, 0u64);
+            match out_idx < vreg_count && out_idx < vregs.length {
+                false -> false,
+                true -> {
+                    let out_val: TransportVReg = vregs[out_idx];
+                    out_val.origin_kind == RT_ORIGIN_SPILL_ADDR && out_val.origin_inst_id == inst.id
+                }
+            }
+        }
+    }
+}
+
+machine validate_store_float64_spill_inst(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    inst: TransportBlockInst,
+    row: SpillRowSpec
+) -> bool
+    requires vreg_count <= vregs.length && slot_count <= slots.length
+{
+    prov_clean_for_transport(inst) && inst.kind == RT_KIND_STORE_FLOAT64_FRAME_SPILL && inst.byte_offset == 0u64 && validate_float_transfer(
+        vregs,
+        vreg_count,
+        inst,
+        row,
+        RT_ACCESS_USE
+    ) && find_word_spill_slot(slots, slot_count, inst.slot_spill_register, 0u64)
+}
+
+// Mirrors `return_transport.rs::private_transport` + `spill_source` 1:1.
+public machine validate_private_transport(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    block_insts: @[TransportBlockInst],
+    block_len: u64,
+    position: u64,
+    rows: SpillRows
+) -> bool
+    requires vreg_count <= vregs.length && slot_count <= slots.length && block_len <= block_insts.length && position < block_len
+{
+    let inst: TransportBlockInst = block_insts[position];
+    match prov_clean_for_transport(inst) {
+        false -> false,
+        true ->
+            match inst.kind == RT_KIND_COPY_I64 {
+                true ->
+                    match inst.operand_count == 2u64 && inst.implicit_uses_empty && inst.implicit_defs_empty && inst.clobbers_empty {
+                        false -> false,
+                        true -> {
+                            let in_idx: u64 = find_vreg_index_loop(vregs, vreg_count, inst.op0.virtual_register, 0u64);
+                            let out_idx: u64 = find_vreg_index_loop(vregs, vreg_count, inst.op1.virtual_register, 0u64);
+                            match in_idx < vreg_count && in_idx < vregs.length && out_idx < vreg_count && out_idx < vregs.length {
+                                false -> false,
+                                true -> {
+                                    let in_val: TransportVReg = vregs[in_idx];
+                                    let out_val: TransportVReg = vregs[out_idx];
+                                    inst.op0.access == RT_ACCESS_USE && inst.op1.access == RT_ACCESS_DEF && in_val.scalar_kind == out_val.scalar_kind
+                                        && in_val.scalar_width_bits == out_val.scalar_width_bits && in_val.reg_class == out_val.reg_class && !inst.op0.has_fixed_view
+                                        && !inst.op0.has_tied_to && !inst.op0.early_clobber && !inst.op1.has_fixed_view && !inst.op1.has_tied_to
+                                        && !inst.op1.early_clobber
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match inst.kind == RT_KIND_STORE64_SPILL {
+                        true -> validate_store64_spill_inst(slots, slot_count, inst),
+                        false ->
+                            match inst.kind == RT_KIND_FRAME_ADDR_SPILL {
+                                true -> validate_frame_addr_spill_inst(vregs, vreg_count, slots, slot_count, inst),
+                                false ->
+                                    match inst.kind == RT_KIND_STORE_FLOAT64_FRAME_SPILL {
+                                        true -> validate_store_float64_spill_inst(vregs, vreg_count, slots, slot_count, inst, rows.float_store),
+                                        false ->
+                                            match inst.kind == RT_KIND_LOAD_FLOAT64_FRAME_SPILL || inst.kind == RT_KIND_LOAD64_FRAME_SPILL {
+                                                true -> {
+                                                    let is_float: bool = inst.kind == RT_KIND_LOAD_FLOAT64_FRAME_SPILL;
+                                                    let row_ok: bool = match is_float {
+                                                        true -> validate_float_transfer(vregs, vreg_count, inst, rows.float_load, RT_ACCESS_DEF),
+                                                        false -> inst.operand_count == 1u64 && matches_spill_row(inst, rows.word, RT_ACCESS_DEF)
+                                                    };
+                                                    match inst.byte_offset == 0u64 && row_ok && inst.prov_values_empty && !inst.has_memory_access
+                                                            && find_word_spill_slot(slots, slot_count, inst.slot_spill_register, 0u64) {
+                                                        false -> false,
+                                                        true -> {
+                                                            let orig_idx: u64 = find_vreg_index_loop(vregs, vreg_count, inst.slot_spill_register, 0u64);
+                                                            let rel_idx: u64 = find_vreg_index_loop(vregs, vreg_count, inst.op0.virtual_register, 0u64);
+                                                            match orig_idx < vreg_count && orig_idx < vregs.length && rel_idx < vreg_count && rel_idx < vregs.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    // Resolve `spill_source`: check the last writer to this spill slot before `position`.
+                                                                    let last_writer: u64 = find_last_spill_writer_loop(
+                                                                        block_insts,
+                                                                        inst.slot_spill_register,
+                                                                        position,
+                                                                        position
+                                                                    );
+                                                                    let victim_idx: u64 = match last_writer < position {
+                                                                        false -> orig_idx,
+                                                                        true -> {
+                                                                            let store_inst: TransportBlockInst = block_insts[last_writer];
+                                                                            let store_valid: bool = match is_float {
+                                                                                true ->
+                                                                                    validate_store_float64_spill_inst(
+                                                                                        vregs,
+                                                                                        vreg_count,
+                                                                                        slots,
+                                                                                        slot_count,
+                                                                                        store_inst,
+                                                                                        rows.float_store
+                                                                                    ),
+                                                                                false -> validate_store64_spill_inst(slots, slot_count, store_inst)
+                                                                            };
+                                                                            match store_valid && !store_inst.has_memory_access && store_inst.operand_count >= 1u64 {
+                                                                                false -> vreg_count,
+                                                                                true -> {
+                                                                                    let src_idx: u64 = find_vreg_index_loop(
+                                                                                        vregs,
+                                                                                        vreg_count,
+                                                                                        store_inst.op0.virtual_register,
+                                                                                        0u64
+                                                                                    );
+                                                                                    match src_idx < vreg_count && src_idx < vregs.length && store_inst.op0.reg_class == vregs[src_idx].reg_class {
+                                                                                        true -> src_idx,
+                                                                                        false -> vreg_count
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    };
+                                                                    match victim_idx < vreg_count && victim_idx < vregs.length {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let victim: TransportVReg = vregs[victim_idx];
+                                                                            let reloaded: TransportVReg = vregs[rel_idx];
+                                                                            inst.op0.reg_class == reloaded.reg_class && inst.slot_spill_register != reloaded.id
+                                                                                && victim.id != reloaded.id && victim.reg_class == reloaded.reg_class
+                                                                                && victim.scalar_kind == reloaded.scalar_kind && victim.scalar_width_bits == reloaded.scalar_width_bits
+                                                                                && victim.definition_site == reloaded.definition_site && reloaded.origin_inst_id == inst.id
+                                                                                && restates_spill_origin(victim, reloaded)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match inst.kind == RT_KIND_LOAD64 {
+                                                        true ->
+                                                            match inst.byte_offset == 0u64 && inst.operand_count == 2u64 && inst.prov_values_empty
+                                                                    && inst.op0.access == RT_ACCESS_USE && inst.op1.access == RT_ACCESS_DEF && inst.implicit_uses_empty
+                                                                    && inst.implicit_defs_empty && inst.clobbers_empty {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let addr_v_idx: u64 = find_vreg_index_loop(
+                                                                        vregs,
+                                                                        vreg_count,
+                                                                        inst.op0.virtual_register,
+                                                                        0u64
+                                                                    );
+                                                                    match addr_v_idx < vreg_count && addr_v_idx < vregs.length {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let addr_val: TransportVReg = vregs[addr_v_idx];
+                                                                            match addr_val.origin_kind == RT_ORIGIN_SPILL_ADDR {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    let addr_pos: u64 = find_inst_position_by_id_loop(
+                                                                                        block_insts,
+                                                                                        block_len,
+                                                                                        addr_val.origin_inst_id,
+                                                                                        0u64
+                                                                                    );
+                                                                                    match addr_pos < position {
+                                                                                        false -> false,
+                                                                                        true -> {
+                                                                                            let addr_inst: TransportBlockInst = block_insts[addr_pos];
+                                                                                            addr_inst.operand_count >= 1u64 && addr_inst.op0.virtual_register == inst.op0.virtual_register
+                                                                                                && validate_frame_addr_spill_inst(
+                                                                                                vregs,
+                                                                                                vreg_count,
+                                                                                                slots,
+                                                                                                slot_count,
+                                                                                                addr_inst
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                        false -> false
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_unique_save_ctrl_position_loop(
+    block_insts: @[TransportBlockInst],
+    block_len: u64,
+    operation: u64,
+    idx: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueSlotHit
+    requires block_len <= block_insts.length && idx <= block_len
+    requires found_count == 0u64 || found_index < block_len
+    ensures result.found_count != 1u64 || result.index < block_len
+    terminates by block_len - idx
+{
+    match idx < block_len {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
+        true -> {
+            let inst: TransportBlockInst = block_insts[idx];
+            match inst.kind == RT_KIND_SAVE_FLOAT_CTRL && inst.slot_boundary_operation == operation {
+                true ->
+                    match found_count == 0u64 {
+                        true -> scan_unique_save_ctrl_position_loop(block_insts, block_len, operation, idx + 1u64, 1u64, idx),
+                        false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> scan_unique_save_ctrl_position_loop(block_insts, block_len, operation, idx + 1u64, found_count, found_index)
+            }
+        }
+    }
+}
+
+machine check_save_envelope_loop(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    block_insts: @[TransportBlockInst],
+    block_len: u64,
+    operation: u64,
+    rows: SpillRows,
+    pos: u64,
+    call_position: u64
+) -> bool
+    requires vreg_count <= vregs.length && slot_count <= slots.length && block_len <= block_insts.length
+    requires call_position <= block_len && pos <= call_position
+    terminates by call_position - pos
+{
+    match pos < call_position {
+        false -> true,
+        true -> {
+            let inst: TransportBlockInst = block_insts[pos];
+            let belongs_to_call: bool = inst.prov_op_count > 0u64 && inst.prov_first_op == operation;
+            let ok: bool = belongs_to_call || validate_private_transport(vregs, vreg_count, slots, slot_count, block_insts, block_len, pos, rows);
+            match ok {
+                false -> false,
+                true -> check_save_envelope_loop(vregs, vreg_count, slots, slot_count, block_insts, block_len, operation, rows, pos + 1u64, call_position)
+            }
+        }
+    }
+}
+
+// Mirrors `return_transport.rs::save_position` 1:1.
+public machine validate_save_position(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    block_insts: @[TransportBlockInst],
+    block_len: u64,
+    call_position: u64,
+    operation: u64,
+    rows: SpillRows
+) -> SavePositionResult
+    requires vreg_count <= vregs.length && slot_count <= slots.length && block_len <= block_insts.length
+{
+    match call_position < block_len {
+        false -> SavePositionResult { found: false, position: 0u64 },
+        true -> {
+            let save_hit: UniqueSlotHit = scan_unique_save_ctrl_position_loop(block_insts, block_len, operation, 0u64, 0u64, 0u64);
+            match save_hit.found_count == 1u64 && save_hit.index < call_position {
+                false -> SavePositionResult { found: false, position: 0u64 },
+                true -> {
+                    let save_pos: u64 = save_hit.index;
+                    let save_inst: TransportBlockInst = block_insts[save_pos];
+                    let save_prov_ok: bool = save_inst.prov_op_count == 1u64 && save_inst.prov_first_op == operation && save_inst.prov_edges_empty
+                        && save_inst.prov_values_empty && save_inst.prov_obligations_empty && save_inst.prov_work_empty;
+                    match save_prov_ok && check_save_envelope_loop(
+                            vregs,
+                            vreg_count,
+                            slots,
+                            slot_count,
+                            block_insts,
+                            block_len,
+                            operation,
+                            rows,
+                            save_pos + 1u64,
+                            call_position
+                        ) {
+                        true -> SavePositionResult { found: true, position: save_pos },
+                        false -> SavePositionResult { found: false, position: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `return_transport.rs::reloads_argument` 1:1.
+public machine reloads_stack_argument(
+    vregs: @[TransportVReg],
+    vreg_count: u64,
+    slots: @[SpillSlotRecord],
+    slot_count: u64,
+    block_insts: @[TransportBlockInst],
+    block_len: u64,
+    position: u64,
+    rows: SpillRows,
+    source_value: u64,
+    scalar_kind: u8,
+    scalar_width_bits: u64
+) -> bool
+    requires vreg_count <= vregs.length && slot_count <= slots.length && block_len <= block_insts.length
+{
+    match position < block_len {
+        false -> false,
+        true -> {
+            let inst: TransportBlockInst = block_insts[position];
+            match inst.kind == RT_KIND_LOAD64_FRAME_SPILL && validate_private_transport(
+                    vregs,
+                    vreg_count,
+                    slots,
+                    slot_count,
+                    block_insts,
+                    block_len,
+                    position,
+                    rows
+                ) {
+                false -> false,
+                true -> {
+                    let out_idx: u64 = find_vreg_index_loop(vregs, vreg_count, inst.op0.virtual_register, 0u64);
+                    match out_idx < vreg_count && out_idx < vregs.length {
+                        false -> false,
+                        true -> {
+                            let val: TransportVReg = vregs[out_idx];
+                            !val.has_entry_fixed_view && val.scalar_kind == scalar_kind && val.scalar_width_bits == scalar_width_bits && val.origin_kind == RT_ORIGIN_INST_RESULT
+                                && val.origin_inst_id == inst.id && val.origin_source_value == source_value
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `arguments.rs::scalar_argument_span` with `#15816` direct stack-argument reload support.
+public machine derive_scalar_argument_span_with_reloads(
+    arg: ScalarArgSpec,
+    source_is_home: bool,
+    scalar_kind: u8,
+    scalar_width_bits: u64,
+    call_operands: @[CallOperandMeta],
+    call_operand_count: u64,
+    vregs: @[ArgVirtualRegMeta],
+    vreg_count: u64,
+    outgoing_slots: @[OutgoingArgSlotMeta],
+    outgoing_count: u64,
+    block_insts: @[ArgBlockInst],
+    transport_insts: @[TransportBlockInst],
+    block_len: u64,
+    transport_vregs: @[TransportVReg],
+    transport_vreg_count: u64,
+    spill_slots: @[SpillSlotRecord],
+    spill_slot_count: u64,
+    rows: SpillRows,
+    out_inst_ids: @mutable [u64]
+) -> ArgSpanResult
+    requires call_operand_count <= call_operands.length
+    requires vreg_count <= vregs.length
+    requires outgoing_count <= outgoing_slots.length
+    requires block_len <= block_insts.length && block_len <= transport_insts.length
+    requires transport_vreg_count <= transport_vregs.length && spill_slot_count <= spill_slots.length
+{
+    match arg.location_kind == LOC_STACK && arg.value_byte_offset == 0u64 && arg.location_byte_size > 0u64 && arg.location_byte_size == arg.shape_byte_size
+            && arg.location_byte_size <= 255u64 && arg.alignment > 0u64 {
+        false ->
+            derive_scalar_argument_span(
+                arg,
+                call_operands,
+                call_operand_count,
+                vregs,
+                vreg_count,
+                outgoing_slots,
+                outgoing_count,
+                block_insts,
+                block_len,
+                out_inst_ids
+            ),
+        true -> {
+            let slot_hit: UniqueSlotHit = find_unique_outgoing_slot(outgoing_slots, outgoing_count, 0u64, arg.invocation_site, arg.parameter_index, 0u64, 0u64);
+            match slot_hit.found_count == 1u64 {
+                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                true -> {
+                    let slot: OutgoingArgSlotMeta = outgoing_slots[slot_hit.index];
+                    match slot.abi_stack_byte_offset == arg.stack_byte_offset && slot.byte_size == arg.location_byte_size && slot.alignment == arg.alignment {
+                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                        true -> {
+                            let addr_idx: u64 = find_outgoing_address_inst(
+                                block_insts,
+                                block_len,
+                                0u64,
+                                arg.invocation_site,
+                                arg.parameter_index,
+                                arg.source_value
+                            );
+                            match addr_idx < block_len {
+                                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                true -> {
+                                    let next_idx: u64 = addr_idx + 1u64;
+                                    match next_idx < block_len {
+                                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                        true -> {
+                                            let addr_inst: ArgBlockInst = block_insts[addr_idx];
+                                            let next_inst: ArgBlockInst = block_insts[next_idx];
+                                            let next_tinst: TransportBlockInst = transport_insts[next_idx];
+                                            let reloaded_here: bool = source_is_home && next_tinst.id == next_inst.id && next_tinst.op0.virtual_register == next_inst.op0_vreg
+                                                && reloads_stack_argument(
+                                                transport_vregs,
+                                                transport_vreg_count,
+                                                spill_slots,
+                                                spill_slot_count,
+                                                transport_insts,
+                                                block_len,
+                                                next_idx,
+                                                rows,
+                                                arg.source_value,
+                                                scalar_kind,
+                                                scalar_width_bits
+                                            );
+                                            let has_mat: bool = next_inst.has_op0 && (next_inst.rematerializes_expected_arg || reloaded_here)
+                                                && next_inst.op0_vreg < vreg_count;
+                                            let mat_vreg: u64 = next_inst.op0_vreg;
+                                            let store_idx: u64 = match has_mat {
+                                                true -> next_idx + 1u64,
+                                                false -> next_idx
+                                            };
+                                            match store_idx < block_len {
+                                                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                                true -> {
+                                                    let store_inst: ArgBlockInst = block_insts[store_idx];
+                                                    let store_ok: bool = store_inst.kind == INST_STORE && store_inst.byte_offset == 0u64 && store_inst.byte_size == arg.location_byte_size
+                                                        && store_inst.invocation_prov_matches && store_inst.single_prov_value_matches && store_inst.single_prov_value == arg.source_value
+                                                        && store_inst.has_op0;
+                                                    match store_ok && store_inst.op0_vreg < vreg_count && store_inst.op0_vreg < vregs.length {
+                                                        false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                                        true -> {
+                                                            let addr_reg: ArgVirtualRegMeta = vregs[store_inst.op0_vreg];
+                                                            let addr_reg_ok: bool = addr_reg.origin_kind == VREG_SCALAR_ABI_ADDRESS && addr_reg.origin_inst_id == addr_inst.id
+                                                                && addr_reg.origin_source_value == arg.source_value;
+                                                            let mat_ok: bool = match has_mat {
+                                                                false -> true,
+                                                                true -> store_inst.has_op1 && store_inst.op1_vreg == mat_vreg
+                                                            };
+                                                            let span_len: u64 = (store_idx - addr_idx) + 1u64;
+                                                            match addr_reg_ok && mat_ok && addr_idx <= block_insts.length && span_len <= block_insts.length - addr_idx
+                                                                    && span_len <= out_inst_ids.length {
+                                                                false -> ArgSpanResult { valid: false, span_len: 0u64 },
+                                                                true -> {
+                                                                    let written: u64 = copy_arg_block_inst_ids(
+                                                                        block_insts,
+                                                                        addr_idx,
+                                                                        span_len,
+                                                                        0u64,
+                                                                        out_inst_ids
+                                                                    );
+                                                                    ArgSpanResult { valid: true, span_len: written }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -13,7 +13,8 @@ use {native_driver_image_and_callables}/image_and_callables.omg as img_call;
 use {native_driver_inputs_and_suppliers}/inputs_and_suppliers.omg as in_supp;
 use {native_driver_installation_inputs}/installation_inputs.omg as inst_in;
 use {native_driver_psi_to_native_facade}/psi_to_native.omg as facade;
-use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi_driver;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {psi_artifact_codec}/closed_module.omg;
 use {encoding_and_layout}/resolve_layout.omg as stage04_layout;
 use {selected_instructions_to_bound_framed_machine}/allocate_registers.omg as stage03_alloc;
@@ -252,8 +253,14 @@ public machine compile_saved_psi(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
-    workspace: @mutable |saved_psi_driver|::SavedPsiCompileWorkspace,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
-) -> |saved_psi_driver|::CompiledNativeImage {
-    |saved_psi_driver|::compile_saved_psi_to_native_executable(artifact_bytes, load_limits, selected_profile, workspace, image_output)
+) -> |canonical_native|::CanonicalNativeResult {
+    |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(
+        artifact_bytes,
+        load_limits,
+        selected_profile,
+        workspace,
+        image_output
+    )
 }

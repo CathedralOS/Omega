@@ -1,8 +1,18 @@
+use {omega}/build/dependency.omg;
 use passes_test.omg as ptest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage04_preparation_passes" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../representations/typed-trees/selection_and_scoped_occurrences" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../representations/typed-trees/native_locators_and_expression_spans" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/checked-output" }));
     _ = builder.tests.group::<|ptest|::Stage04PreparationPassesTests::run>();
 }

@@ -1,5 +1,10 @@
 use super::AppliedTraitScope;
-use crate::source_state::{TypedTrees, machine::Machine, signature::StateSignature};
+use crate::source_state::{
+    TypedTrees,
+    data::{TypeParameter, TypeParameterKind},
+    machine::{GenericConformanceBound, Machine},
+    signature::StateSignature,
+};
 use symbols::SymbolHandle;
 
 #[derive(Clone)]
@@ -16,16 +21,16 @@ impl TypedTrees {
         owner: SymbolHandle,
         binder: SymbolHandle,
     ) -> Result<Option<AppliedTraitScope<'_>>, String> {
-        if !binder.is_valid() || !self.symbols.symbols().nodes().is_valid(binder) {
+        let Some(parameter_symbol) = self.symbols.try_get(binder) else {
             return Ok(None);
-        }
-        if self.symbols.get(binder).kind != symbols::SymbolKind::TypeParameter {
+        };
+        if parameter_symbol.kind != symbols::SymbolKind::TypeParameter {
             return Ok(None);
         }
         if !owner.is_valid() || !self.symbols.symbols().nodes().is_valid(owner) {
             return Err("static record caller has no current lexical owner".into());
         }
-        let declared_owner = self.symbols.get(binder).parent;
+        let declared_owner = parameter_symbol.parent;
         if !declared_owner.is_valid() || !self.symbols.symbols().nodes().is_valid(declared_owner) {
             return Err("static record binder has no current declaration owner".into());
         }
@@ -52,35 +57,11 @@ impl TypedTrees {
             if occurrences.next() != Some(parameter) || occurrences.next().is_some() {
                 return Err("static record binder is outside its exact retained telescope".into());
             }
-            let mut lexical = owner;
-            let parent = self.symbols.get(lexical).parent;
-            if parent != declared_owner {
-                if !parent.is_valid()
-                    || !self.symbols.symbols().nodes().is_valid(parent)
-                    || parent == lexical
-                {
-                    return Err(
-                        "static record binder has no actual lexical inheritance path".into(),
-                    );
-                }
-                let grandparent = self.symbols.get(parent).parent;
-                if grandparent != declared_owner {
-                    let mut visited = vec![lexical, parent];
-                    lexical = grandparent;
-                    while lexical != declared_owner {
-                        if !lexical.is_valid()
-                            || !self.symbols.symbols().nodes().is_valid(lexical)
-                            || visited.contains(&lexical)
-                        {
-                            return Err(
-                                "static record binder has no actual lexical inheritance path"
-                                    .into(),
-                            );
-                        }
-                        visited.push(lexical);
-                        lexical = self.symbols.get(lexical).parent;
-                    }
-                }
+            if !self
+                .symbols
+                .has_lexical_inheritance_path(owner, declared_owner)
+            {
+                return Err("static record binder has no actual lexical inheritance path".into());
             }
         }
         Ok(Some(schema))
@@ -177,12 +158,27 @@ impl TypedTrees {
         &self,
         receipt: &crate::source_state::MachineSpecialization,
     ) -> Result<Vec<(&super::super::Conformance, AppliedTraitScope<'_>)>, String> {
+        // Lowering must validate the entire receipt before checking any
+        // selected implementation against its bound.
+        let mut selections = Vec::new();
+        self.visit_refined_record_arguments(receipt, |selected, bound| {
+            selections.push((selected, bound));
+        })?;
+        Ok(selections)
+    }
+
+    /// Visit refined record arguments in retained binding order. A later
+    /// binding can fail, so discard any accumulated results on error.
+    pub fn visit_refined_record_arguments<'program>(
+        &'program self,
+        receipt: &crate::source_state::MachineSpecialization,
+        mut visit: impl FnMut(&'program super::super::Conformance, AppliedTraitScope<'program>),
+    ) -> Result<(), String> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
         let frame = self.invocation_frame(
             crate::callables::machine_instances::MachineInstantiation::Specialization(receipt),
         )?;
         let mut frame_bindings = None;
-        let mut selections = Vec::new();
         for binding in frame.bindings {
             let StaticMachineBindingValue::Const(reference) = binding.value else {
                 continue;
@@ -219,9 +215,9 @@ impl TypedTrees {
                     .and_then(|symbol| self.conformance_by_symbol(symbol))
                     .ok_or("refined argument needs a named implementation")?
             };
-            selections.push((selected, bound));
+            visit(selected, bound);
         }
-        Ok(selections)
+        Ok(())
     }
 
     pub fn static_record_bound_requirement<'program>(
@@ -455,27 +451,45 @@ impl TypedTrees {
         Ok(Some(requirements[ordinal]))
     }
 
-    pub fn machine_callable_parameters(
-        &self,
-        machine: &Machine,
-    ) -> Vec<crate::source_state::data::TypeParameter> {
-        let mut parameters = self.machine_type_parameters(machine).to_vec();
-        if !machine.conformance_bounds.is_empty() {
-            parameters.reserve(machine.conformance_bounds.len());
-            for bound in &machine.conformance_bounds {
-                if !parameters
+    // Only the first occurrence of each undeclared evidence binder adds a slot.
+    fn additional_machine_bounds<'program>(
+        declared: arena::RootRows<'program, TypeParameter>,
+        bounds: &'program [GenericConformanceBound],
+    ) -> impl Iterator<Item = &'program GenericConformanceBound> {
+        bounds.iter().enumerate().filter_map(move |(index, bound)| {
+            if declared
+                .iter()
+                .any(|parameter| parameter.symbol == bound.binder)
+                || bounds[..index]
                     .iter()
-                    .any(|parameter| parameter.symbol == bound.binder)
-                {
-                    parameters.push(crate::source_state::data::TypeParameter {
-                        symbol: bound.binder,
-                        name: bound.binder_name.clone(),
-                        kind: crate::source_state::data::TypeParameterKind::Implementation,
-                        ..Default::default()
-                    });
-                }
+                    .any(|earlier| earlier.binder == bound.binder)
+            {
+                return None;
             }
+            Some(bound)
+        })
+    }
+
+    pub fn machine_callable_parameter_count(&self, machine: &Machine) -> usize {
+        let declared = self.machine_type_parameters(machine);
+        declared.len()
+            + Self::additional_machine_bounds(declared, &machine.conformance_bounds).count()
+    }
+
+    pub fn machine_callable_parameters(&self, machine: &Machine) -> Vec<TypeParameter> {
+        let declared = self.machine_type_parameters(machine);
+        if machine.conformance_bounds.is_empty() {
+            return declared.to_vec();
         }
+        let mut parameters = Vec::with_capacity(declared.len() + machine.conformance_bounds.len());
+        parameters.extend(declared.iter().cloned());
+        let additional = Self::additional_machine_bounds(declared, &machine.conformance_bounds);
+        parameters.extend(additional.map(|bound| TypeParameter {
+            symbol: bound.binder,
+            name: bound.binder_name.clone(),
+            kind: TypeParameterKind::Implementation,
+            ..Default::default()
+        }));
         parameters
     }
 
@@ -665,4 +679,166 @@ fn collect_requirement_namespace<'program>(
         collect_requirement_namespace(program, parent.symbol, visited, output)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn refined_record_arguments_keep_binding_order_and_reject_a_late_missing_operand() {
+        use crate::source_state::{
+            MachineSpecialization,
+            expression::StaticMachineArgument,
+            static_applications::{StaticMachineBinding, StaticMachineBindingValue},
+            trait_definition::{Conformance, TraitDefinition, TraitRequirement},
+            types::TypeReferenceNode,
+        };
+        let mut symbols = SymbolTableBuilder::default();
+        let stream = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Stream"));
+        let readable = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Readable"));
+        let file = symbols.insert_root(SymbolKind::Conformance, SymbolNameRef::Static("File"));
+        let buffer = symbols.insert_root(SymbolKind::Conformance, SymbolNameRef::Static("Buffer"));
+        let template = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("compare"));
+        let instance =
+            symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("compare_inputs"));
+        let inputs = symbols.insert_children(
+            template,
+            [
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Original")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Copy")),
+            ],
+        );
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        program.push_trait_definition(TraitDefinition {
+            symbol: stream,
+            ..Default::default()
+        });
+        program.push_trait_definition(TraitDefinition {
+            symbol: readable,
+            refines: Some(TraitRequirement {
+                symbol: stream,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        for symbol in [file, buffer] {
+            program.push_conformance(Conformance {
+                symbol,
+                trait_symbol: readable,
+                ..Default::default()
+            });
+        }
+        let [schema, original, copy] = [readable, file, buffer].map(|symbol| {
+            program
+                .type_reference_table
+                .insert(TypeReferenceNode::Named {
+                    symbol,
+                    name: Default::default(),
+                })
+        });
+        let template_parameters =
+            program
+                .data_type_parameters
+                .insert_many(
+                    [inputs.start(), inputs.handle_at(1)].map(|symbol| TypeParameter {
+                        symbol,
+                        kind: TypeParameterKind::Const {
+                            type_reference: schema,
+                        },
+                        ..Default::default()
+                    }),
+                );
+        program.push_machine(Machine {
+            symbol: template,
+            type_parameters: template_parameters,
+            ..Default::default()
+        });
+        program.push_machine(Machine {
+            symbol: instance,
+            ..Default::default()
+        });
+        let arguments = [file, buffer].map(|symbol| StaticMachineArgument {
+            symbol,
+            ..Default::default()
+        });
+        let binding_application = program.expression_table.retain_static_machine_application(
+            template,
+            Default::default(),
+            &arguments,
+        );
+        let application = program
+            .expression_table
+            .static_machine_application_mut(binding_application);
+        application.binding_declaration = template;
+        application.lexical_owner = template;
+        let receipt = MachineSpecialization {
+            template,
+            template_parameters,
+            binding_application,
+            instance,
+            ..Default::default()
+        };
+        let mut bindings = [
+            StaticMachineBinding {
+                parameter: inputs.handle_at(1),
+                value: StaticMachineBindingValue::Const(copy),
+            },
+            StaticMachineBinding {
+                parameter: inputs.start(),
+                value: StaticMachineBindingValue::Const(original),
+            },
+        ];
+        program
+            .expression_table
+            .set_static_machine_application_bindings(binding_application, &bindings);
+        let expected = [(buffer, readable, template), (file, readable, template)];
+        let mut remaining = expected.into_iter();
+        program
+            .visit_refined_record_arguments(&receipt, |selected, bound| {
+                let actual = (
+                    selected.symbol,
+                    bound.declaration.symbol,
+                    bound.argument_owner,
+                );
+                assert_eq!(remaining.next(), Some(actual));
+            })
+            .unwrap();
+        assert_eq!(remaining.next(), None);
+        let collected = program.refined_record_arguments(&receipt).unwrap();
+        assert!(
+            collected
+                .iter()
+                .map(|(selected, bound)| {
+                    (
+                        selected.symbol,
+                        bound.declaration.symbol,
+                        bound.argument_owner,
+                    )
+                })
+                .eq(expected)
+        );
+
+        bindings[1].value = StaticMachineBindingValue::Const(Default::default());
+        program
+            .expression_table
+            .set_static_machine_application_bindings(binding_application, &bindings);
+        let mut first = None;
+        let failure = program
+            .visit_refined_record_arguments(&receipt, |selected, _| {
+                first = Some(selected.symbol);
+            })
+            .unwrap_err();
+        assert_eq!(first, Some(buffer));
+        assert_eq!(failure, "static operand has no retained type payload");
+        assert_eq!(
+            program.refined_record_arguments(&receipt).err(),
+            Some(failure)
+        );
+    }
 }

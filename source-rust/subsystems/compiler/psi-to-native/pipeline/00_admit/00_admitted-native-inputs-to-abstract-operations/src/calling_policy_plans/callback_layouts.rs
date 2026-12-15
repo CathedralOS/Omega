@@ -89,9 +89,13 @@ where
             &mut output,
         )?;
         if output.len() > 1 {
-            output.sort_unstable_by(|left, right| {
-                left.geometry.destination.cmp(&right.geometry.destination)
-            });
+            if !output
+                .is_sorted_by(|left, right| left.geometry.destination <= right.geometry.destination)
+            {
+                output.sort_unstable_by(|left, right| {
+                    left.geometry.destination.cmp(&right.geometry.destination)
+                });
+            }
             if output
                 .windows(2)
                 .any(|pair| pair[0].geometry.destination == pair[1].geometry.destination)
@@ -247,9 +251,11 @@ where
         let mut slots: Vec<CallbackSlotGeometry> = Vec::new();
         if let Some(authored) = authored {
             let pointer = self.target.native_target();
+            let demand_count = authored.realization.report.private_callback_demands.len();
+            slots.reserve(demand_count);
             let mut occupied_slot_ranges: Vec<(u64, u64)> = Vec::new();
-            let mut seen_slot_ids = Vec::new();
-            let mut seen_requirements = Vec::new();
+            let mut seen_slot_ids = Vec::with_capacity(demand_count);
+            let mut seen_requirements = Vec::with_capacity(demand_count);
             for demand in &authored.realization.report.private_callback_demands {
                 if demand.layout_subject_identity != authored.policy_identity
                     || demand.slot_application.layout_identity != authored.policy_identity
@@ -455,22 +461,29 @@ enum OccupiedBits {
 
 impl OccupiedBits {
     fn overlaps(&self, start: u64, end: u64) -> bool {
+        if start >= end {
+            return false;
+        }
         match *self {
             Self::Contiguous {
                 start: occupied,
                 end: occupied_end,
-            } => occupied < end && start < occupied_end,
+            } => occupied < occupied_end && occupied < end && start < occupied_end,
             Self::Repeated {
                 start: occupied,
                 element_size,
                 element_count,
                 stride,
             } => {
-                if element_size == 0 || element_count == 0 || end <= occupied {
+                if element_size == 0 || element_count == 0 || stride == 0 || end <= occupied {
                     return false;
                 }
                 let last = ((end - 1 - occupied) / stride).min(element_count - 1);
-                occupied + last * stride + element_size > start
+                if start <= occupied {
+                    return true;
+                }
+                let need_from_start = start - occupied;
+                element_size > need_from_start || last > (need_from_start - element_size) / stride
             }
         }
     }
@@ -635,5 +648,31 @@ mod tests {
         assert!(occupied.overlaps(last, last + 8));
         assert!(!occupied.overlaps(last + 8, last + 16));
         assert!(!occupied.overlaps(last + 16, u64::MAX));
+    }
+
+    #[test]
+    fn occupied_bits_overlap_handles_empty_inverted_zero_stride_and_u64_max() {
+        let contiguous = OccupiedBits::Contiguous { start: 0, end: 100 };
+        assert!(!contiguous.overlaps(50, 50));
+        assert!(!contiguous.overlaps(50, 20));
+        let inverted_contiguous = OccupiedBits::Contiguous { start: 64, end: 32 };
+        assert!(!inverted_contiguous.overlaps(0, 128));
+
+        let zero_stride = OccupiedBits::Repeated {
+            start: 0,
+            element_size: 8,
+            element_count: 4,
+            stride: 0,
+        };
+        assert!(!zero_stride.overlaps(0, 8));
+
+        let near_max = OccupiedBits::Repeated {
+            start: u64::MAX - 24,
+            element_size: 8,
+            element_count: 2,
+            stride: 16,
+        };
+        assert!(near_max.overlaps(u64::MAX - 8, u64::MAX));
+        assert!(!near_max.overlaps(u64::MAX - 16, u64::MAX - 8));
     }
 }

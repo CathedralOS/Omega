@@ -15,7 +15,7 @@ public machine is_address_join(
         _ -> {
             let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
             match idx.found && idx.index < decls.length {
-                true -> !|sch|::is_view_descriptor_shape(decls[idx.index].shape_kind),
+                true -> decls[idx.index].shape_kind <= |sch|::SHAPE_PRIMITIVE_SCALAR && !|sch|::is_view_descriptor_shape(decls[idx.index].shape_kind),
                 _ -> false
             }
         }
@@ -406,9 +406,10 @@ machine permission_allows_access(
     access: u8,
     is_last_segment: bool
 ) -> bool {
+    let valid_tags: bool = |sch|::is_valid_borrow_access(permission) && |sch|::is_valid_borrow_access(access);
     let basic_ok: bool = permission == access || (permission == |stc|::ACCESS_MUTABLE_BORROW && (access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_WRITE_ONLY_BORROW));
     let write_only_tail_ok: bool = permission != |stc|::ACCESS_WRITE_ONLY_BORROW || is_last_segment;
-    basic_ok && write_only_tail_ok
+    valid_tags && basic_ok && write_only_tail_ok
 }
 
 machine check_referents_for_access(
@@ -459,7 +460,7 @@ public machine borrowed_referent_type(
     path: @[|sch|::PathSegment],
     access: u8
 ) -> |sch|::OptTypeId {
-    match is_address_projection(path) && access != |stc|::ACCESS_OWNED {
+    match is_address_projection(path) && |sch|::is_valid_borrow_access(access) {
         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
         _ ->
             match check_referents_for_access(decls, fields, cases, root, path, access, 0u64) {
@@ -544,7 +545,7 @@ public machine loan_access_permitted(
     source: u8,
     destination: u8
 ) -> bool {
-    match is_address_projection(path) && destination != |stc|::ACCESS_OWNED {
+    match is_address_projection(path) && |sch|::is_valid_access(source) && |sch|::is_valid_borrow_access(destination) {
         false -> false,
         _ -> {
             let cr: CeilingResult = check_referents_and_ceiling(decls, fields, cases, root, path, destination, source, 0u64);

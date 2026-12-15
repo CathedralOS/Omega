@@ -35,16 +35,7 @@ public machine test_opened_reference_fields_and_access_formals()
     crashes? Trap
     reaches none
 {
-    let empty_td: |oar|::TypeDescriptor = |oar|::TypeDescriptor {
-        type_id: 0u64,
-        shape_kind: |oar|::SHAPE_OPAQUE,
-        access: |oar|::ACCESS_OWNED,
-        referent: 0u64,
-        is_package_witness: false,
-        capacity: 0u64,
-        byte_size: 0u32
-    };
-    let types: [|oar|::TypeDescriptor; 16] = [
+    let types: [|oar|::TypeDescriptor; 6] = [
         |oar|::TypeDescriptor {
             type_id: 1u64,
             shape_kind: |oar|::SHAPE_OPAQUE,
@@ -98,26 +89,25 @@ public machine test_opened_reference_fields_and_access_formals()
             is_package_witness: false,
             capacity: 0u64,
             byte_size: 8u32
-        },
-        empty_td,
-        empty_td,
-        empty_td,
-        empty_td,
-        empty_td,
-        empty_td,
-        empty_td,
-        empty_td,
-        empty_td,
-        empty_td
+        }
     ];
 
-    let field: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@types, 6u64, 4u64, 5u64);
+    let field: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@types[..], 4u64, 5u64);
     require_true(field.valid);
     // Reject non-witness referent and identical carrier types.
-    let bad_ordinary: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@types, 6u64, 4u64, 6u64);
+    let bad_ordinary: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@types[..], 4u64, 6u64);
     require_true(!bad_ordinary.valid);
-    let bad_same: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@types, 6u64, 4u64, 4u64);
+    let bad_same: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@types[..], 4u64, 4u64);
     require_true(!bad_same.valid);
+
+    // Slice API handles >16 type descriptors without the old MAX_TYPES cap.
+    mutable wide_types: [|oar|::TypeDescriptor; 18];
+    wide_types[0u64] = types[0u64];
+    wide_types[1u64] = types[1u64];
+    wide_types[16u64] = types[3u64];
+    wide_types[17u64] = types[4u64];
+    let wide_field: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@wide_types[..], 4u64, 5u64);
+    require_true(wide_field.valid && wide_field.storage_referent == 1u64 && wide_field.opened_referent == 2u64);
 
     mutable leaf: |oar|::ReferenceStorageRow = |oar|::ReferenceStorageRow { root_place: 8u64, carrier_type: 4u64, referent: 1u64 };
     require_true(!|oar|::seal_reference_field(field, @mutable leaf));
@@ -128,93 +118,56 @@ public machine test_opened_reference_fields_and_access_formals()
     require_true(leaf.root_place == 8u64 && leaf.carrier_type == 4u64 && leaf.referent == 1u64);
 
     // Access formals: empty fast path, valid collection, and duplicate rejection.
-    let param_places: [u64; 16] = [
-        10u64,
-        20u64,
-        30u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let empty_in: |oar|::AccessViewInputRow = |oar|::AccessViewInputRow { machine: 0u64, runtime_position: 0u64, demand_matches: false };
-    let inputs: [|oar|::AccessViewInputRow; 16] = [
+    let param_places: [u64; 3] = [10u64, 20u64, 30u64];
+    let inputs: [|oar|::AccessViewInputRow; 3] = [
         |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true },
         |oar|::AccessViewInputRow {
             machine: 99u64,
             runtime_position: 5u64,
             demand_matches: false
         },
-        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 2u64, demand_matches: true },
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 2u64, demand_matches: true }
     ];
-    mutable out: |oar|::AccessFormalsResult = |oar|::AccessFormalsResult {
-        status: |oar|::ERR_OK,
-        count: 0u64,
-        places: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ]
-    };
-    require_true(|oar|::resolve_access_formals(7u64, @param_places, 3u64, @inputs, 0u64, @mutable out) == |oar|::ERR_OK);
+    mutable out: |oar|::AccessFormalsResult;
+    require_true(|oar|::resolve_access_formals(7u64, @param_places[..], @inputs[0u64..0u64], @mutable out) == |oar|::ERR_OK);
     require_true(out.count == 0u64);
-    require_true(|oar|::resolve_access_formals(7u64, @param_places, 3u64, @inputs, 3u64, @mutable out) == |oar|::ERR_OK);
+    require_true(|oar|::resolve_access_formals(7u64, @param_places[..], @inputs[..], @mutable out) == |oar|::ERR_OK);
     require_true(out.count == 2u64 && out.places[0u64] == 10u64 && out.places[1u64] == 30u64);
 
-    let dup_inputs: [|oar|::AccessViewInputRow; 16] = [
+    let dup_inputs: [|oar|::AccessViewInputRow; 2] = [
         |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true },
-        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true },
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in,
-        empty_in
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true }
     ];
-    require_true(|oar|::resolve_access_formals(7u64, @param_places, 3u64, @dup_inputs, 2u64, @mutable out) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|oar|::resolve_access_formals(7u64, @param_places[..], @dup_inputs[..], @mutable out) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // resolve_access_formals_into lifts the 16-param / 16-input fixed cap.
+    let wide_params: [u64; 18] = [
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64,
+        10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
+    ];
+    let wide_inputs: [|oar|::AccessViewInputRow; 18] = [
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 1u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 2u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 3u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 4u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 5u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 6u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 7u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 8u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 9u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 10u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 11u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 12u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 13u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 14u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 15u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 16u64, demand_matches: true },
+        |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 17u64, demand_matches: true }
+    ];
+    mutable wide_out: [u64; 18];
+    let wide_res: |oar|::AccessFormalsWriteOutcome = |oar|::resolve_access_formals_into(7u64, @wide_params[..], @wide_inputs[..], @mutable wide_out[..]);
+    require_true(wide_res.status == |oar|::ERR_OK && wide_res.count == 18u64 && wide_out[0u64] == 1u64 && wide_out[17u64] == 18u64);
 }
 
 public machine test_observations_and_shared_owner_byte_views()
@@ -272,6 +225,8 @@ public machine test_observations_and_shared_owner_byte_views()
         ]
     };
     require_true(|oar|::scalar_values_get(@sv, 11u64).payload == 42u64);
+    require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 21u64, kind: |oar|::SCALAR_NONE, payload: 0u64 }));
+    require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 21u64, kind: 99u8, payload: 0u64 }));
     require_true(|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 22u64, kind: |oar|::SCALAR_BOOL_IMM, payload: 1u64 }));
     require_true(!|oar|::scalar_values_insert(@mutable sv, |oar|::ScalarEntry { value_id: 22u64, kind: |oar|::SCALAR_BOOL_IMM, payload: 0u64 }));
     require_true(|oar|::scalar_values_get(@sv, 22u64).kind == |oar|::SCALAR_BOOL_IMM);
@@ -297,24 +252,8 @@ public machine test_observations_and_shared_owner_byte_views()
     require_true(removed.value_id == 22u64 && !sv.has_inserted);
 
     // Byte sequence operand gate: u64 non-address + matching field length op.
-    let empty_op: |oar|::FieldLengthOpRow = |oar|::FieldLengthOpRow { source_place: 0u64, field_id: 0u64, result_value: 0u64 };
-    let ops: [|oar|::FieldLengthOpRow; 16] = [
-        |oar|::FieldLengthOpRow { source_place: 5u64, field_id: 2u64, result_value: 11u64 },
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op,
-        empty_op
+    let ops: [|oar|::FieldLengthOpRow; 1] = [
+        |oar|::FieldLengthOpRow { source_place: 5u64, field_id: 2u64, result_value: 11u64 }
     ];
     require_true(|oar|::validate_byte_sequence_field_operand(
         |oar|::ACCESS_SHARED_BORROW,
@@ -326,10 +265,9 @@ public machine test_observations_and_shared_owner_byte_views()
         5u64,
         2u64,
         11u64,
-        @ops,
-        1u64
+        @ops[..]
     ) == |oar|::ERR_OK);
-    // Reject write-only authority, address scalar, or missing op.
+    // Reject write-only authority, unknown authority tag, address scalar, or missing op.
     require_true(|oar|::validate_byte_sequence_field_operand(
         |oar|::ACCESS_SHARED_BORROW,
         |oar|::ACCESS_WRITE_ONLY_BORROW,
@@ -340,8 +278,19 @@ public machine test_observations_and_shared_owner_byte_views()
         5u64,
         2u64,
         11u64,
-        @ops,
-        1u64
+        @ops[..]
+    ) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|oar|::validate_byte_sequence_field_operand(
+        |oar|::ACCESS_SHARED_BORROW,
+        99u8,
+        true,
+        true,
+        64u16,
+        false,
+        5u64,
+        2u64,
+        11u64,
+        @ops[..]
     ) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
     require_true(|oar|::validate_byte_sequence_field_operand(
         |oar|::ACCESS_SHARED_BORROW,
@@ -353,8 +302,7 @@ public machine test_observations_and_shared_owner_byte_views()
         5u64,
         2u64,
         11u64,
-        @ops,
-        1u64
+        @ops[..]
     ) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
     require_true(|oar|::validate_byte_sequence_field_operand(
         |oar|::ACCESS_SHARED_BORROW,
@@ -366,9 +314,24 @@ public machine test_observations_and_shared_owner_byte_views()
         5u64,
         3u64,
         11u64,
-        @ops,
-        1u64
+        @ops[..]
     ) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Slice API scans >16 length ops without the old MAX_OPS cap.
+    mutable wide_ops: [|oar|::FieldLengthOpRow; 18];
+    wide_ops[17u64] = |oar|::FieldLengthOpRow { source_place: 5u64, field_id: 2u64, result_value: 11u64 };
+    require_true(|oar|::validate_byte_sequence_field_operand(
+        |oar|::ACCESS_SHARED_BORROW,
+        |oar|::ACCESS_MUTABLE_BORROW,
+        true,
+        true,
+        64u16,
+        false,
+        5u64,
+        2u64,
+        11u64,
+        @wide_ops[..]
+    ) == |oar|::ERR_OK);
 
     // Shared bounded-owner byte view arguments.
     let valid_q: |oar|::SharedOwnerViewQuery = |oar|::SharedOwnerViewQuery {
@@ -393,10 +356,13 @@ public machine test_observations_and_shared_owner_byte_views()
     };
     require_true(|oar|::check_shared_owner_view(valid_q) == |oar|::ERR_OK);
 
-    // Reject path containing Referent segment -> NOT_APPLICABLE.
+    // Reject path containing Referent or unknown segment tag -> NOT_APPLICABLE.
     mutable ref_path_q: |oar|::SharedOwnerViewQuery = valid_q;
     ref_path_q.path[0u64] = |oar|::PATH_REFERENT;
     require_true(|oar|::check_shared_owner_view(ref_path_q) == |oar|::ERR_NOT_APPLICABLE);
+    mutable bad_tag_path_q: |oar|::SharedOwnerViewQuery = valid_q;
+    bad_tag_path_q.path[0u64] = 99u8;
+    require_true(|oar|::check_shared_owner_view(bad_tag_path_q) == |oar|::ERR_NOT_APPLICABLE);
 
     // Reject overflow beyond root_byte_size -> UNSUPPORTED_CONTROL_FLOW.
     mutable overflow_q: |oar|::SharedOwnerViewQuery = valid_q;
@@ -420,6 +386,8 @@ public machine test_stored_calls_catalog_and_staging_policies()
     require_true(!|sc|::structural_access_covers(|oar|::ACCESS_MUTABLE_BORROW, |oar|::ACCESS_OWNED));
     require_true(!|sc|::structural_access_covers(|oar|::ACCESS_SHARED_BORROW, |oar|::ACCESS_MUTABLE_BORROW));
     require_true(|sc|::structural_access_covers(|oar|::ACCESS_WRITE_ONLY_BORROW, |oar|::ACCESS_WRITE_ONLY_BORROW));
+    require_true(!|sc|::structural_access_covers(|oar|::ACCESS_OWNED, 99u8));
+    require_true(!|sc|::structural_access_covers(|oar|::ACCESS_MUTABLE_BORROW, 99u8));
 
     // Provider origin validation.
     require_true(|sc|::validate_provider_origin(|sc|::ProviderOriginRequest {
@@ -704,3 +672,73 @@ public machine test_byte_and_element_views_and_backings()
     let empty_prop: |oar|::ReferenceBearingPropagationResult = |oar|::propagate_reference_bearing_types_csr(4u64, @no_seeds[..], @child_edges[0..1]);
     require_true(empty_prop.marked_count == 0u64 && !empty_prop.marked[0u64] && !empty_prop.marked[1u64]);
 }
+
+public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_closed()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 24 types (> MAX_TYPES = 16): seed at 0; chain 1->0, 2->1, ..., 19->18; isolated 20..23.
+    mutable seeds: [bool; 24];
+    seeds[0u64] = true;
+    mutable edges: [|oar|::TypeChildEdge; 19];
+    fill_chain_edges(@mutable edges[..], 0u64);
+
+    mutable marked: [bool; 24];
+    marked[23u64] = true;
+    mutable worklist: [u32; 24];
+    mutable reverse_offsets: [u64; 25];
+    reverse_offsets[0u64] = 99u64;
+    mutable write_cursors: [u64; 24];
+    mutable reverse_parents: [u32; 24];
+    let ok: |oar|::ReferenceBearingSliceOutcome = |oar|::propagate_reference_bearing_types_csr_into(
+        24u64,
+        @seeds[..],
+        @edges[..],
+        @mutable marked[..],
+        @mutable worklist[..],
+        @mutable reverse_offsets[..],
+        @mutable write_cursors[..],
+        @mutable reverse_parents[..]
+    );
+    require_true(!ok.overflow && ok.marked_count == 20u64 && marked[0u64] && marked[19u64] && !marked[20u64] && !marked[23u64]);
+
+    // Undersized scratch fails closed (overflow = true, all marked = true).
+    mutable tiny_parents: [u32; 4];
+    mutable ov_marked: [bool; 24];
+    let ov: |oar|::ReferenceBearingSliceOutcome = |oar|::propagate_reference_bearing_types_csr_into(
+        24u64,
+        @seeds[..],
+        @edges[..],
+        @mutable ov_marked[..],
+        @mutable worklist[..],
+        @mutable reverse_offsets[..],
+        @mutable write_cursors[..],
+        @mutable tiny_parents[..]
+    );
+    require_true(ov.overflow && ov.marked_count == 24u64 && ov_marked[0u64] && ov_marked[23u64]);
+
+    // 16-type fixed wrapper also fails closed when type_count > 16.
+    let fc: |oar|::ReferenceBearingPropagationResult = |oar|::propagate_reference_bearing_types_csr(24u64, @seeds[..], @edges[..]);
+    require_true(fc.marked_count == 16u64 && fc.marked[0u64] && fc.marked[15u64]);
+
+    machine fill_chain_edges(
+        buf: @mutable [|oar|::TypeChildEdge],
+        idx: u64
+    )
+        requires idx <= buf.length && buf.length == 19u64
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = |oar|::TypeChildEdge {
+                    parent_slot: (idx + 1u64) as u32,
+                    child_slot: idx as u32
+                };
+                fill_chain_edges(buf, idx + 1u64)
+            }
+        }
+    }
+}
+

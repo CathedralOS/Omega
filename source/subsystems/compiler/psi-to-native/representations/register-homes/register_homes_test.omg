@@ -624,4 +624,7 @@ public machine test_legality_callee_saved_and_publication_plans(
     };
     require_true(|rh|::callee_saved_witness_eq(@w_clobber_a, @w_clobber_b));
     require_true(!|rh|::callee_saved_witness_eq(@w_clobber_a, @w_def));
+    mutable w_bad: |rec|::CalleeSavedModificationWitness = w_clobber_a;
+    w_bad.kind = 99u8;
+    require_true(!|rh|::callee_saved_witness_eq(@w_bad, @w_bad));
 }

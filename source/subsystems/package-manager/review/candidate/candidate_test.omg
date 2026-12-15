@@ -543,3 +543,134 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
     assert_true(summaries[1u64].service_audit_digest == 88u64 && summaries[1u64].policy_canonical_bytes == 200u64);
     assert_true(summaries[2u64].service_audit_digest == 99u64 && summaries[2u64].policy_canonical_bytes == 150u64);
 }
+
+public machine test_bundled_review_store_envelope_matching_and_retained_table(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    bufs.review_set.count = 0u64;
+
+    // 1. Context eligibility gate (`bundled_review_store.rs`).
+    assert_true(|occ|::is_eligible_bundled_review_context(true, true, true, true, true));
+    assert_true(!|occ|::is_eligible_bundled_review_context(false, true, true, true, true));
+    assert_true(!|occ|::is_eligible_bundled_review_context(true, false, true, true, true));
+    assert_true(!|occ|::is_eligible_bundled_review_context(true, true, false, true, true));
+    assert_true(!|occ|::is_eligible_bundled_review_context(true, true, true, false, true));
+    assert_true(!|occ|::is_eligible_bundled_review_context(true, true, true, true, false));
+
+    // 2. Occurrence matching (`matches_occurrence`) positive + negative twins.
+    mutable match_ok: |occ|::BundledReviewOccurrenceMatch = |occ|::BundledReviewOccurrenceMatch {
+        restricted_build_requests_empty: true,
+        preparations_empty: true,
+        record_package_identity: 10u64,
+        expected_package_identity: 10u64,
+        record_package_name_digest: 20u64,
+        expected_package_name_digest: 20u64,
+        record_resolution_digest: 30u64,
+        expected_resolution_digest: 30u64,
+        handoff_package: 10u64,
+        inputs_root: 10u64,
+        handoff_purpose: |occ|::OCC_PURPOSE_PRODUCT,
+        expected_purpose: |occ|::OCC_PURPOSE_PRODUCT,
+        handoff_target: 1u64,
+        expected_target: 1u64,
+        handoff_has_exec_profile: true,
+        handoff_exec_profile: 2u64,
+        expected_has_exec_profile: true,
+        expected_exec_profile: 2u64,
+        handoff_source_commitment: 40u64,
+        record_handoff_commitment: 40u64,
+        record_source_commitment: 40u64,
+        observation_summary_matches: true,
+        handoff_has_selection_obs: true,
+        build_has_obs_summary: true,
+        selection_obs_matches_build: true,
+        semantic_bindings_match: true,
+        policy_package: 10u64,
+        policy_target: 1u64
+    };
+    assert_true(|occ|::matches_bundled_review_occurrence(match_ok));
+    match_ok.record_source_commitment = 41u64;
+    assert_true(!|occ|::matches_bundled_review_occurrence(match_ok));
+    match_ok.record_source_commitment = 40u64;
+    match_ok.selection_obs_matches_build = false;
+    assert_true(!|occ|::matches_bundled_review_occurrence(match_ok));
+    match_ok.selection_obs_matches_build = true;
+    match_ok.semantic_bindings_match = false;
+    assert_true(!|occ|::matches_bundled_review_occurrence(match_ok));
+
+    // 3. OMGREV01 envelope encode/decode round-trip + tamper & trailing-byte refusals.
+    mutable key: [u8; 32];
+    mutable other_key: [u8; 32];
+    mutable digest: [u8; 32];
+    mutable bad_digest: [u8; 32];
+    key[0u64] = 17u8;
+    other_key[0u64] = 18u8;
+    digest[0u64] = 99u8;
+    bad_digest[0u64] = 100u8;
+    let meta: @[u8] = "meta-bytes";
+    let policy: @[u8] = "policy-canonical";
+    mutable env: [u8; 128];
+    let written: u64 = |occ|::encode_bundled_review_envelope(@key, @digest, meta, policy, @mutable env[..]);
+    assert_true(written == 72u64 + 8u64 + 10u64 + 8u64 + 16u64);
+
+    let dec_ok: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..written]);
+    let is_dec_ok: bool = match dec_ok.verdict {
+        |occ|::BundledReviewEnvelopeVerdict::Ok -> true,
+        _ -> false
+    };
+    assert_true(is_dec_ok && dec_ok.meta_offset == 80u64 && dec_ok.meta_len == 10u64 && dec_ok.policy_offset == 98u64 && dec_ok.policy_len == 16u64);
+
+    // Key mismatch, payload digest mismatch, trailing byte, and corrupted magic all fail closed.
+    let dec_key: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@other_key, @digest, @env[0u64..written]);
+    let is_key_err: bool = match dec_key.verdict {
+        |occ|::BundledReviewEnvelopeVerdict::KeyMismatch -> true,
+        _ -> false
+    };
+    assert_true(is_key_err);
+
+    let dec_dig: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @bad_digest, @env[0u64..written]);
+    let is_dig_err: bool = match dec_dig.verdict {
+        |occ|::BundledReviewEnvelopeVerdict::PayloadDigestMismatch -> true,
+        _ -> false
+    };
+    assert_true(is_dig_err);
+
+    assert_true(written == 114u64);
+    env[114u64] = 1u8;
+    let dec_trail: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..115u64]);
+    let is_trail_err: bool = match dec_trail.verdict {
+        |occ|::BundledReviewEnvelopeVerdict::PolicyOutOfBoundsOrTrailing -> true,
+        _ -> false
+    };
+    assert_true(is_trail_err);
+
+    env[0u64] = 88u8;
+    let dec_hdr: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..written]);
+    let is_hdr_err: bool = match dec_hdr.verdict {
+        |occ|::BundledReviewEnvelopeVerdict::InvalidHeader -> true,
+        _ -> false
+    };
+    assert_true(is_hdr_err);
+
+    // 4. Warm `RetainedReviews` sorted table: ascending append, prepend, middle insert, update, and capacity cap.
+    mutable table: [|occ|::RetainedReviewEntry; 4];
+    let u1: |occ|::RetainedReviewUpsert = |occ|::retained_reviews_upsert(@mutable table[..], 0u64, 30u64, 300u64);
+    assert_true(u1.ok && u1.len == 1u64);
+    let u2: |occ|::RetainedReviewUpsert = |occ|::retained_reviews_upsert(@mutable table[..], u1.len, 10u64, 100u64);
+    assert_true(u2.ok && u2.len == 2u64);
+    let u3: |occ|::RetainedReviewUpsert = |occ|::retained_reviews_upsert(@mutable table[..], u2.len, 20u64, 200u64);
+    assert_true(u3.ok && u3.len == 3u64);
+    let u4: |occ|::RetainedReviewUpsert = |occ|::retained_reviews_upsert(@mutable table[..], u3.len, 20u64, 222u64);
+    assert_true(u4.ok && u4.len == 3u64);
+    let g20: |occ|::RetainedReviewLookup = |occ|::retained_reviews_get(@table[..], u4.len, 20u64);
+    assert_true(g20.found && g20.value == 222u64);
+    let g_miss: |occ|::RetainedReviewLookup = |occ|::retained_reviews_get(@table[..], u4.len, 25u64);
+    assert_true(!g_miss.found);
+    let u5: |occ|::RetainedReviewUpsert = |occ|::retained_reviews_upsert(@mutable table[..], u4.len, 40u64, 400u64);
+    assert_true(u5.ok && u5.len == 4u64);
+    let u_full: |occ|::RetainedReviewUpsert = |occ|::retained_reviews_upsert(@mutable table[..], u5.len, 50u64, 500u64);
+    assert_true(!u_full.ok && u_full.len == 4u64);
+}

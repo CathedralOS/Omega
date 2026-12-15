@@ -1,13 +1,11 @@
-# Rebuild Omega from the Linux x86-64 seed
+# Historical Linux x86-64 self-rebuild
 
 The Epsilon-written compiler built the Omega construction application from
 368 Product units and three Build sources. That first Alpha compiler rebuilt
 itself from the same 3,946,526 bytes. Its successor repeated the build and
 produced the identical 320,069-byte tape.
 
-This establishes a fixed point for the Alpha construction profile rooted at
-`source/application/construction/`. The [optimized hosted compiler](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
-still needs pinned optimization rules, providers, target and product tests.
+The [retired application](https://github.com/CathedralOS/Omega/blob/6d865a5b499c24c066eb523bd908cedf7308b8f6/tests/bootstrap/independent/WHOLE_REQUEST.md#verify-the-omega-self-rebuild) compiled itself. [Building the hosted Omega compiler](../../../bootstrap/omega/README.md) remains open. Use the tools and paths from the pinned checkout for the historical commands below.
 
 ## Reproduce the run
 
@@ -44,7 +42,7 @@ python3 "$tools/whole_request.py" "$run" --frame-result "$run/module.out"
 mkdir "$run/stages"
 ln -s "$work/fresh/cold/gamma-compiler" "$run/stages/gamma-compiler"
 ln -s "$work/fresh/delta-compiler.elf" "$run/stages/program"
-python3 "$tools/delta_literal_compiler.py" "$run/stages" "$run/packed" \
+python3 "$tools/delta/delta_literal_compiler.py" "$run/stages" "$run/packed" \
   --controls --request "$run/omega.dcreq"
 "$work/live/gamma-compiler" < "$run/packed/product.gamma" > "$run/packed/omega"
 chmod +x "$run/packed/omega"
@@ -80,7 +78,7 @@ compiled fresh programs that exited 42 and 43. They refused a trailing
 byte with exit 253 and a Boolean returned from a byte entry with exit
 249. Neither refusal emitted a tape.
 
-A separate replay with the [whole-rebuild harness](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#verify-the-omega-self-rebuild)
+A separate replay with the [whole-rebuild harness](https://github.com/CathedralOS/Omega/blob/6d865a5b499c24c066eb523bd908cedf7308b8f6/tests/bootstrap/independent/WHOLE_REQUEST.md#verify-the-omega-self-rebuild)
 at `caa9bfe544bcbd163b6a55b32fbffad910803fb6` added the
 `record_operands` and `byte_call_results` fixtures. Including the four
 controls above, both compilers agreed on 11 programs and 21 refusals.

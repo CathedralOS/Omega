@@ -1,0 +1,424 @@
+// domain_cast_accounting.rs::account_run for an unqualified constructor
+// entering a field or machine result. The outer cast and its entries are one operation.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg as refs;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {domain_casts_and_queries}/domain_cast_accounting.omg as accounting;
+use type_declarations.omg as declared;
+
+// Type the actual record first. A chain ending in anything else keeps
+// its ordinary expression route, including numeric policy casts.
+public machine operand(
+    table: @|exprs|::ExpressionTable,
+    outer: |spans|::PageHandle
+) -> |spans|::PageHandle {
+    walk(table, outer, outer)
+
+    machine walk(
+        table: @|exprs|::ExpressionTable,
+        outer: |spans|::PageHandle,
+        current: |spans|::PageHandle
+    ) -> |spans|::PageHandle
+        terminates by current.arena_index
+    {
+        let id: u64 = current.arena_index as u64;
+        transition id > 0 && id <= table.count && id <= table.nodes.length && current.generation == outer.generation {
+            false -> outer,
+            true -> {
+                let node: |exprs|::ExpressionNode = table.nodes[id - 1];
+                match node {
+                    |exprs|::ExpressionNode::Cast { expression } ->
+                        match |semantics|::cast_form_has_entry(expression.form) && expression.value.arena_index < current.arena_index {
+                            true -> walk(table, outer, expression.value),
+                            false -> outer
+                        },
+                    |exprs|::ExpressionNode::StructLiteral { .. } -> current,
+                    _ -> outer
+                }
+            }
+        }
+    }
+}
+
+// A domain addition on a quoted byte literal must match the selected
+// field declaration. Defer it until the receiving field is known.
+public machine byte_operand(
+    table: @|exprs|::ExpressionTable,
+    outer: |spans|::PageHandle
+) -> |spans|::PageHandle {
+    let id: u64 = outer.arena_index as u64;
+    transition id > 0 && id <= table.count && id <= table.nodes.length {
+        false -> outer,
+        true ->
+            match table.nodes[id - 1] {
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let at: u64 = expression.value.arena_index as u64;
+                    transition |semantics|::cast_form_has_entry(expression.form) && expression.value.generation == outer.generation && at > 0
+                            && at < id && quoted(table, at) {
+                        true -> expression.value,
+                        false -> outer
+                    }
+                },
+                _ -> outer
+            }
+    }
+}
+
+machine quoted(
+    table: @|exprs|::ExpressionTable,
+    at: u64
+) -> bool {
+    at > 0 && at <= table.nodes.length && table.nodes[at - 1] in |exprs|::ExpressionNode::String
+}
+
+public machine byte_field(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    field: u64,
+    expected: u32,
+    outer: |spans|::PageHandle,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> bool {
+    let id: u64 = outer.arena_index as u64;
+    let base: |spans|::PageHandle = byte_operand(@tables.expressions, outer);
+    let value: u64 = base.arena_index as u64;
+    transition {
+        field == 0 || field > typed.byte_field_domains.length -> false,
+        id == value -> typed.byte_field_domains[field - 1] == 0,
+        id == 0 || id > typed.expr_types.length || id > typed.membership_domains.length || id > resolved.expr_syms.length || id > tables.expressions.nodes.length ->
+            false,
+        value == 0 || value > typed.expr_types.length || typed.expr_types[value - 1] != expected -> false,
+        typed.byte_field_domains[field - 1] == 0 || resolved.expr_syms[id - 1] != typed.byte_field_domains[field - 1] -> false,
+        _ ->
+            match tables.expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let entry: |semantics|::CastEntry = expression.form.entry;
+                    let target: u64 = expression.target_type.arena_index as u64;
+                    transition {
+                        !entry.first || entry.after_carrier || entry.slice_element || entry.kind != |semantics|::CAST_ENTRY_ADD -> false,
+                        expression.semantic_domain.arguments.count != 0 || expression.target_type.generation != outer.generation -> false,
+                        !placeholder(@tables.type_references, target) || !land_target(typed, target, expected) -> false,
+                        _ -> {
+                            typed.expr_types[id - 1] = expected;
+                            typed.membership_domains[id - 1] = resolved.expr_syms[id - 1];
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+machine land_target(
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    target: u64,
+    expected: u32
+) -> bool {
+    transition target > 0 && target <= typed.type_ref_types.length {
+        false -> false,
+        true -> {
+            typed.type_ref_types[target -1] = expected;
+            true
+        }
+    }
+}
+
+machine local_data(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    transition symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+        false -> false,
+        true -> {
+            let row: u64 = (symbol - 1) as u64;
+            resolved.symbol_kind[row] == |symbols|::KIND_DATA && resolved.symbol_parent[row] == resolved.active_module
+        }
+    }
+}
+
+public machine field_destination(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    field: u32
+) -> |spans|::PageHandle {
+    let none: |spans|::PageHandle = |spans|::PageHandle { .. };
+    transition field > 0 && (field as u64) <= |symbols|::MAX_SYMBOLS {
+        false -> none,
+        true -> {
+            let row: u64 = (field - 1) as u64;
+            let slot: u64 = resolved.symbol_decl_index[row] as u64;
+            match {
+                resolved.symbol_kind[row] != |symbols|::KIND_FIELD || !local_data(resolved, resolved.symbol_parent[row]) -> none,
+                slot >= tables.data_member_count || slot >= tables.data_members.length -> none,
+                _ -> {
+                    let member: |decl|::DataMember = tables.data_members[slot];
+                    match member {
+                        |decl|::DataMember::Field { value } -> value.type_reference,
+                        _ -> none
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine qualification(
+    page: @|refs|::TypeReferenceTable,
+    index: u64
+) -> |spans|::PageHandleSpan {
+    transition index > 0 && index <= page.count && index <= page.nodes.length {
+        false -> |spans|::PageHandleSpan { .. },
+        true -> {
+            let node: |refs|::TypeReferenceNode = page.nodes[index - 1];
+            match node {
+                |refs|::TypeReferenceNode::Constrained { constraints,.. } -> constraints,
+                _ -> |spans|::PageHandleSpan { .. }
+            }
+        }
+    }
+}
+
+machine placeholder(
+    page: @|refs|::TypeReferenceTable,
+    index: u64
+) -> bool {
+    transition index > 0 && index <= page.count && index <= page.nodes.length {
+        false -> false,
+        true -> page.nodes[index - 1] in |refs|::TypeReferenceNode::Unit
+    }
+}
+
+machine domain(
+    source: @[u8],
+    page: @|refs|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    reference: |refs|::DomainConstraint,
+    carrier: u32,
+    typed: @|types|::TypedSyntaxSideTable
+) -> u32 {
+    let name: |refs|::StaticName = reference.name;
+    let index: u64 = name.path.start.arena_index as u64;
+    transition {
+        reference.arguments.count != 0 || name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 -> 0,
+        index == 0 || index > page.used || index > page.names.length -> 0,
+        _ -> {
+            let leaf: |ids|::Identifier = page.names[index - 1];
+            let span: |spans|::SyntaxSpan = leaf.source_span.span;
+            match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
+                false -> 0,
+                true -> select(resolved, |symbols|::lookup_name_id(@resolved.names, @source[span.start..span.end]), carrier, typed, resolved.domain_count, 0)
+            }
+        }
+    }
+
+    machine select(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        leaf: u32,
+        carrier: u32,
+        typed: @|types|::TypedSyntaxSideTable,
+        remaining: u64,
+        found: u32
+    ) -> u32
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> found,
+            remaining > resolved.domains.length || leaf == 0 -> 0,
+            _ -> {
+                let item: |symbols|::MembershipDomain = resolved.domains[remaining - 1];
+                let sym: u32 = item.symbol;
+                let applies: bool = item.leaf_name == leaf && sym > 0 && (sym as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_parent[(sym - 1) as u64] == resolved.active_module
+                    && |declared|::get_sym_type(typed, sym) == carrier;
+                match {
+                    !applies -> select(resolved, leaf, carrier, typed, remaining - 1, found),
+                    found != 0 || item.owner_name == 0 || item.generic || !|types|::domain_arity_matches(typed, sym, 0) -> 0,
+                    _ -> select(resolved, leaf, carrier, typed, remaining - 1, sym)
+                }
+            }
+        }
+    }
+}
+
+public machine account(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    destination: |spans|::PageHandle,
+    carrier: u32,
+    outer: |spans|::PageHandle,
+    base: |spans|::PageHandle,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> bool {
+    let id: u64 = base.arena_index as u64;
+    let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
+    let constraints: |spans|::PageHandleSpan = qualification(@tables.type_references, destination.arena_index as u64);
+    let count: u64 = constraints.count as u64;
+    let first: u64 = constraints.start.arena_index as u64;
+    // Each accepted entry must account for a distinct destination atom.
+    mutable sites: [|accounting|::CastSite; 512];
+    transition {
+        |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_DATA || !local_data(resolved, owner) -> false,
+        id == 0 || id > typed.expr_types.length || id > resolved.expr_syms.length -> false,
+        typed.expr_types[id - 1] != carrier || resolved.expr_syms[id - 1] != owner -> false,
+        count == 0 || count > sites.length || first == 0 || first > tables.type_references.constraint_count -> false,
+        count > tables.type_references.constraint_count - (first - 1) || tables.type_references.constraint_count > tables.type_references.constraints.length ->
+            false,
+        !collect(source, tables, resolved, carrier, outer, base, typed, @mutable sites[..count], count) -> false,
+        _ -> {
+            // A direct record literal has no carried atoms.
+            let carried: [bool; 0] = [];
+            mutable seen: [bool; |symbols|::MAX_SYMBOLS];
+            mutable result: [bool; |symbols|::MAX_SYMBOLS];
+            let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(
+                @carried[..],
+                @sites[..count],
+                @mutable seen[..],
+                @mutable result[..]
+            );
+            transition {
+                plan.status != 0 || plan.result_count != count -> false,
+                !matches_destination(source, @tables.type_references, resolved, carrier, first - 1, count, typed, @mutable result[..]) -> false,
+                _ -> publish(@tables.expressions, @sites[..count], carrier, typed, 0)
+            }
+        }
+    }
+}
+
+machine collect(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    carrier: u32,
+    current: |spans|::PageHandle,
+    base: |spans|::PageHandle,
+    typed: @|types|::TypedSyntaxSideTable,
+    sites: @mutable [|accounting|::CastSite],
+    remaining: u64
+) -> bool
+    requires remaining <= sites.length
+    terminates by remaining
+{
+    let id: u64 = current.arena_index as u64;
+    transition {
+        current.generation != base.generation -> false,
+        remaining == 0 -> current.arena_index == base.arena_index,
+        id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count -> false,
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
+            match node {
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let entry: |semantics|::CastEntry = expression.form.entry;
+                    let target: u64 = expression.target_type.arena_index as u64;
+                    let sym: u32 = domain(source, @tables.type_references, resolved, expression.semantic_domain, carrier, typed);
+                    match {
+                        !|semantics|::cast_form_has_entry(expression.form) || entry.first != (remaining == 1) || entry.after_carrier || entry.slice_element ->
+                            false,
+                        sym == 0 -> false,
+                        expression.target_type.generation != base.generation || !placeholder(@tables.type_references, target) -> false,
+                        _ -> {
+                            sites[remaining - 1] = |accounting|::CastSite {
+                                expr_id: current.arena_index,
+                                operand_id: expression.value.arena_index,
+                                is_first: entry.first,
+                                entry_kind: entry.kind,
+                                atom_id: sym - 1,
+                                ..
+                            };
+                            collect(source, tables, resolved, carrier, expression.value, base, typed, sites, remaining - 1)
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine matches_destination(
+    source: @[u8],
+    page: @|refs|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    carrier: u32,
+    first: u64,
+    remaining: u64,
+    typed: @|types|::TypedSyntaxSideTable,
+    result: @mutable [bool]
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        first >= page.constraints.length || remaining > page.constraints.length - first -> false,
+        first + (remaining - 1) >= page.constraints.length -> false,
+        _ -> {
+            let sym: u32 = domain(source, page, resolved, page.constraints[first + (remaining - 1)], carrier, typed);
+            match sym > 0 && (sym as u64) <= result.length && result[(sym - 1) as u64] {
+                true -> {
+                    result[(sym - 1) as u64] = false;
+                    matches_destination(source, page, resolved, carrier, first, remaining - 1, typed, result)
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine publish(
+    table: @|exprs|::ExpressionTable,
+    sites: @[|accounting|::CastSite],
+    carrier: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    offset: u64
+) -> bool
+    requires offset <= sites.length
+    terminates by sites.length - offset
+{
+    transition offset == sites.length {
+        true -> true,
+        false -> {
+            let site: |accounting|::CastSite = sites[offset];
+            let id: u64 = site.expr_id as u64;
+            transition {
+                id == 0 || id > table.nodes.length || id > typed.membership_domains.length || id > typed.expr_types.length -> false,
+                _ -> {
+                    let node: |exprs|::ExpressionNode = table.nodes[id - 1];
+                    match node {
+                        |exprs|::ExpressionNode::Cast { expression } -> {
+                            let target: u64 = expression.target_type.arena_index as u64;
+                            match site.atom_id < 4294967295u32 && publish_target(typed, target, carrier) {
+                                false -> false,
+                                true -> {
+                                    typed.membership_domains[id - 1] = site.atom_id + 1;
+                                    typed.expr_types[id - 1] = carrier;
+                                    publish(table, sites, carrier, typed, offset + 1)
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_target(
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    target: u64,
+    carrier: u32
+) -> bool {
+    transition target > 0 && target <= typed.type_ref_types.length {
+        false -> false,
+        true -> {
+            typed.type_ref_types[target -1] = carrier;
+            true
+        }
+    }
+}

@@ -1,0 +1,9 @@
+use {omega}/language/core/math/cauchy.omg;
+use {omega}/language/core/math/rat.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+let sample(source: |cauchy|::Samples, index: |nat|::Nat): |rat|::Rat = |cauchy|::sample(source, index);
+public machine agrees(source: |cauchy|::Samples, index: |nat|::Nat)
+ensures |proof|::Identity::<|rat|::Rat>(|cauchy|::apply(sample(source), index), |cauchy|::sample(source, index))
+{}

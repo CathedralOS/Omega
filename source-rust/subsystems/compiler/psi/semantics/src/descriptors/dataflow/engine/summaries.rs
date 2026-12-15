@@ -1020,6 +1020,14 @@ impl<'a> DescriptorDataflow<'a> {
                     access,
                 )?;
                 for opaque in inventory.unknown_contents {
+                    // Element writes on caller-supplied arrays are published
+                    // from exit.contents below, including wildcard unions.
+                    if opaque.kind == UnknownContentsKind::SymbolicArray {
+                        if completed.values().any(|exit| exit.contents_invalidated) {
+                            return None;
+                        }
+                        continue;
+                    }
                     // The packet describes the entire opaque value. A normal
                     // path can preserve its entry identity, or lose it through
                     // a write. In the latter case analysis must retire that packet

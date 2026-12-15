@@ -111,7 +111,7 @@ deployment with a separate source revision.
 ```sh
 work=$(mktemp -d)/plan
 revision=cffe9d4be6879ad0ab8a0ea636d2a0ffe7e3094c
-python3.13 tests/bootstrap/independent/whole_request.py "$work" --product-cli \
+python3.13 tests/bootstrap/independent/whole_request.py "$work" \
   --deployment-revision "$revision" --plan-target macos_arm64
 ```
 
@@ -312,6 +312,8 @@ The 34,021,288-byte deployment hashed to
 
 ## 368-unit construction fixed point
 
+These results describe the [retired application](https://github.com/CathedralOS/Omega/blob/6d865a5b499c24c066eb523bd908cedf7308b8f6/tests/bootstrap/independent/WHOLE_REQUEST.md#verify-the-omega-self-rebuild). Use the tooling at the recorded revisions for this section. The [hosted Build](#hosted-cli-build-planning) is a different input.
+
 The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`
 built the Omega construction application from deployment
 `c559b1858e1b2963423227df1f1beb922598dc01`. Both Omega generations then
@@ -378,7 +380,7 @@ executable and source reader do not produce any compiler in the seed chain.
 ```sh
 revision=c559b1858e1b2963423227df1f1beb922598dc01
 work=$(mktemp -d)/construction
-python3.13 tests/bootstrap/independent/source_test.py --seconds 110
+python3.13 tests/bootstrap/independent/native/source_test.py --seconds 110
 python3.13 tests/bootstrap/independent/whole_request.py "$work" --deployment-revision "$revision"
 ```
 
@@ -393,7 +395,7 @@ python3.13 tests/bootstrap/independent/whole_request.py "$work" --deployment-rev
    `df1d8c69a6cf189f5a5257642bd1944ba32005c03eacaf3bcb34bb2b077ab520`).
 3. Link the output with [linked_program](../../../tests/bootstrap/independent/epsilon/composition.py).
    For this 37,646,325-byte Delta program use the packed literal variant.
-   [select_source](../../../tests/bootstrap/independent/delta_literal_compiler.py)
+   [select_source](../../../tests/bootstrap/independent/delta/delta_literal_compiler.py)
    takes the ordinary Delta compiler source and `support.bin`. Compile the
    selected compiler and pass it `delta_request` with the linked program,
    selected support and profile 2. Compile the resulting 59,920,111-byte
@@ -407,9 +409,9 @@ python3.13 tests/bootstrap/independent/whole_rebuild.py "$work/product.bin" \
   "$work/omega" "$work/rebuild" --deployment-revision "$revision"
 cmp "$work/rebuild/omega-2.tape" "$work/rebuild/omega-3.tape"
 for generation in omega-1 omega-2; do
-  python3.13 source/application/construction/tests/authored_build_sources.py \
+  python3.13 tests/bootstrap/construction/authored_build_sources.py \
     --omega "$oracle" --binary "$work/rebuild/$generation"
-  python3.13 source/application/construction/tests/alpha_self_rebuild.py \
+  python3.13 tests/bootstrap/construction/alpha_self_rebuild.py \
     --omega "$oracle" --binary "$work/rebuild/$generation"
 done
 ```
@@ -423,8 +425,8 @@ Measured on macOS ARM64 (`Darwin` `arm64`, base `f62818a5664`, audited macOS ARM
 
 | Command | Observed result |
 | --- | --- |
-| `python3 tests/bootstrap/independent/source_test.py` | Cold `compiler0.macho` = `compiler1.macho` = `compiler2.macho` byte-exact (56,028 Gamma bytes `722d68b6d4a2...` -> 65,536 Mach-O bytes `5b72f3a3ef78...`, cold build **9.020s**, peak child RSS 35,472 KiB); 40/40 differential semantic controls, 33/33 source rejections, 131,072 call-depth controls, 4/4 macOS boundary controls (exact/adjacent image capacity + closed stdin/stdout -> exit 3); native Alpha-compiler customer (43,933 Gamma bytes -> 65,536 Mach-O bytes `28d18ee44420...`) emitted the byte-exact 211,137-byte Alpha compiler tape (`d494ba8914be...`), rebuilt identically on `alpha_arm64_macos`, and passed 40/40 + 33/33 controls |
-| `python3 tests/bootstrap/independent/successor_test.py --reuse-constructed --literals` | Native Delta compiler (152,411 Gamma bytes -> 114,688 Mach-O bytes `4d130b3f9448...` in **0.263s**; 3,082-byte receipt `bbd8d7fa...` in **0.004s**); byte-literals + Epsilon source encoder (7 positive, 10 malformed, 3 role/type refusals); native Epsilon evaluator reconstructed canonical 709,282-byte Gamma receipt (`f32f34b45b3f...`) in **2.116s** -> 507,904 Mach-O bytes (`bef2a847cb1b...`) passing exit, stdin, trap, reject, and malformed-envelope controls (peak child RSS 35,504 KiB) |
+| `python3 tests/bootstrap/independent/native/source_test.py` | Cold `compiler0.macho` = `compiler1.macho` = `compiler2.macho` byte-exact (56,028 Gamma bytes `722d68b6d4a2...` -> 65,536 Mach-O bytes `5b72f3a3ef78...`, cold build **9.020s**, peak child RSS 35,472 KiB); 40/40 differential semantic controls, 33/33 source rejections, 131,072 call-depth controls, 4/4 macOS boundary controls (exact/adjacent image capacity + closed stdin/stdout -> exit 3); native Alpha-compiler customer (43,933 Gamma bytes -> 65,536 Mach-O bytes `28d18ee44420...`) emitted the byte-exact 211,137-byte Alpha compiler tape (`d494ba8914be...`), rebuilt identically on `alpha_arm64_macos`, and passed 40/40 + 33/33 controls |
+| `python3 tests/bootstrap/independent/native/successor_test.py --reuse-constructed --literals` | Native Delta compiler (152,411 Gamma bytes -> 114,688 Mach-O bytes `4d130b3f9448...` in **0.263s**; 3,082-byte receipt `bbd8d7fa...` in **0.004s**); byte-literals + Epsilon source encoder (7 positive, 10 malformed, 3 role/type refusals); native Epsilon evaluator reconstructed canonical 709,282-byte Gamma receipt (`f32f34b45b3f...`) in **2.116s** -> 507,904 Mach-O bytes (`bef2a847cb1b...`) passing exit, stdin, trap, reject, and malformed-envelope controls (peak child RSS 35,504 KiB) |
 | `macos-live` generational pair GC | Fixed point `live1.macho` = `live2.macho` byte-exact (65,536 bytes `12d14b371979...` in 0.40s); 500,000 tail-call + pair-churn program exited 0 with `b"*"` |
 | Whole construction deployment (`whole_request.py --deployment-revision f62818a5664`) | 4,596,783-byte `whole.epsilon` -> 30,025,129-byte `omega.delta` -> 80,327,055-byte `omega.gamma` -> **101,482,496-byte** `omega.macho` (`e4bfcaef7e75...`, well below the 128 MiB limit); 1-byte-truncated negative control exited with status 3 (`0003000000`), and exact 2,464,080-byte `product.bin` ran to Product parse status 1 at byte 340,647 (`let \|filesystem\|::ReadDir { cursor } = move directory;`) in 139.893s |
 | Whole construction deployment (`whole_request.py --deployment-revision 56f1236acb83`, full un-stubbed 4-Build closure) | 2,749,029-byte `product.bin` (`7f8865e0df51...`) -> 5,066,191-byte `whole.epsilon` (`fd69eadf6ffe...`) -> 32,681,928-byte `omega.delta` (`64a2bb073740...`, 197.7s) -> 88,561,196-byte `omega.gamma` (`61b12877babb...`, 174.1s) -> 112,574,464-byte unsigned / 112,794,608-byte ad-hoc signed `omega.macho` (`074471b3b180...`, 381.2s); 1-byte-truncated negative control returned guest status 3 (`0003000000`), and exact `product.bin` emitted a **284,673-byte** `omega0` Alpha bytecode tape (`32be71acca7367b8aa61f66511d58bcae939c4054f3c308572b58eaeebe20a27`) in **2,934.4s**. Stamped onto `alpha_arm64_macos`, `omega0` passed all 16 `authored_build_sources.py` cases (matching Psi), all 6 `alpha_bootstrap` provider/domain cases (matching Psi, `alpha_ref.py`, and `alpha_arm64_macos`), and bit-for-bit `Gen1 == Gen2 == Gen3` fixed-point self-rebuild of `alpha_compiler.omg` + `build.omg` (**229,529 bytes**, `29bf63687b9631d1d17a6726bb013f901109d789e58f98b38536e40779d9339b`) with repeat identity and fresh positive/negative Omega compilations |

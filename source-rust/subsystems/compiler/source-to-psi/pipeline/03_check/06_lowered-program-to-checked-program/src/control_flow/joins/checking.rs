@@ -14,8 +14,8 @@ use super::{BlockPredicates, CheckedJoinFacts, Machine, SavedJoinVerdict};
 use crate::{Discharged, goal, refusal};
 
 /// Admits the declared join predicates and infers the others (`prepare`),
-/// then decides every `ArrivalInvariant` obligation into `decided`. An inferred
-/// join any of whose arrivals is not proved loses its inferred predicate.
+/// then decides every `ArrivalInvariant` obligation into `decided`. A failed
+/// arrival weakens the inferred predicate before giving up its last facts.
 /// Its original declared predicate, when present, remains mandatory. Then
 /// revisit arrivals whose goal changed or whose available premises include a
 /// weakened block. All other arrivals have the same goal and proof inputs.
@@ -23,6 +23,7 @@ use crate::{Discharged, goal, refusal};
 pub(crate) fn check<'a>(
     machine: &Machine<'_, 'a>,
     tables: &mut MachineTables,
+    release_proofs: bool,
     mut decided: Option<&mut [Option<Checked<Discharged>>]>,
     mut counterexamples: Option<&mut Vec<(ObligationId, crate::prove::OrderCounterexample)>>,
     activity: &mut crate::ProofSearchActivity,
@@ -72,7 +73,7 @@ pub(crate) fn check<'a>(
                             } => {
                                 let cached = arrivals.get_mut(slot)?.take()?;
                                 Discharged::ProofEvidence(Box::new(
-                                    cached.into_evidence(assumptions, axioms),
+                                    cached.into_evidence(assumptions, axioms)?,
                                 ))
                             }
                             SavedJoinVerdict::Inline(discharged) => discharged,
@@ -150,6 +151,7 @@ pub(crate) fn check<'a>(
         },
     }
     let from_outcome = |outcome: crate::ArrivalOutcome| match outcome {
+        crate::ArrivalOutcome::Verified => JoinVerdict::Discharged(Discharged::Verified),
         crate::ArrivalOutcome::Evidence(evidence) => {
             JoinVerdict::Discharged(Discharged::ProofEvidence(Box::new(evidence)))
         }
@@ -219,6 +221,7 @@ pub(crate) fn check<'a>(
             target: BlockId,
             point: ProgramPoint,
             formed: Checked<Proposition>,
+            is_identity: bool,
             target_can_weaken: bool,
         }
 
@@ -273,6 +276,7 @@ pub(crate) fn check<'a>(
                 target,
                 point,
                 formed,
+                is_identity,
                 target_can_weaken,
             };
             if is_identity {
@@ -287,6 +291,17 @@ pub(crate) fn check<'a>(
             crate::ArrivalDisposition::ReturnAndCache
         } else {
             crate::ArrivalDisposition::ReturnOnce
+        };
+
+        // A later round can fall below the parallel threshold. Retain the
+        // same scalar dependencies in both paths. Mixed identity verdicts
+        // still need each proof until the whole conjunction succeeds.
+        let scalar_disposition = if release_proofs {
+            crate::ArrivalDisposition::VerifyOnly {
+                cache: any_weakenable,
+            }
+        } else {
+            disposition
         };
 
         let mut record_outcome = |slot: usize,
@@ -403,7 +418,7 @@ pub(crate) fn check<'a>(
                                 crate::discharge::ArrivalSlot {
                                     verified_arrivals,
                                     slot: item.slot,
-                                    disposition,
+                                    disposition: scalar_disposition,
                                     diagnose: want_diagnose && !item.target_can_weaken,
                                 },
                                 want_counterexamples.then_some(&mut local_counterexamples),
@@ -497,7 +512,11 @@ pub(crate) fn check<'a>(
                             crate::discharge::ArrivalSlot {
                                 verified_arrivals: &machine.plan.verified_arrivals,
                                 slot: item.slot,
-                                disposition,
+                                disposition: if item.is_identity {
+                                    disposition
+                                } else {
+                                    scalar_disposition
+                                },
                                 diagnose: want_diagnose && !item.target_can_weaken,
                             },
                             counterexamples.as_deref_mut(),
@@ -626,7 +645,9 @@ pub(crate) fn check<'a>(
                     .propositions
                     .get(required)
                     .expect("required predicate interned in this check");
-                single_arrival_identity_fallback(machine, target, &current, &required)
+                direct_arrival_fallback(&current, &required).or_else(|| {
+                    single_arrival_identity_fallback(machine, target, &current, &required)
+                })
             });
             let id = fallback.map_or(required, |fallback| tables.propositions.intern(fallback));
             if predicate != id {
@@ -677,6 +698,60 @@ pub(crate) fn check<'a>(
             return Ok((weakened, reusable_knowledge));
         }
     }
+}
+
+/// A path may carry its own case split, such as one alternative per array
+/// element. If that split defeats the arrival check, keep the direct facts
+/// on *every* path. Omitting an entire path would strengthen the predicate.
+/// The next round checks all arrivals again before using the weaker result.
+pub(super) fn direct_arrival_fallback(
+    current: &Proposition,
+    required: &Proposition,
+) -> Option<Proposition> {
+    use super::scope::connective;
+    use Proposition::{Conjunction, Disjunction};
+
+    fn conjuncts(p: &Proposition) -> &[Proposition] {
+        match p {
+            Conjunction(parts) => parts,
+            _ => std::slice::from_ref(p),
+        }
+    }
+
+    // Inference flattens like connectives. Only a disjunction inside one
+    // arrival's conjunction is a nested choice. Keep the outer alternatives.
+    let mut changed = false;
+    let mut clauses = Vec::new();
+    for clause in conjuncts(current) {
+        let Disjunction(paths) = clause else {
+            clauses.push(clause.clone());
+            continue;
+        };
+        // Never derive a weaker copy of a declared clause. It would be
+        // added back after the identity fallback had removed that copy.
+        if conjuncts(required).contains(clause) {
+            continue;
+        }
+        let mut arrivals = Vec::with_capacity(paths.len());
+        for path in paths {
+            let mut direct = Vec::new();
+            for fact in conjuncts(path) {
+                if matches!(fact, Disjunction(_)) {
+                    changed = true;
+                } else {
+                    direct.push(fact.clone());
+                }
+            }
+            arrivals.push(connective(direct, true));
+        }
+        clauses.push(connective(arrivals, false));
+    }
+    if !changed {
+        return None;
+    }
+    clauses.push(required.clone());
+    let next = connective(clauses, true);
+    (next != *current && next != *required).then_some(next)
 }
 
 /// When a single-arrival block (such as a domain-drop `as -D` edge) fails its

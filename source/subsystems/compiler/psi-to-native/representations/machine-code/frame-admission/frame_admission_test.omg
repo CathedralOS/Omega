@@ -658,3 +658,28 @@ public machine test_frame_admission_sentinel_and_count_fail_closed()
     require_true(|fa|::committed_extent(64u64, 64u64, false, 0u64, @spill_kinds[..], 1u64).valid);
     require_true(!|fa|::committed_extent(64u64, 64u64, false, 0u64, @spill_kinds[..], 2u64).valid);
 }
+
+public machine test_local_frame_padding_reuse()
+    satisfies FrameAdmissionTests::run
+    crashes? Trap
+{
+    let empty_pad: |fl|::LocalFramePadding = |fl|::local_frame_padding_empty();
+    let pad: |fl|::LocalFramePadding = |fl|::local_frame_padding_record(empty_pad, 8u64, 16u64);
+    require_true(pad.start == 8u64 && pad.end == 16u64);
+
+    // 4-byte 8-aligned slot cannot sit at 12 (not 8-aligned).
+    let miss_align: |fl|::LocalPaddingTakeResult = |fl|::local_frame_padding_take(pad, 4u32, 8u16, 16u16);
+    require_true(!miss_align.taken && miss_align.next.end == 16u64);
+
+    // First 4-byte 4-aligned slot claims [12, 16), shrinking gap to [8, 12).
+    let t1: |fl|::LocalPaddingTakeResult = |fl|::local_frame_padding_take(pad, 4u32, 4u16, 16u16);
+    require_true(t1.taken && t1.offset == 12u64 && t1.next.start == 8u64 && t1.next.end == 12u64);
+
+    // Second 4-byte 4-aligned slot claims [8, 12), exhausting the gap.
+    let t2: |fl|::LocalPaddingTakeResult = |fl|::local_frame_padding_take(t1.next, 4u32, 4u16, 16u16);
+    require_true(t2.taken && t2.offset == 8u64 && t2.next.start == 8u64 && t2.next.end == 8u64);
+
+    // Third slot sees empty gap and does not take.
+    let t3: |fl|::LocalPaddingTakeResult = |fl|::local_frame_padding_take(t2.next, 4u32, 4u16, 16u16);
+    require_true(!t3.taken);
+}

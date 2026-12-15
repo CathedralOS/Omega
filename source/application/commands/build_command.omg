@@ -1,3 +1,11 @@
+use {source_admission}/custody.omg;
+use arguments/build_inputs.omg as capture;
+use host_target.omg as hosted;
+use {compiler_source_to_psi}/source-syntax/build_receiver.omg as receiver;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_source_to_psi}/source-syntax/lower_source_batch.omg as lowering;
 use {compiler_source_to_psi}/source-syntax/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -218,12 +226,14 @@ public machine parse_source(
 }
 
 public machine load(
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
     manifest_path: @[u8],
     display_path: @[u8],
     verbose: bool,
     project: @mutable Project
 ) -> bool
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -259,7 +269,16 @@ public machine load(
                         false -> {}
                     };
                     match parsed && project.roots.free_build_machine_count > 0 {
-                        true -> |build_sources|::retain(source, @mutable project.build_inputs) || failure("omega: build source exceeds hosted storage"),
+                        true ->
+                            blocks? retain_build(
+                                SourceCommand::Build { verbose: verbose },
+                                display_path,
+                                source,
+                                @project.workspace.parsed.roots,
+                                prefix,
+                                inventory,
+                                @mutable project.build_inputs
+                            ),
                         false -> parsed
                     }
                 },
@@ -271,6 +290,32 @@ public machine load(
             |input|::release(move buffer);
             ok
         }
+    }
+}
+
+public machine retain_build(
+    command: SourceCommand,
+    display_path: @[u8],
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    inputs: @mutable |build_sources|::Workspace
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition blocks? |build_sources|::retain(source, roots, prefix, inventory, inputs) {
+        |batch|::BatchResult::Complete { .. } -> true,
+        |batch|::BatchResult::Refused { source_id, error } -> {
+            report_build_input_error(command, display_path, BuildInputResult::ParseFailed { source_id: source_id, error: error }, inputs);
+            false
+        },
+        |batch|::BatchResult::PageCapacity -> failure("omega: Build sources exceed hosted storage"),
+        _ -> failure("omega: cannot capture the selected Build sources")
     }
 }
 
@@ -291,18 +336,24 @@ public data BuildInputResult [copy] {
     case Typing(result: |typing|::ModuleResult);
     case Selection(entry: |execution|::BuildMachineSelectResult);
     case Preparation(result: |preparation|::ModuleResult);
-    case Prepared(symbol_id: u64);
+    case Lowering(result: |lowering|::ModuleResult);
+    case MissingBody;
+    case Verification(location: BuildLocation, refusal: |verdict|::CheckRefusal);
+    case ReceiverRefused(status: u64);
+    case Publication(result: |frontend|::BuildPublication);
 }
 
 public machine prepare_build(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
     inputs: @mutable |build_sources|::Workspace,
-    frontend_workspace: @mutable |frontend|::Stage06Workspace
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8]
 ) -> BuildInputResult
     crashes? Trap
 {
-    transition |build_sources|::prepare(@frontend_workspace.parsed.roots, plan, logical_path, inputs) {
+    transition |build_sources|::prepare(plan, logical_path, inputs) {
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error },
@@ -324,7 +375,7 @@ public machine prepare_build(
                     transition typed in |typing|::ModuleResult::Complete {
                         false -> BuildInputResult::Typing { result: typed },
                         true -> {
-                            prepare_selected(plan, inputs, frontend_workspace)
+                            prepare_selected(plan, inputs, frontend_workspace, publication, artifact)
                         }
                     }
                 }
@@ -336,12 +387,19 @@ public machine prepare_build(
 machine prepare_selected(
     plan: @|planner|::SelectedStage,
     inputs: @mutable |build_sources|::Workspace,
-    frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> BuildInputResult {
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8]
+) -> BuildInputResult
+    crashes? Trap
+{
     let entry: |execution|::BuildMachineSelectResult = |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed);
     let count: u64 = |build_sources|::additional_count(inputs);
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
     transition {
         entry.status != |execution|::ADMIT_OK -> BuildInputResult::Selection { entry: entry },
+        inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> BuildInputResult::InvalidSelection,
         count > inputs.additional.length || count > inputs.additional_bindings.length -> BuildInputResult::Capacity,
         _ -> {
             let result: |preparation|::ModuleResult = |preparation|::prepare_with_entry(
@@ -356,14 +414,113 @@ machine prepare_selected(
                 @mutable inputs.prepared_pages[..]
             );
             transition result in |preparation|::ModuleResult::Complete {
-                true -> BuildInputResult::Prepared { symbol_id: entry.symbol_id },
+                true -> {
+                    let lowered: |lowering|::ModuleResult = |lowering|::lower_with_entry(
+                        @inputs.pool[..length],
+                        @frontend_workspace.parsed,
+                        @inputs.entry_binding,
+                        @inputs.pool[..used],
+                        @inputs.additional[..count],
+                        @inputs.additional_bindings[..count],
+                        @inputs.typed_pages[..],
+                        @inputs.prepared_pages[..],
+                        @mutable frontend_workspace.resolved,
+                        @mutable frontend_workspace.typed,
+                        @mutable frontend_workspace.prepared,
+                        @mutable frontend_workspace.lowered
+                    );
+                    transition lowered in |lowering|::ModuleResult::Complete {
+                        true -> check_selected(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact),
+                        false -> BuildInputResult::Lowering { result: lowered }
+                    }
+                },
                 false -> BuildInputResult::Preparation { result: result }
             }
         }
     }
 }
 
-data BuildLocation [copy] {
+machine check_selected(
+    symbol: u64,
+    entry: @|resolver|::ResolvedPage,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8]
+) -> BuildInputResult
+    crashes? Trap
+{
+    transition symbol > 0 && symbol <= (workspace.resolved.symbol_count as u64) {
+        false -> BuildInputResult::MissingBody,
+        true -> {
+            let spec: u32 = |prep|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
+            let id: u32 = |ir|::find_machine_by_spec(@workspace.lowered, spec);
+            transition {
+                id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildInputResult::MissingBody,
+                (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildInputResult::MissingBody,
+                |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> {
+                    let admission: |receiver|::Admission = |receiver|::admit(
+                        @workspace.parsed.roots,
+                        entry,
+                        @workspace.resolved,
+                        @workspace.typed,
+                        symbol as u32
+                    );
+                    transition admission {
+                        |receiver|::Admission::Admitted { build_symbol } -> {
+                            transition build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) {
+                                false -> BuildInputResult::InvalidSelection,
+                                true -> {
+                                    let result: |frontend|::BuildPublication = |frontend|::publish_checked_build(
+                                        id,
+                                        symbol as u32,
+                                        build_symbol as u32,
+                                        |hosted|::HostTarget::profile(),
+                                        workspace,
+                                        publication,
+                                        artifact
+                                    );
+                                    BuildInputResult::Publication { result: result }
+                                }
+                            }
+                        },
+                        |receiver|::Admission::Refused { status } -> BuildInputResult::ReceiverRefused { status: status }
+                    }
+                },
+                _ -> BuildInputResult::Verification {
+                        location: failure_location(workspace),
+                        refusal: workspace.verdict.refusal
+                    }
+            }
+        }
+    }
+
+    machine failure_location(
+        workspace: @|frontend|::Stage06Workspace
+    ) -> BuildLocation {
+        let id: u32 = workspace.verdict.refusal.machine_index;
+        transition id > 0 && id <= workspace.lowered.machine_count && (id as u64) <= workspace.lowered.machines.length {
+            false -> BuildLocation::Unknown,
+            true -> {
+                let symbol: u32 = workspace.lowered.machines[(id - 1) as u64].sym_id;
+                let slot: u64 = match symbol > 0 {
+                    true -> (symbol - 1) as u64,
+                    false -> workspace.resolved.machine_name_spans.length
+                };
+                transition slot < workspace.resolved.machine_name_spans.length {
+                    false -> BuildLocation::Unknown,
+                    true -> {
+                        BuildLocation::File {
+                            source_id: workspace.resolved.machine_name_spans[slot].source_id,
+                            start: workspace.resolved.machine_name_spans[slot].span.start
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data BuildLocation [copy] {
     case File(source_id: u64, start: u64);
     case Unknown;
 }
@@ -392,9 +549,15 @@ machine build_location(
             },
         BuildInputResult::Preparation { result } ->
             match result {
-                |preparation|::ModuleResult::Refused { source_id, start } -> BuildLocation::File { source_id: source_id, start: start },
+                |preparation|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
                 _ -> BuildLocation::Unknown
             },
+        BuildInputResult::Lowering { result } ->
+            match result {
+                |lowering|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
+                _ -> BuildLocation::Unknown
+            },
+        BuildInputResult::Verification { location,.. } -> location,
         _ -> BuildLocation::Unknown
     }
 }
@@ -407,9 +570,18 @@ public machine report_build_input_error(
 )
     reaches |process|::StandardError
 {
-    let reason: @[u8] = build_input_error(outcome);
-    transition build_location(outcome) {
-        BuildLocation::Unknown -> source_error(command, "", path, "", ": ", reason),
+    let location: BuildLocation = build_location(outcome);
+    let installed: bool = match location {
+        BuildLocation::File { source_id,.. } -> source_id < inputs.files.length && |custody|::source_origin_is_toolchain(inputs.files[source_id].origin),
+        _ -> false
+    };
+    let reason: @[u8] = build_input_error(outcome, installed);
+    transition location {
+        BuildLocation::Unknown ->
+            match outcome {
+                BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
+                _ -> source_error(command, "", path, "", ": ", reason)
+            },
         BuildLocation::File { source_id, start } -> {
             transition {
                 source_id == 0 && start <= inputs.source_length && inputs.source_length <= inputs.pool.length ->
@@ -439,27 +611,36 @@ public machine report_build_input_error(
 }
 
 machine build_input_error(
-    outcome: BuildInputResult
+    outcome: BuildInputResult,
+    installed: bool
 ) -> @[u8] {
     transition outcome {
         BuildInputResult::InvalidSelection -> "invalid Build source selection",
         BuildInputResult::Capacity -> "Build sources exceed hosted storage",
         BuildInputResult::ParseFailed { error,.. } ->
             match error {
-                |syntax|::ParseResult::TokenCapacity -> "installed Build source exceeds hosted token storage",
-                _ -> "could not parse the installed Build source"
+                |syntax|::ParseResult::TokenCapacity ->
+                    match installed {
+                        true -> "installed Build source exceeds hosted token storage",
+                        false -> "authored Build source exceeds hosted token storage"
+                    },
+                _ ->
+                    match installed {
+                        true -> "could not parse the installed Build source",
+                        false -> "could not parse the authored Build source"
+                    }
             },
         BuildInputResult::Resolution { result } -> {
             transition result {
                 |resolver|::ModuleResult::InvalidPage { .. } -> "invalid Build declaration page",
                 |resolver|::ModuleResult::Capacity -> "Build declarations exceed name resolution storage",
-                |resolver|::ModuleResult::Refused { source_id, refusal } -> {
+                |resolver|::ModuleResult::Refused { refusal,.. } -> {
                     transition {
                         refusal.kind == |symbols|::REFUSAL_CAPACITY -> "Build name table is full",
                         refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in Build scope",
                         refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in Build scope",
                         refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in Build scope",
-                        source_id == 0 -> "could not resolve names in the authored Build",
+                        !installed -> "could not resolve names in the authored Build",
                         _ -> "could not resolve names in the installed Build declarations"
                     }
                 },
@@ -468,10 +649,10 @@ machine build_input_error(
         },
         BuildInputResult::Typing { result } -> {
             transition result {
-                |typing|::ModuleResult::Refused { source_id, refusal } -> {
+                |typing|::ModuleResult::Refused { refusal,.. } -> {
                     transition {
-                        refusal.kind == |types|::TYPE_REFUSAL_UNDECLARED_TYPE && source_id != 0 -> "undeclared type in installed Build declarations",
-                        source_id == 0 -> "type error in the authored Build",
+                        refusal.kind == |types|::TYPE_REFUSAL_UNDECLARED_TYPE && installed -> "undeclared type in installed Build declarations",
+                        !installed -> "type error in the authored Build",
                         _ -> "type error in installed Build declarations"
                     }
                 },
@@ -487,15 +668,75 @@ machine build_input_error(
         },
         BuildInputResult::Preparation { result } ->
             match result {
-                |preparation|::ModuleResult::Refused { source_id,.. } ->
-                    match source_id == 0 {
-                        true -> "could not prepare the authored Build",
-                        false -> "could not prepare installed Build declarations"
+                |preparation|::ModuleResult::Refused { refusal,.. } ->
+                    match {
+                        refusal.kind == |prep|::PREP_REFUSAL_CAPACITY -> "Build preparation exceeds hosted storage",
+                        refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET -> "could not specialize the Build call",
+                        refusal.kind == |prep|::PREP_REFUSAL_INVALID_HANDLE -> "invalid reference during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE -> "the hosted Build cannot prepare this measure",
+                        refusal.kind == |prep|::PREP_REFUSAL_STATIC_ARITY_MISMATCH -> "wrong number of static Build call arguments",
+                        refusal.kind == |prep|::PREP_REFUSAL_CALL_ARITY_MISMATCH -> "wrong number of Build call arguments",
+                        refusal.kind == |prep|::PREP_REFUSAL_BINDER_CONTRACT -> "Build call does not satisfy its binder contract",
+                        refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID -> "invalid Build specialization template",
+                        refusal.kind == |prep|::PREP_REFUSAL_CONST_OVERFLOW -> "constant overflow during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_DIV_BY_ZERO -> "division by zero during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_CONST_CYCLE -> "cyclic Build constant",
+                        !installed -> "could not prepare the authored Build",
+                        _ -> "could not prepare installed Build declarations"
                     },
                 |preparation|::ModuleResult::Capacity -> "Build preparation exceeds hosted storage",
                 _ -> "invalid Build preparation inputs"
             },
-        BuildInputResult::Prepared { .. } -> "execution of the selected Build machine is unavailable"
+        BuildInputResult::Lowering { result } ->
+            match result {
+                |lowering|::ModuleResult::Refused { refusal,.. } ->
+                    match refusal.kind {
+                        |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "unsupported expression in Build lowering",
+                        |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "unresolved local in Build lowering",
+                        |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "unresolved call in Build lowering",
+                        |ir|::LOWER_REFUSAL_CAPACITY -> "Build lowering exceeds hosted storage",
+                        |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "invalid reference during Build lowering",
+                        |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "cannot write to immutable storage in Build",
+                        |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "invalid transition in Build",
+                        |ir|::LOWER_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
+                        |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "unsupported machine supply in Build",
+                        _ -> "could not lower the selected Build program"
+                    },
+                |lowering|::ModuleResult::Capacity -> "Build lowering exceeds hosted storage",
+                _ -> "invalid Build lowering inputs"
+            },
+        BuildInputResult::MissingBody -> "the selected Build machine has no lowered body",
+        BuildInputResult::Verification { refusal,.. } ->
+            match refusal.kind {
+                |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "Build block has no terminator",
+                |verdict|::CHECK_REFUSAL_INVALID_SSA_USE -> "invalid value use in the lowered Build program",
+                |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> "Build reads an uninitialized local",
+                |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE -> "Build writes to immutable storage",
+                |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET -> "invalid call target in Build",
+                |verdict|::CHECK_REFUSAL_DIV_BY_ZERO -> "division by zero in Build",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> "arithmetic overflow in Build",
+                |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH -> "return type mismatch in Build",
+                |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET -> "invalid branch target in Build",
+                |verdict|::CHECK_REFUSAL_CAPACITY -> "Build verification exceeds hosted storage",
+                |verdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE -> "shift count out of range in Build",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "index out of bounds in Build",
+                |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "conflicting loans in Build",
+                |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "Build cycle has no established ranking",
+                |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
+                |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "Build does not cover a possible crash",
+                |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "unexpected normal return in Build",
+                |verdict|::CHECK_REFUSAL_PRECONDITION -> "could not prove a Build precondition",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION -> "could not prove a Build postcondition",
+                |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "could not prove Build arithmetic is in range",
+                |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "could not prove domain restoration in Build",
+                _ -> "could not verify the selected Build program"
+            },
+        BuildInputResult::ReceiverRefused { status } -> |receiver|::refusal_message(status),
+        BuildInputResult::Publication { result } ->
+            match result {
+                |frontend|::BuildPublication::Refused { status } -> |frontend|::build_publication_refusal(status),
+                |frontend|::BuildPublication::Published { .. } -> "execution of the selected Build machine is unavailable"
+            }
     }
 }
 
@@ -525,7 +766,14 @@ public machine plan_target(
             failure(|planner|::plan_status_message(plan.status))
         },
         plan.stage_selection.has_build_root -> {
-            let outcome: BuildInputResult = prepare_build(@plan, logical_path, @mutable project.build_inputs, @mutable project.workspace);
+            let outcome: BuildInputResult = prepare_build(
+                @plan,
+                logical_path,
+                @mutable project.build_inputs,
+                @mutable project.workspace,
+                @mutable project.emission.publication,
+                @mutable project.emission.artifact[..]
+            );
             report_build_input_error(SourceCommand::Build { verbose: false }, display_path, outcome, @project.build_inputs);
             false
         },
@@ -615,9 +863,10 @@ machine publish_product(
                 true -> failure("error: saved Psi verification failed"),
                 false -> failure("omega: could not publish the selected program entry to checked Psi")
             },
-        |executable|::Outcome::ImageBufferTooSmall -> failure("omega: native executable exceeds the output buffer capacity"),
+        |executable|::Outcome::UnsupportedAlpha -> failure("omega: selected program is outside the supported Alpha scalar subset"),
+        |executable|::Outcome::ImageBufferTooSmall -> failure("omega: target output exceeds the output buffer capacity"),
         |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
-        |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
+        |executable|::Outcome::IdentityMismatch -> failure("omega: target output does not match the published program"),
         |executable|::Outcome::Portable { length, manifest } -> {
             transition |executable|::retain_portable(@mutable project.portable, @project.emission, length, manifest) {
                 true -> true,
@@ -627,7 +876,7 @@ machine publish_product(
         |executable|::Outcome::Ready { length } ->
             match length > 0 && length <= project.image.length {
                 true -> blocks? |output|::publish(directory, @project.image[..length], from_saved),
-                false -> failure("omega: invalid native image length")
+                false -> failure("omega: invalid target output length")
             }
     }
 }

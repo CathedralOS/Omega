@@ -13,17 +13,19 @@ use crate::token_input::cursor::Input;
 use source_text::SourceId;
 use std::sync::Arc;
 use syntax_trees::expression::ExpressionHandle;
-use syntax_trees::{ParsedRootItems, SyntaxTrees, item::Item};
+use syntax_trees::item::{Item, Machine};
+use syntax_trees::{ParsedRootItems, SyntaxTrees};
 use tokens::TokenStream;
 
-// A nested grammar entry takes its own empty stack while the outer entry
-// owns the active one. Completed entries leave storage for the next entry
-// in this file; an error drops the unfinished frames with their local state.
+// Each file reuses parser storage. A nested grammar entry takes an empty
+// stack while its caller holds the active one, except for pending machines
+// where each nested body owns a suffix of the same stack.
 #[derive(Default)]
 pub(crate) struct FileContext<'tokens, 'source> {
     qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>,
     expression: std::cell::Cell<expressions::parse::Machine<'tokens, 'source>>,
     transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>,
+    pending_machines: std::cell::RefCell<Vec<Machine>>,
     types: std::cell::Cell<types::references::TypeParser<'tokens, 'source>>,
     /// Whether the toolchain ships this file, when the caller knows. A
     /// file known to be authored may not declare even a compiler-known

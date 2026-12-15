@@ -52,12 +52,44 @@ impl Chains {
         }
         self.0.push((machine, block, start, key.to_owned()));
         self.0.sort_unstable();
-        self.0.dedup_by_key(|row| row.0);
-        self.0.truncate(LIMIT);
+        // Retain the first two distinct regions for each of the first
+        // LIMIT machines. Later arrivals can only tighten either cutoff.
+        self.0.dedup();
+        let mut previous = None;
+        let mut machines = 0;
+        let mut regions = 0;
+        self.0.retain(|row| {
+            if previous != Some(row.0) {
+                previous = Some(row.0);
+                machines += 1;
+                regions = 0;
+            }
+            regions += 1;
+            machines <= LIMIT && regions <= 2
+        });
     }
 
     pub(super) fn keys(&self) -> Vec<String> {
-        self.0.iter().map(|row| row.3.clone()).collect()
+        self.0
+            .chunk_by(|left, right| left.0 == right.0)
+            .map(|regions| regions[0].3.clone())
+            .collect()
+    }
+
+    pub(super) fn extended(&self) -> Vec<String> {
+        let mut keys = self.keys();
+        let spare = LIMIT - keys.len();
+        if spare == 0 || self.0.len() == keys.len() {
+            return Vec::new();
+        }
+        keys.extend(
+            self.0
+                .chunk_by(|left, right| left.0 == right.0)
+                .filter_map(|regions| regions.get(1))
+                .take(spare)
+                .map(|row| row.3.clone()),
+        );
+        keys
     }
 }
 
@@ -103,6 +135,23 @@ mod tests {
                 .map(|machine| format!("{machine}.2.3.4.5"))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn second_choices_use_spare_slots_in_numeric_order() {
+        let mut chains = Chains::default();
+        assert!(chains.extended().is_empty());
+        for machine in [10, 9, 6, 4, 3, 2, 1] {
+            for block in [7, 4, 4, 3] {
+                chains.consider(&format!("{machine}.{block}.0.3.1"));
+            }
+        }
+        let extended = chains.extended();
+        assert_eq!(extended.len(), LIMIT);
+        assert_eq!(extended[..7], chains.keys());
+        assert_eq!(extended[7], "1.4.0.3.1");
+        chains.consider("5.1.0.3.1");
+        assert!(chains.extended().is_empty());
     }
 
     #[test]

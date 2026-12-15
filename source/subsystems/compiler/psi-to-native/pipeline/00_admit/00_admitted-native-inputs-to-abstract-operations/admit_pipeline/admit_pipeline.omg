@@ -109,6 +109,23 @@ machine find_input_entry_function(
     }
 }
 
+machine fixed_width(
+    bits: u16
+) -> bool {
+    bits == 8 || bits == 16 || bits == 32 || bits == 64
+}
+
+machine valid_trapping_shift(
+    op: @|abstract_ir|::AdmittedOpInput
+) -> bool {
+    let trap: |abstract_ir|::TrappingInteger = op.trapping;
+    let carrier: u8 = op.result_scalar_type;
+    let wide: bool = carrier == |abstract_ir|::SCALAR_TYPE_U64 || carrier == |abstract_ir|::SCALAR_TYPE_I64;
+    (trap.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT || trap.primitive == |abstract_ir|::TRAPPING_SHIFT_RIGHT) && trap.psi_operation != 0
+        && op.left_value_id != 0 && op.right_value_id != 0 && op.result_value_id != 0 && fixed_width(trap.value_bits) && fixed_width(trap.count_bits)
+        && is_integer_scalar_type(carrier) && wide == (trap.value_bits == 64) && !op.has_immediate && !op.has_obligation && op.overflow_policy == 0
+}
+
 machine lower_operation_entry(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     operation_index: u64,
@@ -125,11 +142,13 @@ machine lower_operation_entry(
     let is_call: bool = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
     let is_storage: bool = op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD;
     let is_extend: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
-    let extend_ok: bool = !is_extend
-        || (is_integer_scalar_type(source_op.result_scalar_type)
-            && (source_op.immediate_magnitude == 8u64 || source_op.immediate_magnitude == 16u64 || source_op.immediate_magnitude == 32u64));
-    let is_known_op: bool = (op_kind == |abstract_ir|::ADMIT_OP_CONST_INT || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || is_extend || is_arithmetic || is_bitwise
-            || is_shift || is_compare || is_call || is_storage) && extend_ok;
+    let is_minmax: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
+    let extend_ok: bool = !is_extend || (is_integer_scalar_type(source_op.result_scalar_type) && (source_op.immediate_magnitude == 8u64 || source_op.immediate_magnitude == 16u64
+        || source_op.immediate_magnitude == 32u64));
+    let minmax_ok: bool = !is_minmax || is_integer_scalar_type(source_op.result_scalar_type);
+    let is_known_op: bool = (op_kind == |abstract_ir|::ADMIT_OP_CONST_INT || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || is_extend || is_minmax
+        || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise || is_shift || is_compare || is_call || is_storage)
+        && extend_ok && minmax_ok;
     match is_known_op {
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
         true -> {
@@ -147,15 +166,18 @@ machine lower_operation_entry(
             match arith_ok {
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
                 true -> {
-                    let shift_ok: bool = match is_shift {
-                        true ->
+                    let shift_ok: bool = match {
+                        op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_shift(@source_op),
+                        source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.value_bits != 0 || source_op.trapping.count_bits != 0 || source_op.trapping.count_signed ->
+                            false,
+                        is_shift ->
                             |scalar_lower|::admit_integer_shift(
                                 result_is_int,
                                 true,
                                 source_op.overflow_policy == |scalar_lower|::OVERFLOW_EXACT,
                                 source_op.has_obligation
                             ),
-                        false -> true
+                        _ -> true
                     };
                     match shift_ok {
                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),
@@ -214,7 +236,7 @@ machine lower_operation_entry(
                                         true -> record_refusal(out_program, storage_verdict, operation_index),
                                         false -> {
                                             let call_ok: bool = match is_call {
-                                                true -> source_op.call_target_id > 0u64 && source_op.call_arg_count <= 4u64,
+                                                true -> source_op.call_target_id > 0u64 && source_op.call_arg_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS,
                                                 false -> true
                                             };
                                             match call_ok {
@@ -231,6 +253,7 @@ machine lower_operation_entry(
                                                         immediate_negative: source_op.immediate_negative,
                                                         immediate_magnitude: source_op.immediate_magnitude,
                                                         overflow_policy: source_op.overflow_policy,
+                                                        trapping: source_op.trapping,
                                                         has_obligation: source_op.has_obligation,
                                                         call_target_id: source_op.call_target_id,
                                                         call_arg_count: source_op.call_arg_count,
@@ -238,6 +261,10 @@ machine lower_operation_entry(
                                                         call_arg_1: source_op.call_arg_1,
                                                         call_arg_2: source_op.call_arg_2,
                                                         call_arg_3: source_op.call_arg_3,
+                                                        call_arg_4: source_op.call_arg_4,
+                                                        call_arg_5: source_op.call_arg_5,
+                                                        call_arg_6: source_op.call_arg_6,
+                                                        call_arg_7: source_op.call_arg_7,
                                                         storage_byte_offset: source_op.storage_byte_offset,
                                                         storage_access_bytes: source_op.storage_access_bytes,
                                                         storage_direct_offset_required: source_op.storage_direct_offset_required,
@@ -440,9 +467,8 @@ machine check_terminator_valid(
                                 false ->
                                     match term_kind == |abstract_ir|::ADMIT_TERM_CRASH {
                                         true ->
-                                            block_input.terminator_value_id == 0u64 && block_input.true_target_block == 0u64
-                                                && block_input.false_target_block == 0u64 && block_input.edge_scalar_arg_count == 0u64
-                                                && block_input.edge_structural_arg_count == 0u64,
+                                            block_input.terminator_value_id == 0u64 && block_input.true_target_block == 0u64 && block_input.false_target_block == 0u64
+                                                && block_input.edge_scalar_arg_count == 0u64 && block_input.edge_structural_arg_count == 0u64,
                                         false -> false
                                     }
                             }
@@ -683,13 +709,13 @@ public machine admit_native_inputs_to_abstract_operations(
                                             match |entry_admit|::admit_entry_schema(custody_check) == |entry_admit|::VERDICT_OK {
                                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, 0u64),
                                                 true -> {
-                                                    mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 8];
+                                                    mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 1];
                                                     policy_requests[0u64] = |call_select|::CallingPolicyRequestSummary {
                                                         has_declaration: input.calling_policy.has_declaration,
                                                         declaration_identifier: input.calling_policy.declaration_identifier,
                                                         instance_count: input.calling_policy.instance_count
                                                     };
-                                                    let roster_status: u64 = |call_select|::validate_calling_policy_roster(policy_requests, 1u64);
+                                                    let roster_status: u64 = |call_select|::validate_calling_policy_roster(@policy_requests[..]);
                                                     let ctrl_status: u32 = |call_plans|::check_binding_entry_control(
                                                         input.calling_policy.binding_kind,
                                                         policy_arch,
@@ -706,7 +732,7 @@ public machine admit_native_inputs_to_abstract_operations(
                                                     transition input.calling_policy.settled_count <= 2u64 && input.calling_policy.policy_instance_count <= 1u64 {
                                                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
                                                         true -> {
-                                                            mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 8];
+                                                            mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 2];
                                                             settled_rows[0u64] = |call_select|::SettledCallingApplicationRecord {
                                                                 abi_identifier: input.calling_policy.settled_abi_0,
                                                                 target_identifier: input.calling_policy.settled_target_0,
@@ -719,15 +745,13 @@ public machine admit_native_inputs_to_abstract_operations(
                                                                 owner_application_identifier: input.calling_policy.settled_owner_1,
                                                                 application_identifier: input.calling_policy.settled_app_1
                                                             };
-                                                            mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 8];
+                                                            mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 1];
                                                             policy_instances[0u64] = |call_select|::CallingPolicyInstanceRecord {
                                                                 declaring_application_identifier: input.calling_policy.policy_declaring_app_0
                                                             };
                                                             let selection: |call_select|::CallingSelectionSummary = |call_select|::select_calling_application_or_default(
-                                                                settled_rows,
-                                                                input.calling_policy.settled_count,
-                                                                policy_instances,
-                                                                input.calling_policy.policy_instance_count,
+                                                                @settled_rows[..input.calling_policy.settled_count],
+                                                                @policy_instances[..input.calling_policy.policy_instance_count],
                                                                 input.calling_policy.abi_identifier,
                                                                 (input.target_arch as u64) + 1u64,
                                                                 input.calling_policy.declaring_application_identifier,

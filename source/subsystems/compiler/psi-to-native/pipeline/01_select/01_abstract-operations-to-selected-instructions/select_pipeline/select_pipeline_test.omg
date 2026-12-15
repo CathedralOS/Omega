@@ -110,12 +110,19 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     crashes? Trap
 {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
-    let arm_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
-    require_ok(arm_status == |selected_ir|::SELECT_OK);
-    require_ok(bufs.selected_program.admitted);
-    require_ok(bufs.selected_program.shifted_alu_fusions == 1u64);
-    require_ok(bufs.selected_program.instruction_count == 1u64);
-    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_SHIFTED_ALU_RR));
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    verify_fused_add(@bufs.selected_program, 3u8);
+
+    // Bits 7:6 distinguish LSR and ASR from LSL with the same count.
+    bufs.abstract_program.operations[0u64].operation_kind = |abstract_ir|::ADMIT_OP_SHR_U;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    verify_fused_add(@bufs.selected_program, 67u8);
+    bufs.abstract_program.operations[0u64].operation_kind = |abstract_ir|::ADMIT_OP_SHR_S;
+    bufs.abstract_program.operations[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.functions[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    verify_fused_add(@bufs.selected_program, 131u8);
 
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let x64_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
@@ -347,13 +354,193 @@ public machine test_select_crash_terminator(
     crashes? Trap
 {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.abstract_program.terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
-        terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH,
-        ..
-    };
+    bufs.abstract_program.terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. };
     let ok: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
     require_ok(ok == |selected_ir|::SELECT_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_CRASH);
 }
 
+public machine test_select_min_max_to_cmp_and_csel(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operation_count = 4u64;
+    bufs.abstract_program.blocks[0u64].row.op_count = 4u64;
+    bufs.abstract_program.blocks[0u64].operations_len = 4u64;
+    bufs.abstract_program.operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MIN,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        right_value_id: 1u64,
+        ..
+    };
+    bufs.abstract_program.operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MIN,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2u64,
+        right_value_id: 1u64,
+        ..
+    };
+    bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MAX,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        right_value_id: 0u64,
+        ..
+    };
+    bufs.abstract_program.operations[3u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MAX,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 4u64,
+        right_value_id: 1u64,
+        ..
+    };
+    let ok: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(ok == |selected_ir|::SELECT_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instruction_count == 8u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[1u64].auxiliary_kind == 4u8); // U64_LT
+    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[3u64].auxiliary_kind == 5u8); // I64_LT
+    require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[5u64].auxiliary_kind == 9u8); // U64_GT
+    require_ok(bufs.selected_program.instructions[7u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[7u64].auxiliary_kind == 11u8); // I64_GT
+}
 
+public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    // lhs <= rhs becomes rhs >= lhs when the boolean dies at the branch.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operation_count = 1;
+    bufs.abstract_program.blocks[0].row.op_count = 1;
+    bufs.abstract_program.blocks[0].operations_len = 1;
+    bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CMP_LE,
+        result_value_id: 2,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_FLAGS,
+        left_value_id: 0,
+        right_value_id: 1,
+        ..
+    };
+    bufs.abstract_program.terminators[0] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        value_id: 2,
+        true_target_block: 2,
+        false_target_block: 3,
+        ..
+    };
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    check_branch(@bufs.selected_program, 6, 1, 0);
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    check_branch(@bufs.selected_program, 7, 1, 0);
+
+    // The strict comparison already has the correct operand order.
+    bufs.abstract_program.operations[0].operation_kind = |abstract_ir|::ADMIT_OP_CMP_LT;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    check_branch(@bufs.selected_program, 5, 0, 1);
+
+    machine check_branch(
+        program: @|selected_ir|::SelectedInstructionProgram,
+        condition: u64,
+        lhs: u64,
+        rhs: u64
+    )
+        crashes? Trap
+    {
+        require_ok(program.branch_fusions == 1 && program.instruction_count == 1);
+        require_ok(program.instructions[0].opcode == |selected_ir|::SEL_OP_CMP_RR);
+        require_ok(program.instructions[0].source_left_vreg == lhs && program.instructions[0].source_right_vreg == rhs);
+        require_ok(program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && program.terminators[0].branch_condition_kind == condition);
+        require_ok(program.terminators[0].taken_target_block == 2 && program.terminators[0].fallthrough_target_block == 3)
+    }
+}
+
+public machine test_branch_keeps_cross_block_boolean(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.block_count = 3;
+    bufs.abstract_program.functions[0].row.blocks_len = 3;
+    bufs.abstract_program.blocks[0].row.op_count = 1;
+    bufs.abstract_program.blocks[0].operations_len = 1;
+    bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CMP_EQ,
+        result_value_id: 2,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_FLAGS,
+        left_value_id: 0,
+        right_value_id: 1,
+        ..
+    };
+    bufs.abstract_program.terminators[0] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        value_id: 2,
+        true_target_block: 2,
+        false_target_block: 3,
+        ..
+    };
+    bufs.abstract_program.blocks[1] = |abstract_ir|::AbstractBlockEntry {
+        row: |abstract_cf|::AbstractBlockRow { block_id: 2, .. },
+        operations_start: 1,
+        ..
+    };
+    bufs.abstract_program.terminators[1] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 1,
+        ..
+    };
+    bufs.abstract_program.blocks[2] = |abstract_ir|::AbstractBlockEntry {
+        row: |abstract_cf|::AbstractBlockRow { block_id: 3, op_count: 1, .. },
+        operations_start: 1,
+        operations_len: 1,
+        ..
+    };
+    bufs.abstract_program.terminators[2] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        value_id: 3,
+        ..
+    };
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_MAT_BOOL && bufs.selected_program.instructions[1].destination_vreg == 2);
+    require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
+    bufs.abstract_program.operations[1].right_value_id = 0;
+    bufs.abstract_program.terminators[1].value_id = 2;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
+    bufs.abstract_program.terminators[1].value_id = 1;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.branch_fusions == 1 && bufs.selected_program.blocks[0].instructions_len == 1);
+}
+
+machine verify_fused_add(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    encoding: u8
+)
+    crashes? Trap
+{
+    require_ok(program.admitted && program.instruction_count == 1u64 && program.shifted_alu_fusions == 1u64);
+    let instruction: |selected_ir|::SelectedInstructionEntry = program.instructions[0u64];
+    require_ok(instruction.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && instruction.auxiliary_kind == 1u8);
+    require_ok(instruction.source_left_vreg == 1u64 && instruction.source_right_vreg == 0u64 && instruction.destination_vreg == 3u64);
+    require_ok(instruction.shift_amount == encoding);
+}

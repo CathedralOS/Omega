@@ -21,15 +21,7 @@ public machine select(
     discarded: bool,
     block_value: bool
 ) -> Binding {
-    let candidate: |grammar|::CallCandidate = |grammar|::CallCandidate {
-        target_is_static: call.target_is_static,
-        has_receiver: call.receiver.arena_index != 0,
-        machine_arg_count: call.machine_arguments.count as u64,
-        evidence_arg_count: call.evidence_arguments.count as u64,
-        arg_count: call.arguments.count as u64,
-        target_is_bind: target_is_bind,
-        receiver_is_plain_build_ident: owner_is_build
-    };
+    let candidate: |grammar|::CallCandidate = |grammar|::candidate(call, target_is_bind, owner_is_build);
     let plan: |dispatch|::CallDispatchPlan = |dispatch|::classify_call_statement_lowering(|dispatch|::CallDispatchInput {
         discards_result: discarded,
         is_root_binding_candidate: |grammar|::is_root_binding_candidate(candidate),
@@ -41,18 +33,15 @@ public machine select(
     let span: |rel|::SyntaxSpan = call.target.source_span.span;
     transition {
         plan.kind != |dispatch|::CALL_LOWER_ROOT_BINDING -> Binding::Ordinary,
-        block_value || at == 0 || call.arguments.count != 3 || end > (table.handle_count as u64) || end > table.expression_handles.length ->
+        block_value || at == 0 || call.arguments.count != 3 || end >(table.handle_count as u64) || end > table.expression_handles.length ->
             Binding::Invalid { span: span },
         _ -> {
             let slot: |rel|::PageHandle = table.expression_handles[at];
             let implementation: |rel|::PageHandle = table.expression_handles[at + 1];
-            let checked: |grammar|::RootBindingValidation = |grammar|::validate_root_binding_declaration(
-                candidate,
-                operand(table, slot),
-                operand(table, implementation)
-            );
+            let checked: |grammar|::RootBindingValidation = |grammar|::validate_operands(table, candidate, slot, implementation);
             transition checked.status {
-                0 -> Binding::Selected {
+                0 ->
+                    Binding::Selected {
                         builder: table.expression_handles[at - 1],
                         implementation: implementation,
                         path: checked.uses_path_impl,
@@ -75,25 +64,5 @@ machine location(
     transition at > 0 && at <= table.count && at <= table.spans.length && table.spans[at - 1].span.start < table.spans[at - 1].span.end {
         true -> table.spans[at - 1].span,
         false -> fallback
-    }
-}
-
-machine operand(
-    table: @|expressions|::ExpressionTable,
-    handle: |rel|::PageHandle
-) -> u8 {
-    let at: u64 = handle.arena_index as u64;
-    transition at > 0 && at <= table.count && at <= table.nodes.length {
-        false -> 3,
-        true ->
-            match table.nodes[at - 1] {
-                |expressions|::ExpressionNode::Name { members, application,.. } ->
-                    match {
-                        |expressions|::has_application(application) || application.member.arena_index != 0 -> 3,
-                        members.count == 1 -> 0,
-                        _ -> 2
-                    },
-                _ -> 4
-            }
     }
 }

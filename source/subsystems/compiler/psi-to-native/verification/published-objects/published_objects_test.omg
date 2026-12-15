@@ -172,6 +172,13 @@ public machine test_allocation_and_source_sites()
     require_true(sl2.status == |ss|::SITE_ABSENT);
     let sl3: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_dup[..], s1);
     require_true(sl3.status == |ss|::SITE_AMBIGUOUS);
+
+    let sites_unsorted_dup: [|ss|::SourceSiteKey; 3] = [s1, s2, s1];
+    let sl4: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_unsorted_dup[..], s1);
+    require_true(sl4.status == |ss|::SITE_AMBIGUOUS);
+    let sites_unsorted_ok: [|ss|::SourceSiteKey; 2] = [s2, s1];
+    let sl5: |ss|::SiteLookupResult = |ss|::lookup_unique_source_site(@sites_unsorted_ok[..], s1);
+    require_true(sl5.status == |ss|::SITE_OK && sl5.index == 1);
 }
 
 public machine test_backing_geometry_and_cleanup_sites()
@@ -364,6 +371,8 @@ public machine test_backing_geometry_and_cleanup_sites()
     mutable geom_bad: |bg|::RamGeometryCheck = geom_ok;
     geom_bad.region_byte_offset = 56u64;
     require_true(|bg|::verify_ram_backing_geometry(geom_bad, @slots[..]) == |bg|::BG_ERR_GEOMETRY_MISMATCH);
+    let slots_zero_align: [|bg|::LocalAllocationSlot; 1] = [|bg|::LocalAllocationSlot { has_structural_place: true, structural_place: 5u32, alignment: 0u32, byte_size: 64u32 }];
+    require_true(|bg|::verify_ram_backing_geometry(geom_ok, @slots_zero_align[..]) == |bg|::BG_ERR_GEOMETRY_MISMATCH);
 
     // 5. Incoming-call closure: entry fast-path, valid chain, and cycle rejection.
     let edges_ok: [|bg|::IncomingOriginEdge; 2] = [
@@ -793,4 +802,185 @@ public machine test_fact_transport_provenance_and_sealed_index_orders()
     |ft|::merge_fact_transport_reports(@mutable merged, @prov_report);
     require_true(|ft|::report_denominators_conserved(@merged));
     require_true(|ft|::report_total_facts_in(@merged) == 5u64);
+}
+
+public machine test_fact_transport_reused_field_reads_and_slice_lengths()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    // 1. Repeated direct field reads (`#18192`: `repeated_field_reads_stop_at_writes_and_do_not_cross_fields`).
+    let field_0: |ft|::FieldReadInstruction = |ft|::FieldReadInstruction {
+        is_primitive_scalar_read: true,
+        has_ownership_events: false,
+        source_place_id: 1u64,
+        path_len: 1u8,
+        path_all_fields: true,
+        path_digest: 10u64,
+        indices_empty: true,
+        has_result: true,
+        result_value_id: 1u64,
+        result_scalar_type: 64u32,
+        storage_scalar_type: 64u32
+    };
+    let field_1: |ft|::FieldReadInstruction = |ft|::FieldReadInstruction {
+        is_primitive_scalar_read: true,
+        has_ownership_events: false,
+        source_place_id: 1u64,
+        path_len: 1u8,
+        path_all_fields: true,
+        path_digest: 20u64,
+        indices_empty: true,
+        has_result: true,
+        result_value_id: 2u64,
+        result_scalar_type: 64u32,
+        storage_scalar_type: 64u32
+    };
+    let field_0_repeat: |ft|::FieldReadInstruction = |ft|::FieldReadInstruction {
+        is_primitive_scalar_read: true,
+        has_ownership_events: false,
+        source_place_id: 1u64,
+        path_len: 1u8,
+        path_all_fields: true,
+        path_digest: 10u64,
+        indices_empty: true,
+        has_result: true,
+        result_value_id: 3u64,
+        result_scalar_type: 64u32,
+        storage_scalar_type: 64u32
+    };
+    mutable out: [|ft|::ForwardedValuePair; 4];
+
+    // [field(1, 0), field(2, 1), field(3, 0)] -> forwards (3 -> 1).
+    let run_ok: [|ft|::FieldReadInstruction; 3] = [field_0, field_1, field_0_repeat];
+    let n_ok: u64 = |ft|::collect_repeated_field_reads(1u64, @run_ok[..], 3u64, @mutable out[..]);
+    require_true(n_ok == 1u64 && out[0u64].reused_value_id == 3u64 && out[0u64].original_value_id == 1u64);
+
+    // Indexed read between two direct reads preserves the run without establishing an identity of its own.
+    mutable indexed_mid: |ft|::FieldReadInstruction = field_1;
+    indexed_mid.indices_empty = false;
+    let run_indexed: [|ft|::FieldReadInstruction; 3] = [field_0, indexed_mid, field_0_repeat];
+    require_true(|ft|::collect_repeated_field_reads(1u64, @run_indexed[..], 3u64, @mutable out[..]) == 1u64);
+
+    // Negative twin 1: ownership event barrier breaks the run.
+    mutable barrier_own: |ft|::FieldReadInstruction = field_1;
+    barrier_own.has_ownership_events = true;
+    let run_own: [|ft|::FieldReadInstruction; 3] = [field_0, barrier_own, field_0_repeat];
+    require_true(|ft|::collect_repeated_field_reads(1u64, @run_own[..], 3u64, @mutable out[..]) == 0u64);
+
+    // Negative twin 2: write (non-PrimitiveScalarRead) breaks the run.
+    mutable barrier_write: |ft|::FieldReadInstruction = field_1;
+    barrier_write.is_primitive_scalar_read = false;
+    let run_write: [|ft|::FieldReadInstruction; 3] = [field_0, barrier_write, field_0_repeat];
+    require_true(|ft|::collect_repeated_field_reads(1u64, @run_write[..], 3u64, @mutable out[..]) == 0u64);
+
+    // Negative twin 3: different source place does not match.
+    mutable diff_place: |ft|::FieldReadInstruction = field_0_repeat;
+    diff_place.source_place_id = 2u64;
+    let run_diff: [|ft|::FieldReadInstruction; 2] = [field_0, diff_place];
+    require_true(|ft|::collect_repeated_field_reads(1u64, @run_diff[..], 2u64, @mutable out[..]) == 0u64);
+
+    // 2. Whole-view byte-sequence length qualification (`#18192`).
+    let len_ok: |ft|::ByteLengthInstruction = |ft|::ByteLengthInstruction {
+        is_byte_sequence_length: true,
+        source_place_id: 1u64,
+        source_path_empty: true,
+        indices_empty: true,
+        source_is_shared_borrow: true,
+        length_byte_offset: 8u64,
+        has_ownership_events: false,
+        has_result: true,
+        result_value_id: 2u64,
+        result_is_u64: true,
+        original_op_is_byte_length: true,
+        original_source_place_id: 1u64,
+        original_source_path_empty: true,
+        original_source_is_shared_borrow: true,
+        original_result_matches: true
+    };
+    require_true(|ft|::is_qualified_whole_byte_length(len_ok) && |ft|::is_verified_original_byte_length(len_ok));
+
+    // Negative twins: projected path, ownership event, narrow width (non-u64), or pointer word offset (0 instead of 8).
+    mutable len_proj: |ft|::ByteLengthInstruction = len_ok;
+    len_proj.source_path_empty = false;
+    require_true(!|ft|::is_qualified_whole_byte_length(len_proj));
+    mutable len_own: |ft|::ByteLengthInstruction = len_ok;
+    len_own.has_ownership_events = true;
+    require_true(!|ft|::is_qualified_whole_byte_length(len_own));
+    mutable len_narrow: |ft|::ByteLengthInstruction = len_ok;
+    len_narrow.result_is_u64 = false;
+    require_true(!|ft|::is_qualified_whole_byte_length(len_narrow));
+    mutable len_ptr_word: |ft|::ByteLengthInstruction = len_ok;
+    len_ptr_word.length_byte_offset = 0u64;
+    require_true(!|ft|::is_qualified_whole_byte_length(len_ptr_word));
+
+    // 3. Eliminated loop slice descriptor verification (`#18084`):
+    // Block 1 (entry) jumps to block 2 (header) passing root place 1 -> param place 2;
+    // Block 2 (header) jumps back to block 2 passing param place 2 -> param place 2;
+    // Lowered header removes the structural parameter and preserves edges without cleanups.
+    let blk_entry: |ft|::EliminatedDescriptorBlock = |ft|::EliminatedDescriptorBlock {
+        block_id: 1u64,
+        lowered_params_empty: true,
+        lowered_params_equal_original: true,
+        ops_output_tracks_descriptor: false,
+        ops_have_unsupported_descriptor_use: false,
+        orig_incoming_to_header: true,
+        lowered_incoming_to_header: true,
+        non_incoming_term_uses_descriptor: false,
+        orig_is_jump: true,
+        lowered_is_jump: true,
+        orig_cleanup_empty: true,
+        lowered_cleanup_empty: true,
+        edges_match: true,
+        lowered_structural_bindings_empty: true,
+        orig_structural_arg_count: 1u8,
+        orig_arg_place_id: 1u64,
+        orig_arg_path_empty: true,
+        orig_arg_access: 2u8
+    };
+    let blk_header: |ft|::EliminatedDescriptorBlock = |ft|::EliminatedDescriptorBlock {
+        block_id: 2u64,
+        lowered_params_empty: true,
+        lowered_params_equal_original: false,
+        ops_output_tracks_descriptor: false,
+        ops_have_unsupported_descriptor_use: false,
+        orig_incoming_to_header: true,
+        lowered_incoming_to_header: true,
+        non_incoming_term_uses_descriptor: false,
+        orig_is_jump: true,
+        lowered_is_jump: true,
+        orig_cleanup_empty: true,
+        lowered_cleanup_empty: true,
+        edges_match: true,
+        lowered_structural_bindings_empty: true,
+        orig_structural_arg_count: 1u8,
+        orig_arg_place_id: 2u64,
+        orig_arg_path_empty: true,
+        orig_arg_access: 2u8
+    };
+    let elim_blocks_ok: [|ft|::EliminatedDescriptorBlock; 2] = [blk_entry, blk_header];
+    let elim_valid: bool = |ft|::verify_eliminated_slice_parameter(1u64, 2u64, 1u64, 2u64, true, 2u8, true, @elim_blocks_ok[..], 2u64);
+    require_true(elim_valid);
+
+    // Negative twins for eliminated descriptor: mismatched contract, unsupported op use, wrong backedge place, or missing lowered edge.
+    require_true(!|ft|::verify_eliminated_slice_parameter(1u64, 2u64, 1u64, 2u64, false, 2u8, true, @elim_blocks_ok[..], 2u64));
+    mutable bad_use: [|ft|::EliminatedDescriptorBlock; 2] = elim_blocks_ok;
+    bad_use[1u64].ops_have_unsupported_descriptor_use = true;
+    require_true(!|ft|::verify_eliminated_slice_parameter(1u64, 2u64, 1u64, 2u64, true, 2u8, true, @bad_use[..], 2u64));
+    mutable bad_backedge: [|ft|::EliminatedDescriptorBlock; 2] = elim_blocks_ok;
+    bad_backedge[1u64].orig_arg_place_id = 3u64;
+    require_true(!|ft|::verify_eliminated_slice_parameter(1u64, 2u64, 1u64, 2u64, true, 2u8, true, @bad_backedge[..], 2u64));
+    mutable bad_edge: [|ft|::EliminatedDescriptorBlock; 2] = elim_blocks_ok;
+    bad_edge[1u64].edges_match = false;
+    require_true(!|ft|::verify_eliminated_slice_parameter(1u64, 2u64, 1u64, 2u64, true, 2u8, true, @bad_edge[..], 2u64));
+
+    // Reused length forwarding across eliminated parameter (rewritten place 1, original place 2) succeeds iff verified.
+    let entry_lens: [|ft|::EntryParameterLength; 1] = [|ft|::EntryParameterLength { place_id: 1u64, value_id: 11u64 }];
+    mutable elim_read: |ft|::ByteLengthInstruction = len_ok;
+    elim_read.result_value_id = 22u64;
+    elim_read.original_source_place_id = 2u64;
+    let reads_arr: [|ft|::ByteLengthInstruction; 1] = [elim_read];
+    let n_fwd_ok: u64 = |ft|::collect_reused_parameter_lengths(1u64, @entry_lens[..], 1u64, @reads_arr[..], 1u64, elim_valid, 1u64, 2u64, @mutable out[..]);
+    require_true(n_fwd_ok == 1u64 && out[0u64].reused_value_id == 22u64 && out[0u64].original_value_id == 11u64);
+    // Without verified eliminated descriptor, rewritten place 1 != original place 2 is refused.
+    require_true(|ft|::collect_reused_parameter_lengths(1u64, @entry_lens[..], 1u64, @reads_arr[..], 1u64, false, 1u64, 2u64, @mutable out[..]) == 0u64);
 }

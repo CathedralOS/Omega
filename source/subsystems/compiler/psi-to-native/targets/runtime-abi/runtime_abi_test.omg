@@ -1194,3 +1194,25 @@ machine test_borrowed_storage_full_truncation_and_v2(
         }
     }
 }
+
+machine test_scalar_reference_codec_fail_closed(
+    bufs: @mutable RuntimeAbiTestBufs
+)
+    satisfies RuntimeAbiTests::run
+    crashes? Trap
+{
+    let f32_codec: |sr|::ScalarStorageCodec = |sr|::codec_ieee_float(|sc|::IEEE_FMT_BINARY32);
+    let f64_codec: |sr|::ScalarStorageCodec = |sr|::codec_ieee_float(|sc|::IEEE_FMT_BINARY64);
+    let bad_float: |sr|::ScalarStorageCodec = |sr|::codec_ieee_float(99u8);
+    require_true(f32_codec.byte_size == 4u8 && |sr|::scalar_storage_codec_byte_size(f32_codec) == 4u8);
+    require_true(f64_codec.byte_size == 8u8 && |sr|::scalar_storage_codec_byte_size(f64_codec) == 8u8);
+    require_true(bad_float.byte_size == 0u8 && |sr|::scalar_storage_codec_byte_size(bad_float) == 0u8);
+
+    require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_integer(4u8, |ic|::SIGN_SIGNED)) == 4u8);
+    require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_integer(4u8, 99u8)) == 0u8);
+    require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_integer(9u8, |ic|::SIGN_UNSIGNED)) == 0u8);
+    require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_address(8u8)) == 8u8);
+    require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_address(6u8)) == 0u8);
+    require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_callable(1u64)) == 8u8);
+    require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_callable(0u64)) == 0u8);
+}

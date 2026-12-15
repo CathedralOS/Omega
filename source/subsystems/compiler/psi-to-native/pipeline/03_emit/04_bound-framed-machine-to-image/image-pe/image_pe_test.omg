@@ -706,3 +706,157 @@ public machine test_arm64_xdata_extended_header_and_cap()
     machine done() {
     }
 }
+
+public machine test_image_pe_fail_closed_unwind_and_exports()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    // 1. ranges_sorted_non_overlapping rejects single inverted/empty spans and final inverted spans.
+    let single_ok: [|unw|::FunctionRangeSpan; 1] = [|unw|::FunctionRangeSpan { begin: 4096u32, end: 4128u32 }];
+    let single_empty: [|unw|::FunctionRangeSpan; 1] = [|unw|::FunctionRangeSpan { begin: 4096u32, end: 4096u32 }];
+    let single_inverted: [|unw|::FunctionRangeSpan; 1] = [|unw|::FunctionRangeSpan { begin: 4128u32, end: 4096u32 }];
+    let tail_inverted: [|unw|::FunctionRangeSpan; 2] = [
+        |unw|::FunctionRangeSpan { begin: 4096u32, end: 4128u32 },
+        |unw|::FunctionRangeSpan { begin: 4200u32, end: 4180u32 }
+    ];
+    require_true(|unw|::ranges_sorted_non_overlapping(@single_ok[..]));
+    require_true(!|unw|::ranges_sorted_non_overlapping(@single_empty[..]));
+    require_true(!|unw|::ranges_sorted_non_overlapping(@single_inverted[..]));
+    require_true(!|unw|::ranges_sorted_non_overlapping(@tail_inverted[..]));
+
+    // 2. x64_append_unwind_info rejects out-of-range/non-monotonic steps and inverted parent span.
+    let step_at_4: |unw|::FrameProtocolStep = |unw|::FrameProtocolStep {
+        end_offset: 104u32,
+        effect_kind: |unw|::EFFECT_ADJUST_STACK,
+        bytes_or_offset: 16u32,
+        reg_class: 0u8,
+        reg_num: 0u8,
+        reg2_class: 0u8,
+        reg2_num: 0u8
+    };
+    let step_at_8: |unw|::FrameProtocolStep = |unw|::FrameProtocolStep {
+        end_offset: 108u32,
+        effect_kind: |unw|::EFFECT_ADJUST_STACK,
+        bytes_or_offset: 16u32,
+        reg_class: 0u8,
+        reg_num: 0u8,
+        reg2_class: 0u8,
+        reg2_num: 0u8
+    };
+    let step_past_end: |unw|::FrameProtocolStep = |unw|::FrameProtocolStep {
+        end_offset: 120u32,
+        effect_kind: |unw|::EFFECT_ADJUST_STACK,
+        bytes_or_offset: 16u32,
+        reg_class: 0u8,
+        reg_num: 0u8,
+        reg2_class: 0u8,
+        reg2_num: 0u8
+    };
+    let ok_steps: [|unw|::FrameProtocolStep; 2] = [step_at_4, step_at_8];
+    let unsorted_steps: [|unw|::FrameProtocolStep; 2] = [step_at_8, step_at_4];
+    let oob_steps: [|unw|::FrameProtocolStep; 1] = [step_past_end];
+    mutable unw_buf: [u8; 64];
+    require_true(|unw|::x64_append_unwind_info(@ok_steps[..], 100u32, 112u32, true, 100u32, 160u32, 4096u32, @mutable unw_buf[..], 0u64).ok);
+    require_true(!|unw|::x64_append_unwind_info(@unsorted_steps[..], 100u32, 112u32, false, 0u32, 0u32, 0u32, @mutable unw_buf[..], 0u64).ok);
+    require_true(!|unw|::x64_append_unwind_info(@oob_steps[..], 100u32, 112u32, false, 0u32, 0u32, 0u32, @mutable unw_buf[..], 0u64).ok);
+    require_true(!|unw|::x64_append_unwind_info(@ok_steps[..], 100u32, 112u32, true, 160u32, 160u32, 4096u32, @mutable unw_buf[..], 0u64).ok);
+
+    // 3. arm64_append_xdata rejects unaligned func_begin even when func_end - func_begin is a multiple of 4.
+    let empty_steps: [|unw|::FrameProtocolStep; 0] = [];
+    let empty_offs: [u32; 0] = [];
+    require_true(|unw|::arm64_append_xdata(4096u32, 4104u32, @empty_steps[..], @empty_steps[..], @empty_offs[..], @mutable unw_buf[..], 0u64).ok);
+    require_true(!|unw|::arm64_append_xdata(4098u32, 4106u32, @empty_steps[..], @empty_steps[..], @empty_offs[..], @mutable unw_buf[..], 0u64).ok);
+
+    // 4. decode_x64_unwind_info rejects truncated chained RUNTIME_FUNCTION (missing parent_info) and inverted parent span.
+    // Header: version=1, flags=UNW_FLAG_CHAININFO (4 -> byte0=0x21), prolog=0, count=0, frame=0.
+    let trunc_chain: [u8; 12] = [
+        0x21u8,
+        0u8,
+        0u8,
+        0u8,
+        0x00u8,
+        0x10u8,
+        0u8,
+        0u8,
+        0x20u8,
+        0x10u8,
+        0u8,
+        0u8
+    ];
+    let bad_parent_span: [u8; 16] = [
+        0x21u8,
+        0u8,
+        0u8,
+        0u8,
+        0x20u8,
+        0x10u8,
+        0u8,
+        0u8,
+        0x10u8,
+        0x10u8,
+        0u8,
+        0u8,
+        0x00u8,
+        0x20u8,
+        0u8,
+        0u8
+    ];
+    let good_chain: [u8; 16] = [
+        0x21u8,
+        0u8,
+        0u8,
+        0u8,
+        0x00u8,
+        0x10u8,
+        0u8,
+        0u8,
+        0x20u8,
+        0x10u8,
+        0u8,
+        0u8,
+        0x00u8,
+        0x20u8,
+        0u8,
+        0u8
+    ];
+    require_true(!|ur|::decode_x64_unwind_info(@trunc_chain[..], 0u64).ok);
+    require_true(!|ur|::decode_x64_unwind_info(@bad_parent_span[..], 0u64).ok);
+    require_true(|ur|::decode_x64_unwind_info(@good_chain[..], 0u64).ok);
+
+    // 5. assign_export_ordinals rejects duplicate non-zero explicit ordinals.
+    let dup_ords: [u16; 3] = [5u16, 0u16, 5u16];
+    let uniq_ords: [u16; 3] = [5u16, 0u16, 7u16];
+    let named_order: [u64; 3] = [0u64, 1u64, 2u64];
+    mutable assigned: [u16; 3];
+    require_true(!|sc|::assign_export_ordinals(@dup_ords[..], @named_order[..], @mutable assigned[..]).ok);
+    let ok_ords: |sc|::OrdinalAssignResult = |sc|::assign_export_ordinals(@uniq_ords[..], @named_order[..], @mutable assigned[..]);
+    require_true(ok_ords.ok && assigned[0u64] == 5u16 && assigned[1u64] == 1u16 && assigned[2u64] == 7u16);
+
+    // 6. plan_export_directory_layout rejects zero function_slots and overflowing strings_at RVA.
+    require_true(!|sc|::plan_export_directory_layout(0u64, 0u64, 8192u32).ok);
+    require_true(!|sc|::plan_export_directory_layout(1u64, 1u64, 4294967248u32).ok);
+    require_true(|sc|::plan_export_directory_layout(1u64, 1u64, 8192u32).ok);
+
+    // 7. group_pe_imports_by_library rejects empty, embedded-NUL, and out-of-bounds library spans.
+    let bad_pool: [u8; 8] = [107u8, 51u8, 50u8, 0u8, 46u8, 100u8, 108u8, 108u8];
+    let ok_span: [|imp|::PeImportNameSpan; 1] = [|imp|::PeImportNameSpan { offset: 0u64, length: 3u64 }];
+    let empty_span: [|imp|::PeImportNameSpan; 1] = [|imp|::PeImportNameSpan { offset: 0u64, length: 0u64 }];
+    let nul_span: [|imp|::PeImportNameSpan; 1] = [|imp|::PeImportNameSpan { offset: 0u64, length: 5u64 }];
+    let oob_span: [|imp|::PeImportNameSpan; 1] = [|imp|::PeImportNameSpan { offset: 6u64, length: 4u64 }];
+    mutable grp_buf: [|imp|::PeLibraryGroup; 2];
+    mutable link_buf: [u64; 2];
+    require_true(|imp|::group_pe_imports_by_library(@bad_pool[..], @ok_span[..], @mutable grp_buf[..], @mutable link_buf[..]).ok);
+    require_true(!|imp|::group_pe_imports_by_library(@bad_pool[..], @empty_span[..], @mutable grp_buf[..], @mutable link_buf[..]).ok);
+    require_true(!|imp|::group_pe_imports_by_library(@bad_pool[..], @nul_span[..], @mutable grp_buf[..], @mutable link_buf[..]).ok);
+    require_true(!|imp|::group_pe_imports_by_library(@bad_pool[..], @oob_span[..], @mutable grp_buf[..], @mutable link_buf[..]).ok);
+
+    // 8. plan_pe_import_regions rejects zero-member libraries.
+    let zero_lib: [u64; 2] = [1u64, 0u64];
+    require_true(!|imp|::plan_pe_import_regions(@zero_lib[..], 8192u32).ok);
+
+    // 9. decode_arm64_codes rejects save_reg register index > 11 (x31+) while accepting index == 11 (x30).
+    let ok_save_reg: [u8; 3] = [0xd2u8, 0xc0u8, 0xe4u8]; // index = ((2) << 2) | 3 = 11 -> x30
+    let bad_save_reg: [u8; 3] = [0xd3u8, 0x00u8, 0xe4u8]; // index = ((3) << 2) | 0 = 12 -> x31 (invalid)
+    require_true(|ur|::decode_arm64_codes(@ok_save_reg[..], 0u64).ok);
+    require_true(!|ur|::decode_arm64_codes(@bad_save_reg[..], 0u64).ok);
+}

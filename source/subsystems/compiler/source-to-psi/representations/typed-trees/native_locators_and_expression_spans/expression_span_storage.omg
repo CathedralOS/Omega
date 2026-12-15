@@ -15,22 +15,22 @@ public data SpanUpdateResult [copy] {
 
 machine slices_equal_loop(
     arena: @[u64],
-    a_start: u64,
+    previous_start: u64,
     incoming: @[u64],
-    idx: u64,
-    len: u64
+    offset: u64,
+    count: u64
 ) -> bool
-    requires idx <= len
-    requires a_start <= arena.length
-    requires len <= arena.length - a_start
-    requires len <= incoming.length
-    terminates by len - idx
+    requires offset <= count
+    requires previous_start <= arena.length
+    requires count <= arena.length - previous_start
+    requires count <= incoming.length
+    terminates by count - offset
 {
-    match idx < len {
+    match offset < count {
         false -> true,
         true ->
-            match arena[a_start + idx] == incoming[idx] {
-                true -> slices_equal_loop(arena, a_start, incoming, idx + 1u64, len),
+            match arena[previous_start + offset] == incoming[offset] {
+                true -> slices_equal_loop(arena, previous_start, incoming, offset + 1u64, count),
                 false -> false
             }
     }
@@ -38,23 +38,22 @@ machine slices_equal_loop(
 
 machine copy_into_arena_loop(
     arena: @mutable [u64],
-    dst_start: u64,
+    destination_start: u64,
     incoming: @[u64],
-    idx: u64,
-    len: u64
+    offset: u64,
+    count: u64
 )
-    requires idx <= len
-    requires dst_start <= arena.length
-    requires len <= arena.length - dst_start
-    requires len <= incoming.length
-    terminates by len - idx
+    requires offset <= count
+    requires destination_start <= arena.length
+    requires count <= arena.length - destination_start
+    requires count <= incoming.length
+    terminates by count - offset
 {
-    match idx < len {
-        false -> {
-        },
+    match offset < count {
+        false -> {},
         true -> {
-            arena[dst_start + idx] = incoming[idx];
-            copy_into_arena_loop(arena, dst_start, incoming, idx + 1u64, len)
+            arena[destination_start + offset] = incoming[offset];
+            copy_into_arena_loop(arena, destination_start, incoming, offset + 1u64, count)
         }
     }
 }
@@ -71,10 +70,11 @@ public machine update_span_in_place_or_alloc(
     incoming_len: u64
 ) -> SpanUpdateResult
     requires arena_len <= arena.length
-    requires previous.start <= arena.length
+    requires previous.start <= arena_len
+    requires previous.len <= arena_len - previous.start
     requires previous.len <= arena.length - previous.start
     requires incoming_len <= incoming.length
-    requires incoming_len <= arena.length - arena_len
+    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len
 {
     match previous.len == incoming_len {
         true -> {
@@ -106,15 +106,23 @@ public machine update_span_in_place_or_alloc(
     }
 }
 
+// A snapshot reads only published rows and appends after them. The
+// source and its copy can then be updated independently.
 public machine snapshot_span_fast(
     arena: @mutable [u64],
     arena_len: u64,
     source: SpanSlice
 ) -> SpanUpdateResult
     requires arena_len <= arena.length
-    requires source.start <= arena.length
+    requires source.start <= arena_len
+    requires source.len <= arena_len - source.start
     requires source.len <= arena.length - source.start
     requires source.len <= arena.length - arena_len
+    ensures result.arena_len == arena_len + source.len
+    ensures result.arena_len <= arena.length
+    ensures result.span.len == source.len
+    ensures source.len == 0u64 || result.span.start == arena_len
+    ensures source.len != 0u64 || result.span.start == 0u64
 {
     match source.len == 0u64 {
         true -> SpanUpdateResult {
@@ -135,45 +143,44 @@ public machine snapshot_span_fast(
 
 machine copy_within_arena_loop(
     arena: @mutable [u64],
-    src_start: u64,
-    dst_start: u64,
-    idx: u64,
-    len: u64
+    source_start: u64,
+    destination_start: u64,
+    offset: u64,
+    count: u64
 )
-    requires idx <= len
-    requires src_start <= arena.length
-    requires len <= arena.length - src_start
-    requires dst_start <= arena.length
-    requires len <= arena.length - dst_start
-    terminates by len - idx
+    requires offset <= count
+    requires source_start <= arena.length
+    requires count <= arena.length - source_start
+    requires destination_start <= arena.length
+    requires count <= arena.length - destination_start
+    terminates by count - offset
 {
-    match idx < len {
-        false -> {
-        },
+    match offset < count {
+        false -> {},
         true -> {
-            let v: u64 = arena[src_start + idx];
-            arena[dst_start + idx] = v;
-            copy_within_arena_loop(arena, src_start, dst_start, idx + 1u64, len)
+            let value: u64 = arena[source_start + offset];
+            arena[destination_start + offset] = value;
+            copy_within_arena_loop(arena, source_start, destination_start, offset + 1u64, count)
         }
     }
 }
 
 public machine find_capture_position_loop(
     captures: @[u64],
-    idx: u64,
-    len: u64,
+    position: u64,
+    count: u64,
     target: u64
 ) -> u64
-    requires idx <= len
-    requires len <= captures.length
-    terminates by len - idx
+    requires position <= count
+    requires count <= captures.length
+    terminates by count - position
 {
-    match idx < len {
-        false -> len,
+    match position < count {
+        false -> count,
         true ->
-            match captures[idx] == target {
-                true -> idx,
-                false -> find_capture_position_loop(captures, idx + 1u64, len, target)
+            match captures[position] == target {
+                true -> position,
+                false -> find_capture_position_loop(captures, position + 1u64, count, target)
             }
     }
 }

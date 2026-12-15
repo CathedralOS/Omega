@@ -1,3 +1,4 @@
+use arguments/build_inputs.omg as capture;
 use commands/build_sources.omg;
 // Hosted console adapter for `omega run <source.omg|program.psi>`.
 // Source runs apply core's default Build binding and publish checked Psi in memory.
@@ -478,6 +479,7 @@ machine source_failure(
 }
 
 machine compile_and_run(
+    prefix: @[u8],
     display_path: @[u8],
     logical_path: @[u8],
     source: @[u8],
@@ -485,9 +487,11 @@ machine compile_and_run(
     budget: u64,
     scratch: @mutable SourceRunScratch
 ) -> i32
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     transition !|project|::parse_source(|project|::SourceCommand::Run, display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.roots) {
         true -> |run_policy|::compile_failure_exit_status(true, false),
@@ -502,14 +506,25 @@ machine compile_and_run(
             transition {
                 plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(plan.status)),
                 plan.stage_selection.has_build_root -> {
-                    transition |build_sources|::retain(source, @mutable scratch.build_inputs) {
-                        false -> source_failure("build source exceeds hosted storage"),
+                    let inventory: |capture|::Inventory = |capture|::Inventory { .. };
+                    transition blocks? |project|::retain_build(
+                            |project|::SourceCommand::Run,
+                            display_path,
+                            source,
+                            @scratch.frontend_workspace.parsed.roots,
+                            prefix,
+                            @inventory,
+                            @mutable scratch.build_inputs
+                        ) {
+                        false -> |run_policy|::compile_failure_exit_status(true, false),
                         true -> {
                             let outcome: |project|::BuildInputResult = |project|::prepare_build(
                                 @plan,
                                 logical_path,
                                 @mutable scratch.build_inputs,
-                                @mutable scratch.frontend_workspace
+                                @mutable scratch.frontend_workspace,
+                                @mutable scratch.publication_workspace,
+                                @mutable scratch.execution.artifact_bytes[..]
                             );
                             |project|::report_build_input_error(|project|::SourceCommand::Run, display_path, outcome, @scratch.build_inputs);
                             |run_policy|::compile_failure_exit_status(true, false)
@@ -583,7 +598,15 @@ machine run_source_in_slots(
                                     let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
                                     let code: i32 = match length <= storage.length {
                                         true ->
-                                            compile_and_run(@resolved[..end], @resolved[name_start..end], @storage[..length], target, budget, @mutable slots[0]),
+                                            blocks? compile_and_run(
+                                                @resolved[..name_start],
+                                                @resolved[..end],
+                                                @resolved[name_start..end],
+                                                @storage[..length],
+                                                target,
+                                                budget,
+                                                @mutable slots[0]
+                                            ),
                                         false -> source_failure("invalid source length")
                                     };
                                     |input|::release(move buffer);

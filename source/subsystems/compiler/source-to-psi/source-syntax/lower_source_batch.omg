@@ -1,0 +1,390 @@
+// Lower a prepared module in selection order. Symbol and specialization IDs
+// are shared. Only the syntax-indexed facts change at a page boundary.
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {prepared_typed_trees_to_lowered_program}/parameter_bounds.omg;
+use {prepared_typed_trees_to_lowered_program}/record_storage.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {prepared_typed_trees_to_lowered_program}/lower_syntax.omg as stage05;
+use source-syntax/source_syntax.omg as syntax;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve;
+use source-syntax/type_source_batch.omg as typing;
+use source-syntax/prepare_source_batch.omg as prepare;
+
+// The direct application path can publish plain records and explicit
+// cases. Case layout evidence does not grant a sum a default value.
+public machine direct_storage(
+    roots: @|parser|::ParsedRootItems,
+    index: u32,
+    item: |records|::DataItem,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|lpir|::LoweredProgram
+) -> bool {
+    let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
+    match item {
+        |records|::DataItem::Definition { definition } ->
+            |lpir|::can_zero_record(program, owner) || (|lpir|::record_for(program, owner) in |lpir|::SourceRecord::Cases && |record_storage|::plain_storage(
+                @roots.tables,
+                resolved,
+                typed,
+                definition
+            )),
+        _ -> false
+    }
+}
+
+// A body can use a data declaration from a later root or selected file.
+// Keep machine order stable while collecting record layouts first.
+data Pass [copy] {
+    case Records;
+    case Machines;
+}
+
+machine emit(
+    pass: Pass,
+    source: @[u8],
+    decoded: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    symbols: @[u32],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram,
+    index: u64
+)
+    requires index <= roots.count && roots.count <= roots.items.length
+    terminates by roots.count - index
+{
+    transition index < roots.count && |lpir|::is_ok(program) {
+        false -> {},
+        true -> {
+            let root: |parser|::Root = roots.items[index];
+            match (pass, root) {
+                (Pass::Records, |parser|::Root::Data { item }) ->
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
+                            |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
+                            |record_storage|::retain_default(@roots.tables, resolved, typed, definition, symbol, program);
+                            match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
+                                true -> {
+                                    let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
+                                    |parameter_bounds|::lower(
+                                        @roots.tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        @roots.clauses,
+                                        definition.requires_facts,
+                                        |parameter_bounds|::Target::Record { symbol: symbol, subject: subject },
+                                        program
+                                    );
+                                },
+                                false -> {}
+                            };
+                        },
+                        _ -> {}
+                    },
+                (Pass::Machines, |parser|::Root::Machine { declaration }) -> {
+                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                    match {
+                        |rside|::body_deferred(resolved, symbol) -> {},
+                        symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+                        _ ->
+                            |stage05|::lower_machine(
+                                source,
+                                decoded,
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                @roots.parameters,
+                                @roots.clauses,
+                                declaration,
+                                symbol,
+                                program
+                            )
+                    }
+                },
+                _ -> {}
+            };
+            emit(pass, source, decoded, roots, symbols, resolved, typed, prepared, program, index + 1)
+        }
+    }
+}
+
+public data Forwarder {
+    facts: |pside|::PreparedSyntaxSideTable;
+    program: |lpir|::LoweredProgram;
+}
+
+public machine clear_forwarder(
+    body: @mutable Forwarder
+) {
+    |stage05|::init_lowered_program(@mutable body.program);
+}
+
+// entry_realization appends exactly one implementation after the original
+// declarations. Start the ordinary machine pass at that last root. Its
+// helper belongs to the same specialization table but is not its body.
+public machine lower_forwarder(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    root: u64,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    body: @mutable Forwarder
+) -> bool {
+    let used: u64 = parsed.tokens.decoded_byte_len;
+    let count: u64 = parsed.roots.count;
+    transition {
+        root >= count || count > parsed.roots.items.length || count - root != 1 || root >= entry.root_syms.length -> false,
+        used > parsed.tokens.decoded_bytes.length || parsed.roots.tables.text.count != 1 || entry.generation == 0 -> false,
+        parsed.roots.tables.text.sources[0].generation != entry.generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length -> false,
+        _ -> {
+            emit(
+                Pass::Machines,
+                source,
+                @parsed.tokens.decoded_bytes[..used],
+                @parsed.roots,
+                @entry.root_syms[..],
+                resolved,
+                typed,
+                @body.facts,
+                @mutable body.program,
+                root
+            );
+            |lpir|::is_ok(@body.program) && body.program.machine_count == 1 && body.program.machines[0].sym_id == entry.root_syms[root]
+        }
+    }
+}
+
+public machine returns_call_to(
+    body: @Forwarder,
+    owner: u32,
+    helper: u32
+) -> bool {
+    let program: @|lpir|::LoweredProgram = @body.program;
+    let result: u64 = program.blocks[0].term_val_a as u64;
+    transition {
+        !|lpir|::is_ok(program) || program.machine_count != 1 || program.machines[0].sym_id != owner -> false,
+        program.machines[0].param_count != 1 || program.arg_count != 1 -> false,
+        program.block_count != 1 || program.blocks[0].terminator_kind != |lpir|::TERM_RETURN -> false,
+        result == 0 || result > program.inst_count as u64 || result > program.insts.length -> false,
+        _ -> {
+            let provider: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, owner);
+            let callee: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, helper);
+            let call: |lpir|::LoweredInst = program.insts[result - 1];
+            provider != |pside|::SPEC_NONE && provider != callee && callee != |pside|::SPEC_NONE && program.machines[0].spec_id == provider && call.op == |lpir|::OP_CALL
+                && call.arg_a == callee
+        }
+    }
+}
+
+public machine lower_prepared_file(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    |stage05|::init_lowered_program(program);
+    let direct: [u32; 0] = [];
+    let used: u64 = parsed.tokens.decoded_byte_len;
+    transition parsed.roots.count <= parsed.roots.items.length && used <= parsed.tokens.decoded_bytes.length {
+        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        true -> {
+            emit(Pass::Records, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
+            emit(Pass::Machines, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0)
+        }
+    }
+}
+
+public data ModuleResult [copy] {
+    case Complete;
+    case PreparationFailed;
+    case Capacity;
+    case InvalidPage(source_id: u64);
+    case Refused(source_id: u64, refusal: |lpir|::LowerRefusal);
+}
+
+machine visit(
+    pass: Pass,
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    binding: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @|prepare|::PreparedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> ModuleResult {
+    let id: u64 = binding.source_id;
+    let generation: u32 = binding.generation;
+    let scope: u32 = binding.module_scope;
+    let used: u64 = parsed.tokens.decoded_byte_len;
+    transition {
+        used > parsed.tokens.decoded_bytes.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
+            ModuleResult::InvalidPage { source_id: id },
+        types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
+            ModuleResult::InvalidPage { source_id: id },
+        resolved.has_file_selection && scope == |rside|::SYMBOL_NONE -> ModuleResult::Complete,
+        _ -> {
+            |typing|::load_binding(binding, resolved);
+            |typing|::load_page(types, typed);
+            |prepare|::load_page(facts, prepared);
+            emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            transition |lpir|::is_ok(program) {
+                true -> ModuleResult::Complete,
+                false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
+            }
+        }
+    }
+}
+
+public machine lower_with_entry(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    facts: @[|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> ModuleResult {
+    |stage05|::init_lowered_program(program);
+    transition {
+        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> ModuleResult::PreparationFailed,
+        additional.length != bindings.length || pages.length <= additional.length || facts.length <= additional.length -> ModuleResult::Capacity,
+        _ -> {
+            let saved: |resolve|::ResolvedPage = |typing|::current_binding(resolved);
+            mutable prior: |typing|::TypedPage;
+            mutable prior_facts: |prepare|::PreparedPage;
+            |typing|::save_page(typed, @mutable prior);
+            |prepare|::save_page(prepared, @mutable prior_facts);
+            let records: ModuleResult = run_pass(
+                Pass::Records,
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                program
+            );
+            let result: ModuleResult = match records in ModuleResult::Complete {
+                false -> records,
+                true -> run_pass(Pass::Machines, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program)
+            };
+            |typing|::load_binding(@saved, resolved);
+            |typing|::load_page(@prior, typed);
+            |prepare|::load_page(@prior_facts, prepared);
+            match result in ModuleResult::Complete {
+                true -> {},
+                false -> {
+                    // Never expose the successfully lowered prefix as a module.
+                    let reason: |lpir|::LowerRefusal = program.refusal;
+                    |stage05|::init_lowered_program(program);
+                    match reason.kind == |lpir|::LOWER_REFUSAL_NONE {
+                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                        false -> {
+                            program.refusal = reason;
+                        }
+                    };
+                }
+            };
+            result
+        }
+    }
+}
+
+machine run_pass(
+    pass: Pass,
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    facts: @[|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> ModuleResult
+    requires additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length
+{
+    let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
+    transition first in ModuleResult::Complete {
+        false -> first,
+        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0)
+    }
+
+    machine walk(
+        pass: Pass,
+        bytes: @[u8],
+        additional: @[|batch|::ParsedSource],
+        bindings: @[|resolve|::ResolvedPage],
+        pages: @[|typing|::TypedPage],
+        facts: @[|prepare|::PreparedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        program: @mutable |lpir|::LoweredProgram,
+        index: u64
+    ) -> ModuleResult
+        requires index <= additional.length && additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length
+        terminates by additional.length - index
+    {
+        transition index == additional.length {
+            true -> ModuleResult::Complete,
+            false -> {
+                let id: u64 = additional[index].file.source_id.index;
+                let start: u64 = additional[index].file.source.start;
+                let len: u64 = additional[index].file.source.len;
+                let end: u64 = start +| len;
+                transition {
+                    id != bindings[index].source_id || id <= pages[index].source_id || bindings[index].generation <= pages[index].generation || start > end || end > bytes.length || len != end - start ->
+                        ModuleResult::InvalidPage { source_id: id },
+                    _ -> {
+                        let next: u64 = index + 1;
+                        let result: ModuleResult = visit(
+                            pass,
+                            @bytes[start..end],
+                            @additional[index].parsed,
+                            @bindings[index],
+                            @pages[next],
+                            @facts[next],
+                            resolved,
+                            typed,
+                            prepared,
+                            program
+                        );
+                        transition result in ModuleResult::Complete {
+                            false -> result,
+                            true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -7,6 +7,8 @@ public const INST_OTHER: u8 = 0u8;
 public const INST_COPY_PAIR: u8 = 1u8;
 public const INST_FMA_FOUR_OP_SRC2: u8 = 2u8;
 public const INST_FMA_FOUR_OP_SRC0: u8 = 3u8;
+// Cross-class 0-byte float/vector bridges (`Float64ToVector128`, `Vector128ToFloat64`, #16430).
+public const INST_FLOAT_VECTOR_BRIDGE: u8 = 4u8;
 
 public const TIE_OK: u8 = 0u8;
 public const TIE_ERR_UNSUPPORTED: u8 = 1u8;
@@ -49,7 +51,7 @@ public machine derive_copy_affinity(
     op_vregs: @[u32],
     op_len: u64
 ) -> CopyAffinity {
-    transition (kind == INST_COPY_PAIR) {
+    transition (kind == INST_COPY_PAIR || kind == INST_FLOAT_VECTOR_BRIDGE) {
         true -> {
             transition (op_len == 2u64 && op_vregs.length >= 2u64 && op_vregs[0u64] != op_vregs[1u64]) {
                 true -> CopyAffinity {

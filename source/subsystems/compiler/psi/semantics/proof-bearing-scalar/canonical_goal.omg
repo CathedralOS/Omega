@@ -243,3 +243,97 @@ public machine exact_division_defined_goal_shape(
         }
     }
 }
+
+// Fixed scalar goals use SSA values in the original carrier. A clause
+// has one endpoint, or two for the signed MIN / -1 exclusion.
+public data DivisionBound [copy] {
+    dividend: bool;
+    upper: bool;
+    limit: i128;
+}
+
+public data DivisionClause [copy] {
+    first: DivisionBound;
+    second: DivisionBound;
+    pair: bool;
+}
+
+public data DivisionGoal [copy] {
+    alternatives: u32;
+    first: DivisionClause;
+    positive: DivisionClause;
+    exceptional: DivisionClause;
+    minimum: i128;
+    maximum: i128;
+}
+
+public data FixedBounds [copy] {
+    valid: bool;
+    minimum: i128;
+    maximum: i128;
+}
+
+public machine fixed_bounds(
+    ty: IntegerTypeMeta
+) -> FixedBounds {
+    transition ty.carrier == CARRIER_FIXED && ty.bits > 0 && ty.bits <= 64 && (ty.sign == SIGN_UNSIGNED || ty.sign == SIGN_SIGNED) {
+        false -> FixedBounds { .. },
+        true -> {
+            let sign_bit: i128 = (1u64 << (ty.bits - 1)) as i128;
+            let minimum: i128 = match ty.sign == SIGN_SIGNED {
+                true -> 0i128 -% sign_bit,
+                false -> 0
+            };
+            let maximum: i128 = match ty.sign == SIGN_SIGNED {
+                true -> sign_bit -% 1,
+                false -> (sign_bit +% sign_bit) -% 1
+            };
+            FixedBounds { valid: true, minimum: minimum, maximum: maximum }
+        }
+    }
+}
+
+// Reconstruct the ordered disjunction before choosing a proof. In
+// particular i1 can express neither -2 nor +1 as a literal.
+public machine fixed_division_goal(
+    ty: IntegerTypeMeta,
+    exact: bool
+) -> DivisionGoal {
+    let shape: u8 = match exact {
+        true -> exact_division_defined_goal_shape(ty),
+        false -> nonzero_divisor_goal_shape(ty)
+    };
+    let bounds: FixedBounds = fixed_bounds(ty);
+    transition bounds.valid {
+        false -> DivisionGoal { .. },
+        true -> {
+            let minimum: i128 = bounds.minimum;
+            let maximum: i128 = bounds.maximum;
+            let negative: DivisionClause = DivisionClause { first: DivisionBound { upper: true, limit: -1,.. }, .. };
+            let positive: DivisionClause = DivisionClause { first: DivisionBound { limit: 1,.. }, .. };
+            let exceptional: DivisionClause = DivisionClause {
+                first: negative.first,
+                second: DivisionBound { dividend: true, limit: minimum +% 1, .. },
+                pair: true
+            };
+            let first: DivisionClause = match {
+                shape == PROP_LOWER_ONLY -> positive,
+                shape == PROP_SIGNED_DIV_ONE_BIT -> exceptional,
+                shape == PROP_SIGNED_DIV_THREE_WAY -> DivisionClause { first: DivisionBound { upper: true, limit: -2,.. }, .. },
+                _ -> negative
+            };
+            DivisionGoal {
+                alternatives: match {
+                    shape == PROP_SIGNED_DIV_THREE_WAY -> 3,
+                    shape == PROP_SIGNED_NONZERO_DISJ -> 2,
+                    _ -> 1
+                },
+                first: first,
+                positive: positive,
+                exceptional: exceptional,
+                minimum: minimum,
+                maximum: maximum
+            }
+        }
+    }
+}

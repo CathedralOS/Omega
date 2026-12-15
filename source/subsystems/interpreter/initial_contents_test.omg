@@ -1,0 +1,157 @@
+use {wire}/record_views.omg as views;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use engine_test.omg as engine;
+use initial_contents.omg as contents;
+use storage.omg as st;
+
+public trait InitialContentsTests {
+    machine run(
+        bufs: @mutable |engine|::EngineTestBufs
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Type IDs, field ID and identity match the emitted receiver from the
+// activation tests. The two semantic bytes describe the borrowed carrier.
+machine prepare(
+    bufs: @mutable |engine|::EngineTestBufs
+) -> u64
+    crashes? Trap
+{
+    let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
+    bufs.vm.tmp_places[0] = |st|::PlaceBinding { kind: |st|::PLACE_HOME, root_id: root, type_id: 5, .. };
+    check(|st|::register_field_map(@mutable bufs.vm, 5, 4, 8, 4, |st|::plain_layout()));
+    bufs.tables.structural_types[0].header.type_id = 2;
+    bufs.tables.structural_types[0].header.shape.shape_tag = |types|::TAG_BYTE_SEQUENCE;
+    bufs.tables.structural_types[0].header.no_code_affine_cleanup = true;
+    bufs.tables.structural_types[0].header.descriptor_cleanup = true;
+    bufs.tables.structural_types[0].payload_end = 2;
+    bufs.tables.structural_types[1].header.type_id = 4;
+    bufs.tables.structural_types[1].header.shape.shape_tag = |types|::TAG_ELEMENT_VIEW;
+    bufs.tables.structural_types[1].target_type = 2;
+    bufs.tables.structural_types[1].target_access = |tags|::ACCESS_SHARED_BORROW;
+    root
+}
+
+machine supply(
+    bufs: @mutable |engine|::EngineTestBufs,
+    carrier: @[u8],
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8]
+) -> bool {
+    let zeroed: [bool; 1] = [true];
+    |contents|::stage_byte_sequence_field(carrier, @bufs.tables.structural_types[..2], @mutable bufs.vm, @zeroed[..], 0, 4, spans, bytes)
+}
+
+machine item(
+    vm: @|st|::InterpreterState,
+    list: |st|::PlaceBinding,
+    index: u64
+) -> |st|::PlaceBinding
+    crashes? Trap
+{
+    let path: |st|::PathKey = |st|::path_append(list.path, |st|::SEG_KIND_INDEX, index);
+    let got: |st|::PlaceLookupResult = |st|::byte_field_get(vm, list.root_id, path);
+    check(got.found && got.binding.access == |tags|::ACCESS_SHARED_BORROW && got.binding.type_id == 2);
+    got.binding
+}
+
+public machine test_ordered_views_survive_buffer_reuse_and_refuse_shared_writes(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialContentsTests::run
+    terminates?
+    crashes? Trap
+{
+    let root: u64 = prepare(bufs);
+    let spans: [|views|::FieldSpan; 3] = [
+        |views|::FieldSpan { offset: 0, length: 2 },
+        |views|::FieldSpan { offset: 2, length: 0 },
+        |views|::FieldSpan { offset: 2, length: 2 }
+    ];
+    mutable bytes: [u8; 4] = [45, 97, 45, 97];
+    bufs.vm.byte_arena_used = 7;
+    check(supply(bufs, "\x01\x02", @spans[..], @bytes[..]));
+    bytes[1] = 0;
+    let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 8);
+    let list: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, root, field);
+    check(list.found && list.binding.len == 3 && list.binding.kind == |st|::PLACE_ELEM_VIEW && list.binding.access == |tags|::ACCESS_SHARED_BORROW);
+    check(list.binding.root_id != root && bufs.vm.byte_arena_used == 11 && bufs.vm.byte_field_count == 4);
+    let first: |st|::PlaceBinding = item(@bufs.vm, list.binding, 0);
+    let second: |st|::PlaceBinding = item(@bufs.vm, list.binding, 1);
+    let last: |st|::PlaceBinding = item(@bufs.vm, list.binding, 2);
+    check(first.offset == 7 && first.len == 2 && second.len == 0 && last.offset == 9 && last.len == 2);
+    check(!|st|::write_place_byte_at(@mutable bufs.vm, first, 1, 0));
+    check(|st|::read_place_byte_at("", @bufs.vm, first, 1).val.lo == 97);
+    check(!|st|::read_place_byte_at("", @bufs.vm, second, 0).found);
+    check(|st|::place_bytes_equal("", @bufs.vm, first, 2, last, 2));
+    check(!supply(bufs, "\x01\x02", @spans[..], @bytes[..]));
+    check(bufs.vm.byte_field_count == 4 && bufs.vm.byte_arena_used == 11);
+}
+
+public machine test_rejects_nonshared_or_affine_views_before_publishing(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialContentsTests::run
+    terminates?
+    crashes? Trap
+{
+    let root: u64 = prepare(bufs);
+    let spans: [|views|::FieldSpan; 1] = [|views|::FieldSpan { offset: 0, length: 1 }];
+    check(!supply(bufs, "\x01\x03", @spans[..], "x"));
+    check(!supply(bufs, "\x01", @spans[..], "x"));
+    bufs.tables.structural_types[1].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    check(!supply(bufs, "\x01\x02", @spans[..], "x"));
+    bufs.tables.structural_types[1].target_access = 0;
+    bufs.tables.structural_types[0].header.owns_linear_claim = true;
+    check(!supply(bufs, "\x01\x02", @spans[..], "x"));
+    bufs.tables.structural_types[0].header.owns_linear_claim = false;
+    bufs.tables.structural_types[0].header.descriptor_cleanup = false;
+    check(!supply(bufs, "\x01\x02", @spans[..], "x"));
+    bufs.tables.structural_types[0].header.descriptor_cleanup = true;
+    check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0 && bufs.vm.next_root_id == root);
+    check(supply(bufs, "\x01\0", @spans[..], "x"));
+}
+
+public machine test_late_invalid_span_and_exhaustion_leave_live_storage_unchanged(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialContentsTests::run
+    terminates?
+    crashes? Trap
+{
+    let root: u64 = prepare(bufs);
+    mutable spans: [|views|::FieldSpan; 2] = [
+        |views|::FieldSpan { offset: 0, length: 2 },
+        |views|::FieldSpan { offset: 1, length: 1 }
+    ];
+    check(!supply(bufs, "\x01\x02", @spans[..], "abc"));
+    spans[1].offset = 2;
+    check(!supply(bufs, "\x01\x02", @spans[..], "ab"));
+    check(!supply(bufs, "\x01\x02", @spans[..], "abcd"));
+    check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0 && bufs.vm.next_root_id == root);
+    bufs.vm.byte_field_count = |st|::MAX_BYTE_FIELDS - 2;
+    check(!supply(bufs, "\x01\x02", @spans[..], "abc"));
+    bufs.vm.byte_field_count = 0;
+    bufs.vm.byte_arena_used = |st|::MAX_BYTE_ARENA - 2;
+    check(!supply(bufs, "\x01\x02", @spans[..], "abc"));
+    check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == |st|::MAX_BYTE_ARENA - 2 && bufs.vm.next_root_id == root);
+    bufs.vm.byte_arena_used = |st|::MAX_BYTE_ARENA - 3;
+    check(supply(bufs, "\x01\x02", @spans[..], "abc"));
+    check(bufs.vm.byte_arena_used == |st|::MAX_BYTE_ARENA);
+}

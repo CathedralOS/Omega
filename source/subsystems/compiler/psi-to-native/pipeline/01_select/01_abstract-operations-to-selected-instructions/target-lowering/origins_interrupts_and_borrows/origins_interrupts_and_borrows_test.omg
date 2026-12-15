@@ -34,10 +34,10 @@ public machine test_origins_and_interrupt_authorization()
     reaches none
 {
     // Qualified numeric ops: empty fast path passes, qualified exact match passes,
-    // mismatch or duplicate boundary declaration fails closed.
-    mutable ops: [|oib|::FloatOpRow; 16];
-    mutable decls: [|oib|::BoundaryDeclRow; 16];
-    require_true(|oib|::validate_qualified_numeric_ops(@ops, 0u64, @decls, 0u64) == |oib|::ERR_OK);
+    // mismatch or duplicate boundary declaration fails closed (supports >16 entries via slices).
+    mutable ops: [|oib|::FloatOpRow; 18];
+    mutable decls: [|oib|::BoundaryDeclRow; 18];
+    require_true(|oib|::validate_qualified_numeric_ops(@ops[0u64..0u64], @decls[0u64..0u64]) == |oib|::ERR_OK);
 
     decls[0u64] = |oib|::BoundaryDeclRow {
         boundary_id: 10u64,
@@ -55,15 +55,24 @@ public machine test_origins_and_interrupt_authorization()
         realization_op: 99u64,
         execution_op: 99u64
     };
-    require_true(|oib|::validate_qualified_numeric_ops(@ops, 2u64, @decls, 2u64) == |oib|::ERR_OK);
+    require_true(|oib|::validate_qualified_numeric_ops(@ops[0u64..2u64], @decls[0u64..2u64]) == |oib|::ERR_OK);
+
+    // 18-element decl slice with match at index 17 (> old MAX_DECLS = 16).
+    decls[17u64] = |oib|::BoundaryDeclRow {
+        boundary_id: 50u64,
+        is_qualified_scalar: true,
+        expected_exec_op: 12u64
+    };
+    ops[2u64] = |oib|::FloatOpRow { boundary_id: 50u64, realization_op: 12u64, execution_op: 12u64 };
+    require_true(|oib|::validate_qualified_numeric_ops(@ops[0u64..3u64], @decls[..]) == |oib|::ERR_OK);
 
     ops[0u64].execution_op = 8u64;
-    require_true(|oib|::validate_qualified_numeric_ops(@ops, 2u64, @decls, 2u64) == |oib|::ERR_CUSTODY);
+    require_true(|oib|::validate_qualified_numeric_ops(@ops[0u64..2u64], @decls[0u64..2u64]) == |oib|::ERR_CUSTODY);
 
     // Duplicate boundary declaration fails closed
     ops[0u64].execution_op = 7u64;
     decls[2u64] = decls[0u64];
-    require_true(|oib|::validate_qualified_numeric_ops(@ops, 2u64, @decls, 3u64) == |oib|::ERR_CUSTODY);
+    require_true(|oib|::validate_qualified_numeric_ops(@ops[0u64..2u64], @decls[0u64..3u64]) == |oib|::ERR_CUSTODY);
 
     // Boundary call origins: Authored valid for normal call, rejected for ExternalCompletion;
     // InstalledProvider requires matching candidate & boundary.
@@ -89,12 +98,12 @@ public machine test_origins_and_interrupt_authorization()
     require_true(|oib|::validate_boundary_origin_call(@orig) == |oib|::ERR_CUSTODY);
 
     // Lazy installed-interrupt authorization: PSI mismatch rejected, ordinary ops pass,
-    // InstallStaticInterrupt validates unique scope + Validate/Work roles.
-    mutable iops: [|oib|::InterruptOpRow; 16];
-    mutable scopes: [|oib|::AdmittedScopeRow; 16];
+    // InstallStaticInterrupt validates unique scope + Validate/Work roles (supports >16 scopes/ops).
+    mutable iops: [|oib|::InterruptOpRow; 18];
+    mutable scopes: [|oib|::AdmittedScopeRow; 18];
     iops[0u64].op_kind = |oib|::OP_OTHER;
-    require_true(|oib|::authorize_interrupt_target(1u64, 2u64, @iops, 1u64, @scopes, 0u64) == |oib|::ERR_INTERRUPT_PSI_MISMATCH);
-    require_true(|oib|::authorize_interrupt_target(1u64, 1u64, @iops, 1u64, @scopes, 0u64) == |oib|::ERR_OK);
+    require_true(|oib|::authorize_interrupt_target(1u64, 2u64, @iops[0u64..1u64], @scopes[0u64..0u64]) == |oib|::ERR_INTERRUPT_PSI_MISMATCH);
+    require_true(|oib|::authorize_interrupt_target(1u64, 1u64, @iops[0u64..1u64], @scopes[0u64..0u64]) == |oib|::ERR_OK);
 
     scopes[0u64] = |oib|::AdmittedScopeRow {
         machine: 3u64,
@@ -102,6 +111,13 @@ public machine test_origins_and_interrupt_authorization()
         boundary_id: 20u64,
         validator_callee: 100u64,
         work_callee: 200u64
+    };
+    scopes[17u64] = |oib|::AdmittedScopeRow {
+        machine: 9u64,
+        operation: 19u64,
+        boundary_id: 21u64,
+        validator_callee: 300u64,
+        work_callee: 400u64
     };
     iops[1u64] = |oib|::InterruptOpRow {
         op_kind: |oib|::OP_INSTALL_STATIC_INTERRUPT,
@@ -116,10 +132,24 @@ public machine test_origins_and_interrupt_authorization()
         args_match_scope: true,
         decl_is_install: true
     };
-    require_true(|oib|::authorize_interrupt_target(1u64, 1u64, @iops, 2u64, @scopes, 1u64) == |oib|::ERR_OK);
+    iops[17u64] = |oib|::InterruptOpRow {
+        op_kind: |oib|::OP_INSTALL_STATIC_INTERRUPT,
+        machine: 9u64,
+        psi_operation: 19u64,
+        boundary_id: 21u64,
+        helper_valid: true,
+        call0_role: |oib|::ROLE_VALIDATE,
+        call0_callee: 300u64,
+        call1_role: |oib|::ROLE_WORK,
+        call1_callee: 400u64,
+        args_match_scope: true,
+        decl_is_install: true
+    };
+    require_true(|oib|::authorize_interrupt_target(1u64, 1u64, @iops[0u64..2u64], @scopes[0u64..1u64]) == |oib|::ERR_OK);
+    require_true(|oib|::authorize_interrupt_target(1u64, 1u64, @iops[..], @scopes[..]) == |oib|::ERR_OK);
 
     iops[1u64].call1_callee = 201u64;
-    require_true(|oib|::authorize_interrupt_target(1u64, 1u64, @iops, 2u64, @scopes, 1u64) == |oib|::ERR_INTERRUPT_ROLES_MISMATCH);
+    require_true(|oib|::authorize_interrupt_target(1u64, 1u64, @iops[0u64..2u64], @scopes[0u64..1u64]) == |oib|::ERR_INTERRUPT_ROLES_MISMATCH);
 
     // ProgramImageRetainedSuffixStart requires UefiX64 + addr64
     require_true(|oib|::validate_program_image_address(|oib|::PROFILE_UEFI_X64, false, true, 0u64, 0u64, true) == |oib|::ERR_OK);
@@ -132,7 +162,7 @@ public machine test_aggregate_borrows_concat_and_selected_calls()
     reaches none
 {
     // Aggregate borrow routing: borrowed ingress -> storage_arg, owned home -> owned_home,
-    // owned ingress -> owned_ingress, mismatched access -> invalid.
+    // owned ingress -> owned_ingress, invalid ingress tag or mismatched access -> invalid.
     mutable ab: |oib|::AggregateBorrowSpec;
     ab.decl_access = |oib|::ACCESS_SHARED_BORROW;
     ab.decl_mult = |oib|::MULT_UNRESTRICTED;
@@ -142,6 +172,9 @@ public machine test_aggregate_borrows_concat_and_selected_calls()
     ab.ingress_access = |oib|::ACCESS_SHARED_BORROW;
     ab.selected_matches_decl = true;
     require_true(|oib|::route_aggregate_borrow_argument(@ab) == |oib|::ROUTE_STORAGE_ARG);
+
+    ab.ingress_access = 99u8;
+    require_true(|oib|::route_aggregate_borrow_argument(@ab) == |oib|::ROUTE_INVALID);
 
     ab.ingress_access = |oib|::ACCESS_OWNED;
     require_true(|oib|::route_aggregate_borrow_argument(@ab) == |oib|::ROUTE_OWNED_INGRESS);

@@ -1,0 +1,58 @@
+// build/evaluation/activation/activation.rs::default_proof_policy_override.
+// The caller lends argument zero. Its path names a field by identity, while
+// the leaf uses the field ID declared by that specific policy record.
+use {compiler_build_settings}/normalized_settings.omg as settings;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/places.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+
+public data ProofPolicyOverride [copy] {
+    case Absent;
+    case Invalid;
+    case Scalar(argument_index: u32, parent_identity: u32, field_id: u64, value: u64);
+}
+
+// Pass the live declaration and identity slices of the admitted program.
+// This is an input overlay. Applying a default to a returned zero would
+// silently discard an explicit write that must instead be rejected.
+public machine default_proof_policy_override(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver_type: u64
+) -> ProofPolicyOverride {
+    transition |catalog|::find_field(semantic, identities, records, receiver_type, "proof") {
+        |catalog|::NamedField::MissingRecord -> ProofPolicyOverride::Absent,
+        |catalog|::NamedField::Absent -> ProofPolicyOverride::Absent,
+        |catalog|::NamedField::Invalid -> ProofPolicyOverride::Invalid,
+        |catalog|::NamedField::Found { value as proof } ->
+            match proof.field_type {
+                |fields|::FieldType::Structural { type_id } ->
+                    match |catalog|::find_field(semantic, identities, records, type_id, "index_expansion_terms") {
+                        |catalog|::NamedField::Found { value as terms } ->
+                            match is_u64(terms.field_type) {
+                                true ->
+                                    ProofPolicyOverride::Scalar {
+                                        argument_index: 0,
+                                        parent_identity: proof.header.identity,
+                                        field_id: terms.header.field_id,
+                                        value: |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                                    },
+                                false -> ProofPolicyOverride::Invalid
+                            },
+                        _ -> ProofPolicyOverride::Invalid
+                    },
+                _ -> ProofPolicyOverride::Invalid
+            }
+    }
+}
+
+machine is_u64(
+    field: |fields|::FieldType
+) -> bool {
+    match field {
+        |fields|::FieldType::Scalar { value } -> value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64,
+        _ -> false
+    }
+}

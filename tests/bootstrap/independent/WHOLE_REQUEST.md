@@ -1,153 +1,12 @@
-# Whole construction request
+# Hosted compiler requests and earlier measurements
 
-The construction adapter collects package rows, dependency rows and all source
-units consumed by the Omega construction application. The experiment gives its
-exact bytes to the complete Epsilon bootstrap compiler and construction entry.
-The evaluator receives both the Epsilon source and the guest stdin in one sealed
-EEREQ packet. [Construction input format](../../../source/application/construction/README.md)
+[Independent tests](README.md) · [Product](../../../source/application/README.md) · [Build replay](#replay-the-selected-hosted-build) · [Compiler cases](#run-the-source-fixture-suites)
 
-## Hosted CLI input and construction fixed point
+The input adapter captures the hosted Omega application. The Epsilon compiler accepts a closed source set through [construct_omega.epsilon](../../../bootstrap/omega/construct_omega.epsilon). The hosted CLI has its own command interface. A captured request or successful Build replay alone does not establish a product rebuild.
 
-The [macOS ARM64 compiled route](../../../wiki/development/bootstrap/macos-arm64.md#368-unit-construction-fixed-point)
-built the 368-unit construction application with the Epsilon bootstrap compiler.
-The two Omega generations each compiled the same 3,945,642-byte deployment
-and produced identical 319,074-byte tapes. The application root was
-`source/application/construction/`. The ordinary hosted CLI starts at
-`source/application/build.omg`. Its [optimized rebuild](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
-still needs pinned rule selections, platform providers and behavior checks.
+The [earlier 368-unit results](https://github.com/CathedralOS/Omega/blob/6d865a5b499c24c066eb523bd908cedf7308b8f6/tests/bootstrap/independent/WHOLE_REQUEST.md#hosted-cli-input-and-construction-fixed-point) used a separate application that rebuilt itself. To reproduce historical measurements, use the recorded revisions and their tools.
 
-The [Linux x86-64 seed run](../../../wiki/development/bootstrap/linux-construction.md)
-built the construction application from 368 Product and three Build sources
-at `5f5d059a2e6`. The first Alpha compiler emitted a 320,069-byte tape
-when it rebuilt itself from the same deployment. Its successor reproduced
-every byte. Both compilers passed the fresh program and refusal controls.
-
-An earlier Linux x86-64 three-package construction deployment at
-`a675929dc4bc` contains 357 Product and three Build sources (3,730,624 bytes,
-SHA-256 `9b4ba2b43dec76555cbc8437cdb29efb6240f22d0dc2a3d4944ea9d6f6fb619e`).
-The Rust-built native construction application produced a 373,975-byte Alpha
-tape. Its first and second generations each recompiled that same full packet,
-returning exactly the same tape (SHA-256
-`4608acf6aef2198428a50c6174a58734e8ed38d0622540e5d29b06bb975f2f88`).
-The native and second-generation compilers produced programs that exited 42
-and 43 for two fresh inputs. Both refused a boolean return from a `u8` entry
-with exit 249 and empty output. Reproduce this accelerated route with the
-[construction application suites](../../../source/application/construction/README.md#construct-the-actual-compiler).
-
-The packed seed-origin Linux path then built a 74,527,282-byte Epsilon
-constructor for the same frozen request (SHA-256
-`ec8fc5364d96ebd5b9d7876d110d1adce211c0e64240307902a5ad6880bac6e2`).
-The first attempt at generation one returned guest status 2 after 1,519 CPU
-seconds and 1,994 seconds elapsed. It emitted only the nine-byte observation.
-Arena byte 2,277,511 is byte 62,921 of Product unit 219,
-`source/library/system/targets/wasm32_wasi/filesystem_impl.omg` at line 1469,
-column 29. Its outer `match` enclosed a second boolean `transition` in a braced
-arm. The parser interpreted that transition's second guard as an outer match
-arm. The ordinary Alpha planner independently retained the same source bytes.
-
-A seed-built parser isolated the same refusal at unit byte 62,921 without
-the rest of the deployment. The reduced nested machine stopped at byte 115.
-Keeping braced statements separate from the enclosing match operands made
-the reduced parser test pass. The scalar checker and Alpha emitter also
-handle a terminal nested boolean transfer with two adjacent arms, checking
-both targets under the corresponding guard and the enclosing result contract.
-The four-way execution control produced a 940-byte tape with SHA-256
-`a41350176c15e65b71f2ddf83de22f8fc6eaf077a29edd44e51da25bfb8c271b`; the
-reference Alpha machine and Linux seed both exited 42 after checking the
-four selected results.
-
-```sh
-python3 tests/bootstrap/independent/service_reach.py "$work/nested-transfer" \
-  --evaluator "$epsilon_evaluator" --case transition-in-match-arm \
-  --case transition-in-match-arm-fallback --case transition-in-match-arm-wrong-result
-```
-
-The same sealed 357-unit deployment then ran against a 74,540,880-byte
-seed-built Linux constructor (SHA-256
-`dd65b08d7f60fba8af55e28dda6c8fdbc801ab0ed8dfae6046689900e07a83ba`).
-With the isolated parser repair, generation one advanced ten units to arena
-byte 2,380,586. It returned guest status 2 and no tape after 3,927 seconds.
-The cursor was byte 39,522, line 966 column 65, of Product unit 229,
-`system/targets/wasm32_wasi_p2/filesystem_impl.omg` (82,681 bytes, SHA-256
-`07945e342c89dac24a89d7bccf0accd730d83e02e7a593247e607cf2bb474178`).
-The match selected a named sum case carrying `count` and opened a braced body.
-A separate seed-built parser accepted the complete earlier WASI file and
-reproduced the preview-2 file's cursor on the unchanged source. The same
-parser accepted all 57 subsequent captured files that the ordinary Alpha plan
-selected (668,817 source bytes). These per-file checks exercised parsing.
-The corrected parser then accepted the full preview-2 source in 35 CPU seconds.
-All 24 surrounding case-match controls passed on the seed-built native constructor.
-The braced payload and fallback result control produced 1,414 bytes of Alpha tape
-(`81968a4833e3df128f18ecac65969b89c58731ba44831f8738a2318c1057999a`),
-which exited 42 on the Linux seed and the Alpha reference. An unselected boolean
-result in a `u8` match was rejected. A reached named arm containing a local
-statement reported Incomplete at its opening brace.
-
-The third seed-origin run used the unchanged 357-unit packet and the compiler
-sources at `19de5311cd9f`. The complete 6,581,621-byte Epsilon constructor
-had SHA-256 `b2f9b4af6e6c855177760e8992e1bc7931a383d8aca111603833a844ff93aabf`.
-The native publisher produced a 75,247,046-byte Linux executable with SHA-256
-`9e109ba412a4f567240ed8515e2d43a47ec3c522c691abff9bf5fbdebf0006dc`.
-Generation one passed the earlier WASI file and advanced 86 source ordinals.
-It returned guest status 3 (resource failure) at arena byte 3,116,192, wire
-byte 3,123,508. This is byte 9,836 of Product unit 315,
-`source/library/core/math/math.omg`, at line 317, column 60 of the
-`clamp_f32` signature. The file's SHA-256 was
-`ab713f0231538b1e7c60ff371ad20440263a2922fe04cebb6458f785155d127d`.
-The process used 1,743 CPU seconds and 2,946 seconds elapsed, with a peak
-resident set of 1,992,531,968 bytes. Its nine-byte result had SHA-256
-`c843fa133505aa0c18cab580e634a6646d770231b9eea2c6409cd16419e1597c`.
-The cold chain still needs a first-generation tape from this packet.
-
-The next seed-origin constructor, built from `8c63b59a3f47`, had Linux ELF
-SHA-256 `fbc960723e26bd8cbdcb80922ee21f17c8174ba5b545adff6ef19e2eb7a58fbd`.
-The unchanged 357-unit packet ran for 2,537 seconds. Generation one passed
-the earlier type-row refusal and returned guest status 2 with nine output
-bytes. Arena byte 3,596,049 (wire byte 3,603,365) is the start of the selected
-`source/application/construction/build.omg`. The Build replay uses this
-location when it lacks a more specific diagnostic.
-
-A source-mapped replay of that same ELF and packet reproduced the original
-nine bytes (SHA-256
-`58ba5bc33ebf857c7e573ac56efa20c8fe7dfd86876750afd2a722bc6b27a506`).
-The root Build selected its entry and registered its bundled system supplier.
-The supplier's 246 demanded Product sources yielded 1,768 machines, 913
-imports and 3,767 roots. Its 125,567-byte Build added 107 imports and 15
-machines. The import and service-declaration checks passed. Before executing
-that Build, `check_terminal_suppliers` returned Incomplete at arena byte
-2,290,662, the inline `exit_process` at
-`targets/wasm32_wasi/process_exit_impl.omg:13:13`. That provider forwards to
-the WASI import. The system Build selects it for `wasm32_wasi` and selects
-`NativeProcessExit` for `alpha_bootstrap`.
-
-The fifth Linux constructor used compiler source `36db8710f3cc`. The seed
-published a 77,073,160-byte ELF with SHA-256
-`34307c2f6e519c68a1094d1175380a668314ccbaf911b2af23dc36a94a4df192`.
-The original packet ran for 3,448 seconds and returned the same nine-byte
-Build fallback. This execution retained the WASI terminal provider and
-reached statement 12 in the bundled system Build. At
-`source/library/system/build.omg:127` the checker resolved
-`|build_net_posix|::configure_posix_network(builder)`. The imported file
-starts its helper with twelve target-specific provider selections. The
-constructor's deferred-helper check refused `select_provider` anywhere in
-that file. The run produced no first-generation tape.
-
-The construction and generation reports include `reported_source_locations`
-for a guest source offset. Each candidate identifies the captured Product or
-Build file, its digest, its zero-based byte offset and its one-based line
-and byte column. At a shared boundary the preceding file can report end of
-file at the same byte where the next file starts. An offset in metadata can
-have an empty candidate list.
-
-A later scalar constructor executed the field-to-local-to-local return and two
-payload arms using the same local name independently. Their 419- and 785-byte
-tapes each exited 42 under the Linux seed and the Alpha reference. The ordinary
-compiler agreed. An unselected wrong-carrier initializer, a local name used
-in its sibling arm, and a field-binder redeclaration were rejected by both
-compilers. The construction diagnostics identified the offending names or
-values at source-arena bytes 216, 201, and 258 respectively.
-These cases exercise named-arm execution on small programs. The complete
-357-unit deployment has a separate compiler identity and generation record.
+## Capture the hosted CLI
 
 The hosted CLI selects `source/application/main.omg` through
 `source/application/build.omg` and its interpreted Build, `product.omg`.
@@ -158,7 +17,7 @@ to check all roots from the same commit and prepare the selected constructor.
 ```sh
 revision=$(git rev-parse HEAD)
 work=/tmp/omega-hosted-cli
-python3 tests/bootstrap/independent/whole_request.py "$work" --product-cli --deployment-revision "$revision"
+python3 tests/bootstrap/independent/whole_request.py "$work" --deployment-revision "$revision"
 ```
 
 At `0f2caac0356e`, the hosted packet contained 12 packages, 17 direct dependency
@@ -281,7 +140,7 @@ ordinary test-group events in the replay above and run the scoped observer:
 ```sh
 python3 tests/bootstrap/independent/replay_hosted_build.py "$revision" "$work/ordinary" \
   --plan-runner "$plan_runner" --omega omega --test-group-requests --dependency-reach
-python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/issued" \
+python3 tests/bootstrap/independent/hosted/hosted_requests.py "$work/ordinary" "$work/issued" \
   --evaluator "$epsilon_evaluator"
 ```
 
@@ -320,9 +179,9 @@ with `observer.epsilon` as the source and the prepared directory for
 same replay from the same checkout.
 
 ```sh
-python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/prepared" --prepare
+python3 tests/bootstrap/independent/hosted/hosted_requests.py "$work/ordinary" "$work/prepared" --prepare
 # Compile "$work/prepared/observer.epsilon" through Epsilon, Delta and Gamma.
-python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/issued-native" \
+python3 tests/bootstrap/independent/hosted/hosted_requests.py "$work/ordinary" "$work/issued-native" \
   --constructor "$observer" --seconds 900
 cmp "$work/prepared/observer.epsilon" "$work/issued-native/observer.epsilon"
 cmp "$work/prepared/scoped.bin" "$work/issued-native/scoped.bin"
@@ -518,10 +377,10 @@ selected the trait name at bytes 996–1008 and signature name at 1023–1026 in
 that file (half-open offsets). The root formed it without an adapter.
 
 ```sh
-python3 tests/bootstrap/independent/test_group_join.py "$work/ordinary" "$epsilon_evaluator" "$work/joined-groups"
-python3 tests/bootstrap/independent/hosted_build_stage.py /tmp/omega-hosted-plan \
+python3 tests/bootstrap/independent/hosted/test_group_join.py "$work/ordinary" "$epsilon_evaluator" "$work/joined-groups"
+python3 tests/bootstrap/independent/hosted/hosted_build_stage.py /tmp/omega-hosted-plan \
   "$work/hosted-stage" --evaluator "$epsilon_evaluator"
-python3 tests/bootstrap/independent/process_domain.py "$work/hosted-stage-product" \
+python3 tests/bootstrap/independent/services/process_domain.py "$work/hosted-stage-product" \
   --deployment stage-hosted-registration --evaluator "$epsilon_evaluator"
 ```
 
@@ -624,7 +483,7 @@ command above and `revision=$(git rev-parse f1d28572a87d)`.
 
 ```sh
 for selection in wide-capture-import wide-capture-invalid-import wide-capture-unregistered-edge; do
-  python3 tests/bootstrap/independent/process_domain.py "$work/$selection" \
+  python3 tests/bootstrap/independent/services/process_domain.py "$work/$selection" \
     --deployment "$selection" --evaluator "$work/evaluator-profile/deployed-evaluator"
 done
 ```
@@ -642,7 +501,7 @@ Epsilon evaluator. The Linux seed and the independent Alpha interpreter each
 returned 42 with empty output.
 
 ```sh
-python3 tests/bootstrap/independent/process_domain.py "$work/retained-import" \
+python3 tests/bootstrap/independent/services/process_domain.py "$work/retained-import" \
   --deployment wide-capture-retained-import --evaluator "$work/evaluator-profile/deployed-evaluator"
 ```
 
@@ -668,9 +527,9 @@ aliases, distinct Build-only suppliers, generated roots and directory grants
 require further evaluator support.
 
 ```sh
-python3 tests/bootstrap/independent/process_domain.py "$work/staged" \
+python3 tests/bootstrap/independent/services/process_domain.py "$work/staged" \
   --deployment current-package-successor --evaluator "$epsilon_evaluator"
-python3 tests/bootstrap/independent/service_reach.py "$work/stage-controls" \
+python3 tests/bootstrap/independent/services/service_reach.py "$work/stage-controls" \
   --evaluator "$epsilon_evaluator" --case build-nested-successor-chain \
   --case build-successor-missing --case build-successor-cycle
 ```
@@ -706,7 +565,7 @@ the compiler's own refusal. Make the larger image profile explicitly from
 the fixed-point Linux compiler and the [two publication provisions](../../../bootstrap/gamma/compiler/linux_x86_64/image-size):
 
 ```sh
-python3 tests/bootstrap/independent/linux_image_compiler.py "$work/compiled" "$work/image-profile" --check-output-bounds
+python3 tests/bootstrap/independent/native/linux_image_compiler.py "$work/compiled" "$work/image-profile" --check-output-bounds
 "$work/image-profile/gamma-image-compiler" < "$work/omega.gamma" > "$work/omega"
 ```
 
@@ -743,7 +602,7 @@ python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
   "$work/compiled" "$work/deployment-compiler" --source "$work/whole.epsilon"
 python3 tests/bootstrap/independent/whole_request.py "$work" \
   --frame-result "$work/deployment-compiler/module.out"
-python3 tests/bootstrap/independent/delta_literal_compiler.py \
+python3 tests/bootstrap/independent/delta/delta_literal_compiler.py \
   "$work/compiled" "$work/packed" --controls --request "$work/omega.dcreq"
 python3 tests/bootstrap/independent/epsilon/deployment_compiler.py \
   "$work/compiled" "$work/deployment-program" --application "$work/packed/product.gamma"
@@ -774,7 +633,7 @@ Build files remain in their separate scope.
 ```sh
 tools=tests/bootstrap/independent
 revision=$(git rev-parse cffe9d4be687)
-python3 "$tools/whole_request.py" "$work/plan" --product-cli \
+python3 "$tools/whole_request.py" "$work/plan" \
   --deployment-revision "$revision" --plan-target macos_arm64
 ```
 
@@ -799,7 +658,7 @@ leave too little of the 64 MiB Delta source budget for the compiler. It works
 for an Alpha constructor, a Build plan or a Product probe.
 
 ```sh
-python3 "$tools/whole_request.py" "$work/packed-plan" --product-cli \
+python3 "$tools/whole_request.py" "$work/packed-plan" \
   --deployment-revision "$revision" --plan-target linux_x86_64 --pack-spaces
 ```
 
@@ -839,7 +698,7 @@ The probe uses the ordinary construction compiler and never publishes a tape.
 ```sh
 tools=tests/bootstrap/independent
 revision=$(git rev-parse f4b4eede2a25)
-python3 "$tools/whole_request.py" "$work/probe" --product-cli \
+python3 "$tools/whole_request.py" "$work/probe" \
   --deployment-revision "$revision" --probe-target macos_arm64
 ```
 
@@ -874,9 +733,9 @@ python3 "$tools/replay_hosted_build.py" "$revision" "$work/selected" \
 python3 "$tools/epsilon/deployment_compiler.py" "$work/compiled" "$work/source-compiler" \
   --source "$work/selected/selected-constructor.epsilon"
 python3 "$tools/whole_request.py" "$work/selected" --frame-result "$work/source-compiler/module.out"
-python3 "$tools/delta_literal_compiler.py" "$work/compiled" "$work/packed-selection" \
+python3 "$tools/delta/delta_literal_compiler.py" "$work/compiled" "$work/packed-selection" \
   --request "$work/selected/omega.dcreq"
-python3 "$tools/linux_image_compiler.py" "$work/compiled" "$work/image"
+python3 "$tools/native/linux_image_compiler.py" "$work/compiled" "$work/image"
 ln -s gamma-image-compiler "$work/image/gamma-compiler"
 python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/selected-native" \
   --application "$work/packed-selection/product.gamma"
@@ -894,166 +753,11 @@ This measures publication of the constructor. Its execution supplies the
 separate guest observation in `selected.out`. Replaying all supplier Builds
 requires the complete pre-Build deployment described above.
 
-### Packed Delta literals on the compiled construction route
-
-Of the 7,946 top-level definitions in the historical 116,084,761-byte Gamma
-program above, the construction entry alone occupied 65,291,222 bytes.
-The embedded Product lowered into a tree with a singleton call for every byte.
-An optional profile-2 Delta compiler groups up to seven admitted literal bytes
-in a positive Gamma integer. A private support function reconstructs ordinary
-immutable bytes, including the last short group. The sealed Product and
-constructor source retain their independent identities.
-
-The construction lowerer emits a single `$dw16` call for each complete
-112-byte block. Its sixteen arguments each carry seven bytes. A shared
-balanced decoder replaces repeated length arguments and concatenation calls
-in the generated program. The lowerer splits a shorter tail on seven-byte
-word boundaries and passes the actual count for the final partial word.
-It writes printable words of three to seven bytes as Gamma quoted integers.
-Source order in the quote is reversed because Gamma reads the first octet as
-least significant. A
-newline uses Gamma's newline escape. An apostrophe, backslash, tab or carriage
-return selects decimal spelling for that word. All ordinary Delta source and
-support validation precedes this choice.
-
-For example, the 75,547 source bytes in the frozen WASI filesystem module
-at `a675929dc4bc` produced 447,348 bytes of Gamma in an append-to-stdin
-program with the earlier decimal lowerer and 275,669 bytes with the aligned
-lowerer. The independent Linux programs each returned the complete original
-source followed by all 256 possible input bytes.
-
-Build the peer with the same seed-derived Gamma and Delta executables. Pass a
-canonical profile-2 request from `whole_request.py --frame-result` to compile
-the exact Delta source with the selected support. The driver reproduces the
-supplied stock Delta executable from the checked source before selecting its
-lowerer and support member.
-
-```sh
-python3 tests/bootstrap/independent/delta_literal_compiler.py "$work/compiled" "$work/literal-profile" \
-  --controls --request "$work/omega.dcreq"
-"$work/compiled/gamma-compiler" < "$work/literal-profile/product.gamma" > "$work/literal-profile/omega"
-chmod +x "$work/literal-profile/omega"
-python3 tests/bootstrap/independent/whole_rebuild.py "$work/product.bin" "$work/literal-profile/omega" \
-  "$work/literal-profile/rebuild" --deployment-revision "$revision"
-```
-
-On Linux x86-64 the packed Delta compiler (SHA-256
-`d13a759ce1633c38f9c39bece6fb99045a5bcbd0d11ccaed641aa763ffb482a9`)
-compiled the unchanged 41,504,271-byte Delta source (SHA-256
-`3ed85ecea4740ac3d1930d3e7c24f172ad47888a87f0cd8eb2bf769cc5c6eb95`).
-The new request adds 200 bytes to the final construction support member. It
-produced 71,419,375 bytes of Gamma (SHA-256
-`22dbff55c0cbac489e3346bc8c306b4d7b7b7b226524df2fca77d97266c8319f`)
-in 258.63 wall seconds / 170.40 CPU seconds with 3.99 GiB peak RSS. The
-stock producer took 368.77 wall seconds and 8.51 GiB for its 116,084,761
-bytes. At 4,097 mixed literal bytes, stock and packed Linux applications
-returned the same escaped literal and binary input; the ELF images measured
-171,114 and 58,648 bytes respectively. Altering the final support byte
-refused the whole request before even a malformed source could be checked.
-The generated lookup tape (SHA-256
-`b580ab75374cf27c7cbcdbd9ceb5ecb852e729336c999a3fa01132743817cdc2`)
-returned the same indexed bytes and adjacent bounds trap on the Linux Alpha
-seed and the independent Alpha interpreter.
-
-The ordinary 128 MiB Linux Gamma publisher compiled this 71,419,375-byte
-program into a 74,527,282-byte x86-64 ELF (SHA-256
-`ec8fc5364d96ebd5b9d7876d110d1adce211c0e64240307902a5ad6880bac6e2`)
-in 428.00 wall seconds / 244.43 CPU seconds with 5.44 GiB peak RSS. This is
-the seed-derived native Epsilon constructor for the original three-package
-deployment. Its process input is the 3,730,624-byte frozen Product.
-
 ## Build from the seed
 
-The same complete Epsilon source can run in the evaluator or go through the
-Epsilon-to-Delta compiler. From the repository root, prepare both requests in
-a fresh directory. The script packs the source manifests with the repository's
-built `xtask`. The Linux launcher constructs the executables from Alpha and Beta.
+Start at the [Linux seed launcher](../linux_x86_64/README.md). [whole_request.py](whole_request.py) prepares both the Epsilon interpreter and compiler requests for the hosted application. The active packet selects `source/application/main.omg` and the package graph from the specified checkout. The [bootstrap board](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting) tracks the remaining Product work.
 
-```sh
-work=/tmp/omega-whole-request
-python3 tests/bootstrap/independent/whole_request.py "$work" --entry-control
-tests/bootstrap/linux_x86_64/bootstrap --delta . "$work/compiled" "$work/compiler.dcreq"
-```
-
-The default packet targets `source/application/construction/main.omg`, whose
-entry reads this packet format. To exercise the hosted product compiler itself,
-add `--product-cli` to the preparation command in a separate output directory.
-That packet selects `source/application/main.omg` and the hosted CLI's explicit
-package edges. A nested application with its own Build file is a separate
-package. The host-side adapter captures source bytes and records Build file
-identities; it does not execute the Builds. The hosted CLI has its own process
-interface. Use the construction packet for the stdin-based rebuild check below.
-
-To grant the construction application its authored process deployment, select an
-immutable Git commit. The adapter reads source blobs from that commit under the
-configured package roots, encodes both the Product and Build rows, and
-embeds the approved frame and root list in the Epsilon entry. The constructor
-compares guest input against that frame before running the Builds. Dirty and
-untracked files in the checkout have no part in the deployment. Use the same
-commit when running the self-rebuild check.
-
-```sh
-revision=$(git rev-parse HEAD)
-python3 tests/bootstrap/independent/whole_request.py "$work" --deployment-revision "$revision"
-```
-
-At product revision `69741130d00d`, the 257 Product files and four Build
-files produced a 2,228,442-byte v2 frame (SHA-256
-`5212a01b2f3416c614d17a5cbb6d10830b356a90f1563fb78ecf78a692f9c7b0`).
-The seed-built Epsilon compiler and the Delta and Gamma stages produced a
-114,662,281-byte native constructor (SHA-256
-`d2fa5ac2790563cfcd66879b572e55910457f89c81aeeb59ace36691994b5ddf`).
-Removing one byte from the approved input exited the guest with status 3.
-The exact input reached Build replay and returned status 2 at byte 2,083,412,
-the construction application's Build source. That Build registers both wire
-and system. Replay currently handles at most one direct dependency. This
-run produced no first-generation Omega tape.
-
-The compiled route first turns the Epsilon-written bootstrap compiler and its
-construction entry into a Delta module. Frame a successful result with the
-runtime selected by the Epsilon compiler, then pass that program to Delta.
-These steps keep the intermediate sources available for inspection. The last
-command runs only after both compilers have produced their executables.
-
-```sh
-set -e
-"$work/compiled/successor" < "$work/whole.epsilon" > "$work/module.out"
-python3 tests/bootstrap/independent/whole_request.py "$work" --frame-result "$work/module.out"
-"$work/compiled/program" < "$work/omega.dcreq" > "$work/omega.gamma"
-"$work/compiled/gamma-compiler" < "$work/omega.gamma" > "$work/omega"
-chmod +x "$work/omega"
-"$work/omega" < "$work/product.bin" > "$work/compiled.eeout"
-```
-
-To run the same checked program directly in the Delta interpreter, give it the
-`omega.delta` produced by `--frame-result` and the desired product input.
-The runner saves the guest's result in `guest.output`.
-
-```sh
-python3 tests/bootstrap/interpreted/delta/interpreter.py "$work/direct" \
-    --host linux --profile construction --runner "$work/compiled/gamma-compiler" \
-    --source "$work/omega.delta" --stdin "$work/product.bin"
-```
-
-The interpreted route passes the Epsilon source and the product input together
-as one sealed request. Reuse the seed-built Delta and Gamma compilers from
-above to build the interpreter.
-
-```sh
-set -e
-"$work/compiled/program" < "$work/evaluator.dcreq" > "$work/evaluator.gamma"
-"$work/compiled/gamma-compiler" < "$work/evaluator.gamma" > "$work/evaluator"
-chmod +x "$work/evaluator"
-"$work/evaluator" < "$work/whole.eereq" > "$work/product.eeout"
-```
-
-Both executables emit the Epsilon guest's outcome before its payload. A successful
-constructor returns five zero bytes followed by the Alpha tape.
-The optional `--entry-control` also frames the original package and dependency
-rows with just the original entry unit in `entry-unit.bin` and seals the same
-bytes for the evaluator in `entry-unit.eereq`. Both construction
-requests select Delta profile 2, which admits the combined source and product
-input and can publish a generated module larger than 4 MiB.
+The [previous build procedure](https://github.com/CathedralOS/Omega/blob/6d865a5b499c24c066eb523bd908cedf7308b8f6/tests/bootstrap/independent/WHOLE_REQUEST.md#build-from-the-seed) applies only to its recorded source revisions.
 
 ## Run the source fixture suites
 
@@ -1084,42 +788,22 @@ list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap
 read the current kernel modules on every run. Pass `--case kernel-typing` to run
 just the typechecker test.
 
-The [construction code generator suite](../../fixtures/bootstrap/compiler_cases/construction_codegen/)
-loads the maintained `alpha_compiler.omg` and `alpha_compiler_core.omg`
-beside a driver in the same dependency package. The application calls the
-driver so that only the referenced compiler routines are demanded. The driver
-calls `compile_unit` with
-fresh state for each small input. It checks the emitted immediate and return
-instructions for 42 and 43 and requires a typing error for a boolean returned
-as `u8`. A declaration-only Console supplies the types for the compiler's I/O
-methods. The driver operates entirely in memory. The second case makes the
-compiler itself part of the application. All its routines now require checking,
-including the console calls. Without a selected provider and an authorized
-process entry the constructor must refuse at the Console boundary and emit
-no tape. Neither case substitutes for the full deployment and self-rebuild.
-
-```sh
-python3 tests/bootstrap/independent/compiler_cases.py \
-  tests/fixtures/bootstrap/compiler_cases/construction_codegen \
-  /path/to/constructor /tmp/construction-codegen
-```
-
-Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](typed_slices.py) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command to exercise both.
+Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](cases/typed_slices.py) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command to exercise both.
 
 For example, run the floating-literal controls with the native constructor
-built above and a new output directory:
+at `$work/omega` and a new output directory.
 
 ```sh
-python3 tests/bootstrap/independent/compiler_cases.py \
+python3 tests/bootstrap/independent/cases/compiler_cases.py \
   tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
 ```
 
-The [fixed-array result tests](fixed_array_results.py) compile the production BLAKE3
+The [fixed-array result tests](cases/fixed_array_results.py) compile the production BLAKE3
 block-word loader and check all 16 little-endian words. They also carry array
 results between files large enough to require separate parser tables. Run them
 with the same constructor and output-directory arguments.
 
-The [BLAKE3 compression tests](blake3_compression.py) run the unchanged IV,
+The [BLAKE3 compression tests](cases/blake3_compression.py) run the unchanged IV,
 block loader, and all seven rounds of the production compression function.
 The two single-block cases compare all eight output words against the published
 digests for empty input and `abc`. Each produced a 22,268-byte tape that
@@ -1239,7 +923,7 @@ ranged from 1.12 to 1.28 GiB across the three builds. To replay one with that
 constructor and run the emitted tape on the Alpha seed, use this command.
 
 ```sh
-python3 tests/bootstrap/independent/compiler_cases.py \
+python3 tests/bootstrap/independent/cases/compiler_cases.py \
   tests/fixtures/bootstrap/compiler_cases/math_kernel "$work/omega" "$work/kernel-self-test" \
   --case kernel-self-test
 ```
@@ -1257,238 +941,9 @@ returned Invalid and an extra byte after a valid packet returned a framing error
 
 Both runs produced a refusal coordinate and zero tape bytes.
 
-## Verify the Omega self-rebuild
+## Earlier self-rebuild
 
-The [construction reader](../../../source/application/construction/input_reader.omg)
-streams and compacts the full multi-megabyte version-two construction packet,
-retaining all authored application units and dropping unreferenced library units
-before handing the compacted closure to the Alpha compiler in
-[main.omg](../../../source/application/construction/main.omg). The
-[self-rebuild test](../../../source/application/construction/tests/alpha_self_rebuild.py)
-exercises single-file, 6-unit, and full un-stubbed `product.bin` fixed points;
-the gate below runs the complete `D -> omega-1 -> omega-2 == omega-3` chain
-from the frozen repository commit.
-
-From the checkout that supplied `product.bin`, run the seed-built Epsilon
-constructor on the complete construction application. Supply a fresh output
-directory. For a version-two packet, the verifier also reconstructs and
-compares the package-owned Build rows and their exact sources from the
-checkout, or from the selected commit when passed `--deployment-revision "$revision"`.
-Both subsequent compilations receive the same frozen bytes.
-
-```sh
-python3 tests/bootstrap/independent/whole_rebuild.py \
-    --deployment-revision "$revision" \
-    "$work/product.bin" "$work/omega" "$work/self-rebuild"
-```
-
-The first output is an Omega compiler tape. The verifier stamps it on the
-checked Alpha seed, runs it on the complete application, and repeats with
-the compiler it produced. It compares the second and third tapes byte for
-byte. Each producing Omega compiler must also compile two programs differing
-by one digit. Their tapes must return 42 and 43 respectively. A trailing
-input byte must exit 253. A Boolean returned from a byte entry must fail
-typing or checking. Both refusals must produce zero output. The two compilers
-must agree on the exact exit and stdout for each control. Two different
-refusal codes fail even when each would be allowed individually.
-
-Use `--compiler-cases` once per additional shared suite supported by this
-deployment. For example, append `--compiler-cases byte_literals --compiler-cases
-word_literal_overflow` to check both byte and word boundaries. The verifier
-reads these inputs once before construction and records their names in
-`result.json`. Both compilers must produce identical tapes for successful
-cases. Each tape must run silently with the expected exit. Type errors
-must exit 249 and unsupported word literals must exit 246, with no tape.
-The Epsilon status codes in the shared manifests apply to the earlier stage.
-
-`result.json` records the Epsilon executable digest, input and output digests
-and observed exit for each process. Match that first executable digest to
-the preceding seed-construction record to establish its origin. To reuse a
-completed first generation, add `--reuse-tape PATH` and supply the matching
-`product.result.json` from `construct.py --epsilon-compiler` beside the input.
-A refusal leaves the recorded stages available for inspection.
-
-### Repeat the controls on a verified constructor build
-
-On the [368-unit Linux run](../../../wiki/development/bootstrap/linux-construction.md)
-the constructor took about 79 minutes and each Omega self-build took about
-seven seconds. To add controls after a successful native run, keep the
-original directory and select a fresh output directory. Use the same
-constructor executable, packet and deployment revision as the original.
-
-```sh
-python3 tests/bootstrap/independent/whole_rebuild.py \
-    --deployment-revision "$revision" --reuse-rebuild "$work/self-rebuild" \
-    --compiler-cases record_operands --compiler-cases byte_call_results \
-    "$work/product.bin" "$work/omega" "$work/replay"
-```
-
-The verifier checks `omega-1.tape` against the original `result.json`,
-including the constructor identity, both exit codes and the exact framed
-output. Supply a trusted original run that executed the constructor
-directly. A replay cannot serve as that original. The new report records
-its predecessor's digest. Both generations compile and execute the
-requested controls again, rebuild the frozen packet and reproduce the
-original fixed point. On deployments with the corresponding checks, add
-`--compiler-cases byte_arguments` and `--compiler-cases scalar_constants`.
-
-### Build a new deployment with an earlier Omega compiler
-
-Use `--first-route omega` when a trusted earlier run has already reproduced
-the compiler and the source to compile has changed. Supply the earlier
-rebuild directory in place of a constructor executable. The earlier
-compiler must support the new source and its resource requirements. For
-example, the [Linux run](../../../wiki/development/bootstrap/linux-construction.md)
-can build the larger retained arena at `fc4e58e0b68` before compiling a
-deployment that needs the additional space.
-
-From a clean checkout containing the new deployment, run
-
-```sh
-revision=$(git rev-parse HEAD)
-python3 tests/bootstrap/independent/construct.py \
-    --with-build-sources --input "$work/new/product.bin"
-python3 tests/bootstrap/independent/whole_rebuild.py \
-    --first-route omega --deployment-revision "$revision" \
-    "$work/new/product.bin" "$previous/rebuild" "$work/new/rebuild"
-```
-
-Keep the earlier `result.json` and all three tapes. The verifier requires
-a successful run and identical second and third tapes. It stamps the first
-two tapes with the verified local Alpha seed and checks both recorded
-self-builds against those executables, the earlier input digest, exit
-statuses and output bytes. This requires the same seed as the earlier run.
-On macOS, the executable name contributes to the ad hoc signature. The
-verifier stamps `omega-1` and `omega-2` in a temporary directory under
-their original names. After both hashes match, it moves the second runner
-and its tape to `previous-omega` and `previous-omega.tape`, leaving the
-generation names available for the new build.
-The verifier executes the freshly stamped second compiler on the new input
-and compares the next two generations as usual. Add the shared suites
-supported by the new deployment, including `--compiler-cases cast_operands`,
-`--compiler-cases boolean_values` and `--compiler-cases boolean_arguments`
-on revisions with those checks.
-
-The new report records the previous report, input and reproduced tape
-digests under `first_generation`. Keep each report back to the original
-construction. The digests check consistency given a trusted earlier run.
-They cannot authenticate a supplied history or establish that Epsilon
-compiled the newer source. A fresh Epsilon run is a separate check.
-
-### Interpret Epsilon for the first generation
-
-The self-rebuild verifier can start from the Delta-written Epsilon
-evaluator. It reconstructs the Epsilon constructor from the repository
-manifest and the exact Product packet. For v2 it embeds the package roots
-and approved packet from the selected Git revision. The evaluator receives
-the authenticated EEREQ. A direct Delta interpreter additionally receives
-the complete checked evaluator program before that EEREQ. The independent
-`--bootstrap-revision` option selects the Epsilon constructor and evaluator
-sources from a Git commit. A compiled evaluator must match the selected
-evaluator closure. The direct Delta route executes the archived evaluator
-program itself.
-
-On Linux, the following selection builds the evaluator natively with the
-same seed-built Delta and Gamma stages as the compiled constructor. It
-regenerates the ordinary evaluator Gamma from the checked evaluator source
-and support bundle. It then selects the application's input limit from the
-[64 MiB Epsilon deployment profile](../../../bootstrap/delta/interpreter/epsilon_deployment.gamma).
-The original and selected Gamma and executable hashes are in
-`evaluator-profile/result.json`. Both executables run the deployment
-input/identity controls when supplied a prepared v2 directory. An additional
-`--deployment-controls /tmp/omega-hosted-plan/selected-product.bin` checks
-the same constructor payload predicate on the post-Build packet.
-
-```sh
-python3 tests/bootstrap/independent/epsilon/deployment_evaluator.py \
-  "$work/compiled" "$work/evaluator-profile" --deployment-controls "$work"
-python3 tests/bootstrap/independent/whole_rebuild.py \
-  "$work/product.bin" "$work/evaluator-profile/deployed-evaluator" "$work/interpreted-rebuild" \
-  --deployment-revision "$revision" --bootstrap-revision "$(git rev-parse HEAD)" \
-  --first-route epsilon-evaluator
-```
-
-With a [direct Delta interpreter](../../interpreted/delta/interpreter.md#pass-the-complete-deployment-to-the-epsilon-evaluator),
-pass its executable and select `--first-route direct-delta`. The verifier
-records the exact runner, Epsilon constructor, checked Delta evaluator,
-EEREQ and outer process input hashes for the first generation. A successful
-Epsilon exit hands its tape to the same Alpha stamping, runtime controls
-and self-rebuild as the compiled constructor. The later Omega generations
-always receive `product.bin` itself.
-
-The Linux Gamma compiler with SHA-256
-`4791e75194d39340b85bb235e97ac2db4e5864241a2522f9ca2df017ebe9a08b`
-built both 589,185-byte Epsilon evaluators. The deployed executable
-(SHA-256 `6736df665ac633348fe52f4886cac5842231a11c9e1385589c2efad9b56b4c46`)
-agreed with the direct interpreter on the hosted deployment input and
-identity controls. Using the bootstrap sources at `468cab1bc2c8` and
-the construction product at `a675929dc4bc`, the ordinary evaluator received
-a 10,274,623-byte EEREQ (SHA-256
-`d494f8fdf341a79112ff104f16660596e5fc0c6fd3e3e75a48eefb6bd74dd7d1`).
-The direct Delta interpreter received 10,903,533 bytes, including the checked
-evaluator. Both 8 MiB configurations returned status 253 with zero output.
-The Rust-built comparator returned the known 373,975-byte raw Alpha tape on
-the same Product. The compiled-constructor route rejected its missing Epsilon
-exit frame before stamping a first generation.
-
-Selecting `a675929dc4bc` independently for **both** revisions reproduced
-the original seed trial's Epsilon constructor source and its 10,272,069-byte
-EEREQ (SHA-256 `23b5a62b02f7b52055cedbe363d714d9a090838f93336480121ad99bc4e090b2`).
-The deployed evaluator also ran the full Epsilon constructor at
-`468cab1bc2c8` on the 111-byte scalar fixture. The resulting 22-byte tape
-(SHA-256 `25c789ed6ce473847a1dc82854aad7b59d3ff336d4ed73a64a56c540b5d78384`)
-exited 42 silently on both the Linux seed and the independent Alpha
-interpreter. Evaluation took 118.50 CPU seconds with 361 MiB peak RSS.
-
-The interpreter materializes embedded byte literals as balanced concatenations.
-This matters when the Epsilon constructor compares each byte of sealed stdin
-against the immutable deployment before reading its header. On Linux x86-64, a
-fixture scanning identical mixed literal and input bytes took 8.99 and 28.27
-CPU seconds at 8,192 and 16,384 bytes on the earlier deployed evaluator.
-The balanced evaluator took 1.98 and 3.77 CPU seconds on the same requests
-with its own checked closure identity, and 8.56 CPU seconds at 32,768 bytes.
-The native evaluator build above also exercises an exact 4,105-byte subview,
-single-byte differences at its first, middle and final indexes, and a short input.
-
-The same seed-built Delta and Gamma compilers produced a 589,938-byte deployed
-evaluator (SHA-256
-`056a2c7e899f7f72eeff765eb5c695ca2292457e2ac3144105ee88b7d38ca139`).
-It emitted the same 22-byte Alpha tape from the unchanged scalar constructor
-fixture in 100.51 CPU seconds with 361 MiB peak RSS. Both Alpha executions
-again returned 42 silently. The verified 3,730,624-byte construction input
-and its embedded constructor source have independent identities. Changing
-the evaluator changes the EEREQ for that full trial to
-`133a9d0447d5334d726f3861175eca09df41b69b66f8919d2108b35b13dd3fe0`.
-
-On macOS ARM64 (`Darwin arm64`, `alpha_arm64_macos` seed) at product revision
-`2e7be68b84d7bbcb42fd0db6b4cbc0078fb7dfb4`, `whole_rebuild.py --deployment-revision`
-verified the complete `D -> omega-1 -> omega-2 == omega-3` self-rebuild
-(`"verified": true`) on the 279-unit, 4-Build, 2,878,315-byte `product.bin`
-(SHA-256 `c2cc94dcda2dda1841cd0f4e7bb879e8038463d7d5d38f1b1342d3e4d171a929`,
-independently verified against Git by `deployment_origins.py`):
-
-- Native `omega.macho` (`116,997,104` bytes ad-hoc signed, SHA-256
-  `a9ab4e9099666d84341af07ab79bac00c5e18b5457bd5502699e7cabaebc1c72`; unsigned
-  `116,768,768` bytes, `dd6a6e39dede5baf0653af3be43fda3b579447954f2ae0d6ac779c968271c9ea`)
-  rejected a 1-byte-truncated input with `0003000000` and compiled the exact
-  `product.bin` into a 401,342-byte `omega-1.tape` (SHA-256
-  `cb2bfb4a6a2b57be9123ed803a1a2dd28bf202626043b83b4a016fab5d51e9ad`) in
-  3,459.61s.
-- Stamped onto `alpha_arm64_macos`, `omega-1` compiled the same frozen
-  `product.bin` in 3.58s into a 374,265-byte `omega-2.tape` (SHA-256
-  `3248cc76a4c0caceb6a569f7cba9a526d84aa99732fe997d06ce7ae5a02a96f0`).
-- Stamped onto `alpha_arm64_macos`, `omega-2` compiled the same frozen
-  `product.bin` in 3.07s into `omega-3.tape`, reproducing the exact same
-  374,265 bytes and SHA-256 `3248cc76a4c0caceb6a569f7cba9a526d84aa99732fe997d06ce7ae5a02a96f0`.
-- Both `omega-1` and `omega-2` passed all fresh controls (`42`, `43`, trailing
-  byte -> 253 with 0 bytes, wrong return type -> 249 with 0 bytes); `omega-2`
-  also passed all 16 `authored_build_sources.py` cases (matching Psi) and all
-  6 `alpha_self_rebuild.py` provider/domain cases.
-- Trust assumptions and limits: accelerated native macOS ARM64 compiled route
-  (`epsilon-compiler-p2` -> `delta` -> `live1` + ad-hoc `codesign` + host
-  Python framing) building the Alpha construction application; offline
-  interpreted cold reconstruction and full hosted CLI self-hosting remain open.
-  [macOS ARM64 observations](../../../wiki/development/bootstrap/macos-arm64.md)
+The [archived self-rebuild procedure](https://github.com/CathedralOS/Omega/blob/6d865a5b499c24c066eb523bd908cedf7308b8f6/tests/bootstrap/independent/WHOLE_REQUEST.md#verify-the-omega-self-rebuild) describes the retired program and its generation checks. It used a private stdin protocol. Current acceptance requires [the actual hosted compiler](../../../bootstrap/omega/README.md).
 
 ## Parser storage for the 305-unit compiler
 
@@ -1572,7 +1027,7 @@ to the same packed library, then pass the named unit bytes from the product
 as stdin. After the five-byte successful exit header, read seven unsigned
 little-endian words in table order.
 [Model preparation](https://github.com/CathedralOS/Omega/blob/3cd9e720719/wiki/development/bootstrap/README.md#L398-L410) ·
-[Test console](epsilon/console.epsilon) · [Single-unit parser control](epsilon/omega_parse_unit.epsilon)
+[Test console](epsilon/console.epsilon) · [Single-unit parser control](epsilon/programs/omega_parse_unit.epsilon)
 
 The compiler at `47b757867bb` indexes free scalar machines by file, resolves
 all imports, then checks and emits one file at a time against stable labels.
@@ -1582,7 +1037,7 @@ compiler and exits 42 on the seed. Removing the dependency edge, making the
 callee private or borrowing another file's import yields the original exact
 refusal. The actual wire codec and its caller use four scalar parameter homes
 across files and produce the same 1,607-byte tape, also exiting 42.
-[Directory controls](directory_names.py) · [Product wire control](product_wire.py)
+[Directory controls](cases/directory_names.py) · [Product wire control](product/product_wire.py)
 
 On the 3,994,887-byte construction packet
 `a0e745fd4cc419d7bdee25e8590d3898ef3285549efab14b76c62c19c68f26f6`,
@@ -1950,7 +1405,7 @@ The independent Epsilon model ran the updated guest on the original
 3,955,617-byte product. It passed the renamed binding at byte 87,497 and
 returned `00020000000fc60100` at byte 116,239, on `in` in
 `[u64 in Trapping; 131072]`. This is line 48 of `scalar.omg`.
-[Source location and request identity](../../../bootstrap/omega/compiler/README.md#renamed-payload-bindings-on-the-complete-compiler-product)
+[Source location and request identity](../../../bootstrap/omega/compiler/REFERENCE.md#renamed-payload-bindings-on-the-complete-compiler-product)
 
 ## Earlier conformance and private-adapter measurements
 
@@ -2023,14 +1478,14 @@ the same row encoder as the full compiler product.
 [Wire decoder](../../../source/foundation/wire/codec.omg) and [caller checks](../conformance/omega/wire_word.omg)
 
 ```sh
-python3 tests/bootstrap/independent/product_wire.py /tmp/omega-product-wire --evaluator "$work/evaluator"
+python3 tests/bootstrap/independent/product/product_wire.py /tmp/omega-product-wire --evaluator "$work/evaluator"
 ```
 
 Pass the compiled construction executable to replay the same three raw packets.
 Both routes save the framed results and the linked application's Alpha tape.
 
 ```sh
-python3 tests/bootstrap/independent/product_wire.py /tmp/omega-native-wire --constructor "$work/omega"
+python3 tests/bootstrap/independent/product/product_wire.py /tmp/omega-native-wire --constructor "$work/omega"
 cmp /tmp/omega-product-wire/wire.tape /tmp/omega-native-wire/wire.tape
 ```
 
@@ -2077,7 +1532,7 @@ stock Linux-native Epsilon evaluator with the same compiler and constructor.
 The parser validates UTF-8 and tokenizes the entire unit before parsing its
 first declaration. The last-byte NUL therefore measures work before syntax
 parsing. Its complete runtime and refusal coordinate remain unmeasured.
-[Parser entry](../../../bootstrap/omega/compiler/parser.epsilon)
+[Parser entry](../../../bootstrap/omega/compiler/parser/parser.epsilon)
 
 ## First unsupported construct in the full product under the source model
 
@@ -2089,23 +1544,5 @@ byte 87,497. This is byte 45,324 of unit 4, line 673 column 37 of
 `expressions.omg`, at the `as` in `Selection::Machine { handle as callee }`.
 Omega permits this spelling to rename a payload binding. The comparison took
 164.7 seconds wall and 146.9 seconds CPU with 1,004,548 KiB peak RSS.
-[Product expression](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/expressions.omg)
+[Product expression](https://github.com/CathedralOS/Omega/blob/e4cee53018c/_recycling/source-alpha-prototype/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/expressions.omg)
 and [payload bindings](../../../wiki/spec/language/patterns.md)
-
-## First complete `omega0` tape from full un-stubbed Build replay
-
-At revision `56f1236acb83` on macOS ARM64 (`Darwin` `arm64`, audited Alpha seed `alpha_arm64_macos` `a8a198082d00...`), running the full un-stubbed `whole_request.py --deployment-revision 56f1236acb83` deployment through the native compiled bootstrap route (`epsilon-compiler-p2` -> `delta` profile 2 -> `macos-live` Gamma backend `live1`) replayed all four authored Build files (`construction`, `wire`, `system`, and `core`) and emitted a complete first-generation `omega0` Alpha bytecode tape for `source/application/construction/`:
-
-- `product.bin`: 2,749,029 bytes, SHA-256 `7f8865e0df512a56775a28fa0a7514d0039068b814b2e0c49a97be04e1a8f354`.
-- `whole.epsilon`: 5,066,191 bytes, SHA-256 `fd69eadf6ffea88873734dfeda8d57465a96d267e09d6b2f4e900632ed6af94d`.
-- `omega.delta`: 32,681,928 bytes, SHA-256 `64a2bb07374073bb8e0f4c130bde2b437026955325e35f15702d988596dbd7ce` (`epsilon-compiler-p2` in 197.7s).
-- `omega.gamma`: 88,561,196 bytes, SHA-256 `61b12877babbff414026d38b43bfc42ae263a3a1e42ea16646d573cf8899df3a` (`delta` profile 2 in 174.1s).
-- `omega.macho`: 112,574,464 bytes unsigned (`live1` in 381.2s), 112,794,608 bytes ad-hoc signed, SHA-256 `074471b3b18079944d19d7fa3a690e2049320714f16d6409f6df85a9865a5440`.
-- Negative control: truncating `product.bin` by 1 byte exited 0 with guest status 3 (`0003000000`).
-- Emitted `omega0` Alpha tape (`omega.out[5:]`): **284,673 bytes**, SHA-256 `32be71acca7367b8aa61f66511d58bcae939c4054f3c308572b58eaeebe20a27`, produced in 2,934.4s (byte-for-byte identical to the 41-unit demand-closure run at `280256827389`).
-
-Stamped onto `alpha_arm64_macos`, this `omega0` executable passed:
-- `source/application/construction/tests/authored_build_sources.py`: all 16 closed source-set authored Build cases matched Psi on exit code, stdout, and stderr.
-- `source/application/construction/tests/alpha_self_rebuild.py`: all 6 `alpha_bootstrap` provider and process-domain cases matched Psi, `alpha_ref.py`, and `alpha_arm64_macos`; `Gen1 == Gen2 == Gen3` self-rebuild of `alpha_compiler.omg` + `build.omg` reached a bit-for-bit fixed point (**229,529 bytes**, SHA-256 `29bf63687b9631d1d17a6726bb013f901109d789e58f98b38536e40779d9339b`) with repeat identity, fresh positive Omega compilations (`42`, `17 + 26`), and ill-typed (`249`) / trailing-byte (`253`) refusals.
-
-Note on scope: this closes first-generation `omega0` construction from the full un-stubbed 4-Build deployment and single-file `alpha_compiler.omg` self-rebuild (`Gen1 == Gen2 == Gen3`) on Alpha. Multi-unit self-recompilation of the full 2.75 MiB `product.bin` through `omega0` (`whole_rebuild.py`) remains open under `OMEGA-C`, as `source/application/construction/` currently buffers up to 128 KiB and compiles only the selected entry unit.

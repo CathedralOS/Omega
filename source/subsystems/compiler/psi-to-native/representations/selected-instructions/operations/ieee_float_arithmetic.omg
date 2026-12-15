@@ -55,7 +55,7 @@ public machine ieee_float_form_machine_tag(
     let valid: bool = ieee_float_form_is_valid(form);
     match valid {
         true -> IEEE_FLOAT_FAMILY_TAG,
-        _ -> IEEE_FLOAT_FAMILY_TAG
+        _ -> 255u8
     }
 }
 
@@ -87,16 +87,21 @@ public machine ieee_float_form_is_binary32(
 public machine ieee_float_form_operand_count(
     form: IeeeFloatArithmeticForm
 ) -> u64 {
-    let op: u8 = form.operation_ordinal;
-    let is_ternary: bool = op == 30u8 || op == 44u8 || (op >= 70u8 && op <= 72u8);
-    let is_binary: bool = op <= 5u8 || (op >= 45u8 && op <= 56u8) || (op >= 61u8 && op <= 66u8);
-    match is_ternary {
-        true -> 3u64,
-        _ ->
-            match is_binary {
-                true -> 2u64,
-                _ -> 1u64
+    match ieee_float_form_is_valid(form) {
+        false -> 0u64,
+        true -> {
+            let op: u8 = form.operation_ordinal;
+            let is_ternary: bool = op == 30u8 || op == 44u8 || (op >= 70u8 && op <= 72u8);
+            let is_binary: bool = op <= 5u8 || (op >= 45u8 && op <= 56u8) || (op >= 61u8 && op <= 66u8);
+            match is_ternary {
+                true -> 3u64,
+                _ ->
+                    match is_binary {
+                        true -> 2u64,
+                        _ -> 1u64
+                    }
             }
+        }
     }
 }
 
@@ -105,7 +110,7 @@ public machine ieee_float_form_operand_count(
 public machine ieee_float_arithmetic_is_trapping(
     form: IeeeFloatArithmeticForm
 ) -> bool {
-    form.operation_ordinal >= 36u8 && form.operation_ordinal <= 43u8
+    ieee_float_form_is_valid(form) && form.operation_ordinal >= 36u8 && form.operation_ordinal <= 43u8
 }
 
 public machine is_float_bit_transfer(

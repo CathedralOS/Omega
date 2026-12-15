@@ -3,6 +3,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use source-syntax/type_source_batch.omg as type_batch;
 use source-syntax/source_syntax.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use source_to_psi_envelope.omg as envelope;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -46,8 +47,8 @@ public machine test_type_shared_aliases_and_independent_roots()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "data First = u32; machine f() -> Second { 1u64 }data Second = u64; machine g() -> First { 2u32 }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 48), file(1, 48, 48)];
+    let bytes: @[u8] = "data First = u32; machine f() -> Second { mutable value: u64; value = 1u64; value }data Second = u64; machine g() -> First { let value: u32 = 2u32; value }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 83), file(1, 83, 72)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
@@ -57,7 +58,7 @@ public machine test_type_shared_aliases_and_independent_roots()
     check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
     check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
-        @bytes[..48],
+        @bytes[..83],
         @pages[0].parsed.roots,
         @bindings[0],
         bytes,
@@ -67,6 +68,13 @@ public machine test_type_shared_aliases_and_independent_roots()
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Complete);
+    // Both declarations occupy statement zero. One is bound by its
+    // annotation, the other after its initializer has been checked.
+    let a: u64 = bindings[0].local_syms[0] as u64;
+    let b: u64 = bindings[1].local_syms[0] as u64;
+    check(a != b && a > 0 && a <= typed.sym_types.length && b > 0 && b <= typed.sym_types.length);
+    check(typed.sym_types[a - 1] == |types|::TYPE_U64 && typed.sym_types[b - 1] == |types|::TYPE_U32);
+    check(symbols.local_syms[0] == |side|::SYMBOL_NONE);
     let first: u32 = bindings[0].root_syms[0];
     let second: u32 = bindings[1].root_syms[0];
     check(first > 0 && (first as u64) <= |types|::MAX_TYPED_SYMBOLS && second > 0 && (second as u64) <= |types|::MAX_TYPED_SYMBOLS);
@@ -81,6 +89,42 @@ public machine test_type_shared_aliases_and_independent_roots()
     check(output[0].source_id == 0 && output[0].generation == 5 && output[0].expr_types[0] == |types|::TYPE_U64);
     check(output[1].source_id == 1 && output[1].generation == 6 && output[1].expr_types[0] == |types|::TYPE_U32);
     check(symbols.type_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
+}
+
+public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    // Expression slot zero is a parameter read on one page and the
+    // reserved result of pick on the other.
+    let bytes: @[u8] = "machine passthrough(builder: bool) -> bool { builder }machine pick() -> u64 ensures result < 69u64 { 68u64 }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 54), file(1, 54, 54)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    let owner: u32 = bindings[1].root_syms[0];
+    check(owner != |side|::SYMBOL_NONE && bindings[1].result_owner[0] == owner && bindings[1].scalar_guarantee_owner[0] == owner);
+    check(bindings[0].result_owner[0] == 0 && bindings[0].scalar_guarantee_owner[0] == 0);
+    check(symbols.result_owner[0] == 0 && symbols.scalar_guarantee_owner[0] == 0);
+    |type_batch|::load_binding(@bindings[1], @mutable symbols);
+    check(|type_batch|::type_with_entry(
+        @bytes[..54],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    check(output[0].expr_types[0] == |types|::TYPE_BOOL && output[1].expr_types[0] == |types|::TYPE_U64);
+    check(symbols.result_owner[0] == owner && symbols.scalar_guarantee_owner[0] == owner);
 }
 
 public machine test_second_page_type_refusal_and_single_file_compatibility()
@@ -174,6 +218,377 @@ public machine test_type_applied_constructor_slots_per_file()
     check(symbols.static_syms[0] == |side|::SYMBOL_NONE && typed.static_types[0] == |types|::TYPE_NONE);
 }
 
+public machine test_implicit_records_use_their_declared_destinations()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair { first: a, second: b } }",
+        true,
+        @mutable workspace
+    );
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end > 0 && end <= workspace.typed.expr_types.length && end <= workspace.resolved.expr_syms.length);
+    let pair: u32 = workspace.typed.expr_types[end - 1];
+    check(|types|::type_kind(@workspace.typed.pool, pair) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::type_data_a(@workspace.typed.pool, pair) == workspace.resolved.expr_syms[end - 1]);
+    check(|types|::type_data_c(@workspace.typed.pool, pair) == 2);
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair::<bool, u64> { first: a, second: b } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair { first: b, second: b } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } data Other<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Other { first: a, second: b } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair::<u64, bool> { first: b, second: a } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { let x: Pair<bool, u64> = Pair { first: a, second: b }; x }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { let x: Pair<bool, u64> = Pair { first: b, second: b }; x }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } data Moved<X, Y> { case Ready(item: X, other: Y); } machine convert<T>(m: Moved<bool, T>) -> Pair<bool, T> { transition m { Moved::Ready { item as a, other } -> Pair { first: a, second: other } } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } data Moved<X, Y> { case Ready(item: X, other: Y); } machine convert<T>(m: Moved<bool, T>) -> Pair<bool, T> { transition m { Moved::Ready { item as a, other } -> Pair::<bool, T> { first: a, second: other } } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { transition a { true -> Pair { first: a, second: b }, false -> Pair { first: b, second: b } } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { transition a { true -> { let x: bool = a; Pair { first: x, second: b } }, false -> Pair { first: a, second: b } } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { match a { true -> Pair { first: a, second: b }, false -> Pair { first: a, second: b } } }",
+        true,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> {
+                check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+                check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            }
+        }
+    }
+}
+
+public machine test_record_additions_keep_each_selected_domain_until_preparation()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
+    let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
+    check(outcome in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    let owned: u32 = workspace.resolved.domains[0].symbol;
+    let vacant: u32 = workspace.resolved.domains[1].symbol;
+    check(owned != 0 && vacant != 0 && owned != vacant);
+    check(workspace.prepared.refusal.related_symbol == vacant);
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end >= 3 && end <= workspace.typed.membership_domains.length);
+    check(workspace.typed.membership_domains[end - 3] == vacant && workspace.typed.membership_domains[end - 2] == owned);
+}
+
+public machine test_record_additions_match_the_receiving_field()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned +Vacant } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; domain Block::Ready; data Boxed { block: Block in Ready & Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Ready +Owned } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Other {} domain Other::Owned; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned +Vacant } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned +Owned } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as =Owned } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned -Vacant } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Owned as +Vacant } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } data Other { size: u64; } domain Block::Owned; domain Other::Owned; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Other { size: 1u64 } as +Owned } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; data Boxed { block: Block in Owned; } machine produce() -> Boxed { Boxed { block: Block { size: true } as +Owned } }",
+        false,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused)
+        }
+    }
+}
+
+public machine test_record_result_casts_retain_their_domains_until_preparation()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
+    let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
+    check(outcome in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
+    let owned: u32 = workspace.resolved.domains[0].symbol;
+    let vacant: u32 = workspace.resolved.domains[1].symbol;
+    check(owned != 0 && vacant != 0 && owned != vacant);
+    let end: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(end >= 2 && end <= workspace.typed.membership_domains.length);
+    check(workspace.typed.membership_domains[end - 2] == vacant && workspace.typed.membership_domains[end - 1] == owned);
+}
+
+public machine test_record_domain_additions_match_machine_and_transition_results()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; data Other {} domain Other::Owned; machine produce() -> Block in Owned { Block { size: 1u64 } as +Owned }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce(pick: bool) -> Block in Owned & Vacant { transition pick { true -> Block { size: 1u64 } as +Owned +Vacant, false -> Block { size: 2u64 } as +Vacant +Owned } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce(pick: bool) -> Block in Owned & Vacant { transition pick { true -> Block { size: 1u64 } as +Owned +Vacant, false -> Block { size: 2u64 } as +Vacant } }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Other { size: u64; } domain Other::Owned; domain Other::Vacant; data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Other { size: 1u64 } as +Owned +Vacant }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block { Block { size: 1u64 } as +Owned }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned { Block { size: 1u64 } as +Owned +Owned }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Owned }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; domain Block::Other; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Owned +Vacant +Other }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Owned as +Vacant }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce() -> Block in Owned & Vacant { Block { size: true } as +Owned +Vacant }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine earlier() -> Block in Owned { Block { size: 4u64 } as +Owned } machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Owned +Vacant } machine later() -> Block in Owned { Block { size: 1u64 } as +Vacant }",
+        false,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused)
+        }
+    }
+}
+
+public machine test_contract_embeddings_keep_the_selected_builtin_until_preparation()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "data Block { base: address; length: u64; } machine merge(left: Block, right: Block) requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0 || right.length == 0 || embed(right.base) == embed(left.base) + embed(left.length) {}";
+    let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
+    check(outcome in |envelope|::ParseThroughPrepareResult::Complete);
+    let name: u32 = |side|::lookup_name_id(@workspace.resolved.names, "embed");
+    let target: u32 = |side|::find_direct_child_in_namespace(@workspace.resolved, |side|::ROOT_SYMBOL, name, |side|::NS_BUILTIN_FUNCTION);
+    check(target != 0 && workspace.prepared.metrics.call_sites_bound_count == 0 && workspace.prepared.open_count == 0);
+    check(count_embeddings(@workspace, target, 0, 0) == 5);
+
+    machine count_embeddings(
+        workspace: @|envelope|::Stage04Workspace,
+        target: u32,
+        slot: u64,
+        found: u64
+    ) -> u64
+        crashes? Trap
+        requires slot <= workspace.typed.call_targets.length
+        terminates by workspace.typed.call_targets.length - slot
+    {
+        transition {
+            slot >= workspace.parsed.roots.tables.expressions.count || slot == workspace.typed.call_targets.length -> found,
+            workspace.typed.call_targets[slot] != target -> count_embeddings(workspace, target, slot + 1, found),
+            _ -> {
+                check(slot < workspace.prepared.calls.length && workspace.prepared.calls[slot].target in |prepared|::CallTarget::Missing);
+                count_embeddings(workspace, target, slot + 1, found +| 1)
+            }
+        }
+    }
+}
+
+public machine test_embedded_carriers_and_math_operands_are_distinct()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect("machine require_order(x: i64) requires 1 + embed(x) == embed(4u64), embed(x) * 2 - 1 <= 100 {}", true, @mutable workspace);
+    expect("machine compare(x: u64) requires (1 + 2) * 3 >= embed(x) - 1 {}", true, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) == 1 +% 2 {}", false, @mutable workspace);
+    expect("machine wrong(x: bool) requires embed(x) == 0 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x, x) == 0 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) == 1u64 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) == x {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) +% embed(x) <= 10 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(embed(x)) == 0 {}", false, @mutable workspace);
+    expect("machine wrong(x: u64) -> bool { embed(x) == 1 }", false, @mutable workspace);
+    expect("machine wrong(x: u64) requires embed(x) == 0 { let y: u64 = embed(x); }", false, @mutable workspace);
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused)
+        }
+    }
+}
+
+public machine test_forward_constant_types_follow_resolved_declarations()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    let source: @[u8] = "machine read() -> u8 { result } const result = subtotal + increment; const subtotal = increment; const increment = 2u8 + 3;";
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed) && typed.expr_types[0] == |types|::TYPE_U8);
+
+    let cycle: @[u8] = "const first = second; const second = first;";
+    check(|syntax|::parse_text(cycle, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(cycle, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |envelope|::type_resolved_file(cycle, @parsed.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_MISSING_ANNOTATION);
+}
+
 public machine test_address_is_a_distinct_unsigned_carrier()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
@@ -211,6 +626,58 @@ public machine test_address_is_a_distinct_unsigned_carrier()
         check(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Complete);
         |envelope|::resolve_parsed_file(source, @parsed.roots, resolved);
         check(resolved.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+    }
+}
+
+public machine test_exact_address_arithmetic_selects_address_and_count_carriers()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect("machine add(base: address, count: u64) -> address { base + count }", true, @mutable workspace);
+    expect("machine reverse(base: address, count: u64) -> address { count + base }", true, @mutable workspace);
+    expect("machine offset(base: address, count: u64) -> address { base - count }", true, @mutable workspace);
+    expect("machine distance(a: address, b: address) -> u64 { a - b }", true, @mutable workspace);
+    expect("machine advance(base: address) -> address { base + 32 }", true, @mutable workspace);
+    check(workspace.typed.expr_types[0] == |types|::TYPE_ADDRESS && workspace.typed.expr_types[1] == |types|::TYPE_U64);
+    expect("machine distance(base: address) -> u64 { 2048 - base }", true, @mutable workspace);
+    check(workspace.typed.expr_types[0] == |types|::TYPE_ADDRESS && workspace.typed.expr_types[2] == |types|::TYPE_U64);
+    expect(
+        "data Block { base: address; length: u64; } machine end(block: Block) -> address { let { base, length } = block; base + length }",
+        true,
+        @mutable workspace
+    );
+    expect("machine add(a: address, b: address) -> address { a + b }", false, @mutable workspace);
+    expect("machine sub(base: address, count: u64) -> address { count - base }", false, @mutable workspace);
+    expect("machine add(base: address, count: u32) -> address { base + count }", false, @mutable workspace);
+    expect("machine offset(base: address) -> address { base - 2i64 }", false, @mutable workspace);
+    expect("machine add(base: address, count: u64) -> address { base +% count }", false, @mutable workspace);
+    expect("machine shift(base: address) -> address { base << 2u64 }", false, @mutable workspace);
+    expect("machine bits(a: address, b: address) -> address { a | b }", false, @mutable workspace);
+    expect("machine mul(base: address, count: u64) -> address { base * count }", false, @mutable workspace);
+    expect("machine distance(a: address, b: address) -> address { a - b }", false, @mutable workspace);
+    expect("domain u64::Qualified; machine add(base: address, count: u64 in Qualified) -> address { base + count }", false, @mutable workspace);
+    expect(
+        "domain u64::Qualified; data Block { base: address; length: u64 in Qualified; } machine end(block: Block) -> address { let { base, length } = block; base + length }",
+        false,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> {
+                check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+                check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            }
+        }
     }
 }
 
@@ -252,6 +719,42 @@ public machine test_primitive_binders_and_callable_arguments_are_independent()
     parsed.roots.parameters.used = 0;
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == 0);
+}
+
+public machine test_float_carriers_follow_the_literal_spelling()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    expect("machine sample() -> f32 { 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f64 { 1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f32 { 1.25e2 }", |types|::TYPE_UNTYPED_FLOAT, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f32 { - 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f32 { -1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f64 { 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    expect("machine sample() -> f32 { 1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    expect("const A = - 3.5f32;", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("const A = 1.25;", @mutable file) in |syntax|::ParseResult::Parse);
+
+    machine expect(
+        source: @[u8],
+        expected: u32,
+        refusal: u8
+    )
+        crashes? Trap
+    {
+        mutable parsed: |syntax|::ParsedText;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @parsed.roots, @mutable symbols);
+        check(|side|::is_ok(@symbols));
+        |type_batch|::type_resolved_file(source, @parsed.roots, @symbols, @mutable typed);
+        check(typed.refusal.kind == refusal);
+        let count: u64 = parsed.roots.tables.expressions.count;
+        check(count > 0 && count <= typed.expr_types.length);
+        check(typed.expr_types[count - 1] == expected);
+    }
 }
 
 public machine test_fixed_integer_spellings_share_literal_types()
@@ -403,6 +906,66 @@ public machine test_each_match_value_uses_its_subject_type()
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
+public machine test_shared_call_parameters_preserve_the_written_reference()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    let relay: @[u8] = "machine observe(v: @u64) {} machine relay(x: @mutable u64) { observe(x); }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    type_call(relay, @mutable parsed, @mutable resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let formal: u32 = typed.pool.args[0];
+    let argument: u32 = typed.expr_types[1];
+    check(|types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_REFERENCE);
+    check(|types|::type_data_b(@typed.pool, argument) == |types|::REF_ACCESS_MUTABLE);
+    check(|types|::type_data_b(@typed.pool, formal) == |types|::REF_ACCESS_SHARED);
+    check(!|types|::types_compatible(@typed.pool, formal, argument));
+
+    accept("machine observe(v: @u64) {} machine main() { mutable local: u64 = 0; observe(@mutable local); }", true);
+    accept("machine observe(flag: bool, v: @u64) {} machine relay(x: @mutable u64) { observe(true, x); }", true);
+    accept("machine observe(v: @[u8]) {} machine relay(x: @mutable [u8]) { observe(x); }", true);
+    accept("data Plan<'a> { a: @'a [u8]; } machine observe<'a>(v: @Plan<'a>) {} machine relay<'a>(x: @mutable Plan<'a>) { observe(x); }", true);
+    accept("machine observe(v: @mutable u64) {} machine relay(x: @u64) { observe(x); }", false);
+    accept("machine observe(v: @u64) {} machine relay(x: @write u64) { observe(x); }", false);
+    accept("machine observe(v: @i64) {} machine relay(x: @mutable u64) { observe(x); }", false);
+    accept("machine observe(v: @[u16]) {} machine relay(x: @mutable [u8]) { observe(x); }", false);
+    accept("data Other { a: u64; } data Plan { a: u64; } machine observe(v: @Other) {} machine relay(x: @mutable Plan) { observe(x); }", false);
+    accept("machine observe(v: u64) {} machine relay(x: @mutable u64) { observe(x); }", false);
+    accept("machine observe(v: @u64, flag: bool) {} machine relay(x: @mutable u64) { observe(x, 0u8); }", false);
+
+    machine accept(
+        source: @[u8],
+        expected: bool
+    )
+        crashes? Trap
+    {
+        mutable parsed: |syntax|::ParsedText;
+        mutable resolved: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        type_call(source, @mutable parsed, @mutable resolved, @mutable typed);
+        match expected {
+            true -> check(|types|::is_ok(@typed)),
+            false -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
+        };
+    }
+
+    machine type_call(
+        source: @[u8],
+        parsed: @mutable |syntax|::ParsedText,
+        resolved: @mutable |side|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        check(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @parsed.roots, resolved);
+        check(|side|::is_ok(resolved));
+        |type_batch|::type_resolved_file(source, @parsed.roots, resolved, typed);
+    }
+}
+
 public machine test_quoted_literals_have_the_shared_byte_view_type()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
@@ -530,6 +1093,110 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
     }
 }
 
+machine expect_index(
+    source: @[u8],
+    refusal: u8,
+    workspace: @mutable |envelope|::Stage03Workspace
+)
+    crashes? Trap
+{
+    let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+    transition result {
+        |envelope|::ParseResolveAndTypeResult::Complete -> check(refusal == |types|::TYPE_REFUSAL_NONE),
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { .. } -> check(refusal != |types|::TYPE_REFUSAL_NONE && workspace.typed.refusal.kind == refusal),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_range_indices_select_one_slice_view()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect_index(
+        "machine extent(tail: @[u8]) { } machine main() { let bytes: @[u8] = \"abc\"; let start: u64 = 1u64; extent(@bytes[start..]); }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1u64..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[..2u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1u64..2u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1..=2]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = bytes[1..3]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @[u16] = @owned[1..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index("machine main() { let owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @[u16] = owned[1..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @mutable [u16] = @mutable owned[1..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let view: @mutable [u16] = @mutable owned[..]; let v: @mutable [u16] = @mutable view[1..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let start: u32 = 1u32; let v: @[u8] = @bytes[start..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let start: i32 = 1i32; let v: @[u8] = @bytes[start..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1..][1..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @@[u8] = @bytes; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @u8 = @bytes[1u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: u8 = bytes[1u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+}
+
+public machine test_range_indices_check_endpoints_and_element_type()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1u32..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1i64..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[..1u8]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[true..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1..false]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u16] = @bytes[1..2]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let value: u64 = 2u64; let v: @[u8] = @value[1..]; }\n", |types|::TYPE_REFUSAL_NOT_INDEXABLE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: u8 = bytes[true]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @@[u8] = @bytes[1..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[-1..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let start: bool = true; let v: @[u8] = @bytes[start..]; }\n",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @mutable [u16] = owned[1..]; }\n",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let v: @mutable [u8] = @mutable bytes[1..]; }\n",
+        |types|::TYPE_REFUSAL_BORROW_TARGET,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[18446744073709551616..]; }\n",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable workspace
+    );
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1.0f32..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1.5..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+}
+
 public machine test_integer_array_literals_check_each_receiving_element()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
@@ -610,5 +1277,135 @@ public machine test_integer_array_literals_check_each_receiving_element()
                 check(id > 0 && id <= typed.expr_types.length && typed.expr_types[id - 1] == element);
             }
         }
+    }
+}
+
+public machine test_shared_byte_view_selects_its_own_slice_domain()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let source: @[u8] = "domain [u16]::Visible; domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Visible; }";
+    let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, @mutable workspace);
+    check(result in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(workspace.resolved.domain_count == 2 && !workspace.resolved.domains[0].byte_slice && workspace.resolved.domains[1].byte_slice);
+    let domain: u32 = workspace.resolved.domains[1].symbol;
+    check(domain != 0 && bound(@workspace.resolved.type_syms[..], domain, workspace.parsed.roots.tables.type_references.count));
+
+    refused("domain [u16]::Visible; data Message<'a> { text: @'a[u8] in Visible; }", @mutable workspace);
+    refused("domain [u8; 2]::Visible; data Message<'a> { text: @'a[u8] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message { text: [u8] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message { text: @[u8] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Other; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a mutable [u8] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a[u16] in Visible; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a[u8] in Visible<3>; }", @mutable workspace);
+    refused("domain [u8]::Visible; data Message<'a> { text: @'a[u8<u64>] in Visible; }", @mutable workspace);
+
+    machine bound(
+        symbols: @[u32],
+        domain: u32,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > symbols.length -> false,
+            symbols[remaining - 1] == domain -> true,
+            _ -> bound(symbols, domain, remaining - 1)
+        }
+    }
+
+    machine refused(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        check(result in |envelope|::ParseResolveAndTypeResult::ResolveRefused)
+    }
+}
+
+public machine test_ranking_does_not_end_machine_typing()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let ranked: @[u8] = "boundary trait Host { machine read(n: u64) -> u64 reaches none; } machine fetch(n: u64) -> u64 requires n > 0 terminates by n reaches Host { Host::read(n) }";
+    check(|envelope|::parse_resolve_and_type_text(ranked, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(workspace.typed.boundary_count == 1);
+    check(|types|::applied_boundary_signature(@workspace.typed, 1) != |types|::TYPE_NONE);
+
+    let nested: @[u8] = "boundary trait Host { machine read(n: u64) -> u64 reaches none; } machine outer() { machine fetch(n: u64) -> u64 terminates by n reaches Host { Host::read(n, n) } }";
+    check(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH);
+
+    let contract: @[u8] = "machine invalid(n: u64) requires n terminates by n {}";
+    check(|envelope|::parse_resolve_and_type_text(contract, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
+}
+
+public trait StoredApplicationTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_unread_payload_types_follow_each_stored_application()
+    satisfies StoredApplicationTests::run
+    crashes? Trap
+{
+    // The array elements are the only uses. Their sum declaration and
+    // its type arguments are on the following page.
+    let bytes: @[u8] = "data Policies { arm: [CpuFeatureSetting<Arm>; 2]; x86: [CpuFeatureSetting<X86>; 3]; }data CpuFeatureSetting<Extension> { case Unset; case Set(feature: Extension, policy: Policy); } data Policy { case Runtime; case Disabled; } data Arm { case First; } data X86 { case Second; }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 85), file(1, 85, 191)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..85],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+
+    let policies: u32 = bindings[0].root_syms[0];
+    let arm_field: u32 = |side|::find_child_by_decl_and_kind(@symbols, policies, 0, |side|::KIND_FIELD);
+    let x86_field: u32 = |side|::find_child_by_decl_and_kind(@symbols, policies, 1, |side|::KIND_FIELD);
+    let arm: u32 = |types|::type_data_a(@typed.pool, declared(@typed, arm_field));
+    let x86: u32 = |types|::type_data_a(@typed.pool, declared(@typed, x86_field));
+    let setting: u32 = bindings[1].root_syms[0];
+    let selected: u32 = |side|::find_child_by_decl_and_kind(@symbols, setting, 1, |side|::KIND_VARIANT);
+    let feature: u32 = |side|::find_child_by_decl_and_kind(@symbols, selected, 0, |side|::KIND_FIELD);
+    let policy: u32 = |side|::find_child_by_decl_and_kind(@symbols, selected, 1, |side|::KIND_FIELD);
+    check(arm != x86 && arm != 0 && x86 != 0);
+    check(|types|::applied_field_type(@typed, arm, feature) == declared(@typed, bindings[1].root_syms[2]));
+    check(|types|::applied_field_type(@typed, x86, feature) == declared(@typed, bindings[1].root_syms[3]));
+    check(|types|::applied_field_type(@typed, arm, policy) == declared(@typed, bindings[1].root_syms[1]));
+    check(|types|::applied_field_type(@typed, x86, policy) == declared(@typed, bindings[1].root_syms[1]));
+    check(|types|::applied_field_type(@typed, arm, x86_field) == |types|::TYPE_NONE);
+    typed.field_application_count = 0;
+    check(|types|::applied_field_type(@typed, arm, feature) == |types|::TYPE_NONE);
+
+    machine declared(
+        typed: @|types|::TypedSyntaxSideTable,
+        symbol: u32
+    ) -> u32
+        crashes? Trap
+    {
+        check(symbol > 0 && (symbol as u64) <= typed.sym_types.length);
+        let result: u32 = typed.sym_types[(symbol - 1) as u64];
+        check(result != |types|::TYPE_NONE);
+        result
     }
 }

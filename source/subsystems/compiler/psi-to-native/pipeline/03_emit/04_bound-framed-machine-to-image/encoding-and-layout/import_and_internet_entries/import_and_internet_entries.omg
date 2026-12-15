@@ -99,11 +99,12 @@ machine empty_body(
 }
 
 machine write_u32_le(
-    out: @mutable [u8; 32],
+    out: @mutable [u8],
     offset: u64,
     word: u32
 )
-    requires offset <= 28u64
+    requires out.length >= 4u64
+    requires offset <= out.length - 4u64
 {
     out[offset] = (word & 0xffu32) as u8;
     out[offset + 1u64] = ((word >> 8u32) & 0xffu32) as u8;
@@ -150,9 +151,9 @@ public machine encode_import_template(
         },
         2u8 -> {
             mutable b: [u8; 32];
-            write_u32_le(@mutable b, 0u64, 0x90000010u32);
-            write_u32_le(@mutable b, 4u64, 0xf9400210u32);
-            write_u32_le(@mutable b, 8u64, 0xd61f0200u32);
+            write_u32_le(@mutable b[..], 0u64, 0x90000010u32);
+            write_u32_le(@mutable b[..], 4u64, 0xf9400210u32);
+            write_u32_le(@mutable b[..], 8u64, 0xd61f0200u32);
             mutable ops: [ImportOperand; 4] = [
                 empty_operand(),
                 empty_operand(),
@@ -260,10 +261,10 @@ public machine encode_import_template(
         },
         4u8 -> {
             mutable b: [u8; 32];
-            write_u32_le(@mutable b, 0u64, 0x90000010u32);
-            write_u32_le(@mutable b, 4u64, 0xf9400211u32);
-            write_u32_le(@mutable b, 8u64, 0x91000210u32);
-            write_u32_le(@mutable b, 12u64, 0xd61f0220u32);
+            write_u32_le(@mutable b[..], 0u64, 0x90000010u32);
+            write_u32_le(@mutable b[..], 4u64, 0xf9400211u32);
+            write_u32_le(@mutable b[..], 8u64, 0x91000210u32);
+            write_u32_le(@mutable b[..], 12u64, 0xd61f0220u32);
             mutable ops: [ImportOperand; 4] = [
                 empty_operand(),
                 empty_operand(),
@@ -289,14 +290,14 @@ public machine encode_import_template(
                 target: OP_TARGET_BINDING_SLOT
             };
             mutable rb: [u8; 32];
-            write_u32_le(@mutable rb, 0u64, 0xa9bf7bf0u32);
-            write_u32_le(@mutable rb, 4u64, 0x90000010u32);
-            write_u32_le(@mutable rb, 8u64, 0xf9400211u32);
-            write_u32_le(@mutable rb, 12u64, 0x91000210u32);
-            write_u32_le(@mutable rb, 16u64, 0xd61f0220u32);
-            write_u32_le(@mutable rb, 20u64, 0xd503201fu32);
-            write_u32_le(@mutable rb, 24u64, 0xd503201fu32);
-            write_u32_le(@mutable rb, 28u64, 0xd503201fu32);
+            write_u32_le(@mutable rb[..], 0u64, 0xa9bf7bf0u32);
+            write_u32_le(@mutable rb[..], 4u64, 0x90000010u32);
+            write_u32_le(@mutable rb[..], 8u64, 0xf9400211u32);
+            write_u32_le(@mutable rb[..], 12u64, 0x91000210u32);
+            write_u32_le(@mutable rb[..], 16u64, 0xd61f0220u32);
+            write_u32_le(@mutable rb[..], 20u64, 0xd503201fu32);
+            write_u32_le(@mutable rb[..], 24u64, 0xd503201fu32);
+            write_u32_le(@mutable rb[..], 28u64, 0xd503201fu32);
             mutable rops: [ImportOperand; 4] = [
                 empty_operand(),
                 empty_operand(),
@@ -355,8 +356,7 @@ machine aux_push_byte(
     v: u8
 ) {
     match out.status != STATUS_OK {
-        true -> {
-        },
+        true -> {},
         false ->
             match out.len >= 256u64 {
                 true -> {
@@ -371,47 +371,63 @@ machine aux_push_byte(
     }
 }
 
+machine aux_clear_bools_loop(
+    out: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= out.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            out[idx] = false;
+            aux_clear_bools_loop(out, idx + 1u64, count)
+        }
+    }
+}
+
 machine aux_copy_bytes_loop(
     out: @mutable AuxExportCode,
-    raw: [u8; 8],
+    raw: @[u8],
     idx: u64,
-    remaining: u64
+    count: u64
 )
-    requires idx <= 8u64
-    requires remaining <= 8u64
-    requires idx + remaining <= 8u64
-    terminates by remaining
+    requires idx <= count
+    requires count <= raw.length
+    terminates by count - idx
 {
-    match remaining == 0u64 {
+    match idx < count {
+        false -> {},
         true -> {
-        },
-        false -> {
             aux_push_byte(out, raw[idx]);
-            aux_copy_bytes_loop(out, raw, idx + 1u64, remaining - 1u64)
+            aux_copy_bytes_loop(out, raw, idx + 1u64, count)
         }
     }
 }
 
 machine aux_emit_steps_loop(
     out: @mutable AuxExportCode,
-    steps: [AuxStep; 16],
+    steps: @[AuxStep],
     idx: u64,
-    remaining: u64,
-    label_set: @mutable [bool; 4],
-    label_pos: @mutable [u64; 4],
-    fixup_field: @mutable [u64; 8],
-    fixup_target: @mutable [u64; 8],
+    count: u64,
+    label_set: @mutable [bool],
+    label_pos: @mutable [u64],
+    fixup_field: @mutable [u64],
+    fixup_target: @mutable [u64],
     fixup_count: @mutable u64
 )
-    requires idx <= 16u64
-    requires remaining <= 16u64
-    requires idx + remaining <= 16u64
-    terminates by remaining
+    requires idx <= count
+    requires count <= steps.length
+    requires label_set.length == label_pos.length
+    requires fixup_field.length == fixup_target.length
+    terminates by count - idx
 {
-    match remaining == 0u64 || out.status != STATUS_OK {
+    match idx < count && out.status == STATUS_OK {
+        false -> {},
         true -> {
-        },
-        false -> {
             let s: AuxStep = steps[idx];
             match s.kind {
                 0u8 ->
@@ -419,10 +435,10 @@ machine aux_emit_steps_loop(
                         true -> {
                             out.status = STATUS_OVERFLOW;
                         },
-                        false -> aux_copy_bytes_loop(out, s.raw_bytes, 0u64, s.raw_len)
+                        false -> aux_copy_bytes_loop(out, @s.raw_bytes[..], 0u64, s.raw_len)
                     },
                 1u8 ->
-                    match s.label_or_target >= 4u64 {
+                    match s.label_or_target >= label_set.length {
                         true -> {
                             out.status = STATUS_LABEL_OUT_OF_RANGE;
                         },
@@ -438,22 +454,54 @@ machine aux_emit_steps_loop(
                             }
                     },
                 2u8 -> {
-                    let opcode: u8 = match s.condition {
-                        1u8 -> 0x73u8,
-                        2u8 -> 0x75u8,
-                        _ -> 0xebu8
-                    };
-                    aux_push_byte(out, opcode);
-                    let fc: u64 = $fixup_count;
-                    match fc >= 8u64 {
-                        true -> {
-                            out.status = STATUS_OVERFLOW;
+                    match s.condition {
+                        0u8 -> {
+                            aux_push_byte(out, 0xebu8);
+                            let fc: u64 = $fixup_count;
+                            match fc >= fixup_field.length {
+                                true -> {
+                                    out.status = STATUS_OVERFLOW;
+                                },
+                                false -> {
+                                    fixup_field[fc] = out.len;
+                                    fixup_target[fc] = s.label_or_target;
+                                    $fixup_count = fc + 1u64;
+                                    aux_push_byte(out, 0u8);
+                                }
+                            }
                         },
-                        false -> {
-                            fixup_field[fc] = out.len;
-                            fixup_target[fc] = s.label_or_target;
-                            $fixup_count = fc + 1u64;
-                            aux_push_byte(out, 0u8);
+                        1u8 -> {
+                            aux_push_byte(out, 0x73u8);
+                            let fc: u64 = $fixup_count;
+                            match fc >= fixup_field.length {
+                                true -> {
+                                    out.status = STATUS_OVERFLOW;
+                                },
+                                false -> {
+                                    fixup_field[fc] = out.len;
+                                    fixup_target[fc] = s.label_or_target;
+                                    $fixup_count = fc + 1u64;
+                                    aux_push_byte(out, 0u8);
+                                }
+                            }
+                        },
+                        2u8 -> {
+                            aux_push_byte(out, 0x75u8);
+                            let fc: u64 = $fixup_count;
+                            match fc >= fixup_field.length {
+                                true -> {
+                                    out.status = STATUS_OVERFLOW;
+                                },
+                                false -> {
+                                    fixup_field[fc] = out.len;
+                                    fixup_target[fc] = s.label_or_target;
+                                    $fixup_count = fc + 1u64;
+                                    aux_push_byte(out, 0u8);
+                                }
+                            }
+                        },
+                        _ -> {
+                            out.status = STATUS_INVALID_RECIPE;
                         }
                     }
                 },
@@ -461,38 +509,38 @@ machine aux_emit_steps_loop(
                     out.status = STATUS_INVALID_RECIPE;
                 }
             };
-            aux_emit_steps_loop(out, steps, idx + 1u64, remaining - 1u64, label_set, label_pos, fixup_field, fixup_target, fixup_count)
+            aux_emit_steps_loop(out, steps, idx + 1u64, count, label_set, label_pos, fixup_field, fixup_target, fixup_count)
         }
     }
 }
 
 machine aux_patch_fixups_loop(
     out: @mutable AuxExportCode,
-    label_set: [bool; 4],
-    label_pos: [u64; 4],
-    fixup_field: [u64; 8],
-    fixup_target: [u64; 8],
+    label_set: @[bool],
+    label_pos: @[u64],
+    fixup_field: @[u64],
+    fixup_target: @[u64],
     idx: u64,
-    remaining: u64
+    count: u64
 )
-    requires idx <= 8u64
-    requires remaining <= 8u64
-    requires idx + remaining <= 8u64
-    terminates by remaining
+    requires label_set.length == label_pos.length
+    requires fixup_field.length == fixup_target.length
+    requires idx <= count
+    requires count <= fixup_field.length
+    terminates by count - idx
 {
-    match remaining == 0u64 || out.status != STATUS_OK {
+    match idx < count && out.status == STATUS_OK {
+        false -> {},
         true -> {
-        },
-        false -> {
             let field: u64 = fixup_field[idx];
             let lbl: u64 = fixup_target[idx];
-            match lbl >= 4u64 || !label_set[lbl] {
+            match lbl >= label_set.length || !label_set[lbl] {
                 true -> {
                     out.status = STATUS_MISSING_LABEL;
                 },
                 false -> {
                     let target: u64 = label_pos[lbl];
-                    match field >= 256u64 || target > 256u64 {
+                    match out.len > 256u64 || field >= out.len || target > out.len {
                         true -> {
                             out.status = STATUS_BRANCH_OUT_OF_RANGE;
                         },
@@ -500,7 +548,7 @@ machine aux_patch_fixups_loop(
                             let next_pc: u64 = field + 1u64;
                             match target >= next_pc {
                                 true -> {
-                                    let fwd: u64 = target -next_pc;
+                                    let fwd: u64 = target - next_pc;
                                     match fwd > 127u64 {
                                         true -> {
                                             out.status = STATUS_BRANCH_OUT_OF_RANGE;
@@ -527,92 +575,135 @@ machine aux_patch_fixups_loop(
                     }
                 }
             };
-            aux_patch_fixups_loop(out, label_set, label_pos, fixup_field, fixup_target, idx + 1u64, remaining - 1u64)
+            aux_patch_fixups_loop(out, label_set, label_pos, fixup_field, fixup_target, idx + 1u64, count)
         }
     }
 }
 
-public machine encode_windows_internet_steps(
-    steps: [AuxStep; 16],
-    count: u64
+public machine encode_windows_internet_steps_with_scratch(
+    steps: @[AuxStep],
+    count: u64,
+    label_set: @mutable [bool],
+    label_pos: @mutable [u64],
+    fixup_field: @mutable [u64],
+    fixup_target: @mutable [u64]
 ) -> AuxExportCode
-    requires count <= 16u64
+    requires count <= steps.length
+    requires label_set.length == label_pos.length
+    requires fixup_field.length == fixup_target.length
 {
     let zero_bytes: [u8; 256];
     mutable out: AuxExportCode = AuxExportCode { status: STATUS_OK, bytes: zero_bytes, len: 0u64 };
-    mutable label_set: [bool; 4];
-    mutable label_pos: [u64; 4];
-    mutable fixup_field: [u64; 8];
-    mutable fixup_target: [u64; 8];
+    let label_cap: u64 = label_set.length;
+    aux_clear_bools_loop(label_set, 0u64, label_cap);
     mutable fixup_count: u64 = 0u64;
     aux_emit_steps_loop(
         @mutable out,
         steps,
         0u64,
         count,
-        @mutable label_set,
-        @mutable label_pos,
-        @mutable fixup_field,
-        @mutable fixup_target,
+        label_set,
+        label_pos,
+        fixup_field,
+        fixup_target,
         @mutable fixup_count
     );
-    match out.status == STATUS_OK && fixup_count <= 8u64 {
+    match out.status == STATUS_OK && fixup_count <= fixup_field.length {
         true -> aux_patch_fixups_loop(@mutable out, label_set, label_pos, fixup_field, fixup_target, 0u64, fixup_count),
-        false -> {
-        }
+        false -> {}
     };
     out
+}
+
+public machine encode_windows_internet_steps(
+    steps: @[AuxStep],
+    count: u64
+) -> AuxExportCode
+    requires count <= steps.length
+{
+    mutable label_set: [bool; 4];
+    mutable label_pos: [u64; 4];
+    mutable fixup_field: [u64; 8];
+    mutable fixup_target: [u64; 8];
+    encode_windows_internet_steps_with_scratch(
+        steps,
+        count,
+        @mutable label_set[..],
+        @mutable label_pos[..],
+        @mutable fixup_field[..],
+        @mutable fixup_target[..]
+    )
 }
 
 // 1:1 port of `hosted_entry.rs` failure-branch patcher for x86_64 rel32 and AArch64 imm26.
 public machine patch_hosted_failure_branch(
     arch: u8,
-    bytes: @mutable [u8; 256],
+    bytes: @mutable [u8],
     offset: u64,
     target: u64
 ) -> u8 {
-    match offset > 252u64 || target > 256u64 {
+    match bytes.length < 4u64 || offset > bytes.length - 4u64 || target > bytes.length {
         true -> STATUS_BRANCH_OUT_OF_RANGE,
         false ->
             match arch == ARCH_X86_64 {
                 true -> {
                     let next_pc: u64 = offset + 4u64;
-                    let delta: u32 = match target >= next_pc {
-                        true -> (target -next_pc) as u32,
+                    match target >= next_pc {
+                        true -> {
+                            let diff: u64 = target - next_pc;
+                            match diff > 0x7fffffffu64 {
+                                true -> STATUS_BRANCH_OUT_OF_RANGE,
+                                false -> {
+                                    write_u32_le(bytes, offset, diff as u32);
+                                    STATUS_OK
+                                }
+                            }
+                        },
                         false -> {
                             let diff: u64 = next_pc - target;
-                            ((0x100000000u64 - diff) & 0xffffffffu64) as u32
-                        }
-                    };
-                    bytes[offset] = (delta & 0xffu32) as u8;
-                    bytes[offset + 1u64] = ((delta >> 8u32) & 0xffu32) as u8;
-                    bytes[offset + 2u64] = ((delta >> 16u32) & 0xffu32) as u8;
-                    bytes[offset + 3u64] = ((delta >> 24u32) & 0xffu32) as u8;
-                    STATUS_OK
-                },
-                false -> {
-                    let is_fwd: bool = target >= offset;
-                    let abs_delta: u64 = match is_fwd {
-                        true -> target -offset,
-                        false -> offset - target
-                    };
-                    match (abs_delta & 3u64) != 0u64 {
-                        true -> STATUS_UNALIGNED_BRANCH,
-                        false -> {
-                            let words_delta: u64 = abs_delta >> 2u64;
-                            let imm26: u32 = match is_fwd {
-                                true -> (words_delta & 0x03ffffffu64) as u32,
-                                false -> ((0x04000000u64 - (words_delta & 0x03ffffffu64)) & 0x03ffffffu64) as u32
-                            };
-                            let branch: u32 = 0x14000000u32 | imm26;
-                            bytes[offset] = (branch & 0xffu32) as u8;
-                            bytes[offset + 1u64] = ((branch >> 8u32) & 0xffu32) as u8;
-                            bytes[offset + 2u64] = ((branch >> 16u32) & 0xffu32) as u8;
-                            bytes[offset + 3u64] = ((branch >> 24u32) & 0xffu32) as u8;
-                            STATUS_OK
+                            match diff > 0x80000000u64 {
+                                true -> STATUS_BRANCH_OUT_OF_RANGE,
+                                false -> {
+                                    let delta: u32 = ((0x100000000u64 - diff) & 0xffffffffu64) as u32;
+                                    write_u32_le(bytes, offset, delta);
+                                    STATUS_OK
+                                }
+                            }
                         }
                     }
-                }
+                },
+                false ->
+                    match arch == ARCH_AARCH64 {
+                        false -> STATUS_INVALID_RECIPE,
+                        true ->
+                            match ((offset | target) & 3u64) != 0u64 {
+                                true -> STATUS_UNALIGNED_BRANCH,
+                                false -> {
+                                    let is_fwd: bool = target >= offset;
+                                    let abs_delta: u64 = match is_fwd {
+                                        true -> target - offset,
+                                        false -> offset - target
+                                    };
+                                    let words_delta: u64 = abs_delta >> 2u64;
+                                    let out_of_range: bool = match is_fwd {
+                                        true -> words_delta > 0x01ffffffu64,
+                                        false -> words_delta > 0x02000000u64
+                                    };
+                                    match out_of_range {
+                                        true -> STATUS_BRANCH_OUT_OF_RANGE,
+                                        false -> {
+                                            let imm26: u32 = match is_fwd {
+                                                true -> (words_delta & 0x03ffffffu64) as u32,
+                                                false -> ((0x04000000u64 - (words_delta & 0x03ffffffu64)) & 0x03ffffffu64) as u32
+                                            };
+                                            let branch: u32 = 0x14000000u32 | imm26;
+                                            write_u32_le(bytes, offset, branch);
+                                            STATUS_OK
+                                        }
+                                    }
+                                }
+                            }
+                    }
             }
     }
 }

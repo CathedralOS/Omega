@@ -66,36 +66,36 @@ fn merge_sorted_runs(by_instance: &mut [usize], older_len: usize, rows: &[Machin
     if newer_len <= 32 {
         let mut stack = [0usize; 32];
         stack[..newer_len].copy_from_slice(&by_instance[older_len..]);
-        merge_sorted_runs_rtl(by_instance, older_len, &stack[..newer_len], rows);
+        merge_runs_from_end(by_instance, older_len, &stack[..newer_len], rows);
     } else {
         let right = by_instance[older_len..].to_vec();
-        merge_sorted_runs_rtl(by_instance, older_len, &right, rows);
+        merge_runs_from_end(by_instance, older_len, &right, rows);
     }
 }
 
-fn merge_sorted_runs_rtl(
+fn merge_runs_from_end(
     by_instance: &mut [usize],
-    mut left_rem: usize,
+    mut left_remaining: usize,
     right: &[usize],
     rows: &[MachineSpecialization],
 ) {
     let key = |row: usize| instance_order(rows[row].instance);
-    let mut right_rem = right.len();
-    let mut dst = by_instance.len();
-    while right_rem > 0 {
-        if left_rem == 0 {
-            by_instance[..right_rem].copy_from_slice(&right[..right_rem]);
+    let mut right_remaining = right.len();
+    let mut destination = by_instance.len();
+    while right_remaining > 0 {
+        if left_remaining == 0 {
+            by_instance[..right_remaining].copy_from_slice(&right[..right_remaining]);
             break;
         }
-        dst -= 1;
-        let left_row = by_instance[left_rem - 1];
-        let right_row = right[right_rem - 1];
+        destination -= 1;
+        let left_row = by_instance[left_remaining - 1];
+        let right_row = right[right_remaining - 1];
         if key(left_row) <= key(right_row) {
-            right_rem -= 1;
-            by_instance[dst] = right_row;
+            right_remaining -= 1;
+            by_instance[destination] = right_row;
         } else {
-            left_rem -= 1;
-            by_instance[dst] = left_row;
+            left_remaining -= 1;
+            by_instance[destination] = left_row;
         }
     }
 }
@@ -120,14 +120,15 @@ impl MachineSpecializations {
             self.runs.push(self.rows.len());
         }
         let rows = &self.rows;
-        // Stable, so equal instances keep row order.
+        // Row position breaks ties, so rebuilding after edits needs no
+        // temporary storage for a stable sort.
         if self.by_instance.len() > 1
             && !self
                 .by_instance
                 .is_sorted_by_key(|&row| instance_order(rows[row].instance))
         {
             self.by_instance
-                .sort_by_key(|&row| instance_order(rows[row].instance));
+                .sort_unstable_by_key(|&row| (instance_order(rows[row].instance), row));
         }
     }
 
@@ -324,6 +325,40 @@ mod tests {
         for instance in 0..200 {
             assert_eq!(templates(&table, instance), templates(&rebuilt, instance));
         }
+    }
+
+    #[test]
+    fn sparse_duplicates_keep_recording_order_across_run_merges_and_reindexing() {
+        let mut table = MachineSpecializations::default();
+        let repeated = SymbolHandle::from_parts(u32::MAX, 7);
+        for position in 0..131u32 {
+            let instance = match position {
+                0 | 64 | 129 | 130 => repeated,
+                128 => SymbolHandle::from_parts(u32::MAX, 8),
+                _ => SymbolHandle::from_parts(131 - position, 1),
+            };
+            table.push(MachineSpecialization {
+                instance,
+                ..receipt(0, position + 1)
+            });
+        }
+        let check = |table: &MachineSpecializations| {
+            let positions = table
+                .for_instance_rows(repeated)
+                .map(|(position, _)| position);
+            assert!(positions.eq([0, 64, 129, 130]));
+            assert_eq!(
+                table
+                    .for_instance(SymbolHandle::from_parts(u32::MAX, 8))
+                    .count(),
+                1
+            );
+        };
+        check(&table);
+        table.reindex();
+        check(&table);
+        table.push(receipt(1, 132));
+        check(&table);
     }
 
     #[test]

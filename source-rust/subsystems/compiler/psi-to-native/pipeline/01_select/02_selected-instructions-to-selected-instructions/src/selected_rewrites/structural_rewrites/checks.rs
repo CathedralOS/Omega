@@ -10,7 +10,23 @@ impl StructuralRewrite {
         output: &SelectedInstructionPlan,
     ) -> Result<(), StructuralRewriteValidationError> {
         let optimization = self.optimization();
-        if !Arc::ptr_eq(&input.contracts, &output.contracts) && input.contracts != output.contracts
+        // Only unchanged bodies can retain their register-indexed facts. Check
+        // the complete expected contracts, including all unrelated metadata.
+        let retained = input
+            .contracts
+            .all_selected_value_ranges()
+            .iter()
+            .filter(|(machine, _)| {
+                input
+                    .function(*machine)
+                    .is_some_and(|before| output.function(*machine) == Some(before))
+            })
+            .cloned()
+            .collect();
+        let expected = (*input.contracts)
+            .clone()
+            .with_selected_value_ranges(retained);
+        if expected != *output.contracts
             || input.psi != output.psi
             || input.work_schedule != output.work_schedule
             || input.target != output.target

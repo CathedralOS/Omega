@@ -1,3 +1,4 @@
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use source_to_psi_envelope.omg as envelope;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -58,7 +59,7 @@ machine calls(
                         let declaration: u32 = workspace.resolved.symbol_decl_index[selected - 1];
                         let result_type: u32 = workspace.typed.expr_types[slot];
                         check((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::TYPE_BOOL && declaration == bool_index));
-                        let spec: u64 = workspace.prepared.call_spec_ids[slot] as u64;
+                        let spec: u64 = |prepared|::machine_spec(workspace.prepared.calls[slot]) as u64;
                         match spec > 0 && spec <= |prepared|::MAX_SPECS {
                             true -> check((workspace.prepared.specs.template_sym[spec - 1] as u64) == selected),
                             false -> {
@@ -85,6 +86,184 @@ machine refused(
     mutable workspace: |envelope|::Stage04Workspace;
     check(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
     check(workspace.typed.refusal.kind == kind);
+}
+
+public machine test_structural_case_membership_preserves_the_subject_path()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Status { case Pending; case Ready; } data Item { id: u64; status: Status; } machine main(item: @Item) -> bool { item.status in Status::Ready }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_op_count == 1 && publication.input.structural_case_count == 2);
+    check(publication.input.struct_ops[0].op_tag == 66u8);
+    check(publication.input.struct_ops[0].id_a == publication.input.structural_params[0].place_id);
+    check(publication.input.struct_ops[0].id_b == publication.input.structural_cases[1].id);
+    check(publication.input.struct_ops[0].count_a == 1 && publication.input.path_segs[0].field_index == 1);
+}
+
+public machine test_borrowed_direct_call_captures_shared_byte_fields_and_literals()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Options<'s> { enabled: bool; alias: @'s[u8]; } machine use_bytes(x: @[u8]) {} machine main(options: @Options) { use_bytes(options.alias); use_bytes(\"test\"); }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_arg_count == 2 && publication.input.struct_op_result_count == 1);
+    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+    check(publication.input.struct_args[0].seg_count == 0 && publication.input.struct_args[1].seg_count == 0);
+    check(publication.input.struct_args[0].access == publication.input.struct_args[1].access);
+    check(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
+    check(publication.input.path_seg_count == 1 && publication.input.path_segs[0].field_index == 1);
+}
+
+public machine test_borrowed_direct_call_preserves_nested_fields()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Leaf { code: u64; } data Branch { leaf: Leaf; } data Tree { branch: Branch; } machine read(value: @Leaf) -> u64 { value.code } machine main(tree: @Tree) -> u64 { read(@tree.branch.leaf) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(result.machine_count == 2 && result.entry_machine_id == 2);
+    check(publication.input.struct_arg_count == 1 && publication.input.path_seg_count == 2);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
+    check(publication.input.struct_args[0].first_seg == 0 && publication.input.struct_args[0].seg_count == 2);
+    check(publication.input.path_segs[0].u64_a == 3 && publication.input.path_segs[1].u64_a == 2);
+}
+
+public machine test_affine_record_arguments_settle_the_unmoved_siblings()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Ticket { code: u64; } data Bundle { left: Ticket; middle: Ticket; right: Ticket; } machine read(t: Ticket, sibling: @Ticket) -> u64 { t.code } machine main(b: Bundle) -> u64 { read(b.middle, @b.right) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_op_result_count == 1 && publication.input.cleanup_action_count == 2);
+    check(publication.input.struct_args[0].seg_count == 1 && publication.input.struct_args[1].seg_count == 0);
+    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
+    check(publication.input.cleanup_actions[0].place_id == publication.input.struct_args[0].place_id);
+    check(publication.input.cleanup_actions[1].place_id == publication.input.struct_args[0].place_id);
+    check(publication.input.path_segs[0].field_index == 1 && publication.input.path_segs[1].field_index == 2);
+    check(publication.input.path_segs[2].field_index == 2 && publication.input.path_segs[3].field_index == 0);
+}
+
+public machine test_affine_record_arguments_move_through_a_call()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Ticket { code: u64; } machine relay(t: Ticket) -> Ticket { t } machine read(t: Ticket) -> u64 { t.code } machine main() -> u64 { let t: Ticket = relay(Ticket { code: 17u64 }); read(t) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_arg_count == 2 && publication.input.struct_op_result_count == 2);
+    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
+}
+
+public machine test_owned_record_arguments_use_the_producing_places()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Counter [copy] { value: u64; } machine echo(c: Counter) -> Counter { c } machine read(c: Counter) -> u64 { c.value } machine main() -> u64 { let c: Counter = echo(Counter { value: 42u64 }); read(c) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(result.machine_count == 3 && result.entry_machine_id == 3);
+    check(publication.input.struct_arg_count == 2 && publication.input.arg_count == 0);
+    check(publication.input.struct_op_result_count == 2);
+    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
+    check(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
+}
+
+public machine test_structural_return_flows_through_a_local()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Counter { value: u64; } machine make(value: u64) -> Counter { Counter { value: value } } machine main() -> u64 { let c: Counter = make(42u64); c.value }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(result.machine_count == 2 && result.entry_machine_id == 2);
+    check(publication.input.machines[0].result_structural_type != 0 && publication.input.machines[0].block_ext_count == 1);
+    check(publication.input.arg_count == 1 && publication.input.struct_op_result_count == 2);
+    check(publication.input.struct_ops[2].id_a == publication.input.struct_op_results[1].place_id);
+}
+
+public machine test_borrowed_direct_call_roundtrips_the_caller_place()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine echo(view: @u64, value: u64) -> u64 { value } machine main(view: @u64) -> u64 { echo(view, 5u64) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(result.machine_count == 2 && result.entry_machine_id == 2);
+    check(publication.input.struct_arg_count == 1 && publication.input.arg_count == 1);
+    check(publication.input.structural_param_count == 2);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
+    check(publication.input.struct_args[0].place_id != publication.input.structural_params[0].place_id);
+    check(publication.input.struct_ops[0].id_a == 1 && publication.input.boundary_machine_count == 0);
 }
 
 public machine test_direct_overload_selection()
@@ -134,5 +313,227 @@ public machine test_direct_overload_refusals()
     refused(
         "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let choose: bool = true; let picked: u8 = choose(1u8); }\n",
         |types|::TYPE_REFUSAL_NOT_CALLABLE
+    );
+}
+
+public machine test_boundary_requirement_retains_its_argument_and_result()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let owner: u32 = |symbols|::find_child_by_name_and_kind(
+        @workspace.resolved,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@workspace.resolved.names, "Device"),
+        |symbols|::KIND_TRAIT
+    );
+    let requirement: u32 = |symbols|::find_child_by_decl_and_kind(@workspace.resolved, owner, 0, |symbols|::KIND_STATE);
+    let count: u64 = workspace.lowered.inst_count as u64;
+    check(requirement != 0 && count > 0 && count <= workspace.lowered.insts.length);
+    let call: |lowered|::LoweredInst = workspace.lowered.insts[count - 1];
+    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == 1 && workspace.typed.boundary_count == 1 && workspace.typed.boundary_applications[0].symbol == requirement
+        && call.imm_u64 == 1 && call.type_id == |types|::TYPE_U64);
+    check(workspace.lowered.machine_count == 1);
+}
+
+public machine test_boundary_calls_preserve_record_results_in_psi()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Ticket { code: u64; } boundary trait Device { machine issue(index: u64) -> Ticket reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { let t: Ticket = Device::issue(index); t.code }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.boundary_machine_count == 1 && publication.input.service_count == 1);
+    check(publication.input.struct_op_result_count == 1 && publication.input.struct_op_count == 2);
+    check(publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
+    check(publication.input.struct_op_results[0].place_id == publication.input.struct_ops[1].id_a);
+}
+
+public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Device { machine read(index: u64, value: @u64) -> u64 reaches none; } machine fetch(index: u64, value: @mutable u64) -> u64 reaches Device invokes Device { Device::read(index, value) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.boundary_machine_count == 1 && publication.input.service_count == 1);
+    check(publication.input.boundary_machines[0].scalar_param_count == 1 && publication.input.boundary_machines[0].struct_param_count == 1);
+    check(publication.input.args[0] == publication.input.params[0].value.id);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+    check(result.machine_count == 1 && result.entry_machine_id == 1);
+}
+
+public machine test_boundary_argument_lends_shared_access_only()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Reader { machine read(x: @u64) -> u64 reaches none; } machine fetch(x: @mutable u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    refused(
+        "boundary trait Writer { machine write(x: @mutable u64) -> u64 reaches none; } machine store(x: @u64) -> u64 reaches Writer invokes Writer { Writer::write(x) }",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_boundary_arguments_use_the_applied_signature()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine number(x: u64) -> u64 { Reader::<u64>::read(x) } machine flag(x: bool) -> bool { Reader::<bool>::read(x) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    check(workspace.typed.boundary_count == 2 && workspace.lowered.machine_count == 2);
+    let count: u64 = workspace.lowered.inst_count as u64;
+    check(count > 0 && count <= workspace.lowered.insts.length);
+    let call: |lowered|::LoweredInst = workspace.lowered.insts[count - 1];
+    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == 2 && call.type_id == |types|::TYPE_BOOL);
+    refused(
+        "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine flag(x: u64) -> bool { Reader::<bool>::read(x) }",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_boundary_receiver_in_a_closed_caller()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    // No direct application can seed the concrete receiver in the type pool.
+    let source: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: u64) -> u64 { relay::<u64>(x) }";
+    let boxed: @[u8] = "data Box<T> { value: T; } boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: Box<u64>) -> Box<u64> { relay::<Box<u64>>(x) }";
+    let direct: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: @u64) -> @u64 { Reader::<@u64>::read(x) }";
+    let borrowed: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: @u64) -> @u64 { relay::<@u64>(x) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    verify(source, |types|::TY_KIND_INT, @mutable workspace);
+    verify(boxed, |types|::TY_KIND_GENERIC_INSTANCE, @mutable workspace);
+    check(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT);
+    check(|envelope|::parse_through_check_text(direct, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    machine verify(
+        source: @[u8],
+        kind: u8,
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        check(workspace.typed.boundary_count == 2 && workspace.lowered.machine_count == 2);
+        check(workspace.prepared.closed_count == 1);
+        let target: |prepared|::CallTarget = workspace.prepared.closed_calls[0].target;
+        match target {
+            |prepared|::CallTarget::Boundary { application } -> {
+                let id: u64 = application as u64;
+                let receiver: u32 = match id > 0 && id <= |types|::MAX_TYPES {
+                    true -> workspace.typed.boundary_applications[id - 1].receiver,
+                    false -> {
+                        crash Trap;
+                    }
+                };
+                let argument: u32 = argument_of(@workspace.typed.pool, receiver);
+                check(|types|::type_kind(@workspace.typed.pool, argument) == kind);
+                let scalar: u32 = match kind == |types|::TY_KIND_GENERIC_INSTANCE {
+                    true -> argument_of(@workspace.typed.pool, argument),
+                    false -> argument
+                };
+                check(scalar == |types|::TYPE_U64);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+
+    machine argument_of(
+        pool: @|types|::TypePool,
+        receiver: u32
+    ) -> u32
+        crashes? Trap
+    {
+        let first: u64 = |types|::type_data_b(pool, receiver) as u64;
+        transition |types|::type_data_c(pool, receiver) == 1 && first < |types|::MAX_TYPE_ARGS && first < (pool.args_count as u64) {
+            true -> pool.args[first],
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+}
+
+public machine test_boundary_waiting_contracts()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends? blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? blocks? { suspends? blocks? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks { blocks Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks? { blocks? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? { Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends? blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? blocks? { blocks? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks? { blocks Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends?; } machine fetch(index: u64) -> u64 reaches Device invokes Device { suspends? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+}
+
+public machine test_qualified_direct_overload_selection()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    calls(
+        "machine N::choose(x:u8) -> u8 { x } machine N::choose(x:bool) -> bool { x } machine main() { let a:bool = N::choose(true); let b:u8 = N::choose(2u8); }",
+        2,
+        0,
+        1
+    );
+    refused(
+        "machine N::choose(x:u8) -> u8 { x } machine N::choose(x:bool) -> bool { x } machine main() { let a:bool = N::choose(2u16); }",
+        |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
     );
 }

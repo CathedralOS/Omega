@@ -1,4 +1,23 @@
-# Bootstrap by language
+# Building Omega from the seed
+
+Follow the program each stage can build or run.
+
+[Alpha VM](alpha/) → [Beta assembler](beta/) → [Gamma](gamma/) → [Delta](delta/) → [Epsilon](epsilon/) → [Omega bootstrap compiler](omega/) → [Omega CLI](../source/application/)
+
+**The last step is open.** The bootstrap compiler can compile a subset of
+Omega. The regular CLI can compile [standalone scalar programs for Alpha](../source/subsystems/compiler/psi-to-alpha/README.md)
+through its shared frontend and Psi pipeline. Building the CLI itself for
+Alpha remains open.
+
+| Start here | Follow |
+| --- | --- |
+| Trace a language | Open its folder, then choose its interpreter or compiler. |
+| Inspect the trusted inputs | [Alpha semantics](alpha/SEMANTICS.md) and [Beta tape audit](beta/AUDIT.md) |
+| Run a check | [Bootstrap tests](../tests/bootstrap/README.md) and [artifact checks](../tools/bootstrap/README.md) |
+| Verify a claim | [Contract](CONTRACT.md), [tested routes](../wiki/development/bootstrap/README.md) and [open work](../TASKS_BOOTSTRAP.md) |
+| Change a stage | [Design and retention criteria](MINIMIZATION.md) |
+
+## Execution choices
 
 Every tested route starts with the [Alpha VM](alpha/README.md) and the
 separately admitted [Beta compiler tape](beta/AUDIT.md). Beta reproduces its
@@ -19,9 +38,3 @@ Each row describes the **program being run**. The compiler's own host is a
 separate choice. For example, a Gamma compiler running on Linux can emit Alpha
 tape. A language's directory holds its implementations once, including those
 shared by multiple outcomes.
-
-The next rung is [Omega](omega/README.md). The bootstrap compiler must build the Omega compiler from source. The resulting
-Omega compiler must then reproduce itself. Full
-self-construction remains open. [Construction contract](CONTRACT.md) · [Bootstrap mandate](MINIMIZATION.md)
-
-The [Linux cold-build harness](../tests/bootstrap/linux_x86_64/README.md) drives the seed and compilers on Linux x86-64. The [tested routes](../wiki/development/bootstrap/README.md) record which combinations have run.

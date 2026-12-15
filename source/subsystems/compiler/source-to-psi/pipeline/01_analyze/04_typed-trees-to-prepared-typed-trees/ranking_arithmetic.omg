@@ -1,0 +1,191 @@
+// closed_numeric.rs::evaluate_anonymous_value and
+// read/typing/types/literals.rs::evaluated_anonymous_integer.
+// Keep exact values only along the active path. Only the completed
+// integer belongs on the prepared page, even under an explicit cast.
+use {omega_bignum}/bignum.omg as bn;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/relocation.omg as rel;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+
+data Frame [copy] {
+    site: |rel|::PageHandle;
+    operator: |exprs|::BinaryOperator;
+    right: |rel|::PageHandle;
+    left: |bn|::BigRational;
+}
+
+data Walk {
+    frames: [Frame; 512];
+    depth: u64;
+    current: |rel|::PageHandle;
+    value: |bn|::BigRational;
+}
+
+public machine prepare(
+    page: @|exprs|::ExpressionTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    root: |rel|::PageHandle,
+    explicit_cast: bool,
+    prepared: @mutable |prep|::PreparedSyntaxSideTable
+) {
+    mutable walk: Walk;
+    walk.current = root;
+    let error: u8 = evaluate(page, typed, root.generation, explicit_cast, @mutable walk, |exprs|::EXPRESSION_CAPACITY * 2);
+    let index: u64 = root.arena_index as u64;
+    let result: u8 = match {
+        error != |prep|::PREP_REFUSAL_NONE -> error,
+        index == 0 || index > prepared.expr_const.length -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
+        _ -> {
+            mutable integer: |bn|::BigInt;
+            mutable positive: u64;
+            mutable negative: i64;
+            match {
+                !|bn|::br_to_integer_exact(walk.value, @mutable integer) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                |bn|::bi_to_u64(integer, @mutable positive) -> {
+                    prepared.expr_const[index - 1] = |prep|::const_uint(positive);
+                    |prep|::PREP_REFUSAL_NONE
+                },
+                |bn|::bi_to_i64(integer, @mutable negative) -> {
+                    prepared.expr_const[index - 1] = |prep|::const_int(negative);
+                    |prep|::PREP_REFUSAL_NONE
+                },
+                _ -> |prep|::PREP_REFUSAL_CONST_OVERFLOW
+            }
+        }
+    };
+    match result != |prep|::PREP_REFUSAL_NONE {
+        true -> {
+            let at: u64 = walk.current.arena_index as u64;
+            let span: |rel|::SyntaxSpan = match at > 0 && at <= page.count && at <= page.spans.length {
+                true -> page.spans[at - 1].span,
+                false -> |rel|::SyntaxSpan { .. }
+            };
+            |prep|::record_refusal(prepared, result, span.start, span.end, 0);
+        },
+        false -> {}
+    };
+}
+
+// Each operator is visited at entry and once after each operand.
+// A tree with N nodes therefore takes fewer than 2N steps.
+machine evaluate(
+    page: @|exprs|::ExpressionTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    generation: u32,
+    explicit_cast: bool,
+    walk: @mutable Walk,
+    fuel: u64
+) -> u8
+    terminates by fuel
+{
+    transition {
+        walk.value.valid != 0 && walk.depth == 0 -> |prep|::PREP_REFUSAL_NONE,
+        fuel == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
+        _ -> {
+            let error: u8 = match walk.value.valid == 0 {
+                true -> enter(page, typed, generation, walk),
+                false -> resume(explicit_cast, walk)
+            };
+            transition error == |prep|::PREP_REFUSAL_NONE {
+                true -> evaluate(page, typed, generation, explicit_cast, walk, fuel - 1),
+                false -> error
+            }
+        }
+    }
+}
+
+machine enter(
+    page: @|exprs|::ExpressionTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    generation: u32,
+    walk: @mutable Walk
+) -> u8 {
+    let index: u64 = walk.current.arena_index as u64;
+    let depth: u64 = walk.depth;
+    transition {
+        generation == 0 || walk.current.generation != generation || index == 0 || index > page.count || index > page.nodes.length || index > typed.expr_types.length ->
+            |prep|::PREP_REFUSAL_INVALID_HANDLE,
+        typed.expr_types[index - 1] != |types|::TYPE_UNTYPED_INT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+        _ ->
+            match page.nodes[index - 1] {
+                |exprs|::ExpressionNode::Integer { value,.. } ->
+                    match {
+                        value.has_landing -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                        value.is_large -> |prep|::PREP_REFUSAL_CONST_OVERFLOW,
+                        _ -> {
+                            let magnitude: |bn|::BigInt = |bn|::bi_from_u64(value.magnitude);
+                            walk.value = |bn|::br_from_bigint(
+                                match value.negative {
+                                    true -> |bn|::bi_negate(magnitude),
+                                    false -> magnitude
+                                }
+                            );
+                            |prep|::PREP_REFUSAL_NONE
+                        }
+                    },
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    match {
+                        // A selected operator has to be specialized before folding.
+                        typed.call_targets[index - 1] != 0 -> |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                        expression.policy != |numeric|::ARITH_EXACT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                        depth >= walk.frames.length -> |prep|::PREP_REFUSAL_CAPACITY,
+                        _ -> {
+                            walk.frames[depth] = Frame {
+                                site: walk.current,
+                                operator: expression.operator,
+                                right: expression.right,
+                                ..
+                            };
+                            walk.depth = depth + 1;
+                            walk.current = expression.left;
+                            |prep|::PREP_REFUSAL_NONE
+                        }
+                    },
+                _ -> |prep|::PREP_REFUSAL_NON_CONST_EXPR
+            }
+    }
+}
+
+machine resume(
+    explicit_cast: bool,
+    walk: @mutable Walk
+) -> u8 {
+    let depth: u64 = walk.depth;
+    transition depth > 0 && depth <= walk.frames.length {
+        false -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
+        true -> {
+            let frame: Frame = walk.frames[depth - 1];
+            transition frame.left.valid == 0 {
+                true -> {
+                    walk.frames[depth - 1].left = walk.value;
+                    walk.current = frame.right;
+                    walk.value = |bn|::br_invalid();
+                    |prep|::PREP_REFUSAL_NONE
+                },
+                false -> {
+                    walk.depth = depth - 1;
+                    walk.current = frame.site;
+                    let right: |bn|::BigRational = walk.value;
+                    let value: |bn|::BigRational = match frame.operator {
+                        |exprs|::BinaryOperator::Add -> |bn|::br_add(frame.left, right),
+                        |exprs|::BinaryOperator::Subtract -> |bn|::br_sub(frame.left, right),
+                        |exprs|::BinaryOperator::Multiply -> |bn|::br_mul(frame.left, right),
+                        |exprs|::BinaryOperator::Divide -> |bn|::br_div(frame.left, right),
+                        _ -> |bn|::br_invalid()
+                    };
+                    match {
+                        frame.operator in |exprs|::BinaryOperator::Divide && |bn|::br_is_zero(right) -> |prep|::PREP_REFUSAL_DIV_BY_ZERO,
+                        value.valid == 0 -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                        !explicit_cast && !|bn|::br_is_integer(value) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                        _ -> {
+                            walk.value = value;
+                            |prep|::PREP_REFUSAL_NONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

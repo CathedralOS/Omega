@@ -1,11 +1,43 @@
 # Checking lowered programs
 
+## Recursive calls
+
+[Call progress](call_progress.omg) checks cycles across all lowered machines,
+including nested helpers. The [lowerer](../../02_lower/05_prepared-typed-trees-to-lowered-program/ranking_inputs.omg)
+supplies the private ranking parameter. The checker recognizes unchanged
+immutable unsigned parameters and proved decrements by positive constants.
+For slice lengths it also recognizes checked windows on the ranked input.
+An established positive start removes at least one element.
+Every cyclic call needs a tail position. Every terminating cycle must include
+a strict decrease, and every edge on it must have a proved comparison.
+Explicit `terminates?` callers may call other machines that opt out.
+
+## Exact arithmetic
+
+[Instruction checking](check_lowered.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/publish_canonical_psiart.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
+
+The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.
+
 ## Fixed array returns
 
 [Return checking](check_arith.omg) compares the declared array result with the shape of the [lowered value](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#fixed-array-values). When both shapes are resolved, their element types and counts must agree. For example, forwarding a call that returns `[u8; 2]` as `[u16; 1]` fails type equality even though both occupy two bytes.
+
+## Quotient and remainder
+
+[Arithmetic checking](check_lowered.omg) requires a nonzero divisor even for wrapping and saturating operations. A dominating comparison can exclude zero inside a signed interval. Exact signed division and remainder also exclude the minimum value paired with −1. A trapping operation needs a covering trap route when either precondition is unproved.
+
+[Integer bounds](integer_bounds.omg) splits the dividend at zero and computes each image on magnitudes. The least dividend and greatest divisor give the smallest quotient. The opposite endpoints give the largest quotient. If those quotients agree, the same pairs bound the remainder. Otherwise the remainder magnitude can be zero and is bounded by both the dividend magnitude and the divisor magnitude minus one. The quotient takes the combined sign and the remainder follows the dividend.
 
 ## Projected call invalidation
 
 [Call checking](check_calls.omg) can use a [lowered write footprint](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md) for a matching whole reborrow of the original parameter. The borrow and parent must have exact, unaliased roots. The checker retains only the scalar slots that lowering proved disjoint from all possible writes. Other fields lose their facts.
 
 Unclassified calls and projections keep whole-root invalidation. The ordinary loan, case, invariant and parameter-write checks still apply.
+
+## Unsigned result promises
+
+[Return checking](check_lowered.omg) requires the returned value's entire known interval to fit inside the [declared result interval](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#unsigned-result-promises) at every reachable normal exit. An unknown interval or an outstanding guarantee fails the proof. On normal continuation from a call the declared interval belongs to the call value. The module verdict also requires the selected callee to pass its own exit checks.
+
+## Guarded subtraction
+
+The [dominance pass](check_lowered.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.

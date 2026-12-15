@@ -37,6 +37,7 @@ public data BranchRow [copy] {
     instruction_id: u32;
     alternative_key: u32;
     offset: u64;
+    byte_len: u64;
     reference_offset: u64;
     branch_kind: u8;
     source_block: u32;
@@ -465,7 +466,7 @@ machine row_unchanged(
     a: BranchRow,
     b: BranchRow
 ) -> bool {
-    a.instruction_id == b.instruction_id && a.alternative_key == b.alternative_key && a.offset == b.offset && a.reference_offset == b.reference_offset
+    a.instruction_id == b.instruction_id && a.alternative_key == b.alternative_key && a.offset == b.offset && a.byte_len == b.byte_len && a.reference_offset == b.reference_offset
         && a.branch_kind == b.branch_kind && a.source_block == b.source_block && a.target_block == b.target_block && a.target_offset == b.target_offset
         && a.fallthrough_block == b.fallthrough_block && a.fallthrough_offset == b.fallthrough_offset && a.byte_displacement == b.byte_displacement
         && a.decoded_target_offset == b.decoded_target_offset
@@ -479,9 +480,10 @@ public machine check_redirected_row(
     dest_block: u32,
     dest_offset: u64
 ) -> u32 {
-    match !is_valid_branch_kind(source.branch_kind) || source.branch_kind == BRANCH_NONE || source.instruction_id != row.instruction_id || source.alternative_key != row.alternative_key
-            || source.offset != row.offset || source.reference_offset != row.reference_offset || source.branch_kind != row.branch_kind || source.source_block != row.source_block
-            || source.fallthrough_block != row.fallthrough_block || source.fallthrough_offset != row.fallthrough_offset {
+    match !is_valid_branch_kind(source.branch_kind) || source.branch_kind == BRANCH_NONE || source.byte_len == 0u64 || source.instruction_id != row.instruction_id
+            || source.alternative_key != row.alternative_key || source.offset != row.offset || source.byte_len != row.byte_len || source.reference_offset != row.reference_offset
+            || source.branch_kind != row.branch_kind || source.source_block != row.source_block || source.fallthrough_block != row.fallthrough_block
+            || source.fallthrough_offset != row.fallthrough_offset {
         true -> ERR_ARTIFACT_MISMATCH,
         false ->
             match source.offset > 0xffffffffffffffffu64 - source.reference_offset {
@@ -599,28 +601,49 @@ machine validate_rows_loop(
                                 validation_steps: usage.validation_steps
                             };
                             let ex: TrampolineExit = lookup_exit(blocks, exits, src.target_block);
-                            match !ex.has_exit || ex.block_id == src.target_block || !src.reaches_rel8 {
+                            match !ex.has_exit || ex.block_id == src.target_block {
                                 true ->
                                     match row_unchanged(src, dst) {
                                         false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
                                         true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
                                     },
-                                false -> {
-                                    let rc: u32 = check_redirected_row(src, dst, ex.block_id, ex.offset);
-                                    match rc != OK {
-                                        true -> ValidateThreadingResult { code: rc, usage: u_eval },
-                                        false -> {
-                                            let u_next: WorkUsage = WorkUsage {
-                                                iterations: u_eval.iterations,
-                                                rule_evaluations: u_eval.rule_evaluations,
-                                                candidates: u_eval.candidates + 1u64,
-                                                commits: u_eval.commits + 1u64,
-                                                validation_steps: u_eval.validation_steps + 1u64
-                                            };
-                                            validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_next)
-                                        }
+                                false ->
+                                    // A baseline fallthrough must keep its original edge and empty encoding (#16170).
+                                    match src.branch_kind == BRANCH_JUMP && src.byte_len == 0u64 {
+                                        true ->
+                                            match !row_unchanged(src, dst) || src.target_offset != src.offset || src.byte_displacement != 0i64 {
+                                                true -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
+                                                false -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
+                                            },
+                                        false ->
+                                            match src.byte_len == 0u64 {
+                                                true -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
+                                                false ->
+                                                    match !src.reaches_rel8 {
+                                                        true ->
+                                                            match row_unchanged(src, dst) {
+                                                                false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
+                                                                true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
+                                                            },
+                                                        false -> {
+                                                            let rc: u32 = check_redirected_row(src, dst, ex.block_id, ex.offset);
+                                                            match rc != OK {
+                                                                true -> ValidateThreadingResult { code: rc, usage: u_eval },
+                                                                false -> {
+                                                                    let u_next: WorkUsage = WorkUsage {
+                                                                        iterations: u_eval.iterations,
+                                                                        rule_evaluations: u_eval.rule_evaluations,
+                                                                        candidates: u_eval.candidates + 1u64,
+                                                                        commits: u_eval.commits + 1u64,
+                                                                        validation_steps: u_eval.validation_steps + 1u64
+                                                                    };
+                                                                    validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_next)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
                                     }
-                                }
                             }
                         }
                     }

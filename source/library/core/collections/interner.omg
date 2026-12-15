@@ -1,0 +1,315 @@
+use cryptography/siphash.omg;
+use types/option.omg;
+use collections/dense.omg;
+
+// Offsets into the owned byte arena. Only the live prefix has assigned IDs.
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Policy [copy] {
+    # 0 case Seeded(seed: u64);
+    # 1 case Keyed(k0: u64, k1: u64);
+}
+
+public data Interner<Tag, const Capacity: u64, const Bytes: u64> {
+    policy: Policy;
+    count: u64;
+    used: u64;
+    keys: [u8; Bytes];
+    spans: [Span; Capacity];
+    // Linear probing. Zero means vacant, otherwise the value is index + 1.
+    buckets: [u64; Capacity];
+}
+
+public data Result<Tag> [copy] {
+    case Full;
+    case Inserted(id: |dense|::Id<Tag>);
+    case Found(id: |dense|::Id<Tag>);
+}
+
+machine clear(
+    buckets: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= buckets.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let index: u64 = remaining - 1u64;
+            buckets[index] = 0u64;
+            clear(buckets, index)
+        },
+        _ -> {}
+    }
+}
+
+// Reset invalidates all previous IDs. It does not scrub the backing bytes.
+public machine initialize<Tag, const Capacity: u64, const Bytes: u64>(
+    pool: @mutable Interner<Tag, Capacity, Bytes>,
+    seed: u64
+)
+    reaches none
+{
+    initialize_with_policy::<Tag, Capacity, Bytes>(pool, Policy::Seeded { seed: seed });
+}
+
+public machine initialize_with_policy<Tag, const Capacity: u64, const Bytes: u64>(
+    pool: @mutable Interner<Tag, Capacity, Bytes>,
+    policy: Policy
+)
+    reaches none
+{
+    pool.policy = policy;
+    pool.count = 0u64;
+    pool.used = 0u64;
+    let capacity: u64 = pool.buckets.length;
+    clear(@mutable pool.buckets[..], capacity);
+}
+
+// Seeded FNV-1a for trusted inputs. This is not a cryptographic hash.
+machine hash(
+    bytes: @[u8],
+    index: u64,
+    state: u64
+) -> u64
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition index < bytes.length {
+        true -> hash(bytes, index + 1u64, (state ^ (bytes[index] as u64)) *% 1099511628211u64),
+        _ -> state
+    }
+}
+
+machine equal(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires index <= left.length, index <= right.length
+    terminates by left.length - index
+{
+    transition index < left.length && index < right.length {
+        true ->
+            match left[index] == right[index] {
+                true -> equal(left, right, index + 1u64),
+                _ -> false
+            },
+        _ -> left.length == right.length
+    }
+}
+
+machine matches_key(
+    spans: @[Span],
+    keys: @[u8],
+    index: u64,
+    key: @[u8]
+) -> bool {
+    match index < spans.length {
+        true -> {
+            let span: Span = spans[index];
+            match span.start <= span.end && span.end <= keys.length {
+                true -> equal(@keys[span.start..span.end], key, 0u64),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Stop at the first vacant slot. Bound the scan even when all slots are occupied.
+machine probe(
+    buckets: @[u64],
+    spans: @[Span],
+    keys: @[u8],
+    key: @[u8],
+    slot: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining > 0u64 && slot < buckets.length {
+        true -> {
+            let entry: u64 = buckets[slot];
+            let next: u64 = match slot + 1u64 < buckets.length {
+                true -> slot + 1u64,
+                _ -> 0u64
+            };
+            match entry == 0u64 || matches_key(spans, keys, entry - 1u64, key) {
+                true -> slot,
+                _ -> probe(buckets, spans, keys, key, next, remaining - 1u64)
+            }
+        },
+        _ -> buckets.length
+    }
+}
+
+machine find_slot(
+    buckets: @[u64],
+    spans: @[Span],
+    keys: @[u8],
+    key: @[u8],
+    policy: Policy
+) -> u64 {
+    let length: u64 = buckets.length;
+    match length > 0u64 {
+        true -> {
+            let digest: u64 = match policy {
+                Policy::Seeded { seed } -> hash(key, 0u64, seed ^ 14695981039346656037u64),
+                Policy::Keyed { k0, k1 } -> |siphash|::siphash24(key, k0, k1)
+            };
+            let start: u64 = digest % length;
+            probe(buckets, spans, keys, key, start, length)
+        },
+        _ -> length
+    }
+}
+
+public machine lookup<Tag, const Capacity: u64, const Bytes: u64>(
+    pool: @Interner<Tag, Capacity, Bytes>,
+    key: @[u8]
+) -> |option|::Optional<|dense|::Id<Tag>>
+    reaches none
+{
+    let slot: u64 = find_slot(@pool.buckets[..], @pool.spans[..], @pool.keys[..], key, pool.policy);
+    match slot < pool.buckets.length && pool.buckets[slot] > 0u64 {
+        true -> |option|::Optional::<|dense|::Id<Tag>>::Some {
+                value: |dense|::Id::<Tag> { index: pool.buckets[slot] - 1u64 }
+            },
+        _ -> |option|::Optional::<|dense|::Id<Tag>>::None
+    }
+}
+
+machine view<'storage>(
+    keys: @'storage[u8],
+    span: Span
+) -> @'storage[u8]
+    requires span.start <= span.end, span.end <= keys.length
+{
+    @keys[span.start..span.end]
+}
+
+public machine resolve<'storage, Tag, const Capacity: u64, const Bytes: u64>(
+    pool: @'storage Interner<Tag, Capacity, Bytes>,
+    id: |dense|::Id<Tag>
+) -> |option|::Optional<@'storage[u8]>
+    reaches none
+{
+    match id.index < pool.count && id.index < pool.spans.length {
+        true -> {
+            let span: Span = pool.spans[id.index];
+            match span.start <= span.end && span.end <= pool.keys.length {
+                true -> |option|::Optional::<@'storage[u8]>::Some { value: view(@pool.keys[..], span) },
+                _ -> |option|::Optional::<@'storage[u8]>::None
+            }
+        },
+        _ -> |option|::Optional::<@'storage[u8]>::None
+    }
+}
+
+machine store(
+    bytes: @mutable [u8],
+    key: @[u8],
+    offset: u64,
+    index: u64
+)
+    requires index <= key.length, offset <= bytes.length, key.length <= bytes.length - offset
+    terminates by key.length - index
+{
+    transition index < key.length {
+        true -> {
+            let position: u64 = offset + index;
+            bytes[position] = key[index];
+            store(bytes, key, offset, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Probe before checking capacity so duplicates succeed even when storage is full.
+// Check both limits before publishing any bytes, descriptor or bucket.
+public machine intern<Tag, const Capacity: u64, const Bytes: u64>(
+    pool: @mutable Interner<Tag, Capacity, Bytes>,
+    key: @[u8]
+) -> Result<Tag>
+    reaches none
+{
+    let slot: u64 = find_slot(@pool.buckets[..], @pool.spans[..], @pool.keys[..], key, pool.policy);
+    match slot < pool.buckets.length {
+        true -> {
+            let entry: u64 = pool.buckets[slot];
+            match entry > 0u64 {
+                true -> Result::<Tag>::Found { id: |dense|::Id::<Tag> { index: entry - 1u64 } },
+                _ -> {
+                    let index: u64 = pool.count;
+                    let offset: u64 = pool.used;
+                    match index < pool.spans.length && offset <= pool.keys.length && key.length <= pool.keys.length - offset {
+                        true -> {
+                            let end: u64 = offset + key.length;
+                            store(@mutable pool.keys[..], key, offset, 0u64);
+                            pool.spans[index] = Span { start: offset, end: end };
+                            pool.used = end;
+                            pool.count = index + 1u64;
+                            pool.buckets[slot] = index + 1u64;
+                            Result::<Tag>::Inserted { id: |dense|::Id::<Tag> { index: index } }
+                        },
+                        _ -> Result::<Tag>::Full
+                    }
+                }
+            }
+        },
+        _ -> Result::<Tag>::Full
+    }
+}
+
+// Reinsert in dense order so neither bucket placement nor a new key affects IDs.
+machine rebuild<Tag, const Capacity: u64, const Bytes: u64>(
+    spans: @[Span],
+    keys: @[u8],
+    index: u64,
+    target: @mutable Interner<Tag, Capacity, Bytes>
+) -> bool
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    transition index < spans.length {
+        true -> {
+            let span: Span = spans[index];
+            match span.start <= span.end && span.end <= keys.length {
+                true -> {
+                    let result: Result<Tag> = intern::<Tag, Capacity, Bytes>(target, @keys[span.start..span.end]);
+                    match result {
+                        Result::Inserted { id } -> {
+                            rebuild::<Tag, Capacity, Bytes>(spans, keys, index + 1u64, target)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Supply an empty replacement. A full or undersized destination is left alone.
+public machine rebuild_into<Tag, const C: u64, const B: u64, const NewC: u64, const NewB: u64>(
+    source: @Interner<Tag, C, B>,
+    target: @mutable Interner<Tag, NewC, NewB>,
+    policy: Policy
+) -> bool
+    reaches none
+{
+    let count: u64 = source.count;
+    let used: u64 = source.used;
+    match target.count == 0u64 && count <= target.spans.length && used <= target.keys.length && count <= source.spans.length && used <= source.keys.length {
+        true -> {
+            initialize_with_policy::<Tag, NewC, NewB>(target, policy);
+            rebuild::<Tag, NewC, NewB>(@source.spans[0..count], @source.keys[0..used], 0u64, target)
+        },
+        _ -> false
+    }
+}

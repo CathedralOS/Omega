@@ -2,11 +2,15 @@
 //! including other blocks, terminators and successor arguments. Retire each
 //! function's inventory when its last region arrives.
 pub(super) mod arguments;
+pub(super) mod expansions;
 mod flow;
+pub(super) mod image;
 pub(super) mod incoming;
 mod shifts;
 mod stack;
+use super::super::byte_replay::correspondence::ExactCarrier;
 use super::Span;
+pub(super) use stack::Pointer;
 use std::fmt::Write;
 
 // Register and instruction numbers are local to a snapshot. Keep only
@@ -39,7 +43,9 @@ pub(super) enum Definition {
 struct Register {
     integer: bool,
     class: u16,
+    unsigned_word: bool,
     unsigned_vector: bool,
+    parameter_block: Option<usize>,
     edge_writes: usize,
     definitions: usize,
     uses: usize,
@@ -58,7 +64,10 @@ struct Site {
     kind: String,
 }
 
+// None means the edge has effects beyond a checked scalar jump.
+type EdgeCopies = Option<Vec<(usize, usize)>>;
 pub(super) struct Input {
+    edge_copies: Vec<EdgeCopies>,
     pub(super) serial: usize,
     pub(super) psi_entries: Vec<(u32, String)>,
     remaining: usize,
@@ -67,6 +76,7 @@ pub(super) struct Input {
     rows: Vec<Site>,
     fresh: Vec<(usize, u32)>,
     flow: flow::Flow,
+    kept_decrements: Vec<(usize, u64)>,
     largest_input_id: u32,
 }
 
@@ -178,10 +188,59 @@ fn unsigned_width(kind: &str) -> Option<u8> {
 }
 
 impl Input {
+    // The admitted foreign wrapper returns the scalar directly. Follow the
+    // selected register path independently of the source-value annotations.
+    pub(super) fn foreign_result(
+        &self,
+        declarations: &[&str],
+        call: usize,
+    ) -> Option<(u64, String)> {
+        if self.rows[call].writes.is_empty() {
+            return None;
+        }
+        assert_eq!(
+            self.blocks,
+            [0, self.rows.len()],
+            "foreign return requires one block"
+        );
+        let (terminator, writers) = self.rows[call..].split_last().unwrap();
+        assert!(terminator.kind.is_empty() && terminator.writes.is_empty());
+        let [mut register] = terminator.reads[..] else {
+            panic!("expected scalar return")
+        };
+        let mut result = None;
+        for (position, writer) in writers.iter().enumerate().rev() {
+            assert_eq!(writer.writes, [register], "redirected foreign return");
+            let target = &self.registers[register];
+            assert_eq!(target.definitions, 1, "ambiguous foreign result");
+            assert_eq!(target.producer, Some(call + position));
+            assert_eq!(target.class, 0);
+            let mut fields = declarations[register].split('~').skip(2);
+            let kind = fields.next().unwrap();
+            let value = fields.next().unwrap().strip_prefix(&format!("InstructionResult{{instruction:SelectedInstructionId({}),source_value:ValueId(",writer.id))
+                .expect("wrong foreign result writer").strip_suffix(")}").unwrap().parse::<u64>().unwrap();
+            let expected = result.get_or_insert_with(|| (value, kind.to_owned()));
+            assert_eq!(expected.0, value, "changed foreign result");
+            assert_eq!(expected.1, kind, "changed foreign result type");
+            if position != 0 {
+                assert_eq!(
+                    writer.kind, "CopyI64",
+                    "unverified foreign result operation"
+                );
+                let [source] = writer.reads[..] else {
+                    panic!("expected unary return copy")
+                };
+                register = source;
+            }
+        }
+        result
+    }
+
     pub(super) fn new(serial: usize, remaining: usize, roster: &str, stream: &str) -> Self {
         let mut parts = stream.split('!');
         let mut registers = Vec::new();
-        for entry in parts.next().unwrap().split_terminator(';') {
+        let declarations = parts.next().unwrap();
+        for entry in declarations.split_terminator(';') {
             let fields = entry.split('~').collect::<Vec<_>>();
             assert!(matches!(fields.len(), 6 | 7));
             assert_eq!(
@@ -193,6 +252,8 @@ impl Input {
             registers.push(Register {
                 integer: shifts::integer(fields[2]),
                 class: fields[1].parse().unwrap(),
+                unsigned_word: fields[2]
+                    == "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})",
                 unsigned_vector: fields[2]
                     == "Integer(IntegerType{kind:Fixed(Bits(128)),sign:Unsigned})",
                 definitions: usize::from(
@@ -201,6 +262,7 @@ impl Input {
                             .iter()
                             .any(|prefix| fields[3].starts_with(prefix)),
                 ),
+                parameter_block: None,
                 edge_writes: 0,
                 uses: 0,
                 literal: None,
@@ -272,7 +334,8 @@ impl Input {
             }
         }
         assert!(operands.next().is_none());
-        for edge in parts.next().unwrap().split_terminator(',') {
+        let flat = parts.next().unwrap();
+        for edge in flat.split_terminator(',') {
             let register = &mut registers[edge[1..].parse::<usize>().unwrap()];
             match edge.as_bytes()[0] {
                 b'u' => register.uses += 1,
@@ -285,7 +348,13 @@ impl Input {
         }
         let flow = parts
             .next()
-            .map(|payload| flow::Flow::parse(payload, &blocks, &rows))
+            .map(|payload| flow::Flow::parse(payload, &blocks, &rows, &registers))
+            .unwrap_or_default();
+        let edge_copies = parts
+            .next()
+            .map(|edges| {
+                flow.check_edges(edges, flat, declarations, &mut registers, &blocks, &rows)
+            })
             .unwrap_or_default();
         assert!(parts.next().is_none());
         let mut identities = rows.iter().map(|site| site.id).collect::<Vec<_>>();
@@ -295,6 +364,7 @@ impl Input {
             "duplicate instruction identity"
         );
         Self {
+            edge_copies,
             serial,
             psi_entries: Vec::new(),
             remaining,
@@ -304,6 +374,7 @@ impl Input {
             rows,
             fresh: Vec::new(),
             flow,
+            kept_decrements: Vec::new(),
         }
     }
 
@@ -641,6 +712,45 @@ impl Input {
         }
     }
 
+    fn exact_carrier(&self, site: &Site, block: usize, flags: Option<&str>) -> ExactCarrier {
+        if site.writes.len() != 1
+            || !site.reads.iter().chain(&site.writes).all(|&index| {
+                let register = &self.registers[index];
+                register.integer && register.class == 0
+            })
+            || self.registers[site.writes[0]].definitions != 1
+        {
+            return ExactCarrier::Unknown;
+        }
+        if self.registers[site.writes[0]].unsigned_word
+            && let Some(bounds) = self.sum_bounds(site, flags)
+        {
+            return bounds;
+        }
+        if let [source] = site.reads.as_slice()
+            && site
+                .kind
+                .starts_with("ExactSubtractI64Immediate{immediate:Unsigned(")
+            && self.registers[*source].unsigned_word
+            && self.registers[site.writes[0]].unsigned_word
+            && let Some(definition) = flow::Definition::of(&self.registers[*source])
+            && let Some(floor) =
+                self.flow
+                    .unsigned_floor(block, *source, flags, definition, &self.blocks)
+        {
+            return ExactCarrier::UnsignedWord { floor };
+        }
+        if site
+            .reads
+            .iter()
+            .all(|&index| self.registers[index].definitions == 1)
+        {
+            ExactCarrier::Fixed
+        } else {
+            ExactCarrier::Unknown
+        }
+    }
+
     pub(super) fn consume(
         &mut self,
         span: &Span,
@@ -683,7 +793,12 @@ impl Input {
             assert_eq!(row[0].parse::<u32>().unwrap(), site.id, "wrong instruction");
             assert_eq!(row[8], site.operations, "wrong operation");
             assert_eq!(row[1], site.kind, "wrong incoming instruction");
-            premises.exact_inputs += usize::from(site.kind.starts_with("Exact"));
+            if site.kind.starts_with("Exact") {
+                premises.exact_inputs += 1;
+                premises
+                    .exact_carriers
+                    .push(self.exact_carrier(site, span.block, premises.flags));
+            }
             let mut operands = String::new();
             for &source in &site.reads {
                 let register = &self.registers[source];
@@ -823,5 +938,35 @@ mod placement_tests {
             })
             .is_err()
         );
+    }
+}
+
+#[test]
+fn byte_foreign_return_follows_the_call_and_every_copy() {
+    let stream = "0~0~i64~InstructionResult{instruction:SelectedInstructionId(1),source_value:ValueId(8)}~None~None~;1~0~i64~InstructionResult{instruction:SelectedInstructionId(2),source_value:ValueId(8)}~None~None~;!NormalizedForeignCall{boundary:BoundaryMachineId(2),ordinal:0}~~0,~v8,;CopyI64~0,~1,~v8,;~1,~~v8,;!";
+    let check = |row: &str| {
+        let declarations = row
+            .split('!')
+            .next()
+            .unwrap()
+            .split_terminator(';')
+            .collect::<Vec<_>>();
+        let input = Input::new(0, 0, "i1.1,i2,t3,", row);
+        assert_eq!(
+            input.foreign_result(&declarations, 0),
+            Some((8, "i64".to_owned()))
+        );
+    };
+    check(stream);
+    for changed in [
+        stream.replace(";~1,~~", ";~0,~~"),
+        stream.replace("CopyI64~0,", "CopyI64~1,"),
+        stream.replace("CopyI64", "NegI64"),
+        stream.replacen("ValueId(8)", "ValueId(7)", 1),
+        stream.replace("InstructionId(1)", "InstructionId(2)"),
+        stream.replacen("i64", "i32", 1),
+        stream.replace("ValueId(8)", "ValueId(7)"),
+    ] {
+        assert!(std::panic::catch_unwind(|| check(&changed)).is_err());
     }
 }

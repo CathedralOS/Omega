@@ -6,6 +6,8 @@ use fixed_precolored_split_requirements.omg as fpsr;
 public const HOME_OK: u8 = 0u8;
 public const HOME_ERR_PRESSURE: u8 = 1u8;
 public const HOME_ERR_EMPTY_DOMAIN: u8 = 2u8;
+public const HOME_ERR_CAPACITY: u8 = 3u8;
+public const HOME_ERR_INVALID_INPUT: u8 = 4u8;
 
 public data HomeDomain [copy] {
     id: u32;
@@ -44,7 +46,7 @@ public machine domains_interfere(
     a: HomeDomain,
     b: HomeDomain
 ) -> bool {
-    a.virtual_register != b.virtual_register && a.block == b.block && a.start < b.end && b.start < a.end
+    a.virtual_register != b.virtual_register && a.block == b.block && a.start < a.end && b.start < b.end && a.start < b.end && b.start < a.end
 }
 
 machine count_unassigned_degree(
@@ -114,9 +116,7 @@ machine footprints_overlap(
         true -> {
             (view_masks[ai] & view_masks[bi]) != 0u64
         },
-        false -> {
-            a == b
-        }
+        false -> true
     }
 }
 
@@ -608,6 +608,84 @@ machine assign_domains_loop(
     }
 }
 
+machine validate_domain_candidates_loop(
+    cand_pool: @[u16],
+    cands_start: u64,
+    cands_len: u64,
+    view_masks_len: u64,
+    offset: u64
+) -> bool
+    requires cands_start <= cand_pool.length && cands_len <= cand_pool.length - cands_start && offset <= cands_len
+    terminates by cands_len - offset
+{
+    transition (offset >= cands_len) {
+        true -> true,
+        false -> {
+            let v: u64 = cand_pool[cands_start + offset] as u64;
+            transition (v >= view_masks_len) {
+                true -> false,
+                false -> validate_domain_candidates_loop(cand_pool, cands_start, cands_len, view_masks_len, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_domains_loop(
+    domains: @[HomeDomain],
+    dom_len: u64,
+    cand_pool: @[u16],
+    view_masks_len: u64,
+    idx: u64
+) -> AssignResult
+    requires dom_len <= domains.length && idx <= dom_len
+    terminates by dom_len - idx
+{
+    transition (idx >= dom_len) {
+        true -> AssignResult { status: HOME_OK, error_register: 0u32, error_segment: 0u32 },
+        false -> {
+            let d: HomeDomain = domains[idx];
+            transition (d.start >= d.end || d.cands_len == 0u64 || d.cands_start > cand_pool.length || d.cands_len > cand_pool.length - d.cands_start) {
+                true -> AssignResult {
+                        status: HOME_ERR_EMPTY_DOMAIN,
+                        error_register: d.virtual_register,
+                        error_segment: d.first_segment
+                    },
+                false -> {
+                    transition (!validate_domain_candidates_loop(cand_pool, d.cands_start, d.cands_len, view_masks_len, 0u64)) {
+                        true -> AssignResult {
+                                status: HOME_ERR_INVALID_INPUT,
+                                error_register: d.virtual_register,
+                                error_segment: d.first_segment
+                            },
+                        false -> validate_domains_loop(domains, dom_len, cand_pool, view_masks_len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_edges_loop(
+    edges: @[AffinityEdge],
+    edge_len: u64,
+    dom_len: u64,
+    idx: u64
+) -> bool
+    requires edge_len <= edges.length && idx <= edge_len
+    terminates by edge_len - idx
+{
+    transition (idx >= edge_len) {
+        true -> true,
+        false -> {
+            let e: AffinityEdge = edges[idx];
+            transition (e.lower >= dom_len || e.upper >= dom_len || e.lower == e.upper) {
+                true -> false,
+                false -> validate_edges_loop(edges, edge_len, dom_len, idx + 1u64)
+            }
+        }
+    }
+}
+
 public machine assign_segment_homes(
     domains: @[HomeDomain],
     dom_len: u64,
@@ -618,8 +696,32 @@ public machine assign_segment_homes(
     assigned_flags: @mutable [bool],
     assigned_views: @mutable [u16]
 ) -> AssignResult {
-    clear_flags_loop(assigned_flags, dom_len, 0u64);
-    assign_domains_loop(domains, dom_len, cand_pool, view_masks, edges, edge_len, assigned_flags, assigned_views, dom_len)
+    transition (dom_len > domains.length || dom_len > assigned_flags.length || dom_len > assigned_views.length || edge_len > edges.length) {
+        true -> AssignResult {
+                status: HOME_ERR_CAPACITY,
+                error_register: 0u32,
+                error_segment: 0u32
+            },
+        false -> {
+            let dom_ok: AssignResult = validate_domains_loop(domains, dom_len, cand_pool, view_masks.length, 0u64);
+            transition (dom_ok.status != HOME_OK) {
+                true -> dom_ok,
+                false -> {
+                    transition (!validate_edges_loop(edges, edge_len, dom_len, 0u64)) {
+                        true -> AssignResult {
+                                status: HOME_ERR_INVALID_INPUT,
+                                error_register: 0u32,
+                                error_segment: 0u32
+                            },
+                        false -> {
+                            clear_flags_loop(assigned_flags, dom_len, 0u64);
+                            assign_domains_loop(domains, dom_len, cand_pool, view_masks, edges, edge_len, assigned_flags, assigned_views, dom_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine domain_has_nonempty_candidate(
@@ -669,7 +771,7 @@ machine count_affinity_degrees_loop(
         true -> true,
         false -> {
             let edge: AffinityEdge = edges[edge_index];
-            match edge.lower < domain_count && edge.upper < domain_count {
+            match edge.lower < domain_count && edge.upper < domain_count && edge.lower != edge.upper {
                 false -> false,
                 true -> {
                     let lo_slot: u64 = edge.lower + 1u64;
@@ -738,7 +840,7 @@ machine scatter_affinity_edges_loop(
         true -> true,
         false -> {
             let edge: AffinityEdge = edges[edge_index];
-            match edge.lower < domain_count && edge.upper < domain_count {
+            match edge.lower < domain_count && edge.upper < domain_count && edge.lower != edge.upper {
                 false -> false,
                 true -> {
                     let lower_cursor: u64 = write_cursors[edge.lower];

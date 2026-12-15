@@ -111,6 +111,14 @@ public machine test_relocations_patch_and_target_validation(
     require_ok(|rel|::patch_aarch64_add_page_offset(@mutable bufs.text_a[..], 36u64, 12544u64) == |rel|::REL_OK);
     // High opcode byte of ADRP still has bit 31 = 1 and bit 28 = 1 (0x90 base preserved outside mask 0x60ff_ffe0).
     require_ok((bufs.text_a[35u64] & 159u8) == 144u8);
+
+    // Unknown arch is rejected for Absolute64, and unaligned AArch64 instruction offsets/addresses fail closed.
+    require_ok(!|rel|::relocation_kind_arch_ok(|rel|::REL_KIND_ABSOLUTE64, 99u8));
+    require_ok(|rel|::patch_aarch64_adrp(@mutable bufs.text_a[..], 34u64, 4096u64, 12544u64) == |rel|::REL_ERR_ALIGNMENT);
+    require_ok(|rel|::patch_aarch64_adrp(@mutable bufs.text_a[..], 32u64, 4098u64, 12544u64) == |rel|::REL_ERR_ALIGNMENT);
+    require_ok(|rel|::patch_aarch64_add_page_offset(@mutable bufs.text_a[..], 38u64, 12544u64) == |rel|::REL_ERR_ALIGNMENT);
+    require_ok(|rel|::patch_aarch64_branch26(@mutable bufs.text_a[..], 24u64, 8218u64, 4098u64) == |rel|::REL_ERR_ALIGNMENT);
+    require_ok(|rel|::validate_relative_relocation_target(|rel|::REL_KIND_AARCH64_BRANCH26, @bufs.text_a[..], 26u64, 8192u64, 4096u64) == |rel|::REL_ERR_ALIGNMENT);
 }
 
 public machine test_text_and_data_relocation_envelopes(
@@ -339,8 +347,9 @@ public machine test_imports_thunks_digest_and_builder(
     require_ok(|it|::is_canonical_slot_thunk(|tp|::ARCH_AARCH64, @bufs.text_a[..], 16u64));
     require_ok(|it|::patch_slot_thunk(|tp|::ARCH_AARCH64, @mutable bufs.text_a[..], 16u64, 0x401000u64, 0x402018u64) == |it|::THUNK_OK);
     require_ok(|it|::is_canonical_slot_thunk(|tp|::ARCH_AARCH64, @bufs.text_a[..], 16u64));
-    // Unaligned slot address rejects on AArch64.
+    // Unaligned slot address or thunk address rejects on AArch64.
     require_ok(|it|::patch_slot_thunk(|tp|::ARCH_AARCH64, @mutable bufs.text_a[..], 16u64, 0x401000u64, 0x402014u64) == |it|::THUNK_ERR_ALIGNMENT);
+    require_ok(|it|::patch_slot_thunk(|tp|::ARCH_AARCH64, @mutable bufs.text_a[..], 16u64, 0x401002u64, 0x402018u64) == |it|::THUNK_ERR_ALIGNMENT);
 
     // 2. Closed import program validation (ELF requires resolver when non-empty; duplicate/missing reject).
     let isyms: [|it|::ImportSymbolEntry; 3] = [
@@ -397,6 +406,62 @@ public machine test_imports_thunks_digest_and_builder(
         @locs[..],
         @mutable bufs.seen_slots[..]
     ) == |it|::PROG_ERR_DUPLICATE_IMPORT);
+    // Two distinct symbols claiming the same locator_id breaks bijection and rejects.
+    let dup_loc_rows: [|it|::ImageImportRecord; 2] = [
+        irows[0u64],
+        |it|::ImageImportRecord {
+            symbol_handle: |it|::ImportSymbolHandle { valid: true, slot: 1u32, generation: 2u32 },
+            has_plan: true,
+            locator_id: 100u64
+        }
+    ];
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        false,
+        @isyms[..],
+        @dup_loc_rows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_DUPLICATE_IMPORT);
+    // Duplicate body in prog_locators rejects as missing exact body.
+    let dup_prog_locs: [u64; 2] = [100u64, 100u64];
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        |tp|::ARCH_X86_64,
+        |it|::OBJ_FMT_MACHO,
+        false,
+        @isyms[..],
+        @irows[..],
+        @dup_prog_locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_MISSING_BODY);
+    // Unknown arch or object format rejects even when prog matches image.
+    require_ok(|it|::validate_import_program(
+        99u8,
+        |it|::OBJ_FMT_MACHO,
+        99u8,
+        |it|::OBJ_FMT_MACHO,
+        false,
+        @isyms[..],
+        @irows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_TARGET_MISMATCH);
+    require_ok(|it|::validate_import_program(
+        |tp|::ARCH_X86_64,
+        99u8,
+        |tp|::ARCH_X86_64,
+        99u8,
+        false,
+        @isyms[..],
+        @irows[..],
+        @locs[..],
+        @mutable bufs.seen_slots[..]
+    ) == |it|::PROG_ERR_TARGET_MISMATCH);
 
     // 3. Strong BLAKE3 symbol-table digest detects same-handle name or offset substitution.
     let pool: [u8; 20] = "mainstateother_entry";
@@ -764,4 +829,121 @@ public machine test_final_image_exports_layout_and_state_digests(
     |fel|::state_footprint_evidence_digest(@mutable bufs.enc, @regs_a[..], 3u32, @mutable bufs.digest_a[..]);
     |fel|::state_effects_evidence_digest(@mutable bufs.enc, @bufs.digest_a[..], @regs_a[..], 1u32, @mutable bufs.digest_b[..]);
     require_ok(bufs.digest_a[0u64] != bufs.digest_b[0u64] || bufs.digest_a[1u64] != bufs.digest_b[1u64]);
+}
+
+public machine test_relocation_envelope_above_64_dirty_scratch_and_fail_closed(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+{
+    bufs.seen_slots[0u64] = 0u8;
+    // 70 reverse-ordered `.data` relocations (> MAX_ENVELOPE_RELOCS = 64) across 560 bytes.
+    mutable data_enc: [u8; 560];
+    mutable data_fin: [u8; 560];
+    mutable data_relocs: [|rel|::RelocationRecord; 70];
+    mutable spans: [|rel|::SpanEntry; 70];
+    init_data_case(@mutable data_enc[..], @mutable data_fin[..], @mutable data_relocs[..], @mutable spans[..], 0u64);
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(
+        @data_enc[..],
+        @data_fin[..],
+        @data_relocs[..],
+        @mutable spans[..]
+    ) == |rel|::REL_OK);
+    // Undersized scratch (69 < 70) fails closed with REL_ERR_RANGE.
+    mutable short_spans: [|rel|::SpanEntry; 69];
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(
+        @data_enc[..],
+        @data_fin[..],
+        @data_relocs[..],
+        @mutable short_spans[..]
+    ) == |rel|::REL_ERR_RANGE);
+
+    // 70 reverse-ordered `.text` relative32 relocations (> 64) with untouched 4-byte opcodes between fields.
+    mutable text_enc: [u8; 560];
+    mutable text_fin: [u8; 560];
+    mutable text_relocs: [|rel|::RelocationRecord; 70];
+    init_text_case(@mutable text_enc[..], @mutable text_fin[..], @mutable text_relocs[..], @mutable spans[..], 0u64);
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @text_enc[..],
+        @text_fin[..],
+        @text_relocs[..],
+        @mutable spans[..]
+    ) == |rel|::REL_OK);
+    // Mutating an untouched opcode byte outside all 70 spans fails closed.
+    text_fin[552u64] = 0xffu8;
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @text_enc[..],
+        @text_fin[..],
+        @text_relocs[..],
+        @mutable spans[..]
+    ) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
+    text_fin[552u64] = text_enc[552u64];
+    // Undersized scratch (69 < 70) fails closed with REL_ERR_RANGE.
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @text_enc[..],
+        @text_fin[..],
+        @text_relocs[..],
+        @mutable short_spans[..]
+    ) == |rel|::REL_ERR_RANGE);
+
+    machine init_data_case(
+        enc: @mutable [u8],
+        fin: @mutable [u8],
+        relocs: @mutable [|rel|::RelocationRecord],
+        spans: @mutable [|rel|::SpanEntry],
+        i: u64
+    )
+        requires enc.length == 560u64 && fin.length == 560u64 && relocs.length == 70u64 && spans.length == 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                let rev: u64 = 69u64 - i;
+                let off: u64 = rev * 8u64;
+                enc[off] = 0x11u8;
+                fin[off] = 0x99u8;
+                relocs[i] = |rel|::RelocationRecord {
+                    section: |rel|::SEC_DATA,
+                    offset: off,
+                    byte_width: 8u64,
+                    kind: |rel|::REL_KIND_ABSOLUTE64
+                };
+                spans[i] = |rel|::SpanEntry { offset: 999u64, end: 999u64, mask: 0u64 };
+                init_data_case(enc, fin, relocs, spans, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_text_case(
+        enc: @mutable [u8],
+        fin: @mutable [u8],
+        relocs: @mutable [|rel|::RelocationRecord],
+        spans: @mutable [|rel|::SpanEntry],
+        i: u64
+    )
+        requires enc.length == 560u64 && fin.length == 560u64 && relocs.length == 70u64 && spans.length == 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                let rev: u64 = 69u64 - i;
+                let base: u64 = rev * 8u64;
+                enc[base] = 0xe8u8;
+                fin[base] = 0xe8u8;
+                enc[base + 4u64] = 0x00u8;
+                fin[base + 4u64] = 0x5au8;
+                relocs[i] = |rel|::RelocationRecord {
+                    section: |rel|::SEC_TEXT,
+                    offset: base + 4u64,
+                    byte_width: 4u64,
+                    kind: |rel|::REL_KIND_X86_64_RELATIVE32
+                };
+                spans[i] = |rel|::SpanEntry { offset: 888u64, end: 888u64, mask: 0u64 };
+                init_text_case(enc, fin, relocs, spans, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }

@@ -1,0 +1,597 @@
+use {compiler_checked_output}/counts.omg as output;
+// Parameter range gating at machine entry conventions.
+// Mirrors `source-rust/.../02_selected-instructions-to-selected-instructions/src/aegraph/entry_ranges.rs` 1:1:
+// A parameter proof describes a value. Use it on a machine word only where
+// instruction selection's entry convention has established that value; a copy
+// cannot normalize a raw register.
+
+use egraph.omg as eg;
+
+public const VREG_ORIGIN_ENTRY_PARAMETER: u8 = 0u8;
+public const VREG_ORIGIN_INSTRUCTION_RESULT: u8 = 1u8;
+public const VREG_ORIGIN_OTHER: u8 = 2u8;
+
+public const SCALAR_KIND_INTEGER: u8 = 0u8;
+public const SCALAR_KIND_OTHER: u8 = 1u8;
+
+public const INT_SIGN_UNSIGNED: u8 = 0u8;
+public const INT_SIGN_SIGNED: u8 = 1u8;
+
+public const INST_KIND_OTHER: u8 = 0u8;
+public const INST_KIND_SIGN_EXTEND_I8: u8 = 1u8;
+public const INST_KIND_SIGN_EXTEND_I16: u8 = 2u8;
+public const INST_KIND_SIGN_EXTEND_I32: u8 = 3u8;
+public const INST_KIND_ZERO_EXTEND_U8: u8 = 4u8;
+public const INST_KIND_ZERO_EXTEND_U16: u8 = 5u8;
+public const INST_KIND_ZERO_EXTEND_U32: u8 = 6u8;
+public const INST_KIND_EXTEND_INTEGER_WORD: u8 = 7u8;
+
+public data CheckedParameterRange [copy] {
+    source_value_id: u64;
+    range: |eg|::ValueRange;
+}
+
+public data VirtualRegisterSummary [copy] {
+    vreg_id: u32;
+    origin_kind: u8;
+    origin_instruction_id: u32;
+    source_value_id: u64;
+    scalar_kind: u8;
+    integer_sign: u8;
+    integer_bits: u16;
+    register_class_id: u16;
+}
+
+public data EntryInstructionSummary [copy] {
+    instruction_id: u32;
+    kind: u8;
+    extension_signed: bool;
+    extension_bits: u8;
+    operand_count: u8;
+    read_vreg_id: u32;
+    read_reads: bool;
+    read_writes: bool;
+    write_vreg_id: u32;
+    write_reads: bool;
+    write_writes: bool;
+}
+
+public data NormalizedEntryRangeBinding [copy] {
+    source_vreg_id: u32;
+    destination_vreg_id: u32;
+    range: |eg|::ValueRange;
+}
+
+machine lookup_parameter_range(
+    checked_params: @[CheckedParameterRange],
+    param_count: u64,
+    source_value_id: u64
+) -> |eg|::ValueRange
+    requires param_count <= checked_params.length
+{
+    scan(checked_params, param_count, source_value_id, 0u64)
+
+    machine scan(
+        checked_params: @[CheckedParameterRange],
+        param_count: u64,
+        source_value_id: u64,
+        param_index: u64
+    ) -> |eg|::ValueRange
+        requires param_count <= checked_params.length && param_index <= param_count
+        terminates by param_count - param_index
+    {
+        transition param_index < param_count {
+            true ->
+                match checked_params[param_index].source_value_id == source_value_id {
+                    true -> checked_params[param_index].range,
+                    _ -> scan(checked_params, param_count, source_value_id, param_index + 1u64)
+                },
+            _ -> |eg|::range_none()
+        }
+    }
+}
+
+data VregLookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine find_vreg_summary(
+    vregs: @[VirtualRegisterSummary],
+    vreg_count: u64,
+    target_vreg_id: u32
+) -> VregLookup
+    requires vreg_count <= vregs.length
+    ensures !result.found || result.position < vreg_count
+{
+    let direct_index: u64 = target_vreg_id as u64;
+    match direct_index < vreg_count && vregs[direct_index].vreg_id == target_vreg_id {
+        true -> VregLookup { found: true, position: direct_index },
+        _ -> scan(vregs, vreg_count, target_vreg_id, 0u64)
+    }
+
+    machine scan(
+        vregs: @[VirtualRegisterSummary],
+        vreg_count: u64,
+        target_vreg_id: u32,
+        vreg_index: u64
+    ) -> VregLookup
+        requires vreg_count <= vregs.length && vreg_index <= vreg_count
+        ensures !result.found || result.position < vreg_count
+        terminates by vreg_count - vreg_index
+    {
+        transition vreg_index < vreg_count {
+            true ->
+                match vregs[vreg_index].vreg_id == target_vreg_id {
+                    true -> VregLookup { found: true, position: vreg_index },
+                    _ -> scan(vregs, vreg_count, target_vreg_id, vreg_index + 1u64)
+                },
+            _ -> VregLookup { found: false, position: 0u64 }
+        }
+    }
+}
+
+// Mirrors `EntryRanges::incoming`.
+public machine entry_range_incoming(
+    normalize: bool,
+    checked_params: @[CheckedParameterRange],
+    param_count: u64,
+    register: VirtualRegisterSummary
+) -> |eg|::ValueRange
+    requires param_count <= checked_params.length
+{
+    match register.origin_kind != VREG_ORIGIN_ENTRY_PARAMETER || register.scalar_kind != SCALAR_KIND_INTEGER || register.integer_bits == 0u16
+            || register.integer_bits > 64u16 || (normalize && register.integer_bits < 64u16) {
+        true -> |eg|::range_none(),
+        _ -> lookup_parameter_range(checked_params, param_count, register.source_value_id)
+    }
+}
+
+machine extension_matches_integer_type(
+    integer_sign: u8,
+    integer_bits: u16,
+    instruction: EntryInstructionSummary
+) -> bool {
+    match instruction.kind == INST_KIND_SIGN_EXTEND_I8 {
+        true -> integer_sign == INT_SIGN_SIGNED && integer_bits == 8u16,
+        _ ->
+            match instruction.kind == INST_KIND_SIGN_EXTEND_I16 {
+                true -> integer_sign == INT_SIGN_SIGNED && integer_bits == 16u16,
+                _ ->
+                    match instruction.kind == INST_KIND_SIGN_EXTEND_I32 {
+                        true -> integer_sign == INT_SIGN_SIGNED && integer_bits == 32u16,
+                        _ ->
+                            match instruction.kind == INST_KIND_ZERO_EXTEND_U8 {
+                                true -> integer_sign == INT_SIGN_UNSIGNED && integer_bits == 8u16,
+                                _ ->
+                                    match instruction.kind == INST_KIND_ZERO_EXTEND_U16 {
+                                        true -> integer_sign == INT_SIGN_UNSIGNED && integer_bits == 16u16,
+                                        _ ->
+                                            match instruction.kind == INST_KIND_ZERO_EXTEND_U32 {
+                                                true -> integer_sign == INT_SIGN_UNSIGNED && integer_bits == 32u16,
+                                                _ ->
+                                                    match instruction.kind == INST_KIND_EXTEND_INTEGER_WORD {
+                                                        true ->
+                                                            instruction.extension_signed == (integer_sign == INT_SIGN_SIGNED) && (instruction.extension_bits as u16) == integer_bits,
+                                                        _ -> false
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `EntryRanges::normalized`: binds checked parameter ranges to exact
+// entry-block normalizing conversions (`SignExtendI8/16/32`, `ZeroExtendU8/16/32`,
+// or matching `ExtendIntegerWord`). Copies and mismatched conversions are refused.
+public machine collect_normalized_entry_ranges(
+    normalize: bool,
+    checked_params: @[CheckedParameterRange],
+    param_count: u64,
+    vregs: @[VirtualRegisterSummary],
+    vreg_count: u64,
+    entry_instructions: @[EntryInstructionSummary],
+    instruction_count: u64,
+    out_bindings: @mutable [NormalizedEntryRangeBinding]
+) -> |output|::OutputCounts
+    requires param_count <= checked_params.length
+    requires vreg_count <= vregs.length
+    requires instruction_count <= entry_instructions.length
+    ensures result.written_count <= out_bindings.length
+{
+    match !normalize || param_count == 0u64 {
+        true -> |output|::OutputCounts { .. },
+        _ ->
+            walk_instructions(
+                checked_params,
+                param_count,
+                vregs,
+                vreg_count,
+                entry_instructions,
+                instruction_count,
+                out_bindings,
+                0u64,
+                |output|::OutputCounts { .. }
+            )
+    }
+
+    machine walk_instructions(
+        checked_params: @[CheckedParameterRange],
+        param_count: u64,
+        vregs: @[VirtualRegisterSummary],
+        vreg_count: u64,
+        entry_instructions: @[EntryInstructionSummary],
+        instruction_count: u64,
+        out_bindings: @mutable [NormalizedEntryRangeBinding],
+        instruction_index: u64,
+        counts: |output|::OutputCounts
+    ) -> |output|::OutputCounts
+        requires param_count <= checked_params.length
+        requires vreg_count <= vregs.length
+        requires instruction_count <= entry_instructions.length
+        requires instruction_index <= instruction_count
+        requires counts.written_count <= out_bindings.length
+        ensures result.written_count <= out_bindings.length
+        terminates by instruction_count - instruction_index
+    {
+        transition instruction_index < instruction_count {
+            true -> {
+                let inst: EntryInstructionSummary = entry_instructions[instruction_index];
+                let next_written: |output|::OutputCounts = match inst.operand_count == 2u8 && inst.read_reads && !inst.read_writes && inst.write_writes
+                        && !inst.write_reads {
+                    false -> counts,
+                    true -> {
+                        let src_lk: VregLookup = find_vreg_summary(vregs, vreg_count, inst.read_vreg_id);
+                        let dst_lk: VregLookup = find_vreg_summary(vregs, vreg_count, inst.write_vreg_id);
+                        match src_lk.found && dst_lk.found {
+                            false -> counts,
+                            true -> {
+                                let src: VirtualRegisterSummary = vregs[src_lk.position];
+                                let dst: VirtualRegisterSummary = vregs[dst_lk.position];
+                                let origins_and_types_match: bool = src.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER && dst.origin_kind == VREG_ORIGIN_INSTRUCTION_RESULT
+                                    && dst.origin_instruction_id == inst.instruction_id && dst.source_value_id == src.source_value_id && src.scalar_kind == SCALAR_KIND_INTEGER
+                                    && dst.scalar_kind == SCALAR_KIND_INTEGER && src.integer_sign == dst.integer_sign && src.integer_bits == dst.integer_bits
+                                    && src.register_class_id == dst.register_class_id && extension_matches_integer_type(
+                                    src.integer_sign,
+                                    src.integer_bits,
+                                    inst
+                                );
+                                match origins_and_types_match {
+                                    false -> counts,
+                                    true -> {
+                                        let found_range: |eg|::ValueRange = lookup_parameter_range(checked_params, param_count, src.source_value_id);
+                                        match found_range.has {
+                                            true -> {
+                                                match counts.written_count < out_bindings.length {
+                                                    true -> {
+                                                        out_bindings[counts.written_count] = NormalizedEntryRangeBinding {
+                                                            source_vreg_id: src.vreg_id,
+                                                            destination_vreg_id: dst.vreg_id,
+                                                            range: found_range
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
+                                                |output|::include_row(counts, out_bindings.length)
+                                            },
+                                            _ -> counts
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                walk_instructions(
+                    checked_params,
+                    param_count,
+                    vregs,
+                    vreg_count,
+                    entry_instructions,
+                    instruction_count,
+                    out_bindings,
+                    instruction_index + 1u64,
+                    next_written
+                )
+            },
+            _ -> counts
+        }
+    }
+}
+
+public data SelectedRegisterRange [copy] {
+    vreg_id: u32;
+    range: |eg|::ValueRange;
+}
+
+public data BlockRangeRefinement [copy] {
+    vreg_id: u32;
+    range: |eg|::ValueRange;
+}
+
+public data SavedEntryRange [copy] {
+    vreg_index: u64;
+    previous: |eg|::ValueRange;
+}
+
+machine lookup_selected_register_range(
+    selected_ranges: @[SelectedRegisterRange],
+    selected_count: u64,
+    vreg_id: u32
+) -> |eg|::ValueRange
+    requires selected_count <= selected_ranges.length
+{
+    scan(selected_ranges, selected_count, vreg_id, 0u64)
+
+    machine scan(
+        selected_ranges: @[SelectedRegisterRange],
+        selected_count: u64,
+        vreg_id: u32,
+        range_index: u64
+    ) -> |eg|::ValueRange
+        requires selected_count <= selected_ranges.length && range_index <= selected_count
+        terminates by selected_count - range_index
+    {
+        transition range_index < selected_count {
+            true ->
+                match selected_ranges[range_index].vreg_id == vreg_id {
+                    true -> selected_ranges[range_index].range,
+                    _ -> scan(selected_ranges, selected_count, vreg_id, range_index + 1u64)
+                },
+            _ -> |eg|::range_none()
+        }
+    }
+}
+
+machine virtual_register_matches_except_id(
+    original: VirtualRegisterSummary,
+    current: VirtualRegisterSummary
+) -> bool {
+    original.origin_kind == current.origin_kind && original.origin_instruction_id == current.origin_instruction_id && original.source_value_id == current.source_value_id
+        && original.scalar_kind == current.scalar_kind && original.integer_sign == current.integer_sign && original.integer_bits == current.integer_bits
+        && original.register_class_id == current.register_class_id
+}
+
+machine next_entry_parameter_index(
+    vregs: @[VirtualRegisterSummary],
+    vreg_count: u64,
+    start_index: u64
+) -> u64
+    requires vreg_count <= vregs.length && start_index <= vreg_count
+    ensures result >= start_index && result <= vreg_count
+    terminates by vreg_count - start_index
+{
+    transition start_index < vreg_count {
+        true ->
+            match vregs[start_index].origin_kind == VREG_ORIGIN_ENTRY_PARAMETER {
+                true -> start_index,
+                _ -> next_entry_parameter_index(vregs, vreg_count, start_index + 1u64)
+            },
+        _ -> vreg_count
+    }
+}
+
+// Mirrors `EntryRanges::remap_parameters`: after register compaction in packed
+// promotion, retain selected ranges only for entry parameters whose full
+// declaration still matches apart from their virtual register ID. Block-local
+// refinements and non-parameter instruction results are discarded.
+public machine remap_selected_parameter_ranges(
+    before_machine: u64,
+    after_machine: u64,
+    before_vregs: @[VirtualRegisterSummary],
+    before_count: u64,
+    after_vregs: @[VirtualRegisterSummary],
+    after_count: u64,
+    selected_ranges: @[SelectedRegisterRange],
+    selected_count: u64,
+    out_remapped: @mutable [SelectedRegisterRange]
+) -> |output|::OutputCounts
+    requires before_count <= before_vregs.length
+    requires after_count <= after_vregs.length
+    requires selected_count <= selected_ranges.length
+    ensures result.written_count <= out_remapped.length
+{
+    match before_machine != after_machine || selected_count == 0u64 {
+        true -> |output|::OutputCounts { .. },
+        _ ->
+            walk_parameters(
+                before_vregs,
+                before_count,
+                0u64,
+                after_vregs,
+                after_count,
+                0u64,
+                selected_ranges,
+                selected_count,
+                out_remapped,
+                |output|::OutputCounts { .. }
+            )
+    }
+
+    machine walk_parameters(
+        before_vregs: @[VirtualRegisterSummary],
+        before_count: u64,
+        before_index: u64,
+        after_vregs: @[VirtualRegisterSummary],
+        after_count: u64,
+        after_index: u64,
+        selected_ranges: @[SelectedRegisterRange],
+        selected_count: u64,
+        out_remapped: @mutable [SelectedRegisterRange],
+        counts: |output|::OutputCounts
+    ) -> |output|::OutputCounts
+        requires before_count <= before_vregs.length && before_index <= before_count
+        requires after_count <= after_vregs.length && after_index <= after_count
+        requires selected_count <= selected_ranges.length
+        requires counts.written_count <= out_remapped.length
+        ensures result.written_count <= out_remapped.length
+        terminates by before_count - before_index
+    {
+        let next_before: u64 = before_index;
+        transition next_before < before_count {
+            true -> {
+                let original: VirtualRegisterSummary = before_vregs[next_before];
+                transition original.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER {
+                    false ->
+                        walk_parameters(
+                            before_vregs,
+                            before_count,
+                            next_before + 1u64,
+                            after_vregs,
+                            after_count,
+                            after_index,
+                            selected_ranges,
+                            selected_count,
+                            out_remapped,
+                            counts
+                        ),
+                    true -> {
+                        let next_after: u64 = next_entry_parameter_index(after_vregs, after_count, after_index);
+                        transition next_after < after_count {
+                            false -> counts,
+                            true -> {
+                                let current: VirtualRegisterSummary = after_vregs[next_after];
+                                let found_range: |eg|::ValueRange = lookup_selected_register_range(selected_ranges, selected_count, original.vreg_id);
+                                let next_written: |output|::OutputCounts = match found_range.has && virtual_register_matches_except_id(original, current) {
+                                    true -> {
+                                        match counts.written_count < out_remapped.length {
+                                            true -> {
+                                                out_remapped[counts.written_count] = SelectedRegisterRange { vreg_id: current.vreg_id, range: found_range };
+                                            },
+                                            false -> {}
+                                        };
+                                        |output|::include_row(counts, out_remapped.length)
+                                    },
+                                    _ -> counts
+                                };
+                                walk_parameters(
+                                    before_vregs,
+                                    before_count,
+                                    next_before + 1u64,
+                                    after_vregs,
+                                    after_count,
+                                    next_after + 1u64,
+                                    selected_ranges,
+                                    selected_count,
+                                    out_remapped,
+                                    next_written
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> counts
+        }
+    }
+}
+
+machine value_range_equal(
+    left: |eg|::ValueRange,
+    right: |eg|::ValueRange
+) -> bool {
+    match left.has != right.has {
+        true -> false,
+        _ ->
+            match left.has {
+                false -> true,
+                true -> left.min_v == right.min_v && left.max_v == right.max_v
+            }
+    }
+}
+
+// Mirrors `aegraph/mod.rs::optimize_graph_body` block-local guard range
+// refinement: intersect block refinements only for single-definition registers
+// and record prior values so `restore_block_local_refinements` restores the
+// exact pre-block table. Fails closed without mutating when `saved_out` is full.
+public machine apply_block_local_refinements(
+    refinements: @[BlockRangeRefinement],
+    refinement_count: u64,
+    def_counts: @[u32],
+    entry_ranges: @mutable [|eg|::ValueRange],
+    saved_out: @mutable [SavedEntryRange]
+) -> u64
+    requires refinement_count <= refinements.length
+    ensures result <= saved_out.length
+{
+    walk_refinements(refinements, refinement_count, def_counts, entry_ranges, saved_out, 0u64, 0u64)
+
+    machine walk_refinements(
+        refinements: @[BlockRangeRefinement],
+        refinement_count: u64,
+        def_counts: @[u32],
+        entry_ranges: @mutable [|eg|::ValueRange],
+        saved_out: @mutable [SavedEntryRange],
+        refinement_index: u64,
+        saved_count: u64
+    ) -> u64
+        requires refinement_count <= refinements.length && refinement_index <= refinement_count
+        requires saved_count <= saved_out.length
+        ensures result <= saved_out.length
+        terminates by refinement_count - refinement_index
+    {
+        transition refinement_index < refinement_count {
+            true -> {
+                let entry: BlockRangeRefinement = refinements[refinement_index];
+                let reg_index: u64 = entry.vreg_id as u64;
+                let next_saved: u64 = match entry.range.has && reg_index < def_counts.length && reg_index < entry_ranges.length {
+                    false -> saved_count,
+                    true ->
+                        match def_counts[reg_index] == 1u32 {
+                            false -> saved_count,
+                            true -> {
+                                let previous: |eg|::ValueRange = entry_ranges[reg_index];
+                                let refined: |eg|::ValueRange = |eg|::range_refine(previous, entry.range);
+                                match !value_range_equal(refined, previous) && saved_count < saved_out.length {
+                                    true -> {
+                                        saved_out[saved_count] = SavedEntryRange { vreg_index: reg_index, previous: previous };
+                                        entry_ranges[reg_index] = refined;
+                                        saved_count + 1u64
+                                    },
+                                    _ -> saved_count
+                                }
+                            }
+                        }
+                };
+                walk_refinements(refinements, refinement_count, def_counts, entry_ranges, saved_out, refinement_index + 1u64, next_saved)
+            },
+            _ -> saved_count
+        }
+    }
+}
+
+// Restores block-local refinements in reverse order (matching `saved_ranges.drain(..).rev()`).
+public machine restore_block_local_refinements(
+    saved: @[SavedEntryRange],
+    saved_count: u64,
+    entry_ranges: @mutable [|eg|::ValueRange]
+)
+    requires saved_count <= saved.length
+{
+    walk_reverse(saved, saved_count, entry_ranges)
+
+    machine walk_reverse(
+        saved: @[SavedEntryRange],
+        remaining: u64,
+        entry_ranges: @mutable [|eg|::ValueRange]
+    )
+        requires remaining <= saved.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let slot: SavedEntryRange = saved[remaining - 1u64];
+                match slot.vreg_index < entry_ranges.length {
+                    true -> {
+                        entry_ranges[slot.vreg_index] = slot.previous;
+                    },
+                    _ -> {}
+                };
+                walk_reverse(saved, remaining - 1u64, entry_ranges)
+            },
+            _ -> {}
+        }
+    }
+}

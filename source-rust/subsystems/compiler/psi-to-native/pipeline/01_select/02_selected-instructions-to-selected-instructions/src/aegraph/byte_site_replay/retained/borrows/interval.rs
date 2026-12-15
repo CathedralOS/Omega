@@ -2,7 +2,7 @@
 //! Restrict this proof to one block and a closed set of storage effects.
 use terminal_psi::{Operation, OperationKind, TerminalMachine, TerminalModule, Terminator};
 
-pub(super) fn check(
+pub(in crate::aegraph::byte_site_replay) fn check(
     module: &TerminalModule,
     machine: &TerminalMachine,
     before_use: &[Operation],

@@ -1,0 +1,107 @@
+// Capture only newly discovered project paths, relative to the same Build root.
+use arguments/build_inputs.omg as capture;
+use commands/build_inputs.omg as inventory;
+use commands/read_file.omg as input;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory.omg as vm;
+use {omega_source}/source.omg as src;
+
+public data Captured {
+    files: [|custody|::SourceFile; |prelude|::FILE_CAPACITY];
+    used: u64;
+}
+
+public machine read(
+    imports: @|authored|::EntryImports,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    pool: @mutable [u8],
+    captured: @mutable Captured,
+    slot: u64
+) -> bool
+    requires slot <= imports.local_count
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition {
+        slot == imports.local_count -> true,
+        slot >= captured.files.length || slot >= imports.local_paths.length || captured.used > pool.length -> false,
+        _ -> {
+            let path: |custody|::TextSpan = imports.local_paths[slot];
+            let first: u64 = path.start;
+            let end: u64 = first +| path.len;
+            transition {
+                first >= end || end > imports.used || end > imports.paths.length || end - first != path.len -> false,
+                !blocks? read_file(inventory, prefix, @imports.paths[first..end], pool, captured, slot) -> false,
+                _ -> blocks? read(imports, inventory, prefix, pool, captured, slot + 1)
+            }
+        }
+    }
+}
+
+machine read_file(
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    name: @[u8],
+    pool: @mutable [u8],
+    captured: @mutable Captured,
+    slot: u64
+) -> bool
+    requires slot < captured.files.length && captured.used <= pool.length
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable path: [u8; 12288];
+    let start: u64 = |src|::append_bytes(@mutable path[..], 0, prefix);
+    let end: u64 = |src|::append_bytes(@mutable path[..], start, name);
+    transition {
+        start != prefix.length || end <= start || end > path.length || end - start != name.length -> false,
+        !blocks? |inventory|::admits_import(inventory, @path[..end], start) -> false,
+        _ -> {
+            let loaded: |input|::Result = blocks? |input|::read(@path[..end]);
+            transition loaded {
+                |input|::Result::Failed { kind as _ } -> false,
+                |input|::Result::OutOfMemory -> false,
+                |input|::Result::Loaded { buffer, length } -> {
+                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+                    let offset: u64 = captured.used;
+                    let body: u64 = |src|::append_bytes(pool, offset, name);
+                    let ok: bool = match length <= storage.length && body >= offset && body <= pool.length && body - offset == name.length {
+                        false -> false,
+                        true -> {
+                            let limit: u64 = |src|::append_bytes(pool, body, @storage[..length]);
+                            match limit >= body && limit <= pool.length && limit - body == length {
+                                false -> false,
+                                true -> {
+                                    captured.files[slot] = |custody|::SourceFile {
+                                        path: |custody|::TextSpan { start: offset, len: name.length },
+                                        source: |custody|::TextSpan { start: body, len: length },
+                                        origin: |custody|::SOURCE_ORIGIN_USER,
+                                        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+                                        resolution_stratum: |custody|::STRATUM_BASE,
+                                        ..
+                                    };
+                                    captured.used = limit;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    |input|::release(move buffer);
+                    ok
+                }
+            }
+        }
+    }
+}

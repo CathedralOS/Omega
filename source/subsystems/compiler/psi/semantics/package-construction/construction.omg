@@ -150,6 +150,29 @@ machine check_witnesses_loop(
     }
 }
 
+machine is_non_decreasing_u64(
+    values: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition idx < values.length {
+        false -> true,
+        true -> {
+            transition idx > 0u64 {
+                true -> {
+                    transition values[idx - 1u64] <= values[idx] {
+                        true -> is_non_decreasing_u64(values, idx + 1u64),
+                        false -> false
+                    }
+                },
+                false -> is_non_decreasing_u64(values, idx + 1u64)
+            }
+        }
+    }
+}
+
 // 1:1 with witness tuple + abstract opening check in `construction::construction`.
 public machine validate_witness_tuple(
     schema_witness_count: u64,
@@ -163,7 +186,15 @@ public machine validate_witness_tuple(
 {
     transition witnesses.length != schema_witness_count {
         true -> WitnessCheckResult { status: CONS_ERR_WITNESS_TUPLE, repacked_count: 0u64 },
-        false -> check_witnesses_loop(witnesses, witness_resolved, 0u64, abstract_types, openings, machine_id, 0u64)
+        false -> {
+            transition !is_non_decreasing_u64(abstract_types, 0u64) {
+                true -> WitnessCheckResult {
+                        status: CONS_ERR_ABSTRACT_OUTSIDE_OPENING,
+                        repacked_count: 0u64
+                    },
+                false -> check_witnesses_loop(witnesses, witness_resolved, 0u64, abstract_types, openings, machine_id, 0u64)
+            }
+        }
     }
 }
 
@@ -195,7 +226,7 @@ machine check_repacked_field(
             init.has_opening_origin && init.contributor_has_witness && init.same_storage_version
         },
         false -> {
-            transition init.path_empty {
+            transition init.kind == INIT_STRUCTURAL && init.path_empty {
                 false -> false,
                 true -> {
                     // Owner carries its opening through the checked move; Reference
@@ -242,7 +273,7 @@ machine check_construction_fields_loop(
                     transition decl.field_id != init.field_id {
                         true -> CONS_ERR_FIELD_MISMATCH,
                         false -> {
-                            let owned_ok: bool = init.kind == INIT_SCALAR || init.access == ACCESS_OWNED;
+                            let owned_ok: bool = init.kind == INIT_SCALAR || (init.kind == INIT_STRUCTURAL && init.access == ACCESS_OWNED);
                             transition owned_ok {
                                 false -> CONS_ERR_NOT_OWNED_INIT,
                                 true -> {

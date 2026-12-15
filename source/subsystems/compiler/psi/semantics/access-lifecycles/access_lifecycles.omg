@@ -371,31 +371,88 @@ machine view_content_loop(
     }
 }
 
+machine vc_types_strictly_sorted_loop(
+    types: @[ViewContentTypeRow],
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    transition idx >= types.length {
+        true -> true,
+        false -> {
+            let next_idx: u64 = idx + 1u64;
+            transition next_idx >= types.length {
+                true -> true,
+                false -> {
+                    transition types[idx].type_id < types[next_idx].type_id {
+                        true -> vc_types_strictly_sorted_loop(types, next_idx),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine validate_access_view_content(
     types: @[ViewContentTypeRow],
     fields: @[ViewContentFieldRow],
     schema_id: u32
 ) -> u8 {
-    let empty: VcFrame = VcFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
-    mutable stack: [VcFrame; 16] = [
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty
-    ];
-    view_content_loop(types, fields, @mutable stack[..], 0u64, true, schema_id, 0u64, 4096u64)
+    transition vc_types_strictly_sorted_loop(types, 0u64) {
+        false -> VC_ERR_MISSING,
+        true -> {
+            let empty: VcFrame = VcFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
+            mutable stack: [VcFrame; 16] = [
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty
+            ];
+            view_content_loop(types, fields, @mutable stack[..], 0u64, true, schema_id, 0u64, 4096u64)
+        }
+    }
+}
+
+machine domain_exists_unique_step(
+    domains: @[DomainDeclRow],
+    idx: u64,
+    domain_id: u32,
+    carrier: u32,
+    found_count: u64,
+    carrier_ok: bool
+) -> bool
+    requires idx <= domains.length
+    terminates by domains.length - idx
+{
+    transition idx == domains.length {
+        true -> found_count == 1u64 && carrier_ok,
+        false -> {
+            let d: DomainDeclRow = domains[idx];
+            transition d.domain_id == domain_id {
+                false -> domain_exists_unique_step(domains, idx + 1u64, domain_id, carrier, found_count, carrier_ok),
+                true -> {
+                    transition found_count == 0u64 {
+                        true -> domain_exists_unique_step(domains, idx + 1u64, domain_id, carrier, 1u64, d.carrier == carrier),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine domain_exists_step(
@@ -405,17 +462,10 @@ machine domain_exists_step(
     carrier: u32
 ) -> bool
     requires idx <= domains.length
-    terminates by domains.length - idx
 {
-    transition idx == domains.length {
+    transition domain_id == 0u32 {
         true -> false,
-        false -> {
-            let d: DomainDeclRow = domains[idx];
-            transition d.domain_id == domain_id && d.carrier == carrier {
-                true -> true,
-                false -> domain_exists_step(domains, idx + 1u64, domain_id, carrier)
-            }
-        }
+        false -> domain_exists_unique_step(domains, idx, domain_id, carrier, 0u64, false)
     }
 }
 
@@ -427,20 +477,25 @@ machine run_owner_roles_ok(
     owner_carrier: u32,
     domains: @[DomainDeclRow]
 ) -> bool {
-    transition is_run_owner {
+    transition op > OP_RELOCATE {
+        true -> false,
         false -> {
-            !has_singleton
-        },
-        true -> {
-            transition op == OP_VIEW {
-                true -> false,
+            transition is_run_owner {
                 false -> {
-                    transition has_singleton != (op == OP_INITIALIZE) {
+                    !has_singleton
+                },
+                true -> {
+                    transition op == OP_VIEW {
                         true -> false,
                         false -> {
-                            transition has_singleton {
-                                false -> true,
-                                true -> domain_exists_step(domains, 0u64, singleton, owner_carrier)
+                            transition has_singleton != (op == OP_INITIALIZE) {
+                                true -> false,
+                                false -> {
+                                    transition has_singleton {
+                                        false -> true,
+                                        true -> domain_exists_step(domains, 0u64, singleton, owner_carrier)
+                                    }
+                                }
                             }
                         }
                     }
@@ -465,20 +520,88 @@ public machine validate_storage_roles(
     owner_carrier: u32,
     domains: @[DomainDeclRow]
 ) -> bool {
-    transition run_owner_roles_ok(op, is_run_owner, has_singleton, singleton, owner_carrier, domains) {
-        false -> false,
-        true -> {
-            transition op == OP_VIEW {
+    transition op > OP_RELOCATE {
+        true -> false,
+        false -> {
+            transition run_owner_roles_ok(op, is_run_owner, has_singleton, singleton, owner_carrier, domains) {
+                false -> false,
                 true -> {
-                    !has_vacant && !has_resident && domain_exists_step(domains, 0u64, granted, storage_carrier)
-                },
-                false -> {
-                    has_vacant && has_resident && granted != vacant && granted != resident && vacant != resident && domain_exists_step(
-                        domains,
-                        0u64,
-                        granted,
-                        storage_carrier
-                    ) && domain_exists_step(domains, 0u64, vacant, storage_carrier) && domain_exists_step(domains, 0u64, resident, owner_carrier)
+                    transition op == OP_VIEW {
+                        true -> {
+                            !has_vacant && !has_resident && domain_exists_step(domains, 0u64, granted, storage_carrier)
+                        },
+                        false -> {
+                            has_vacant && has_resident && granted != vacant && granted != resident && vacant != resident && domain_exists_step(
+                                domains,
+                                0u64,
+                                granted,
+                                storage_carrier
+                            ) && domain_exists_step(domains, 0u64, vacant, storage_carrier) && domain_exists_step(domains, 0u64, resident, owner_carrier)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_target_realization_unique_step(
+    rows: @[TargetRealizationRow],
+    idx: u64,
+    target_id: u32,
+    pointer_size: u64,
+    pointer_alignment: u64,
+    case_tag_size: u64,
+    case_tag_alignment: u64,
+    little_endian: bool,
+    found_count: u64,
+    first_idx: u64
+) -> u64
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx == rows.length {
+        true -> {
+            transition found_count == 1u64 {
+                true -> first_idx,
+                false -> rows.length
+            }
+        },
+        false -> {
+            let r: TargetRealizationRow = rows[idx];
+            let matched: bool = r.target_id == target_id && r.pointer_size == pointer_size && r.pointer_alignment == pointer_alignment && r.case_tag_size == case_tag_size
+                && r.case_tag_alignment == case_tag_alignment && r.little_endian == little_endian;
+            transition matched {
+                false ->
+                    find_target_realization_unique_step(
+                        rows,
+                        idx + 1u64,
+                        target_id,
+                        pointer_size,
+                        pointer_alignment,
+                        case_tag_size,
+                        case_tag_alignment,
+                        little_endian,
+                        found_count,
+                        first_idx
+                    ),
+                true -> {
+                    transition found_count == 0u64 {
+                        true ->
+                            find_target_realization_unique_step(
+                                rows,
+                                idx + 1u64,
+                                target_id,
+                                pointer_size,
+                                pointer_alignment,
+                                case_tag_size,
+                                case_tag_alignment,
+                                little_endian,
+                                1u64,
+                                idx
+                            ),
+                        false -> rows.length
+                    }
                 }
             }
         }
@@ -496,21 +619,19 @@ machine find_target_realization_step(
     little_endian: bool
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
 {
-    transition idx == rows.length {
-        true -> rows.length,
-        false -> {
-            let r: TargetRealizationRow = rows[idx];
-            let matched: bool = r.target_id == target_id && r.pointer_size == pointer_size && r.pointer_alignment == pointer_alignment && r.case_tag_size == case_tag_size
-                && r.case_tag_alignment == case_tag_alignment && r.little_endian == little_endian;
-            transition matched {
-                true -> idx,
-                false ->
-                    find_target_realization_step(rows, idx + 1u64, target_id, pointer_size, pointer_alignment, case_tag_size, case_tag_alignment, little_endian)
-            }
-        }
-    }
+    find_target_realization_unique_step(
+        rows,
+        idx,
+        target_id,
+        pointer_size,
+        pointer_alignment,
+        case_tag_size,
+        case_tag_alignment,
+        little_endian,
+        0u64,
+        rows.length
+    )
 }
 
 machine all_realizations_agree_step(

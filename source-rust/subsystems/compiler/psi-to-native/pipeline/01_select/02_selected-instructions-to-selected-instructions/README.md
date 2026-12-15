@@ -8,8 +8,9 @@ register allocation. An identity run still publishes completed liveness and
 live ranges; a rewrite can also publish its allocation-legality facts.
 
 The driver passes the published body directly to register allocation.
-Only tests capture intermediate plans to check rewrite repeatability and
-postconditions.
+Tests check rewrite repeatability and postconditions. Explicit validation
+with [FactTransportAccounting](../../../verification/stage_validators.rs)
+retains intermediate plans to check how proofs cross the stage.
 
 A copied call keeps its enclosing operation as the caller's owner.
 Its `inline_path` records the ordered machine and operation pairs below
@@ -38,6 +39,43 @@ scratch; completed inter-stage facts belong to the representation.
 
 [Choosing when to share an intermediate value](src/aegraph/README.md) explains
 how instruction selection compares plans and what the measurements support.
+
+## Following an integer bound through a rewrite
+
+An integer range describes the values a word can hold. Its live range
+describes when the allocator must keep the word available. To trace a
+missed simplification, first identify the machine, the register definition
+and the block that uses it.
+
+[Selection](../01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/fact_transport.rs)
+projects proved intervals onto canonical, single-definition words. It excludes
+raw inputs still awaiting normalization. The [selected range table](../../../representations/selected-instructions/src/program/value_ranges.rs)
+stores function-wide bounds separately from refinements that hold only in
+particular blocks.
+
+| Where to look | What survives | What can end the proof's use |
+| --- | --- | --- |
+| [Plan publication](optimize_selected_instructions.rs) after SIMD, addressing or a structural rewrite | An unchanged function keeps its table even when another function disappears or the list is rebuilt. | A changed or removed body loses its selected table. Reintroducing the body cannot restore that table. |
+| [Packed promotion](src/selected_rewrites/vector_promotion/vector_promotion.rs) before its internal graph pass | [Entry matching](src/aegraph/entry_ranges.rs) checks the complete parameter declaration apart from the compacted register number. | A different source value, type or ABI view prevents a match. This remap excludes instruction results and block refinements. |
+| [Graph extraction](src/aegraph/mod.rs) | Both baseline and explicit bounded search can use the selected ranges still valid at graph entry. A guard can narrow a single-definition word inside its own block. | Function-wide propagation runs before block refinements. Leaving the block restores the previous bound. |
+
+The [regressions](src/aegraph/dag_tests.rs) distinguish three ways a byte
+extension can disappear incorrectly. A proof on the extension's output says
+nothing about its input. A dead byte's old register number can name a wider
+input after compaction. A guard on one successor cannot justify a rewrite on
+its sibling. For an input in `0..=256`, only the `word < 256` arm can replace
+`ZeroExtendU8` followed by `BitwiseNotI64` with the inversion alone.
+
+Run the selected-instruction checks from the repository root.
+
+```sh
+timeout 1100 mbx test -p selected-instructions-to-selected-instructions --lib aegraph::dag_tests </dev/null
+```
+
+These tests count selected operations on Linux x86-64 and Arm64 models.
+The [native evidence ledger](../../../../../../../wiki/development/fact_preservation.md)
+separately records emitted bytes, executions and the scope of live accounting.
+A complete provenance record alone cannot show that the graph used a bound.
 
 ## Measuring arithmetic scheduling before allocation
 

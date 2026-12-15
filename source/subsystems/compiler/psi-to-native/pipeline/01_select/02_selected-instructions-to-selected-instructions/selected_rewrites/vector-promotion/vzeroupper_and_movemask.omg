@@ -1,0 +1,1666 @@
+// 1:1 Omega port of interprocedural YMM/VZeroUpper analysis, late VZeroUpper
+// insertion (including NormalizedForeignCall + SaveFloatingControl placement),
+// and PackedMovemaskU8x16Reg bitwise fusion from
+// `selected_rewrites/vector_promotion/vector_promotion.rs`.
+
+use vector_promotion.omg as vp;
+
+public const MAX_MODULE_FUNCTIONS: u64 = 16u64;
+public const MAX_CALL_EDGES: u64 = 32u64;
+public const MAX_BLOCK_INSTRUCTIONS: u64 = 16u64;
+public const MAX_VREGS: u64 = 32u64;
+
+public const CALL_TARGET_NONE: u8 = 0u8;
+public const CALL_TARGET_DIRECT_MACHINE: u8 = 1u8;
+public const CALL_TARGET_INDIRECT_CALLABLE: u8 = 2u8;
+public const CALL_TARGET_OTHER_NON_MACHINE: u8 = 3u8;
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_CALL_UNIT: u8 = 1u8;
+public const INST_CALL_SCALAR: u8 = 2u8;
+public const INST_CALL_AGGREGATE: u8 = 3u8;
+public const INST_INVOKE_NO_NORMAL: u8 = 4u8;
+public const INST_TAIL_CALL: u8 = 5u8;
+public const INST_NORMALIZED_FOREIGN_CALL: u8 = 6u8;
+public const INST_HOSTED_WRITE_BYTE_I32: u8 = 8u8;
+public const INST_SAVE_FLOATING_CONTROL: u8 = 9u8;
+public const INST_VZEROUPPER: u8 = 10u8;
+public const INST_PACKED_MOVEMASK_U8X16: u8 = 11u8;
+public const INST_COPY_I64: u8 = 12u8;
+public const INST_ZERO_EXTEND_U32: u8 = 13u8;
+public const INST_BITWISE_OR_I64: u8 = 14u8;
+public const INST_BITWISE_AND_I64: u8 = 15u8;
+public const INST_PACKED_BIT_OR_U8X16: u8 = 16u8;
+public const INST_PACKED_BIT_AND_U8X16: u8 = 17u8;
+
+public data DirectCallTargetResult [copy] {
+    found: bool;
+    machine_id: u32;
+}
+
+public data CallGraphEdge [copy] {
+    caller_index: u64;
+    callee_index: u64;
+    is_tail_call: bool;
+}
+
+public data ModuleFunctionVzeroupperInfo [copy] {
+    directly_dirties_ymm: bool;
+    has_indirect_callable_call: bool;
+    is_callable_root: bool;
+    is_entry_machine: bool;
+    is_asm_boundary: bool;
+}
+
+public data ModuleVzeroupperAnalysis [copy] {
+    any_dirty_ymm: bool;
+    may_dirty_ymm: [bool; 16];
+    returns_to_foreign: [bool; 16];
+}
+
+public data BlockInstructionItem [copy] {
+    instruction_id: u32;
+    kind_tag: u8;
+    call_target_kind: u8;
+    call_target_machine: u32;
+    boundary_operation_id: u32;
+    has_boundary_operation: bool;
+    has_fixed_view: bool;
+    has_tied_operand: bool;
+    has_obligations: bool;
+    operand_0: u32;
+    operand_1: u32;
+    operand_2: u32;
+    provenance_mask: u64;
+}
+
+public data VzeroupperSliceResult [copy] {
+    inserted: bool;
+    overflow: bool;
+    instruction_count: u64;
+    next_instruction_id: u32;
+}
+
+public data VzeroupperBlockResult [copy] {
+    inserted: bool;
+    overflow: bool;
+    instruction_count: u64;
+    instructions: [BlockInstructionItem; 16];
+    next_instruction_id: u32;
+}
+
+public data MovemaskFusionSliceResult [copy] {
+    changed: bool;
+    overflow: bool;
+    instruction_count: u64;
+    next_instruction_id: u32;
+    next_vreg_id: u32;
+}
+
+public data MovemaskFusionBlockResult [copy] {
+    changed: bool;
+    overflow: bool;
+    instruction_count: u64;
+    instructions: [BlockInstructionItem; 16];
+    next_instruction_id: u32;
+    next_vreg_id: u32;
+}
+
+public machine needs_vzeroupper_before_inst(
+    kind_tag: u8,
+    call_target_kind: u8
+) -> bool {
+    let is_call_variant: bool = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
+        || kind_tag == INST_TAIL_CALL;
+    match is_call_variant {
+        true -> call_target_kind != CALL_TARGET_DIRECT_MACHINE,
+        false -> kind_tag == INST_NORMALIZED_FOREIGN_CALL || kind_tag == INST_HOSTED_WRITE_BYTE_I32
+    }
+}
+
+public machine direct_call_target(
+    kind_tag: u8,
+    call_target_kind: u8,
+    call_target_machine: u32
+) -> DirectCallTargetResult {
+    let is_call_variant: bool = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
+        || kind_tag == INST_TAIL_CALL;
+    match is_call_variant && call_target_kind == CALL_TARGET_DIRECT_MACHINE {
+        true -> DirectCallTargetResult { found: true, machine_id: call_target_machine },
+        false -> DirectCallTargetResult { found: false, machine_id: 0u32 }
+    }
+}
+
+public machine is_indirect_callable_call(
+    kind_tag: u8,
+    call_target_kind: u8
+) -> bool {
+    let is_call_variant: bool = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
+        || kind_tag == INST_TAIL_CALL;
+    is_call_variant && call_target_kind == CALL_TARGET_INDIRECT_CALLABLE
+}
+
+// =========================================================================
+// Interprocedural YMM dirty & foreign-return propagation
+// =========================================================================
+
+machine clear_bool_slice_loop(
+    flags: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= flags.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            flags[idx] = false;
+            clear_bool_slice_loop(flags, idx + 1u64, count)
+        }
+    }
+}
+
+machine seed_dirty_ymm_loop(
+    functions: @[ModuleFunctionVzeroupperInfo],
+    function_index: u64,
+    may_dirty_ymm: @mutable [bool],
+    any_dirty: bool
+) -> bool
+    requires function_index <= functions.length && functions.length <= may_dirty_ymm.length
+    terminates by functions.length - function_index
+{
+    transition function_index < functions.length {
+        true -> {
+            let direct_dirty: bool = functions[function_index].directly_dirties_ymm;
+            may_dirty_ymm[function_index] = direct_dirty;
+            seed_dirty_ymm_loop(functions, function_index + 1u64, may_dirty_ymm, any_dirty || direct_dirty)
+        },
+        _ -> any_dirty
+    }
+}
+
+machine mark_indirect_dirty_loop(
+    functions: @[ModuleFunctionVzeroupperInfo],
+    function_index: u64,
+    may_dirty_ymm: @mutable [bool]
+)
+    requires function_index <= functions.length && functions.length <= may_dirty_ymm.length
+    terminates by functions.length - function_index
+{
+    transition function_index < functions.length {
+        true -> {
+            match functions[function_index].has_indirect_callable_call {
+                true -> {
+                    may_dirty_ymm[function_index] = true;
+                },
+                _ -> {}
+            };
+            mark_indirect_dirty_loop(functions, function_index + 1u64, may_dirty_ymm)
+        },
+        _ -> {}
+    }
+}
+
+machine propagate_dirty_edges_once(
+    edges: @[CallGraphEdge],
+    edge_index: u64,
+    function_count: u64,
+    may_dirty_ymm: @mutable [bool],
+    changed: bool
+) -> bool
+    requires edge_index <= edges.length && function_count <= may_dirty_ymm.length
+    terminates by edges.length - edge_index
+{
+    transition edge_index < edges.length {
+        true -> {
+            let edge: CallGraphEdge = edges[edge_index];
+            match edge.caller_index < function_count && edge.callee_index < function_count {
+                true -> {
+                    match !may_dirty_ymm[edge.caller_index] && may_dirty_ymm[edge.callee_index] {
+                        true -> {
+                            may_dirty_ymm[edge.caller_index] = true;
+                            propagate_dirty_edges_once(edges, edge_index + 1u64, function_count, may_dirty_ymm, true)
+                        },
+                        _ -> propagate_dirty_edges_once(edges, edge_index + 1u64, function_count, may_dirty_ymm, changed)
+                    }
+                },
+                _ -> propagate_dirty_edges_once(edges, edge_index + 1u64, function_count, may_dirty_ymm, changed)
+            }
+        },
+        _ -> changed
+    }
+}
+
+machine propagate_dirty_fixpoint(
+    edges: @[CallGraphEdge],
+    function_count: u64,
+    remaining_rounds: u64,
+    may_dirty_ymm: @mutable [bool]
+)
+    requires function_count <= may_dirty_ymm.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        true -> {
+            let changed: bool = propagate_dirty_edges_once(edges, 0u64, function_count, may_dirty_ymm, false);
+            match changed {
+                true -> propagate_dirty_fixpoint(edges, function_count, remaining_rounds - 1u64, may_dirty_ymm),
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine set_bool_slice_true_loop(
+    flags: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= flags.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            flags[idx] = true;
+            set_bool_slice_true_loop(flags, idx + 1u64, count)
+        }
+    }
+}
+
+machine call_edges_in_bounds(
+    edges: @[CallGraphEdge],
+    function_count: u64,
+    edge_index: u64
+) -> bool
+    requires edge_index <= edges.length
+    terminates by edges.length - edge_index
+{
+    transition edge_index < edges.length {
+        false -> true,
+        true -> {
+            let edge: CallGraphEdge = edges[edge_index];
+            match edge.caller_index < function_count && edge.callee_index < function_count {
+                false -> false,
+                true -> call_edges_in_bounds(edges, function_count, edge_index + 1u64)
+            }
+        }
+    }
+}
+
+machine mark_internal_callers_loop(
+    edges: @[CallGraphEdge],
+    edge_index: u64,
+    function_count: u64,
+    has_internal_caller: @mutable [bool]
+)
+    requires edge_index <= edges.length && function_count <= has_internal_caller.length
+    terminates by edges.length - edge_index
+{
+    transition edge_index < edges.length {
+        true -> {
+            let edge: CallGraphEdge = edges[edge_index];
+            match edge.caller_index < function_count && edge.callee_index < function_count && edge.callee_index < has_internal_caller.length {
+                true -> {
+                    has_internal_caller[edge.callee_index] = true;
+                },
+                _ -> {}
+            };
+            mark_internal_callers_loop(edges, edge_index + 1u64, function_count, has_internal_caller)
+        },
+        _ -> {}
+    }
+}
+
+machine seed_foreign_returns_loop(
+    functions: @[ModuleFunctionVzeroupperInfo],
+    function_index: u64,
+    has_execution_contracts: bool,
+    has_internal_caller: @[bool],
+    returns_to_foreign: @mutable [bool]
+)
+    requires function_index <= functions.length && functions.length <= has_internal_caller.length && functions.length <= returns_to_foreign.length
+    terminates by functions.length - function_index
+{
+    transition function_index < functions.length {
+        true -> {
+            match !has_execution_contracts {
+                true -> {
+                    returns_to_foreign[function_index] = true;
+                },
+                false -> {
+                    let info: ModuleFunctionVzeroupperInfo = functions[function_index];
+                    let is_root: bool = info.is_callable_root || info.is_entry_machine || !has_internal_caller[function_index];
+                    returns_to_foreign[function_index] = is_root || info.is_asm_boundary;
+                }
+            };
+            seed_foreign_returns_loop(functions, function_index + 1u64, has_execution_contracts, has_internal_caller, returns_to_foreign)
+        },
+        _ -> {}
+    }
+}
+
+machine propagate_tail_returns_once(
+    edges: @[CallGraphEdge],
+    edge_index: u64,
+    function_count: u64,
+    returns_to_foreign: @mutable [bool],
+    changed: bool
+) -> bool
+    requires edge_index <= edges.length && function_count <= returns_to_foreign.length
+    terminates by edges.length - edge_index
+{
+    transition edge_index < edges.length {
+        true -> {
+            let edge: CallGraphEdge = edges[edge_index];
+            match edge.is_tail_call && edge.caller_index < function_count && edge.callee_index < function_count {
+                true -> {
+                    match returns_to_foreign[edge.caller_index] && !returns_to_foreign[edge.callee_index] {
+                        true -> {
+                            returns_to_foreign[edge.callee_index] = true;
+                            propagate_tail_returns_once(edges, edge_index + 1u64, function_count, returns_to_foreign, true)
+                        },
+                        _ -> propagate_tail_returns_once(edges, edge_index + 1u64, function_count, returns_to_foreign, changed)
+                    }
+                },
+                _ -> propagate_tail_returns_once(edges, edge_index + 1u64, function_count, returns_to_foreign, changed)
+            }
+        },
+        _ -> changed
+    }
+}
+
+machine propagate_tail_returns_fixpoint(
+    edges: @[CallGraphEdge],
+    function_count: u64,
+    remaining_rounds: u64,
+    returns_to_foreign: @mutable [bool]
+)
+    requires function_count <= returns_to_foreign.length
+    terminates by remaining_rounds
+{
+    transition remaining_rounds > 0u64 {
+        true -> {
+            let changed: bool = propagate_tail_returns_once(edges, 0u64, function_count, returns_to_foreign, false);
+            match changed {
+                true -> propagate_tail_returns_fixpoint(edges, function_count, remaining_rounds - 1u64, returns_to_foreign),
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+public machine propagate_module_ymm_dirty_and_foreign_returns_into(
+    functions: @[ModuleFunctionVzeroupperInfo],
+    edges: @[CallGraphEdge],
+    has_execution_contracts: bool,
+    may_dirty_ymm: @mutable [bool],
+    returns_to_foreign: @mutable [bool],
+    has_internal_caller: @mutable [bool]
+) -> bool
+    requires functions.length <= may_dirty_ymm.length
+    requires functions.length <= returns_to_foreign.length
+    requires functions.length <= has_internal_caller.length
+{
+    match call_edges_in_bounds(edges, functions.length, 0u64) {
+        false -> {
+            set_bool_slice_true_loop(may_dirty_ymm, 0u64, functions.length);
+            set_bool_slice_true_loop(returns_to_foreign, 0u64, functions.length);
+            true
+        },
+        true -> {
+            clear_bool_slice_loop(returns_to_foreign, 0u64, functions.length);
+            let any_dirty: bool = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
+            match !any_dirty {
+                true -> false,
+                false -> {
+                    mark_indirect_dirty_loop(functions, 0u64, may_dirty_ymm);
+                    propagate_dirty_fixpoint(edges, functions.length, functions.length, may_dirty_ymm);
+                    clear_bool_slice_loop(has_internal_caller, 0u64, functions.length);
+                    mark_internal_callers_loop(edges, 0u64, functions.length, has_internal_caller);
+                    seed_foreign_returns_loop(functions, 0u64, has_execution_contracts, has_internal_caller, returns_to_foreign);
+                    match has_execution_contracts {
+                        true -> {
+                            propagate_tail_returns_fixpoint(edges, functions.length, functions.length, returns_to_foreign);
+                        },
+                        _ -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine propagate_module_ymm_dirty_and_foreign_returns(
+    functions: @[ModuleFunctionVzeroupperInfo],
+    edges: @[CallGraphEdge],
+    has_execution_contracts: bool
+) -> ModuleVzeroupperAnalysis
+    requires functions.length <= MAX_MODULE_FUNCTIONS
+{
+    mutable analysis: ModuleVzeroupperAnalysis;
+    mutable has_internal_caller: [bool; 16];
+    analysis.any_dirty_ymm = propagate_module_ymm_dirty_and_foreign_returns_into(
+        functions,
+        edges,
+        has_execution_contracts,
+        @mutable analysis.may_dirty_ymm[..],
+        @mutable analysis.returns_to_foreign[..],
+        @mutable has_internal_caller[..]
+    );
+    analysis
+}
+
+// =========================================================================
+// Late VZeroUpper insertion inside one block
+// =========================================================================
+
+machine copy_block_items_loop(
+    source_items: @[BlockInstructionItem],
+    item_index: u64,
+    dest_items: @mutable [BlockInstructionItem]
+)
+    requires item_index <= source_items.length && source_items.length <= dest_items.length
+    terminates by source_items.length - item_index
+{
+    transition item_index < source_items.length {
+        true -> {
+            dest_items[item_index] = source_items[item_index];
+            copy_block_items_loop(source_items, item_index + 1u64, dest_items)
+        },
+        _ -> {}
+    }
+}
+
+machine make_vzeroupper_item(
+    instruction_id: u32
+) -> BlockInstructionItem {
+    mutable item: BlockInstructionItem;
+    item.instruction_id = instruction_id;
+    item.kind_tag = INST_VZEROUPPER;
+    item
+}
+
+machine find_matching_save_fp_reverse(
+    out_items: @[BlockInstructionItem],
+    scan_count: u64,
+    target_operation_id: u32,
+    not_found: u64
+) -> u64
+    requires scan_count <= out_items.length
+    terminates by scan_count
+{
+    transition scan_count > 0u64 {
+        true -> {
+            let slot_index: u64 = scan_count - 1u64;
+            let candidate: BlockInstructionItem = out_items[slot_index];
+            match candidate.kind_tag == INST_SAVE_FLOATING_CONTROL && candidate.has_boundary_operation && candidate.boundary_operation_id == target_operation_id {
+                true -> slot_index,
+                false -> find_matching_save_fp_reverse(out_items, slot_index, target_operation_id, not_found)
+            }
+        },
+        _ -> not_found
+    }
+}
+
+machine shift_items_right_loop(
+    out_items: @mutable [BlockInstructionItem],
+    insert_index: u64,
+    move_cursor: u64
+)
+    requires insert_index <= move_cursor && move_cursor < out_items.length
+    terminates by move_cursor - insert_index
+{
+    transition move_cursor > insert_index {
+        true -> {
+            let prev_index: u64 = move_cursor - 1u64;
+            out_items[move_cursor] = out_items[prev_index];
+            shift_items_right_loop(out_items, insert_index, prev_index)
+        },
+        _ -> {}
+    }
+}
+
+machine insert_vzeroupper_block_loop(
+    input_items: @[BlockInstructionItem],
+    input_index: u64,
+    out_items: @mutable [BlockInstructionItem],
+    out_count: u64,
+    next_instruction_id: u32,
+    inserted: bool
+) -> VzeroupperSliceResult
+    requires input_index <= input_items.length && out_count <= out_items.length
+    ensures result.instruction_count <= out_items.length
+    terminates by input_items.length - input_index
+{
+    transition input_index < input_items.length {
+        true -> {
+            let inst: BlockInstructionItem = input_items[input_index];
+            let needs_zero: bool = needs_vzeroupper_before_inst(inst.kind_tag, inst.call_target_kind);
+            match needs_zero {
+                true -> {
+                    let is_foreign_with_op: bool = inst.kind_tag == INST_NORMALIZED_FOREIGN_CALL && inst.has_boundary_operation;
+                    let save_index: u64 = match is_foreign_with_op {
+                        true -> find_matching_save_fp_reverse(out_items, out_count, inst.boundary_operation_id, out_count),
+                        false -> out_count
+                    };
+                    match save_index < out_count {
+                        true -> {
+                            let already_zeroed: bool = match save_index > 0u64 {
+                                true -> out_items[save_index - 1u64].kind_tag == INST_VZEROUPPER,
+                                false -> false
+                            };
+                            match !already_zeroed {
+                                true ->
+                                    match out_count < out_items.length {
+                                        true -> {
+                                            let next_slot: u64 = out_count + 1u64;
+                                            match next_slot < out_items.length && next_instruction_id < 4294967295u32 {
+                                                true -> {
+                                                    shift_items_right_loop(out_items, save_index, out_count);
+                                                    out_items[save_index] = make_vzeroupper_item(next_instruction_id);
+                                                    out_items[next_slot] = inst;
+                                                    insert_vzeroupper_block_loop(
+                                                        input_items,
+                                                        input_index + 1u64,
+                                                        out_items,
+                                                        next_slot + 1u64,
+                                                        next_instruction_id + 1u32,
+                                                        true
+                                                    )
+                                                },
+                                                false ->
+                                                    VzeroupperSliceResult {
+                                                        inserted: false,
+                                                        overflow: true,
+                                                        instruction_count: out_count,
+                                                        next_instruction_id: next_instruction_id
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            VzeroupperSliceResult {
+                                                inserted: false,
+                                                overflow: true,
+                                                instruction_count: out_count,
+                                                next_instruction_id: next_instruction_id
+                                            }
+                                    },
+                                false ->
+                                    match out_count < out_items.length {
+                                        true -> {
+                                            out_items[out_count] = inst;
+                                            insert_vzeroupper_block_loop(
+                                                input_items,
+                                                input_index + 1u64,
+                                                out_items,
+                                                out_count + 1u64,
+                                                next_instruction_id,
+                                                inserted
+                                            )
+                                        },
+                                        false ->
+                                            VzeroupperSliceResult {
+                                                inserted: false,
+                                                overflow: true,
+                                                instruction_count: out_count,
+                                                next_instruction_id: next_instruction_id
+                                            }
+                                    }
+                            }
+                        },
+                        false -> {
+                            let last_is_vzeroupper: bool = match out_count > 0u64 {
+                                true -> out_items[out_count - 1u64].kind_tag == INST_VZEROUPPER,
+                                false -> false
+                            };
+                            match !last_is_vzeroupper {
+                                true ->
+                                    match out_count < out_items.length {
+                                        true -> {
+                                            let next_slot: u64 = out_count + 1u64;
+                                            match next_slot < out_items.length && next_instruction_id < 4294967295u32 {
+                                                true -> {
+                                                    out_items[out_count] = make_vzeroupper_item(next_instruction_id);
+                                                    out_items[next_slot] = inst;
+                                                    insert_vzeroupper_block_loop(
+                                                        input_items,
+                                                        input_index + 1u64,
+                                                        out_items,
+                                                        next_slot + 1u64,
+                                                        next_instruction_id + 1u32,
+                                                        true
+                                                    )
+                                                },
+                                                false ->
+                                                    VzeroupperSliceResult {
+                                                        inserted: false,
+                                                        overflow: true,
+                                                        instruction_count: out_count,
+                                                        next_instruction_id: next_instruction_id
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            VzeroupperSliceResult {
+                                                inserted: false,
+                                                overflow: true,
+                                                instruction_count: out_count,
+                                                next_instruction_id: next_instruction_id
+                                            }
+                                    },
+                                false ->
+                                    match out_count < out_items.length {
+                                        true -> {
+                                            out_items[out_count] = inst;
+                                            insert_vzeroupper_block_loop(
+                                                input_items,
+                                                input_index + 1u64,
+                                                out_items,
+                                                out_count + 1u64,
+                                                next_instruction_id,
+                                                inserted
+                                            )
+                                        },
+                                        false ->
+                                            VzeroupperSliceResult {
+                                                inserted: false,
+                                                overflow: true,
+                                                instruction_count: out_count,
+                                                next_instruction_id: next_instruction_id
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match out_count < out_items.length {
+                        true -> {
+                            out_items[out_count] = inst;
+                            insert_vzeroupper_block_loop(input_items, input_index + 1u64, out_items, out_count + 1u64, next_instruction_id, inserted)
+                        },
+                        false ->
+                            VzeroupperSliceResult {
+                                inserted: false,
+                                overflow: true,
+                                instruction_count: out_count,
+                                next_instruction_id: next_instruction_id
+                            }
+                    }
+            }
+        },
+        _ -> VzeroupperSliceResult {
+                inserted: inserted,
+                overflow: false,
+                instruction_count: out_count,
+                next_instruction_id: next_instruction_id
+            }
+    }
+}
+
+public machine insert_late_vzeroupper_block_into(
+    input_items: @[BlockInstructionItem],
+    emit_before_return: bool,
+    block_ends_in_return: bool,
+    next_instruction_id: u32,
+    out_items: @mutable [BlockInstructionItem]
+) -> VzeroupperSliceResult
+    ensures result.instruction_count <= out_items.length
+{
+    mutable summary: VzeroupperSliceResult = insert_vzeroupper_block_loop(input_items, 0u64, out_items, 0u64, next_instruction_id, false);
+    match summary.overflow {
+        true -> summary,
+        false -> {
+            let last_is_vzeroupper: bool = match summary.instruction_count > 0u64 {
+                true -> out_items[summary.instruction_count - 1u64].kind_tag == INST_VZEROUPPER,
+                false -> false
+            };
+            match emit_before_return && block_ends_in_return && !last_is_vzeroupper {
+                true ->
+                    match summary.instruction_count < out_items.length && summary.next_instruction_id < 4294967295u32 {
+                        true -> {
+                            out_items[summary.instruction_count] = make_vzeroupper_item(summary.next_instruction_id);
+                            summary.instruction_count = summary.instruction_count + 1u64;
+                            summary.next_instruction_id = summary.next_instruction_id + 1u32;
+                            summary.inserted = true;
+                            summary
+                        },
+                        false -> {
+                            summary.inserted = false;
+                            summary.overflow = true;
+                            summary
+                        }
+                    },
+                false -> summary
+            }
+        }
+    }
+}
+
+public machine insert_late_vzeroupper_block(
+    input_items: @[BlockInstructionItem],
+    emit_before_return: bool,
+    block_ends_in_return: bool,
+    next_instruction_id: u32
+) -> VzeroupperBlockResult
+    ensures result.instruction_count <= MAX_BLOCK_INSTRUCTIONS
+{
+    mutable result: VzeroupperBlockResult;
+    let summary: VzeroupperSliceResult = insert_late_vzeroupper_block_into(
+        input_items,
+        emit_before_return,
+        block_ends_in_return,
+        next_instruction_id,
+        @mutable result.instructions[..]
+    );
+    result.inserted = summary.inserted;
+    result.overflow = summary.overflow;
+    result.instruction_count = summary.instruction_count;
+    result.next_instruction_id = summary.next_instruction_id;
+    result
+}
+
+// =========================================================================
+// Movemask bitwise fusion pass (`fuse_movemask_bitwise_ops`)
+// =========================================================================
+
+public data MovemaskChainEntry [copy] {
+    valid: bool;
+    source_vec_vreg: u32;
+    chain_mask: u64;
+}
+
+public data FusedRewriteSite [copy] {
+    valid: bool;
+    vec_kind_tag: u8;
+    vec_lhs: u32;
+    vec_rhs: u32;
+    dst_vreg: u32;
+    deleted_chain_mask: u64;
+}
+
+machine clear_mm_defs_loop(
+    mm_defs: @mutable [MovemaskChainEntry],
+    idx: u64
+)
+    requires idx <= mm_defs.length
+    terminates by mm_defs.length - idx
+{
+    transition idx < mm_defs.length {
+        false -> {},
+        true -> {
+            mm_defs[idx].valid = false;
+            clear_mm_defs_loop(mm_defs, idx + 1u64)
+        }
+    }
+}
+
+machine clear_fused_sites_loop(
+    fused_sites: @mutable [FusedRewriteSite],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= fused_sites.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            fused_sites[idx].valid = false;
+            clear_fused_sites_loop(fused_sites, idx + 1u64, count)
+        }
+    }
+}
+
+machine scan_movemask_fusion_loop(
+    input_items: @[BlockInstructionItem],
+    instruction_index: u64,
+    supports_vec_or: bool,
+    supports_vec_and: bool,
+    vreg_use_counts: @[u32],
+    multi_def_vreg_mask: u64,
+    mm_defs: @mutable [MovemaskChainEntry],
+    fused_sites: @mutable [FusedRewriteSite],
+    deleted_inst_mask: u64,
+    next_instruction_id: u32,
+    next_vreg_id: u32
+) -> u64
+    requires input_items.length <= 64u64 && instruction_index <= input_items.length && input_items.length <= fused_sites.length
+    terminates by input_items.length - instruction_index
+{
+    transition instruction_index < input_items.length {
+        true -> {
+            let inst: BlockInstructionItem = input_items[instruction_index];
+            let inst_bit: u64 = 1u64 << instruction_index;
+            match inst.has_fixed_view || inst.has_obligations {
+                true ->
+                    scan_movemask_fusion_loop(
+                        input_items,
+                        instruction_index + 1u64,
+                        supports_vec_or,
+                        supports_vec_and,
+                        vreg_use_counts,
+                        multi_def_vreg_mask,
+                        mm_defs,
+                        fused_sites,
+                        deleted_inst_mask,
+                        next_instruction_id,
+                        next_vreg_id
+                    ),
+                false -> {
+                    match inst.kind_tag == INST_PACKED_MOVEMASK_U8X16 && !inst.has_tied_operand {
+                        true -> {
+                            let src: u64 = inst.operand_0 as u64;
+                            let dst: u64 = inst.operand_1 as u64;
+                            match src < 64u64 && dst < 64u64 && dst < vreg_use_counts.length && dst < mm_defs.length {
+                                true -> {
+                                    let src_multi: bool = (multi_def_vreg_mask & |vp|::bit_u64(src)) != 0u64;
+                                    let dst_multi: bool = (multi_def_vreg_mask & |vp|::bit_u64(dst)) != 0u64;
+                                    match !src_multi && !dst_multi && vreg_use_counts[dst] == 1u32 {
+                                        true -> {
+                                            mm_defs[dst] = MovemaskChainEntry {
+                                                valid: true,
+                                                source_vec_vreg: inst.operand_0,
+                                                chain_mask: inst_bit
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            scan_movemask_fusion_loop(
+                                input_items,
+                                instruction_index + 1u64,
+                                supports_vec_or,
+                                supports_vec_and,
+                                vreg_use_counts,
+                                multi_def_vreg_mask,
+                                mm_defs,
+                                fused_sites,
+                                deleted_inst_mask,
+                                next_instruction_id,
+                                next_vreg_id
+                            )
+                        },
+                        false -> {
+                            match (inst.kind_tag == INST_COPY_I64 || inst.kind_tag == INST_ZERO_EXTEND_U32) && !inst.has_tied_operand {
+                                true -> {
+                                    let src: u64 = inst.operand_0 as u64;
+                                    let dst: u64 = inst.operand_1 as u64;
+                                    match src < mm_defs.length && dst < 64u64 && dst < vreg_use_counts.length && dst < mm_defs.length {
+                                        true -> {
+                                            let dst_multi: bool = (multi_def_vreg_mask & |vp|::bit_u64(dst)) != 0u64;
+                                            let src_entry: MovemaskChainEntry = mm_defs[src];
+                                            match !dst_multi && vreg_use_counts[dst] == 1u32 && src_entry.valid {
+                                                true -> {
+                                                    mm_defs[dst] = MovemaskChainEntry {
+                                                        valid: true,
+                                                        source_vec_vreg: src_entry.source_vec_vreg,
+                                                        chain_mask: src_entry.chain_mask | inst_bit
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                    scan_movemask_fusion_loop(
+                                        input_items,
+                                        instruction_index + 1u64,
+                                        supports_vec_or,
+                                        supports_vec_and,
+                                        vreg_use_counts,
+                                        multi_def_vreg_mask,
+                                        mm_defs,
+                                        fused_sites,
+                                        deleted_inst_mask,
+                                        next_instruction_id,
+                                        next_vreg_id
+                                    )
+                                },
+                                false -> {
+                                    let is_or: bool = inst.kind_tag == INST_BITWISE_OR_I64 && supports_vec_or;
+                                    let is_and: bool = inst.kind_tag == INST_BITWISE_AND_I64 && supports_vec_and;
+                                    match (is_or || is_and) && !inst.has_tied_operand && next_instruction_id < 4294967295u32 && next_vreg_id < 4294967295u32 {
+                                        true -> {
+                                            let lhs: u64 = inst.operand_0 as u64;
+                                            let rhs: u64 = inst.operand_1 as u64;
+                                            let vec_kind: u8 = match is_or {
+                                                true -> INST_PACKED_BIT_OR_U8X16,
+                                                false -> INST_PACKED_BIT_AND_U8X16
+                                            };
+                                            match lhs != rhs && lhs < mm_defs.length && rhs < mm_defs.length {
+                                                true -> {
+                                                    let entry_a: MovemaskChainEntry = mm_defs[lhs];
+                                                    let entry_b: MovemaskChainEntry = mm_defs[rhs];
+                                                    let merged_mask: u64 = entry_a.chain_mask | entry_b.chain_mask;
+                                                    let chains_disjoint: bool = (entry_a.chain_mask & entry_b.chain_mask) == 0u64;
+                                                    match entry_a.valid && entry_b.valid && chains_disjoint && (merged_mask & deleted_inst_mask) == 0u64 {
+                                                        true -> {
+                                                            fused_sites[instruction_index] = FusedRewriteSite {
+                                                                valid: true,
+                                                                vec_kind_tag: vec_kind,
+                                                                vec_lhs: entry_a.source_vec_vreg,
+                                                                vec_rhs: entry_b.source_vec_vreg,
+                                                                dst_vreg: inst.operand_2,
+                                                                deleted_chain_mask: merged_mask
+                                                            };
+                                                            scan_movemask_fusion_loop(
+                                                                input_items,
+                                                                instruction_index + 1u64,
+                                                                supports_vec_or,
+                                                                supports_vec_and,
+                                                                vreg_use_counts,
+                                                                multi_def_vreg_mask,
+                                                                mm_defs,
+                                                                fused_sites,
+                                                                deleted_inst_mask | merged_mask,
+                                                                next_instruction_id + 1u32,
+                                                                next_vreg_id + 1u32
+                                                            )
+                                                        },
+                                                        _ ->
+                                                            scan_movemask_fusion_loop(
+                                                                input_items,
+                                                                instruction_index + 1u64,
+                                                                supports_vec_or,
+                                                                supports_vec_and,
+                                                                vreg_use_counts,
+                                                                multi_def_vreg_mask,
+                                                                mm_defs,
+                                                                fused_sites,
+                                                                deleted_inst_mask,
+                                                                next_instruction_id,
+                                                                next_vreg_id
+                                                            )
+                                                    }
+                                                },
+                                                _ ->
+                                                    scan_movemask_fusion_loop(
+                                                        input_items,
+                                                        instruction_index + 1u64,
+                                                        supports_vec_or,
+                                                        supports_vec_and,
+                                                        vreg_use_counts,
+                                                        multi_def_vreg_mask,
+                                                        mm_defs,
+                                                        fused_sites,
+                                                        deleted_inst_mask,
+                                                        next_instruction_id,
+                                                        next_vreg_id
+                                                    )
+                                            }
+                                        },
+                                        false ->
+                                            scan_movemask_fusion_loop(
+                                                input_items,
+                                                instruction_index + 1u64,
+                                                supports_vec_or,
+                                                supports_vec_and,
+                                                vreg_use_counts,
+                                                multi_def_vreg_mask,
+                                                mm_defs,
+                                                fused_sites,
+                                                deleted_inst_mask,
+                                                next_instruction_id,
+                                                next_vreg_id
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> deleted_inst_mask
+    }
+}
+
+machine collect_deleted_provenance_loop(
+    input_items: @[BlockInstructionItem],
+    scan_index: u64,
+    chain_mask: u64,
+    acc_provenance: u64
+) -> u64
+    requires input_items.length <= 64u64 && scan_index <= input_items.length
+    terminates by input_items.length - scan_index
+{
+    transition scan_index < input_items.length {
+        true -> {
+            let next_acc: u64 = match (chain_mask & (1u64 << scan_index)) != 0u64 {
+                true -> acc_provenance | input_items[scan_index].provenance_mask,
+                false -> acc_provenance
+            };
+            collect_deleted_provenance_loop(input_items, scan_index + 1u64, chain_mask, next_acc)
+        },
+        _ -> acc_provenance
+    }
+}
+
+machine rebuild_movemask_block_loop(
+    input_items: @[BlockInstructionItem],
+    instruction_index: u64,
+    deleted_inst_mask: u64,
+    fused_sites: @[FusedRewriteSite],
+    out_items: @mutable [BlockInstructionItem],
+    out_count: u64,
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    changed: bool
+) -> MovemaskFusionSliceResult
+    requires input_items.length <= 64u64 && instruction_index <= input_items.length && input_items.length <= fused_sites.length && out_count <= out_items.length
+    ensures result.instruction_count <= out_items.length
+    terminates by input_items.length - instruction_index
+{
+    transition instruction_index < input_items.length {
+        true -> {
+            match (deleted_inst_mask & (1u64 << instruction_index)) != 0u64 {
+                true ->
+                    rebuild_movemask_block_loop(
+                        input_items,
+                        instruction_index + 1u64,
+                        deleted_inst_mask,
+                        fused_sites,
+                        out_items,
+                        out_count,
+                        next_instruction_id,
+                        next_vreg_id,
+                        changed
+                    ),
+                false -> {
+                    let inst: BlockInstructionItem = input_items[instruction_index];
+                    let site: FusedRewriteSite = fused_sites[instruction_index];
+                    match site.valid {
+                        true ->
+                            match out_count < out_items.length {
+                                true -> {
+                                    let next_slot: u64 = out_count + 1u64;
+                                    match next_slot < out_items.length && next_instruction_id < 4294967295u32 && next_vreg_id < 4294967295u32 {
+                                        true -> {
+                                            mutable vec_inst: BlockInstructionItem;
+                                            vec_inst.instruction_id = next_instruction_id;
+                                            vec_inst.kind_tag = site.vec_kind_tag;
+                                            vec_inst.operand_0 = site.vec_lhs;
+                                            vec_inst.operand_1 = site.vec_rhs;
+                                            vec_inst.operand_2 = next_vreg_id;
+                                            mutable mm_inst: BlockInstructionItem;
+                                            mm_inst.instruction_id = inst.instruction_id;
+                                            mm_inst.kind_tag = INST_PACKED_MOVEMASK_U8X16;
+                                            mm_inst.operand_0 = next_vreg_id;
+                                            mm_inst.operand_1 = site.dst_vreg;
+                                            mm_inst.provenance_mask = collect_deleted_provenance_loop(
+                                                input_items,
+                                                0u64,
+                                                site.deleted_chain_mask,
+                                                inst.provenance_mask
+                                            );
+                                            out_items[out_count] = vec_inst;
+                                            out_items[next_slot] = mm_inst;
+                                            rebuild_movemask_block_loop(
+                                                input_items,
+                                                instruction_index + 1u64,
+                                                deleted_inst_mask,
+                                                fused_sites,
+                                                out_items,
+                                                next_slot + 1u64,
+                                                next_instruction_id + 1u32,
+                                                next_vreg_id + 1u32,
+                                                true
+                                            )
+                                        },
+                                        false ->
+                                            MovemaskFusionSliceResult {
+                                                changed: false,
+                                                overflow: true,
+                                                instruction_count: out_count,
+                                                next_instruction_id: next_instruction_id,
+                                                next_vreg_id: next_vreg_id
+                                            }
+                                    }
+                                },
+                                false ->
+                                    MovemaskFusionSliceResult {
+                                        changed: false,
+                                        overflow: true,
+                                        instruction_count: out_count,
+                                        next_instruction_id: next_instruction_id,
+                                        next_vreg_id: next_vreg_id
+                                    }
+                            },
+                        false ->
+                            match out_count < out_items.length {
+                                true -> {
+                                    out_items[out_count] = inst;
+                                    rebuild_movemask_block_loop(
+                                        input_items,
+                                        instruction_index + 1u64,
+                                        deleted_inst_mask,
+                                        fused_sites,
+                                        out_items,
+                                        out_count + 1u64,
+                                        next_instruction_id,
+                                        next_vreg_id,
+                                        changed
+                                    )
+                                },
+                                false ->
+                                    MovemaskFusionSliceResult {
+                                        changed: false,
+                                        overflow: true,
+                                        instruction_count: out_count,
+                                        next_instruction_id: next_instruction_id,
+                                        next_vreg_id: next_vreg_id
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ ->
+            MovemaskFusionSliceResult {
+                changed: changed,
+                overflow: false,
+                instruction_count: out_count,
+                next_instruction_id: next_instruction_id,
+                next_vreg_id: next_vreg_id
+            }
+    }
+}
+
+public machine fuse_movemask_bitwise_block_into(
+    input_items: @[BlockInstructionItem],
+    supports_vec_or: bool,
+    supports_vec_and: bool,
+    vreg_use_counts: @[u32],
+    multi_def_vreg_mask: u64,
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    mm_defs_scratch: @mutable [MovemaskChainEntry],
+    fused_sites_scratch: @mutable [FusedRewriteSite],
+    out_items: @mutable [BlockInstructionItem]
+) -> MovemaskFusionSliceResult
+    ensures result.instruction_count <= out_items.length
+{
+    match input_items.length > 64u64 || input_items.length > fused_sites_scratch.length {
+        true ->
+            MovemaskFusionSliceResult {
+                changed: false,
+                overflow: true,
+                instruction_count: 0u64,
+                next_instruction_id: next_instruction_id,
+                next_vreg_id: next_vreg_id
+            },
+        false -> {
+            clear_mm_defs_loop(mm_defs_scratch, 0u64);
+            clear_fused_sites_loop(fused_sites_scratch, 0u64, input_items.length);
+            let deleted_mask: u64 = scan_movemask_fusion_loop(
+                input_items,
+                0u64,
+                supports_vec_or,
+                supports_vec_and,
+                vreg_use_counts,
+                multi_def_vreg_mask,
+                mm_defs_scratch,
+                fused_sites_scratch,
+                0u64,
+                next_instruction_id,
+                next_vreg_id
+            );
+            match deleted_mask == 0u64 {
+                true ->
+                    match input_items.length <= out_items.length {
+                        true -> {
+                            copy_block_items_loop(input_items, 0u64, out_items);
+                            MovemaskFusionSliceResult {
+                                changed: false,
+                                overflow: false,
+                                instruction_count: input_items.length,
+                                next_instruction_id: next_instruction_id,
+                                next_vreg_id: next_vreg_id
+                            }
+                        },
+                        false ->
+                            MovemaskFusionSliceResult {
+                                changed: false,
+                                overflow: true,
+                                instruction_count: 0u64,
+                                next_instruction_id: next_instruction_id,
+                                next_vreg_id: next_vreg_id
+                            }
+                    },
+                false ->
+                    rebuild_movemask_block_loop(input_items, 0u64, deleted_mask, fused_sites_scratch, out_items, 0u64, next_instruction_id, next_vreg_id, false)
+            }
+        }
+    }
+}
+
+public machine fuse_movemask_bitwise_block(
+    input_items: @[BlockInstructionItem],
+    supports_vec_or: bool,
+    supports_vec_and: bool,
+    vreg_use_counts: @[u32],
+    multi_def_vreg_mask: u64,
+    next_instruction_id: u32,
+    next_vreg_id: u32
+) -> MovemaskFusionBlockResult
+    ensures result.instruction_count <= MAX_BLOCK_INSTRUCTIONS
+{
+    mutable mm_defs: [MovemaskChainEntry; 32];
+    mutable fused_sites: [FusedRewriteSite; 16];
+    mutable result: MovemaskFusionBlockResult;
+    let summary: MovemaskFusionSliceResult = fuse_movemask_bitwise_block_into(
+        input_items,
+        supports_vec_or,
+        supports_vec_and,
+        vreg_use_counts,
+        multi_def_vreg_mask,
+        next_instruction_id,
+        next_vreg_id,
+        @mutable mm_defs[..],
+        @mutable fused_sites[..],
+        @mutable result.instructions[..]
+    );
+    result.changed = summary.changed;
+    result.overflow = summary.overflow;
+    result.instruction_count = summary.instruction_count;
+    result.next_instruction_id = summary.next_instruction_id;
+    result.next_vreg_id = summary.next_vreg_id;
+    result
+}
+
+// =========================================================================
+// O(F + E) CSR BFS mirror of `propagate_dirty_ymm_backward_bfs` and
+// `propagate_foreign_returns_forward_bfs` in `vector_promotion.rs`.
+// =========================================================================
+
+public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
+    functions: @[ModuleFunctionVzeroupperInfo],
+    edges: @[CallGraphEdge],
+    has_execution_contracts: bool,
+    may_dirty_ymm: @mutable [bool],
+    returns_to_foreign: @mutable [bool],
+    has_internal_caller: @mutable [bool],
+    scratch_counts: @mutable [u64],
+    scratch_offsets: @mutable [u64],
+    scratch_targets: @mutable [u64],
+    scratch_worklist: @mutable [u64]
+) -> bool
+    requires functions.length <= may_dirty_ymm.length
+    requires functions.length <= returns_to_foreign.length
+    requires functions.length <= has_internal_caller.length
+    requires functions.length <= scratch_counts.length
+    requires functions.length < scratch_offsets.length
+    requires edges.length <= scratch_targets.length
+    requires functions.length <= scratch_worklist.length
+{
+    let n: u64 = functions.length;
+    match call_edges_in_bounds(edges, n, 0u64) {
+        false -> {
+            set_bool_slice_true_loop(may_dirty_ymm, 0u64, n);
+            set_bool_slice_true_loop(returns_to_foreign, 0u64, n);
+            true
+        },
+        true -> {
+            clear_bool_slice_loop(returns_to_foreign, 0u64, n);
+            let any_dirty: bool = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
+            match !any_dirty {
+                true -> false,
+                false -> {
+                    mark_indirect_dirty_loop(functions, 0u64, may_dirty_ymm);
+
+                    // Build reverse CSR `scratch_offsets`/`scratch_targets` for direct calls.
+                    zero_counts(scratch_counts, n, 0u64);
+                    scratch_offsets[0u64] = 0u64;
+                    count_reverse_callers(edges, n, scratch_counts, scratch_targets.length, 0u64);
+                    prefix_sum(scratch_counts, scratch_offsets, n, scratch_targets.length, 0u64);
+                    copy_cursors(scratch_offsets, scratch_counts, n, 0u64);
+                    scatter_reverse_callers(edges, n, scratch_counts, scratch_targets, 0u64);
+
+                    let dirty_seed_len: u64 = seed_true_flags(may_dirty_ymm, n, scratch_worklist, 0u64, 0u64);
+                    drain_csr_bfs(scratch_offsets, scratch_targets, n, may_dirty_ymm, scratch_worklist, dirty_seed_len, n + 1u64);
+
+                    clear_bool_slice_loop(has_internal_caller, 0u64, n);
+                    mark_internal_callers_loop(edges, 0u64, n, has_internal_caller);
+                    seed_foreign_returns_loop(functions, 0u64, has_execution_contracts, has_internal_caller, returns_to_foreign);
+                    match has_execution_contracts {
+                        true -> {
+                            // Build forward CSR `scratch_offsets`/`scratch_targets` for tail calls.
+                            zero_counts(scratch_counts, n, 0u64);
+                            scratch_offsets[0u64] = 0u64;
+                            count_tail_callees(edges, n, scratch_counts, scratch_targets.length, 0u64);
+                            prefix_sum(scratch_counts, scratch_offsets, n, scratch_targets.length, 0u64);
+                            copy_cursors(scratch_offsets, scratch_counts, n, 0u64);
+                            scatter_tail_callees(edges, n, scratch_counts, scratch_targets, 0u64);
+
+                            let tail_seed_len: u64 = seed_true_flags(returns_to_foreign, n, scratch_worklist, 0u64, 0u64);
+                            drain_csr_bfs(scratch_offsets, scratch_targets, n, returns_to_foreign, scratch_worklist, tail_seed_len, n + 1u64);
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+
+    machine zero_counts(
+        counts: @mutable [u64],
+        n: u64,
+        idx: u64
+    )
+        requires n <= counts.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                counts[idx] = 0u64;
+                zero_counts(counts, n, idx + 1u64)
+            }
+        }
+    }
+
+    machine count_reverse_callers(
+        edges: @[CallGraphEdge],
+        n: u64,
+        counts: @mutable [u64],
+        target_cap: u64,
+        edge_index: u64
+    )
+        requires edge_index <= edges.length && n <= counts.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> {},
+            true -> {
+                let edge: CallGraphEdge = edges[edge_index];
+                transition edge.caller_index < n && edge.callee_index < n {
+                    true -> {
+                        let existing: u64 = counts[edge.callee_index];
+                        transition existing < target_cap {
+                            true -> {
+                                counts[edge.callee_index] = existing + 1u64;
+                                count_reverse_callers(edges, n, counts, target_cap, edge_index + 1u64)
+                            },
+                            false -> count_reverse_callers(edges, n, counts, target_cap, edge_index + 1u64)
+                        }
+                    },
+                    false -> count_reverse_callers(edges, n, counts, target_cap, edge_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine count_tail_callees(
+        edges: @[CallGraphEdge],
+        n: u64,
+        counts: @mutable [u64],
+        target_cap: u64,
+        edge_index: u64
+    )
+        requires edge_index <= edges.length && n <= counts.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> {},
+            true -> {
+                let edge: CallGraphEdge = edges[edge_index];
+                transition edge.is_tail_call && edge.caller_index < n && edge.callee_index < n {
+                    true -> {
+                        let existing: u64 = counts[edge.caller_index];
+                        transition existing < target_cap {
+                            true -> {
+                                counts[edge.caller_index] = existing + 1u64;
+                                count_tail_callees(edges, n, counts, target_cap, edge_index + 1u64)
+                            },
+                            false -> count_tail_callees(edges, n, counts, target_cap, edge_index + 1u64)
+                        }
+                    },
+                    false -> count_tail_callees(edges, n, counts, target_cap, edge_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine prefix_sum(
+        counts: @[u64],
+        offsets: @mutable [u64],
+        n: u64,
+        target_cap: u64,
+        idx: u64
+    )
+        requires n <= counts.length && n < offsets.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                let prev_off: u64 = offsets[idx];
+                let cnt: u64 = counts[idx];
+                transition prev_off <= target_cap && cnt <= target_cap - prev_off {
+                    true -> {
+                        offsets[idx + 1u64] = prev_off + cnt;
+                        prefix_sum(counts, offsets, n, target_cap, idx + 1u64)
+                    },
+                    false -> {
+                        offsets[idx + 1u64] = target_cap;
+                        prefix_sum(counts, offsets, n, target_cap, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_cursors(
+        offsets: @[u64],
+        cursors: @mutable [u64],
+        n: u64,
+        idx: u64
+    )
+        requires n <= offsets.length && n <= cursors.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                cursors[idx] = offsets[idx];
+                copy_cursors(offsets, cursors, n, idx + 1u64)
+            }
+        }
+    }
+
+    machine scatter_reverse_callers(
+        edges: @[CallGraphEdge],
+        n: u64,
+        cursors: @mutable [u64],
+        targets: @mutable [u64],
+        edge_index: u64
+    )
+        requires edge_index <= edges.length && n <= cursors.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> {},
+            true -> {
+                let edge: CallGraphEdge = edges[edge_index];
+                transition edge.caller_index < n && edge.callee_index < n {
+                    true -> {
+                        let write_pos: u64 = cursors[edge.callee_index];
+                        transition write_pos < targets.length {
+                            true -> {
+                                targets[write_pos] = edge.caller_index;
+                                cursors[edge.callee_index] = write_pos + 1u64;
+                                scatter_reverse_callers(edges, n, cursors, targets, edge_index + 1u64)
+                            },
+                            false -> scatter_reverse_callers(edges, n, cursors, targets, edge_index + 1u64)
+                        }
+                    },
+                    false -> scatter_reverse_callers(edges, n, cursors, targets, edge_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scatter_tail_callees(
+        edges: @[CallGraphEdge],
+        n: u64,
+        cursors: @mutable [u64],
+        targets: @mutable [u64],
+        edge_index: u64
+    )
+        requires edge_index <= edges.length && n <= cursors.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> {},
+            true -> {
+                let edge: CallGraphEdge = edges[edge_index];
+                transition edge.is_tail_call && edge.caller_index < n && edge.callee_index < n {
+                    true -> {
+                        let write_pos: u64 = cursors[edge.caller_index];
+                        transition write_pos < targets.length {
+                            true -> {
+                                targets[write_pos] = edge.callee_index;
+                                cursors[edge.caller_index] = write_pos + 1u64;
+                                scatter_tail_callees(edges, n, cursors, targets, edge_index + 1u64)
+                            },
+                            false -> scatter_tail_callees(edges, n, cursors, targets, edge_index + 1u64)
+                        }
+                    },
+                    false -> scatter_tail_callees(edges, n, cursors, targets, edge_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine seed_true_flags(
+        flags: @[bool],
+        n: u64,
+        worklist: @mutable [u64],
+        idx: u64,
+        len: u64
+    ) -> u64
+        requires n <= flags.length && n <= worklist.length && idx <= n && len <= worklist.length
+        ensures result <= worklist.length
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> len,
+            true -> {
+                transition len < worklist.length {
+                    false -> len,
+                    true ->
+                        match flags[idx] {
+                            true -> {
+                                worklist[len] = idx;
+                                seed_true_flags(flags, n, worklist, idx + 1u64, len + 1u64)
+                            },
+                            false -> seed_true_flags(flags, n, worklist, idx + 1u64, len)
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_unmarked_neighbors(
+        targets: @[u64],
+        cursor: u64,
+        end_pos: u64,
+        n: u64,
+        flags: @mutable [bool],
+        worklist: @mutable [u64],
+        stack_len: u64
+    ) -> u64
+        requires cursor <= end_pos && end_pos <= targets.length && n <= flags.length && stack_len <= worklist.length
+        ensures result <= worklist.length
+        terminates by end_pos - cursor
+    {
+        transition cursor < end_pos {
+            false -> stack_len,
+            true -> {
+                let neighbor: u64 = targets[cursor];
+                transition neighbor < n && stack_len < worklist.length {
+                    false -> push_unmarked_neighbors(targets, cursor + 1u64, end_pos, n, flags, worklist, stack_len),
+                    true ->
+                        match !flags[neighbor] {
+                            true -> {
+                                flags[neighbor] = true;
+                                worklist[stack_len] = neighbor;
+                                push_unmarked_neighbors(targets, cursor + 1u64, end_pos, n, flags, worklist, stack_len + 1u64)
+                            },
+                            false -> push_unmarked_neighbors(targets, cursor + 1u64, end_pos, n, flags, worklist, stack_len)
+                        }
+                }
+            }
+        }
+    }
+
+    machine drain_csr_bfs(
+        offsets: @[u64],
+        targets: @[u64],
+        n: u64,
+        flags: @mutable [bool],
+        worklist: @mutable [u64],
+        stack_len: u64,
+        budget: u64
+    )
+        requires n < offsets.length && n <= flags.length && stack_len <= worklist.length
+        terminates by budget
+    {
+        transition stack_len == 0u64 || budget == 0u64 {
+            true -> {},
+            false -> {
+                let top: u64 = stack_len - 1u64;
+                let node: u64 = worklist[top];
+                transition node < n {
+                    false -> drain_csr_bfs(offsets, targets, n, flags, worklist, top, budget - 1u64),
+                    true -> {
+                        let start_off: u64 = offsets[node];
+                        let end_off: u64 = offsets[node + 1u64];
+                        let next_len: u64 = match start_off <= end_off && end_off <= targets.length {
+                            true -> push_unmarked_neighbors(targets, start_off, end_off, n, flags, worklist, top),
+                            false -> top
+                        };
+                        drain_csr_bfs(offsets, targets, n, flags, worklist, next_len, budget - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine propagate_module_ymm_dirty_and_foreign_returns_bfs(
+    functions: @[ModuleFunctionVzeroupperInfo],
+    edges: @[CallGraphEdge],
+    has_execution_contracts: bool
+) -> ModuleVzeroupperAnalysis
+    requires functions.length <= MAX_MODULE_FUNCTIONS && edges.length <= MAX_CALL_EDGES
+{
+    mutable analysis: ModuleVzeroupperAnalysis;
+    mutable has_internal_caller: [bool; 16];
+    mutable scratch_counts: [u64; 16];
+    mutable scratch_offsets: [u64; 17];
+    mutable scratch_targets: [u64; 32];
+    mutable scratch_worklist: [u64; 16];
+    analysis.any_dirty_ymm = propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
+        functions,
+        edges,
+        has_execution_contracts,
+        @mutable analysis.may_dirty_ymm[..],
+        @mutable analysis.returns_to_foreign[..],
+        @mutable has_internal_caller[..],
+        @mutable scratch_counts[..],
+        @mutable scratch_offsets[..],
+        @mutable scratch_targets[..],
+        @mutable scratch_worklist[..]
+    );
+    analysis
+}

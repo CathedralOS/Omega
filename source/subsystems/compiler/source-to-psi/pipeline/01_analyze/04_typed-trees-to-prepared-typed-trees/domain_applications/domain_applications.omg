@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 // Stage 04 retained domain application schema filtering, identity-binder
 // classification, and pending-queue drainage mirroring `passes/domain_applications.rs`.
 
@@ -47,21 +48,26 @@ machine collect_domain_schemas_loop(
     definitions: @[DomainDefinitionSummary],
     definition_index: u64,
     output_symbols: @mutable [u64],
-    written_count: u64
-) -> u64
-    requires definition_index <= definitions.length, written_count <= output_symbols.length
-    ensures result <= output_symbols.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires definition_index <= definitions.length, counts.written_count <= output_symbols.length
+    ensures result.written_count <= output_symbols.length
     terminates by definitions.length - definition_index
 {
     transition definition_index < definitions.length {
-        false -> written_count,
+        false -> counts,
         true -> {
             let summary: DomainDefinitionSummary = definitions[definition_index];
-            let next_written: u64 = match needs_domain_schema_preparation(summary) && written_count < output_symbols.length {
-                false -> written_count,
+            let next_written: |output|::OutputCounts = match needs_domain_schema_preparation(summary) {
+                false -> counts,
                 true -> {
-                    output_symbols[written_count] = summary.symbol;
-                    written_count + 1u64
+                    match counts.written_count < output_symbols.length {
+                        true -> {
+                            output_symbols[counts.written_count] = summary.symbol;
+                        },
+                        false -> {}
+                    };
+                    |output|::include_row(counts, output_symbols.length)
                 }
             };
             collect_domain_schemas_loop(definitions, definition_index + 1u64, output_symbols, next_written)
@@ -72,10 +78,10 @@ machine collect_domain_schemas_loop(
 public machine collect_domain_schema_candidates(
     definitions: @[DomainDefinitionSummary],
     output_symbols: @mutable [u64]
-) -> u64
-    ensures result <= output_symbols.length
+) -> |output|::OutputCounts
+    ensures result.written_count <= output_symbols.length
 {
-    collect_domain_schemas_loop(definitions, 0u64, output_symbols, 0u64)
+    collect_domain_schemas_loop(definitions, 0u64, output_symbols, |output|::OutputCounts { .. })
 }
 
 machine all_own_binders_loop(

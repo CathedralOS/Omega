@@ -205,15 +205,14 @@ public machine leaf_classifier_push(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
 
     // 2. Update System V AMD64 two-eightbyte state (only needed for <= 16-byte aggregates).
     match acc.policy == |voc|::POLICY_SYSTEM_V_AMD64 && acc.referent.byte_size <= 16u32 && acc.sysv_error == BV_OK {
         true -> {
             transition {
-                offset > 4294967295u32 - byte_size || offset + byte_size == 0u32 -> {
+                byte_size == 0u32 || offset > 4294967295u32 - byte_size -> {
                     acc.sysv_error = BV_ERR_ZERO_WIDTH_LEAF;
                 },
                 _ -> {
@@ -245,8 +244,7 @@ public machine leaf_classifier_push(
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -355,19 +353,24 @@ public machine classify_boundary_value(
                             alignment: al
                         }
                     },
-                policy == |voc|::POLICY_MICROSOFT_X64 -> BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_integer(sz, al) },
-                _ -> {
-                    mutable acc: LeafClassifier = leaf_classifier_new(|voc|::shape_integer(sz, al), policy);
-                    mutable st: WalkStack;
-                    st.mode[0u64] = FRAME_ENTER;
-                    st.shape_id[0u64] = root;
-                    st.base_offset[0u64] = 0u16;
-                    let walk_err: u8 = walk_graph(shapes, fields, @mutable st, 1u64, @mutable acc, TRAVERSAL_STEP_LIMIT);
-                    transition walk_err == BV_OK {
-                        true -> leaf_classifier_finish(@acc),
-                        _ -> BoundaryClassifyResult { error: walk_err, shape: dummy }
+                s.class_kind == BOUNDARY_CLASS_FIXED_ARRAY || s.class_kind == BOUNDARY_CLASS_RECORD -> {
+                    transition policy == |voc|::POLICY_MICROSOFT_X64 {
+                        true -> BoundaryClassifyResult { error: BV_OK, shape: |voc|::shape_integer(sz, al) },
+                        _ -> {
+                            mutable acc: LeafClassifier = leaf_classifier_new(|voc|::shape_integer(sz, al), policy);
+                            mutable st: WalkStack;
+                            st.mode[0u64] = FRAME_ENTER;
+                            st.shape_id[0u64] = root;
+                            st.base_offset[0u64] = 0u16;
+                            let walk_err: u8 = walk_graph(shapes, fields, @mutable st, 1u64, @mutable acc, TRAVERSAL_STEP_LIMIT);
+                            transition walk_err == BV_OK {
+                                true -> leaf_classifier_finish(@acc),
+                                _ -> BoundaryClassifyResult { error: walk_err, shape: dummy }
+                            }
+                        }
                     }
-                }
+                },
+                _ -> BoundaryClassifyResult { error: BV_ERR_ROOT_OUT_OF_RANGE, shape: dummy }
             }
         },
         _ -> BoundaryClassifyResult { error: BV_ERR_ROOT_OUT_OF_RANGE, shape: dummy }

@@ -194,7 +194,7 @@ public machine validate_native_program_entry_settlement(
     module_machine_ids: @[u32],
     slot_owner_profile: u32
 ) -> ValidateSettlementOutcome {
-    transition (inp.slot_owner_target != inp.expected_target) {
+    transition (inp.slot_owner_target != inp.expected_target || inp.slot_schema > SCHEMA_UEFI_PHYSICAL_IMAGE) {
         true -> ValidateSettlementOutcome {
                 status: SETTLE_ERR_TARGET_DRIFT,
                 validated: empty_validated_settlement()

@@ -1,0 +1,881 @@
+// 1:1 Omega port of the core cleanup, symbolic byte-slice matching, interval
+// coverage, fallthrough inversion guard, and single-block vreg tracking from
+// `selected_rewrites/vector_promotion/cleanup.rs`.
+
+public const SYM_UNKNOWN: u8 = 0u8;
+public const SYM_CONST: u8 = 1u8;
+public const SYM_VEC_LANE: u8 = 2u8;
+public const SYM_GPR_BYTE: u8 = 3u8;
+
+public const NO_BLOCK: u64 = 18446744073709551615u64;
+public const MULTI_BLOCK: u64 = 18446744073709551614u64;
+
+public data SymByte [copy] {
+    kind: u8;
+    vreg: u32;
+    byte_or_lane: u8;
+}
+
+public data MatchVregResult [copy] {
+    matched: bool;
+    vreg: u32;
+}
+
+public data MatchHalfResult [copy] {
+    matched: bool;
+    vreg: u32;
+    is_upper: bool;
+}
+
+public data ConstPairResult [copy] {
+    matched: bool;
+    lo: u64;
+    hi: u64;
+}
+
+public data ByteInterval [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public data KnownFrameLoadEntry [copy] {
+    slot_id: u32;
+    byte_offset: u32;
+    byte_width: u8;
+    value_vreg: u32;
+}
+
+public data KnownFrameLoadLookupResult [copy] {
+    found: bool;
+    previous_vreg: u32;
+    entry_count: u64;
+}
+
+// Mirrors `cleanup.rs::match_vec_lanes`: checks whether `slice[0..len]` matches
+// consecutive `VecLane(v, start_byte + i)` bytes for a single vector register `v`.
+public machine match_vec_lanes(
+    slice: @[SymByte],
+    len: u64,
+    start_byte: u8
+) -> MatchVregResult
+    requires len <= slice.length && len <= 16u64 && (start_byte as u64) + len <= 255u64
+{
+    match len == 0u64 {
+        true -> MatchVregResult { matched: false, vreg: 0u32 },
+        _ -> {
+            let first: SymByte = slice[0u64];
+            match first.kind == SYM_VEC_LANE && first.byte_or_lane == start_byte {
+                false -> MatchVregResult { matched: false, vreg: 0u32 },
+                _ -> {
+                    let ok: bool = check(slice, len, first.vreg, start_byte as u64, 1u64);
+                    match ok {
+                        true -> MatchVregResult { matched: true, vreg: first.vreg },
+                        _ -> MatchVregResult { matched: false, vreg: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check(
+        slice: @[SymByte],
+        len: u64,
+        vreg: u32,
+        start_u64: u64,
+        i: u64
+    ) -> bool
+        requires len <= slice.length && i <= len && len <= 16u64 && start_u64 <= 255u64 && start_u64 + len <= 255u64
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let sb: SymByte = slice[i];
+                let expected: u64 = start_u64 + i;
+                match sb.kind == SYM_VEC_LANE && sb.vreg == vreg && (sb.byte_or_lane as u64) == expected {
+                    true -> check(slice, len, vreg, start_u64, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::match_gpr_bytes`: checks whether `slice[0..len]` matches
+// consecutive `GprByte(g, i)` bytes starting at byte 0.
+public machine match_gpr_bytes(
+    slice: @[SymByte],
+    len: u64
+) -> MatchVregResult
+    requires len <= slice.length && len <= 8u64
+{
+    match len == 0u64 {
+        true -> MatchVregResult { matched: false, vreg: 0u32 },
+        _ -> {
+            let first: SymByte = slice[0u64];
+            match first.kind == SYM_GPR_BYTE && first.byte_or_lane == 0u8 {
+                false -> MatchVregResult { matched: false, vreg: 0u32 },
+                _ -> {
+                    let ok: bool = check(slice, len, first.vreg, 1u64);
+                    match ok {
+                        true -> MatchVregResult { matched: true, vreg: first.vreg },
+                        _ -> MatchVregResult { matched: false, vreg: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check(
+        slice: @[SymByte],
+        len: u64,
+        vreg: u32,
+        i: u64
+    ) -> bool
+        requires len <= slice.length && i <= len && len <= 8u64
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let sb: SymByte = slice[i];
+                match sb.kind == SYM_GPR_BYTE && sb.vreg == vreg && (sb.byte_or_lane as u64) == i {
+                    true -> check(slice, len, vreg, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::match_vec_half_bytes`: matches either lanes 0..8 or lanes 8..16.
+public machine match_vec_half_bytes(
+    slice: @[SymByte]
+) -> MatchHalfResult
+    requires slice.length >= 8u64
+{
+    let lo: MatchVregResult = match_vec_lanes(slice, 8u64, 0u8);
+    match lo.matched {
+        true -> MatchHalfResult { matched: true, vreg: lo.vreg, is_upper: false },
+        _ -> {
+            let hi: MatchVregResult = match_vec_lanes(slice, 8u64, 8u8);
+            match hi.matched {
+                true -> MatchHalfResult { matched: true, vreg: hi.vreg, is_upper: true },
+                _ -> MatchHalfResult { matched: false, vreg: 0u32, is_upper: false }
+            }
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::extract_const_pair`: decodes 16 constant bytes into `(lo, hi)` u64s.
+public machine extract_const_pair(
+    slice: @[SymByte]
+) -> ConstPairResult
+    requires slice.length >= 16u64
+{
+    let all_const: bool = check_const(slice, 0u64);
+    match all_const {
+        false -> ConstPairResult { matched: false, lo: 0u64, hi: 0u64 },
+        _ -> {
+            let lo: u64 = read_le64(slice, 0u64, 0u64, 0u64);
+            let hi: u64 = read_le64(slice, 8u64, 0u64, 0u64);
+            ConstPairResult { matched: true, lo: lo, hi: hi }
+        }
+    }
+
+    machine check_const(
+        slice: @[SymByte],
+        i: u64
+    ) -> bool
+        requires slice.length >= 16u64 && i <= 16u64
+        terminates by 16u64 - i
+    {
+        transition i < 16u64 {
+            true ->
+                match slice[i].kind == SYM_CONST {
+                    true -> check_const(slice, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine read_le64(
+        slice: @[SymByte],
+        base: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires slice.length >= 16u64 && base <= 8u64 && i <= 8u64
+        terminates by 8u64 - i
+    {
+        transition i < 8u64 {
+            true -> {
+                let b: u64 = slice[base + i].byte_or_lane as u64;
+                let shift: u64 = i * 8u64;
+                let next_acc: u64 = acc | (b << shift);
+                read_le64(slice, base, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::intervals_cover_range` via allocation-free frontier expansion.
+public machine intervals_cover_range(
+    intervals: @[ByteInterval],
+    count: u64,
+    start: u64,
+    end: u64
+) -> bool
+    requires count <= intervals.length
+{
+    match start >= end || count == 0u64 {
+        true -> false,
+        _ -> expand(intervals, count, start, end, count)
+    }
+
+    machine sweep(
+        intervals: @[ByteInterval],
+        count: u64,
+        i: u64,
+        covered: u64
+    ) -> u64
+        requires count <= intervals.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let iv: ByteInterval = intervals[i];
+                let next_cov: u64 = match iv.lo <= covered && iv.hi > covered {
+                    true -> iv.hi,
+                    _ -> covered
+                };
+                sweep(intervals, count, i + 1u64, next_cov)
+            },
+            _ -> covered
+        }
+    }
+
+    machine expand(
+        intervals: @[ByteInterval],
+        count: u64,
+        covered: u64,
+        end: u64,
+        rem: u64
+    ) -> bool
+        requires count <= intervals.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let next_cov: u64 = sweep(intervals, count, 0u64, covered);
+                match next_cov >= end {
+                    true -> true,
+                    _ ->
+                        match next_cov == covered {
+                            true -> false,
+                            _ -> expand(intervals, count, next_cov, end, rem - 1u64)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::fold_boolean_branches::can_invert_fallthrough`.
+// `fallthrough_next[b]` is `NO_BLOCK` if block `b` has no conditional fallthrough.
+public machine can_invert_fallthrough(
+    block_id: u64,
+    old_nonzero: u64,
+    old_zero: u64,
+    entry_block: u64,
+    pred_counts: @[u64],
+    fallthrough_next: @[u64],
+    num_blocks: u64
+) -> bool
+    requires num_blocks < NO_BLOCK && num_blocks <= pred_counts.length && num_blocks <= fallthrough_next.length && old_nonzero < num_blocks
+{
+    let basic_bad: bool = block_id >= num_blocks || old_zero >= num_blocks || entry_block >= num_blocks || old_nonzero == entry_block || old_nonzero == block_id
+        || old_nonzero == old_zero || pred_counts[old_nonzero] != 0u64;
+    match basic_bad {
+        true -> false,
+        _ -> walk(block_id, old_nonzero, fallthrough_next, num_blocks, num_blocks + 1u64)
+    }
+
+    machine walk(
+        block_id: u64,
+        cursor: u64,
+        fallthrough_next: @[u64],
+        num_blocks: u64,
+        rem: u64
+    ) -> bool
+        requires num_blocks <= fallthrough_next.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true ->
+                match cursor == NO_BLOCK {
+                    true -> true,
+                    false ->
+                        match cursor >= num_blocks || cursor == block_id {
+                            true -> false,
+                            false -> walk(block_id, fallthrough_next[cursor], fallthrough_next, num_blocks, rem - 1u64)
+                        }
+                },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors the zero-allocation `vreg_single_block` state transition in `cleanup.rs`:
+// transitions NO_BLOCK -> b_idx -> MULTI_BLOCK on distinct block observations.
+public machine record_vreg_block(
+    prev_state: u64,
+    b_idx: u64
+) -> u64 {
+    match prev_state == NO_BLOCK {
+        true -> b_idx,
+        _ ->
+            match prev_state == b_idx {
+                true -> b_idx,
+                _ -> MULTI_BLOCK
+            }
+    }
+}
+
+public machine is_vreg_local_to_block(
+    state: u64,
+    b_idx: u64
+) -> bool {
+    state == b_idx && b_idx != NO_BLOCK && b_idx != MULTI_BLOCK
+}
+
+// 1:1 port of the CSR protected-register liveness gate and backward fixpoint in
+// `cleanup.rs::dce_and_copy_prop_with_policy`.
+// When either no protected registers exist or the CFG has zero outgoing edges,
+// `protected_live_out` is guaranteed zero and liveness is skipped cleanly.
+public machine can_skip_protected_liveness(
+    protected_count: u64,
+    edge_count: u64
+) -> bool {
+    protected_count == 0u64 || edge_count == 0u64
+}
+
+// Computes exact per-block `live_out_out` masks for up to 64 protected registers
+// over a flat CSR CFG (`succ_offsets`, `succ_targets`), seeding `live_out_out`
+// directly from `edge_arg_masks` (eliminating per-edge argument vectors).
+public machine compute_protected_live_out_csr(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    block_param_masks: @[u64],
+    edge_arg_masks: @[u64],
+    use_before_def_masks: @[u64],
+    def_masks: @[u64],
+    live_in_scratch: @mutable [u64],
+    live_out_out: @mutable [u64]
+)
+    requires block_count <= 64u64
+        && block_count < succ_offsets.length
+        && block_count <= block_param_masks.length
+        && block_count <= edge_arg_masks.length
+        && block_count <= use_before_def_masks.length
+        && block_count <= def_masks.length
+        && block_count <= live_in_scratch.length
+        && block_count <= live_out_out.length
+{
+    seed_masks(block_count, edge_arg_masks, live_in_scratch, live_out_out, 0u64);
+    run_rounds(
+        block_count,
+        succ_offsets,
+        succ_targets,
+        block_param_masks,
+        use_before_def_masks,
+        def_masks,
+        live_in_scratch,
+        live_out_out,
+        block_count * 128u64 + 1u64
+    );
+
+    machine fill_all_ones(
+        block_count: u64,
+        live_in_scratch: @mutable [u64],
+        live_out_out: @mutable [u64],
+        block_index: u64
+    )
+        requires block_count <= live_in_scratch.length && block_count <= live_out_out.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                live_in_scratch[block_index] = 18446744073709551615u64;
+                live_out_out[block_index] = 18446744073709551615u64;
+                fill_all_ones(block_count, live_in_scratch, live_out_out, block_index + 1u64)
+            }
+        }
+    }
+
+    machine seed_masks(
+        block_count: u64,
+        edge_arg_masks: @[u64],
+        live_in_scratch: @mutable [u64],
+        live_out_out: @mutable [u64],
+        block_index: u64
+    )
+        requires block_count <= edge_arg_masks.length
+            && block_count <= live_in_scratch.length
+            && block_count <= live_out_out.length
+            && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                live_in_scratch[block_index] = 0u64;
+                live_out_out[block_index] = edge_arg_masks[block_index];
+                seed_masks(block_count, edge_arg_masks, live_in_scratch, live_out_out, block_index + 1u64)
+            }
+        }
+    }
+
+    machine merge_succ_live_in(
+        block_count: u64,
+        succ_targets: @[u64],
+        block_param_masks: @[u64],
+        live_in_scratch: @[u64],
+        edge_index: u64,
+        edge_end: u64,
+        acc_mask: u64
+    ) -> u64
+        requires block_count <= block_param_masks.length && block_count <= live_in_scratch.length && edge_index <= edge_end && edge_end <= succ_targets.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> acc_mask,
+            true -> {
+                let target_block: u64 = succ_targets[edge_index];
+                let next_mask: u64 = match target_block < block_count && target_block < live_in_scratch.length && target_block < block_param_masks.length {
+                    true -> acc_mask | (live_in_scratch[target_block] & (~block_param_masks[target_block])),
+                    false -> 18446744073709551615u64
+                };
+                merge_succ_live_in(block_count, succ_targets, block_param_masks, live_in_scratch, edge_index + 1u64, edge_end, next_mask)
+            }
+        }
+    }
+
+    machine merge_block_succs(
+        block_count: u64,
+        succ_targets: @[u64],
+        block_param_masks: @[u64],
+        live_in_scratch: @[u64],
+        start_offset: u64,
+        end_offset: u64,
+        prev_out: u64
+    ) -> u64
+        requires block_count <= block_param_masks.length && block_count <= live_in_scratch.length
+    {
+        transition start_offset <= end_offset && end_offset <= succ_targets.length {
+            true -> merge_succ_live_in(block_count, succ_targets, block_param_masks, live_in_scratch, start_offset, end_offset, prev_out),
+            false -> 18446744073709551615u64
+        }
+    }
+
+    machine sweep_blocks_reverse(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        block_param_masks: @[u64],
+        use_before_def_masks: @[u64],
+        def_masks: @[u64],
+        live_in_scratch: @mutable [u64],
+        live_out_out: @mutable [u64],
+        remaining: u64,
+        changed: bool
+    ) -> bool
+        requires block_count <= 64u64
+            && block_count < succ_offsets.length
+            && block_count <= block_param_masks.length
+            && block_count <= use_before_def_masks.length
+            && block_count <= def_masks.length
+            && block_count <= live_in_scratch.length
+            && block_count <= live_out_out.length
+            && remaining <= block_count
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> changed,
+            false -> {
+                let block_index: u64 = remaining - 1u64;
+                let start_offset: u64 = succ_offsets[block_index];
+                let end_offset: u64 = succ_offsets[block_index + 1u64];
+                let prev_out: u64 = live_out_out[block_index];
+                let merged_out: u64 = merge_block_succs(block_count, succ_targets, block_param_masks, live_in_scratch, start_offset, end_offset, prev_out);
+                live_out_out[block_index] = merged_out;
+                let prev_in: u64 = live_in_scratch[block_index];
+                let next_in: u64 = prev_in | use_before_def_masks[block_index] | (merged_out & (~def_masks[block_index]));
+                live_in_scratch[block_index] = next_in;
+                let step_changed: bool = changed || merged_out != prev_out || next_in != prev_in;
+                sweep_blocks_reverse(
+                    block_count,
+                    succ_offsets,
+                    succ_targets,
+                    block_param_masks,
+                    use_before_def_masks,
+                    def_masks,
+                    live_in_scratch,
+                    live_out_out,
+                    block_index,
+                    step_changed
+                )
+            }
+        }
+    }
+
+    machine run_rounds(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        block_param_masks: @[u64],
+        use_before_def_masks: @[u64],
+        def_masks: @[u64],
+        live_in_scratch: @mutable [u64],
+        live_out_out: @mutable [u64],
+        rounds_left: u64
+    )
+        requires block_count <= 64u64
+            && block_count < succ_offsets.length
+            && block_count <= block_param_masks.length
+            && block_count <= use_before_def_masks.length
+            && block_count <= def_masks.length
+            && block_count <= live_in_scratch.length
+            && block_count <= live_out_out.length
+        terminates by rounds_left
+    {
+        transition rounds_left == 0u64 {
+            true -> fill_all_ones(block_count, live_in_scratch, live_out_out, 0u64),
+            false -> {
+                let changed: bool = sweep_blocks_reverse(
+                    block_count,
+                    succ_offsets,
+                    succ_targets,
+                    block_param_masks,
+                    use_before_def_masks,
+                    def_masks,
+                    live_in_scratch,
+                    live_out_out,
+                    block_count,
+                    false
+                );
+                match changed {
+                    false -> {},
+                    true ->
+                        run_rounds(
+                            block_count,
+                            succ_offsets,
+                            succ_targets,
+                            block_param_masks,
+                            use_before_def_masks,
+                            def_masks,
+                            live_in_scratch,
+                            live_out_out,
+                            rounds_left - 1u64
+                        )
+                }
+            }
+        }
+    }
+}
+
+machine known_frame_load_key_less(
+    left: KnownFrameLoadEntry,
+    slot_id: u32,
+    byte_offset: u32,
+    byte_width: u8
+) -> bool {
+    match left.slot_id != slot_id {
+        true -> left.slot_id < slot_id,
+        false ->
+            match left.byte_offset != byte_offset {
+                true -> left.byte_offset < byte_offset,
+                false -> left.byte_width < byte_width
+            }
+    }
+}
+
+machine known_frame_load_key_equals(
+    entry: KnownFrameLoadEntry,
+    slot_id: u32,
+    byte_offset: u32,
+    byte_width: u8
+) -> bool {
+    entry.slot_id == slot_id && entry.byte_offset == byte_offset && entry.byte_width == byte_width
+}
+
+machine lower_bound_known_frame_load(
+    entries: @[KnownFrameLoadEntry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    byte_width: u8
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    search_span(entries, entry_count, slot_id, byte_offset, byte_width, 0u64, entry_count)
+
+    machine search_span(
+        rows: @[KnownFrameLoadEntry],
+        limit_count: u64,
+        slot_id: u32,
+        byte_offset: u32,
+        byte_width: u8,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match known_frame_load_key_less(rows[mid_index], slot_id, byte_offset, byte_width) {
+                                    true -> search_span(rows, limit_count, slot_id, byte_offset, byte_width, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, slot_id, byte_offset, byte_width, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_known_frame_load_sorted_at(
+    entries: @mutable [KnownFrameLoadEntry],
+    entry_count: u64,
+    insert_index: u64,
+    new_entry: KnownFrameLoadEntry
+) -> u64
+    requires entry_count < entries.length && insert_index <= entry_count
+    ensures result == entry_count + 1u64
+{
+    shift_right(entries, entry_count, insert_index);
+    entries[insert_index] = new_entry;
+    entry_count + 1u64
+
+    machine shift_right(
+        entries: @mutable [KnownFrameLoadEntry],
+        write_index: u64,
+        insert_index: u64
+    )
+        requires write_index < entries.length && insert_index <= write_index
+        terminates by write_index - insert_index
+    {
+        transition write_index > insert_index {
+            false -> {},
+            true -> {
+                entries[write_index] = entries[write_index - 1u64];
+                shift_right(entries, write_index - 1u64, insert_index)
+            }
+        }
+    }
+}
+
+// 1:1 port of `FlatMap::lookup_or_insert` used by `known_frame_loads` in
+// `cleanup.rs::dce_and_copy_prop_with_policy`.
+// Uses an O(1) ascending-tail fast path and a single binary search otherwise.
+public machine lookup_or_insert_known_frame_load(
+    entries: @mutable [KnownFrameLoadEntry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    byte_width: u8,
+    value_vreg: u32
+) -> KnownFrameLoadLookupResult
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    match byte_width == 0u8 {
+        true -> KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: entry_count },
+        false -> {
+            let candidate: KnownFrameLoadEntry = KnownFrameLoadEntry {
+                slot_id: slot_id,
+                byte_offset: byte_offset,
+                byte_width: byte_width,
+                value_vreg: value_vreg
+            };
+            let tail_is_smaller: bool = match entry_count == 0u64 {
+                true -> true,
+                false -> known_frame_load_key_less(entries[entry_count - 1u64], slot_id, byte_offset, byte_width)
+            };
+            match tail_is_smaller {
+                true ->
+                    match entry_count < entries.length {
+                        true -> {
+                            entries[entry_count] = candidate;
+                            KnownFrameLoadLookupResult {
+                                found: false,
+                                previous_vreg: 0u32,
+                                entry_count: entry_count + 1u64
+                            }
+                        },
+                        false -> KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: entry_count }
+                    },
+                false -> {
+                    let found_index: u64 = lower_bound_known_frame_load(entries, entry_count, slot_id, byte_offset, byte_width);
+                    match found_index < entry_count && known_frame_load_key_equals(entries[found_index], slot_id, byte_offset, byte_width) {
+                        true -> KnownFrameLoadLookupResult {
+                                found: true,
+                                previous_vreg: entries[found_index].value_vreg,
+                                entry_count: entry_count
+                            },
+                        false ->
+                            match entry_count < entries.length {
+                                true -> {
+                                    let next_count: u64 = insert_known_frame_load_sorted_at(entries, entry_count, found_index, candidate);
+                                    KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: next_count }
+                                },
+                                false -> KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: entry_count }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `known_frame_loads.insert((slot, byte_offset, width), root)` after
+// store forwarding in `cleanup.rs::dce_and_copy_prop_with_policy`.
+public machine record_known_frame_load(
+    entries: @mutable [KnownFrameLoadEntry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    byte_width: u8,
+    value_vreg: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match byte_width == 0u8 {
+        true -> entry_count,
+        false -> {
+            let candidate: KnownFrameLoadEntry = KnownFrameLoadEntry {
+                slot_id: slot_id,
+                byte_offset: byte_offset,
+                byte_width: byte_width,
+                value_vreg: value_vreg
+            };
+            let tail_is_smaller: bool = match entry_count == 0u64 {
+                true -> true,
+                false -> known_frame_load_key_less(entries[entry_count - 1u64], slot_id, byte_offset, byte_width)
+            };
+            match tail_is_smaller {
+                true ->
+                    match entry_count < entries.length {
+                        true -> {
+                            entries[entry_count] = candidate;
+                            entry_count + 1u64
+                        },
+                        false -> entry_count
+                    },
+                false -> {
+                    let found_index: u64 = lower_bound_known_frame_load(entries, entry_count, slot_id, byte_offset, byte_width);
+                    match found_index < entry_count && known_frame_load_key_equals(entries[found_index], slot_id, byte_offset, byte_width) {
+                        true -> {
+                            entries[found_index] = candidate;
+                            entry_count
+                        },
+                        false ->
+                            match entry_count < entries.length {
+                                true -> insert_known_frame_load_sorted_at(entries, entry_count, found_index, candidate),
+                                false -> entry_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `known_frame_loads.retain(...)` overlap invalidation in
+// `cleanup.rs::dce_and_copy_prop_with_policy`, preserving sorted order.
+// A zero `write_width` conservatively invalidates all cached loads for `slot_id`.
+public machine invalidate_overlapping_frame_loads(
+    entries: @mutable [KnownFrameLoadEntry],
+    entry_count: u64,
+    slot_id: u32,
+    write_offset: u32,
+    write_width: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    let write_start: u64 = write_offset as u64;
+    let write_end: u64 = write_start + (write_width as u64);
+    compact(entries, entry_count, slot_id, write_start, write_end, write_width == 0u32, 0u64, 0u64)
+
+    machine compact(
+        entries: @mutable [KnownFrameLoadEntry],
+        entry_count: u64,
+        slot_id: u32,
+        write_start: u64,
+        write_end: u64,
+        unknown_write_extent: bool,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires entry_count <= entries.length && write_index <= read_index && read_index <= entry_count
+        ensures result <= entry_count
+        terminates by entry_count - read_index
+    {
+        transition read_index < entry_count {
+            false -> write_index,
+            true -> {
+                let entry: KnownFrameLoadEntry = entries[read_index];
+                let entry_start: u64 = entry.byte_offset as u64;
+                let entry_end: u64 = entry_start + (entry.byte_width as u64);
+                let keep_entry: bool = entry.slot_id != slot_id || (!unknown_write_extent && entry.byte_width > 0u8 && (entry_end <= write_start
+                    || write_end <= entry_start));
+                match keep_entry {
+                    true -> {
+                        entries[write_index] = entry;
+                        compact(entries, entry_count, slot_id, write_start, write_end, unknown_write_extent, read_index + 1u64, write_index + 1u64)
+                    },
+                    false -> compact(entries, entry_count, slot_id, write_start, write_end, unknown_write_extent, read_index + 1u64, write_index)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `cleanup.rs::disjoint_pointer_access`.
+// Offsets prove non-overlap only relative to the same base pointer and non-zero widths.
+public machine disjoint_pointer_access(
+    load_base: u32,
+    load_offset: u32,
+    load_width: u8,
+    store_base: u32,
+    store_offset: u32,
+    store_width: u8
+) -> bool {
+    let load_start: u64 = load_offset as u64;
+    let load_end: u64 = load_start + (load_width as u64);
+    let store_start: u64 = store_offset as u64;
+    let store_end: u64 = store_start + (store_width as u64);
+    load_width > 0u8 && store_width > 0u8 && load_base == store_base && (load_end <= store_start || store_end <= load_start)
+}

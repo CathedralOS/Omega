@@ -1,0 +1,44 @@
+// Use distinct marker types for unrelated ID spaces. An ID is local to its owner.
+public data Id<Tag> [copy] {
+    index: u64;
+}
+
+// Append-only dense table. The live rows are 0..count in insertion order.
+public data Table<Tag, Value [copy], const Capacity: u64> {
+    rows: [Value; Capacity];
+    count: u64;
+}
+
+public machine append<Tag, Value [copy], const Capacity: u64>(
+    table: @mutable Table<Tag, Value, Capacity>,
+    value: Value
+) -> Id<Tag>
+    reaches none
+    requires table.count < table.rows.length
+{
+    let index: u64 = table.count;
+    table.rows[table.count] = value;
+    table.count = table.count + 1u64;
+    Id { index: index }
+}
+
+public machine get<Tag, Value [copy], const Capacity: u64>(
+    table: @Table<Tag, Value, Capacity>,
+    id: Id<Tag>
+) -> Value
+    reaches none
+    requires id.index < table.count, table.count <= table.rows.length
+{
+    table.rows[id.index]
+}
+
+public machine set<Tag, Value [copy], const Capacity: u64>(
+    table: @mutable Table<Tag, Value, Capacity>,
+    id: Id<Tag>,
+    value: Value
+)
+    reaches none
+    requires id.index < table.count, table.count <= table.rows.length
+{
+    table.rows[id.index] = value;
+}

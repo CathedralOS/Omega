@@ -1,3 +1,5 @@
+use {system}/stderr.omg as err;
+use {omega}/language/core/authority/process_authority.omg as process;
 // Host operations for LocalProjectPreparation::for_staged_entry. The
 // canonical root and the selected name share caller-owned storage.
 use {omega_package_manager}/driver/staged_entry.omg as project;
@@ -180,5 +182,137 @@ machine inspect(
                 true -> Preparation::Ready { root_end: root_end, name_start: start, end: path.length },
                 false -> Preparation::NotFile { end: path.length }
             }
+    }
+}
+
+// Discover the unique conventional Build before any project is staged.
+// Neither an enclosing workspace nor a member is run to break a tie.
+public machine discover_check_root(
+    selected: @mutable [u8]
+) -> u64
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
+    blocks?
+    terminates?
+{
+    mutable directory: [u8; 4096];
+    let current: @[u8] = ".";
+    let length: u64 = match blocks? |fs|::Filesystem::canonicalize(current as + |paths|::Path, @mutable directory[..]) {
+        |fs|::UnitResult::Ok -> terminated_length(@directory[..], 0),
+        _ -> 0
+    };
+    transition length > 0 && length < directory.length {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot find the current directory");
+            0
+        },
+        true -> {
+            mutable entries: |project|::CheckEntries = |project|::CheckEntries { .. };
+            mutable path: [u8; 4096];
+            let root: u64 = |project|::check_root_length(@directory[..length]);
+            blocks? inspect_ancestors(@directory[..length], root, length, @mutable entries, @mutable path[..], selected)
+        }
+    }
+}
+
+machine inspect_ancestors(
+    directory: @[u8],
+    root: u64,
+    end: u64,
+    entries: @mutable |project|::CheckEntries,
+    path: @mutable [u8],
+    selected: @mutable [u8]
+) -> u64
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
+    blocks?
+    terminates?
+{
+    transition {
+        root == 0 || root > end || end > directory.length -> {
+            |err|::ErrorConsole::write_line("cannot find the current directory");
+            0
+        },
+        _ -> {
+            let windows: bool = root != 1;
+            let suffix: @[u8] = match {
+                directory[end - 1] == 47 || (windows && directory[end - 1] == 92) -> "build.omg",
+                windows -> "\\build.omg",
+                _ -> "/build.omg"
+            };
+            let parent: |wire|::WriteResult = |wire|::write_bytes(path, 0, @directory[..end]);
+            let file: |wire|::WriteResult = |wire|::write_bytes(path, end, suffix);
+            transition {
+                !parent.ok || !file.ok || file.next_pos > path.length || file.next_pos > selected.length -> {
+                    |err|::ErrorConsole::write_line("enclosing Build path exceeds hosted path storage");
+                    0
+                },
+                !(blocks? observe(@path[..file.next_pos], entries, selected)) -> 0,
+                end == root -> {
+                    match entries.selected_length == 0 {
+                        true -> {
+                            |err|::ErrorConsole::write("no enclosing build.omg for ");
+                            |err|::ErrorConsole::write_line(directory);
+                        },
+                        false -> {}
+                    };
+                    entries.selected_length
+                },
+                _ -> {
+                    let parts: |project|::StagedEntry = |project|::staged_entry(@directory[..end], windows);
+                    let next: u64 = match parts.parent_end < root {
+                        true -> root,
+                        false -> parts.parent_end
+                    };
+                    blocks? inspect_ancestors(directory, root, next, entries, path, selected)
+                }
+            }
+        }
+    }
+}
+
+machine observe(
+    path: @[u8],
+    entries: @mutable |project|::CheckEntries,
+    selected: @mutable [u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
+    blocks?
+    terminates?
+{
+    transition blocks? metadata(path) {
+        |fs|::MetadataResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::NotFound -> true,
+                _ -> {
+                    |err|::ErrorConsole::write("cannot inspect ");
+                    |err|::ErrorConsole::write_line(path);
+                    false
+                }
+            },
+        |fs|::MetadataResult::Ok { meta } -> {
+            let valid: bool = |fs|::metadata_is_file(@meta) || |fs|::metadata_is_symlink(@meta);
+            let prior: u64 = entries.selected_length;
+            transition |project|::observe_check_entry(entries, path.length, valid) {
+                |project|::CheckObservation::Selected -> {
+                    let copied: |wire|::WriteResult = |wire|::write_bytes(selected, 0, path);
+                    copied.ok
+                },
+                |project|::CheckObservation::NotFile -> {
+                    |err|::ErrorConsole::write(path);
+                    |err|::ErrorConsole::write_line(" is not a regular Build entry");
+                    false
+                },
+                |project|::CheckObservation::Multiple -> {
+                    |err|::ErrorConsole::write("multiple enclosing Build entries: ");
+                    match prior <= selected.length {
+                        true -> |err|::ErrorConsole::write(@selected[..prior]),
+                        false -> {}
+                    };
+                    |err|::ErrorConsole::write(" and ");
+                    |err|::ErrorConsole::write(path);
+                    |err|::ErrorConsole::write_line("; name the workspace catalog to check every member, or name the member to check it alone");
+                    false
+                }
+            }
+        }
     }
 }

@@ -546,3 +546,84 @@ public machine check_nat_descent_eligible(
             }
     }
 }
+
+// AppliedHead kinds mirroring `body/expressions.rs::AppliedHead`.
+public machine applied_head_definition(
+) -> u64 {
+    1u64
+}
+
+public machine applied_head_type(
+) -> u64 {
+    2u64
+}
+
+public machine applied_head_project(
+) -> u64 {
+    3u64
+}
+
+public machine applied_head_parameter(
+) -> u64 {
+    4u64
+}
+
+public machine applied_head_machine(
+) -> u64 {
+    5u64
+}
+
+public data AppliedDefinitionInput [copy] {
+    head_kind: u64;
+    machine_arg_count: u64;
+    has_named_definition: bool;
+    argument_count: u64;
+}
+
+public data AppliedDefinitionResult [copy] {
+    status: u64;
+    applies_named_definition: bool;
+    applied_arity: u64;
+    error_code: u64;
+}
+
+// Mirrors `AppliedHead::Definition` handling in `read/typing/signature/expressions.rs`:
+// rejects machine arguments on a mathematical prefix, resolves the named definition constant,
+// and applies the supplied prefix arguments in the current scope.
+public machine validate_applied_definition_head(
+    input: AppliedDefinitionInput
+) -> AppliedDefinitionResult {
+    match input.head_kind != applied_head_definition() {
+        true -> AppliedDefinitionResult {
+                status: sig_ok(),
+                applies_named_definition: false,
+                applied_arity: 0u64,
+                error_code: 0u64
+            },
+        false ->
+            match input.machine_arg_count != 0u64 {
+                true -> AppliedDefinitionResult {
+                        status: sig_reject(),
+                        applies_named_definition: false,
+                        applied_arity: 0u64,
+                        error_code: 20u64
+                    },
+                false ->
+                    match !input.has_named_definition {
+                        true -> AppliedDefinitionResult {
+                                status: sig_foreign(),
+                                applies_named_definition: false,
+                                applied_arity: 0u64,
+                                error_code: 21u64
+                            },
+                        false ->
+                            AppliedDefinitionResult {
+                                status: sig_ok(),
+                                applies_named_definition: true,
+                                applied_arity: input.argument_count,
+                                error_code: 0u64
+                            }
+                    }
+            }
+    }
+}

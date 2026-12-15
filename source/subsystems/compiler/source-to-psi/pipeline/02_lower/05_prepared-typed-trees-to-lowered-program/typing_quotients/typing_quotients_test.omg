@@ -352,3 +352,23 @@ public machine test_law_script_dispatch_and_split_zero_arity_reuse()
     let dup_split: |sc|::SplitPlanOutcome = |sc|::plan_split_case_scopes(false, false, @arities[..], @dup_arms[..], 5u64);
     assert_eq_u64(dup_split.status, |sc|::STATUS_VIOLATION);
 }
+
+public machine test_law_script_applied_head_admissibility()
+    satisfies Stage05TypingQuotientsTests::run
+    crashes? Trap
+{
+    // Mathematical term heads (Definition, Project, Type, Parameter) are allowed in nested or returning position.
+    assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_DEFINITION, true, false), |sc|::STATUS_OK);
+    assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_DEFINITION, false, true), |sc|::STATUS_OK);
+    assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_PROJECT, true, false), |sc|::STATUS_OK);
+    assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_TYPE, false, true), |sc|::STATUS_OK);
+    assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_PARAMETER, true, false), |sc|::STATUS_OK);
+
+    // Negative twin: standalone statement use (nested=false, returns=false) refuses with Violation.
+    assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_DEFINITION, false, false), |sc|::STATUS_VIOLATION);
+    assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_PARAMETER, false, false), |sc|::STATUS_VIOLATION);
+
+    // Machine head is valid as a standalone law-citing statement; unknown head fails closed.
+    assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_MACHINE, false, false), |sc|::STATUS_OK);
+    assert_eq_u64(|sc|::check_law_script_applied_head(99u64, true, true), |sc|::STATUS_FOREIGN_IDENTITY);
+}

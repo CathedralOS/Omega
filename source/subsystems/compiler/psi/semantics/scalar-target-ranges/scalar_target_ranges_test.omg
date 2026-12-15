@@ -235,6 +235,36 @@ machine test_flat_visit_subst_and_owned_frontier()
     assert_true(!|ft|::frontier_all_matched(@fm));
     assert_true(|ft|::frontier_consume_claim(@mutable fm, 40u64));
     assert_true(|ft|::frontier_all_matched(@fm));
+
+    // Unsorted visit, subst, and frontier tables fail closed instead of binary-searching corrupt data.
+    mutable bad_vt: |ft|::SortedVisitTable;
+    bad_vt.entries[0u64] = |ft|::VisitKey { block_id: 5u64, op_index: 0u64, location_id: 1u64 };
+    bad_vt.entries[1u64] = |ft|::VisitKey { block_id: 2u64, op_index: 0u64, location_id: 1u64 };
+    bad_vt.len = 2u64;
+    assert_true(|ft|::visit_table_enter(@mutable bad_vt, |ft|::VisitKey { block_id: 3u64, op_index: 0u64, location_id: 1u64 }) == 2u8);
+
+    mutable bad_bs: |ft|::BoundarySubstTable;
+    bad_bs.entries[0u64] = |ft|::PlaceSubstEntry { source_id: 30u64, target_id: 300u64 };
+    bad_bs.entries[1u64] = |ft|::PlaceSubstEntry { source_id: 10u64, target_id: 100u64 };
+    bad_bs.len = 2u64;
+    assert_true(!|ft|::boundary_subst_get(@bad_bs, 10u64).found);
+    assert_true(!|ft|::boundary_subst_insert(@mutable bad_bs, 20u64, 200u64));
+
+    mutable bad_fm: |ft|::OwnedFrontierMatcher;
+    bad_fm.claims[0u64] = 40u64;
+    bad_fm.claims[1u64] = 15u64;
+    bad_fm.len = 2u64;
+    bad_fm.matched = 3u64;
+    assert_true(!|ft|::frontier_all_matched(@bad_fm));
+    assert_true(!|ft|::frontier_register_claim(@mutable bad_fm, 25u64));
+    assert_true(!|ft|::frontier_consume_claim(@mutable bad_fm, 15u64));
+
+    // Corrupt matched bits outside 0..len fail closed in register and consume.
+    mutable corrupt_mask_fm: |ft|::OwnedFrontierMatcher;
+    assert_true(|ft|::frontier_register_claim(@mutable corrupt_mask_fm, 10u64));
+    corrupt_mask_fm.matched = 4u64;
+    assert_true(!|ft|::frontier_register_claim(@mutable corrupt_mask_fm, 20u64));
+    assert_true(!|ft|::frontier_consume_claim(@mutable corrupt_mask_fm, 10u64));
 }
 
 machine test_frontier_matches_follow_inserted_claims()

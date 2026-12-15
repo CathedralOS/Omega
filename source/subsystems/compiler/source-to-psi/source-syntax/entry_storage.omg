@@ -1,0 +1,212 @@
+// The storage parent belongs to the ordinary core library. Its symbols,
+// signatures and type IDs are local to its own page, including the two
+// Extent in Granted operands of ProgramStorageEntry::enter.
+use {compiler_foundation}/language-core/bundled_files.omg as bundled;
+use {compiler_foundation}/language-core/core_vocabulary.omg as core;
+use source-syntax/source_syntax.omg as syntax;
+use source-syntax/entry_calling.omg as calling;
+use source-syntax/entry_projection.omg as projection;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {stage01_data_and_domain_declarations}/imports.omg;
+
+public data Page {
+    bundled_file: u8;
+    source_id: u32;
+    generation: u32;
+    import_index: u64;
+    parent: |projection|::ImportedParent;
+    parsed: |syntax|::ParsedText;
+    symbols: |resolve|::ResolvedSyntaxSideTable;
+    surface: |projection|::LocalSurface;
+}
+
+public machine clear(
+    page: @mutable Page
+) {
+    page.generation = 0;
+    page.bundled_file = 0;
+    page.source_id = 0;
+    page.import_index = 0;
+    page.parent = |projection|::ImportedParent { .. };
+    |projection|::clear(@mutable page.surface);
+    |parser|::clear(@mutable page.parsed.roots);
+}
+
+// Match the qualifier of the actual parent, independently of the alias
+// spelling. A second binding for the same qualifier is ambiguous.
+public machine storage_import(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    parent: |projection|::ImportedParent,
+    generation: u32
+) -> u64 {
+    transition generation == 0 || parent.reference.generation != generation || roots.import_count > roots.imports.length {
+        true -> roots.import_count,
+        false -> find(source, roots, parent, generation, 0, roots.import_count)
+    }
+    machine find(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        parent: |projection|::ImportedParent,
+        generation: u32,
+        index: u64,
+        found: u64
+    ) -> u64
+        requires index <= roots.import_count && roots.import_count <= roots.imports.length
+        terminates by roots.import_count - index
+    {
+        transition {
+            index == roots.import_count -> found,
+            _ -> {
+                let item: |imports|::UseItem = roots.imports[index];
+                let alias: @[u8] = |calling|::text(source, item.alias);
+                let start: u64 = item.components.start.arena_index as u64;
+                transition {
+                    alias.length == 0 || !|calling|::qualified(source, roots, parent.reference, alias, "ProgramStorageEntry") ->
+                        find(source, roots, parent, generation, index + 1, found),
+                    found != roots.import_count || item.alias.source_gen != generation || item.root.source_gen != generation || !|keywords|::lexeme_equals(|calling|::text(source, item.root), "omega") ->
+                        roots.import_count,
+                    item.components.start.generation != generation || item.components.count != 4 || start == 0 || start + 3 > roots.members.length || start + 3 > roots.used as u64 ->
+                        roots.import_count,
+                    !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start - 1]), "language") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start]), "core") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start + 1]), "memory") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start + 2]), "extent") ->
+                        roots.import_count,
+                    _ -> find(source, roots, parent, generation, index + 1, index)
+                }
+            }
+        }
+    }
+}
+
+public machine project_parent(
+    arrival: @[u8],
+    core_path: @[u8],
+    source: @[u8],
+    source_id: u32,
+    generation: u32,
+    parent: |projection|::ImportedParent,
+    import_index: u64,
+    page: @mutable Page
+) -> bool
+    crashes? Trap
+{
+    clear(page);
+    let file: |bundled|::BundledFileResult = |bundled|::bundled_file_from_core_relative_path(core_path);
+    transition {
+        !file.found || file.file != |bundled|::BF_CORE_EXTENT -> false,
+        generation == 0 || parent.reference.generation != generation -> false,
+        !(|syntax|::parse_page(source, source_id, generation, true, @mutable page.parsed) in |syntax|::ParseResult::Complete) -> false,
+        _ -> {
+            |resolve|::init_side_table(@mutable page.symbols);
+            let symbol: u32 = index_declarations(source, file.file, @page.parsed.roots, @mutable page.symbols, 0, 0);
+            transition {
+                symbol == 0 || !|resolve|::is_ok(@page.symbols) -> false,
+                !|projection|::project_boundary(source, symbol, generation, @page.parsed.roots, @mutable page.symbols, @mutable page.surface) || page.surface.import_count != 0 || !matches_arrival(source, arrival, @page.parsed.roots, @page.surface) -> {
+                    clear(page);
+                    false
+                },
+                !|projection|::type_arrival_record(source, |core|::core_vocabulary_declaration_name(|core|::core_vocabulary_new(|core|::CV_EXTENT, 0)), @page.parsed.roots, @mutable page.symbols, @mutable page.surface) -> {
+                    clear(page);
+                    false
+                },
+                _ -> {
+                    page.bundled_file = file.file;
+                    page.source_id = source_id;
+                    page.generation = generation;
+                    page.import_index = import_index;
+                    page.parent = parent;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// definitions/product_operand/product_operand.rs::core_arrival_requirement.
+// The target owns the qualified requirement. Its owner must refer to the
+// catalog declaration, and the method must name the authored signature.
+machine matches_arrival(
+    source: @[u8],
+    arrival: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    surface: @|projection|::LocalSurface
+) -> bool {
+    let index: u64 = surface.requirements[0].signature_index;
+    transition {
+        surface.requirement_count != 1 || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
+        _ -> {
+            let signature: |machines|::Machine = roots.signatures.items[index];
+            let member: u64 = signature.path.start.arena_index as u64;
+            let name: |ids|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
+                true -> roots.members[member - 1],
+                false -> |ids|::ident_missing()
+            };
+            let owner: @[u8] = |core|::core_vocabulary_declaration_name(|core|::core_vocabulary_new(|core|::CV_PROGRAM_STORAGE_ENTRY, 0));
+            signature.path.count == 1 && exact(arrival, owner, |calling|::text(source, name))
+        }
+    }
+
+    machine exact(
+        arrival: @[u8],
+        owner: @[u8],
+        method: @[u8]
+    ) -> bool {
+        transition {
+            owner.length >= arrival.length || arrival.length - owner.length <= 2 -> false,
+            !|keywords|::lexeme_equals(@arrival[..owner.length], owner) -> false,
+            _ -> |keywords|::lexeme_equals(@arrival[owner.length..owner.length + 2], "::") && |keywords|::lexeme_equals(@arrival[owner.length + 2..], method)
+        }
+    }
+}
+
+machine index_declarations(
+    source: @[u8],
+    bundled_file: u8,
+    roots: @|parser|::ParsedRootItems,
+    symbols: @mutable |resolve|::ResolvedSyntaxSideTable,
+    index: u64,
+    selected: u32
+) -> u32
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> selected,
+        index >= roots.items.length || index > 4294967295 -> 0,
+        _ -> {
+            let root: |parser|::Root = roots.items[index];
+            let next: u32 = match root {
+                |parser|::Root::Data { item } -> {
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            _ = |resolve|::index_data_definition(source, @roots.tables, definition, index as u32, symbols);
+                        },
+                        _ -> {}
+                    };
+                    selected
+                },
+                |parser|::Root::Domain { declaration } -> {
+                    _ = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, symbols);
+                    selected
+                },
+                |parser|::Root::Trait { declaration } -> {
+                    let site: |core|::CoreVocabularyResult = |core|::core_vocabulary_classify_bundled(bundled_file, |calling|::text(source, declaration.name));
+                    match declaration.is_public && declaration.is_boundary && site.found && site.vocab.tag == |core|::CV_PROGRAM_STORAGE_ENTRY {
+                        true ->
+                            |resolve|::index_trait_declaration(source, @roots.tables, @roots.signatures, @roots.members[..], declaration, index as u32, symbols),
+                        false -> selected
+                    }
+                },
+                _ -> selected
+            };
+            transition |resolve|::is_ok(symbols) {
+                true -> index_declarations(source, bundled_file, roots, symbols, index + 1, next),
+                false -> 0
+            }
+        }
+    }
+}

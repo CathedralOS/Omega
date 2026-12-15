@@ -10,6 +10,41 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 #[test]
+fn lexical_inheritance_path_requires_live_owners_on_the_same_chain() {
+    use symbols::SymbolHandle;
+    let mut symbols = SymbolTableBuilder::default();
+    let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let declarations = symbols.insert_children(
+        root,
+        [
+            (SymbolKind::Machine, SymbolNameRef::Static("prepare")),
+            (SymbolKind::Machine, SymbolNameRef::Static("publish")),
+        ],
+    );
+    let owner = declarations.start();
+    let sibling = declarations.handle_at(1);
+    let mut nested = owner;
+    for name in ["read", "check", "convert", "write"] {
+        nested = symbols
+            .insert_children(nested, [(SymbolKind::Machine, SymbolNameRef::Static(name))])
+            .start();
+    }
+    let symbols = symbols.finish();
+    let stale = SymbolHandle::from_parts(owner.arena_index(), owner.generation() + 1);
+    assert!(symbols.has_lexical_inheritance_path(owner, owner));
+    assert!(symbols.has_lexical_inheritance_path(owner, root));
+    assert!(symbols.has_lexical_inheritance_path(nested, owner));
+    assert!(symbols.has_lexical_inheritance_path(nested, root));
+    assert!(!symbols.has_lexical_inheritance_path(nested, sibling));
+    assert!(!symbols.has_lexical_inheritance_path(owner, nested));
+    assert!(!symbols.has_lexical_inheritance_path(nested, stale));
+    assert!(!symbols.has_lexical_inheritance_path(stale, stale));
+    assert!(
+        !symbols.has_lexical_inheritance_path(SymbolHandle::default(), SymbolHandle::default())
+    );
+}
+
+#[test]
 fn appended_lexical_children_preserve_declarations_and_iteration_order() {
     let mut builder = SymbolTableBuilder::new();
     let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));

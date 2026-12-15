@@ -4,6 +4,7 @@
 // `typed_trees_type_system_indices` representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
 
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/relocation.omg as rel;
@@ -65,6 +66,11 @@ public const TY_KIND_MACHINE: u8 = 16u8;
 // have no runtime width or overflow policy.
 public const TY_KIND_MATHEMATICAL_SORT: u8 = 17u8;
 public const TY_KIND_MATHEMATICAL_INTEGER: u8 = 18u8;
+// data_a is the fixed integer carrier. data_b is the selected domain symbol.
+public const TY_KIND_POLICY_INTEGER: u8 = 19u8;
+// Value arguments share the ordered application span with type arguments.
+// Keep the entire integer distinct from both its carrier and a type ID.
+public const TY_KIND_CONST_INTEGER: u8 = 20u8;
 
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
 public const REF_ACCESS_SHARED: u32 = 0u32;
@@ -101,6 +107,7 @@ public const TYPE_REFUSAL_DOMAIN_CONSTRAINT: u8 = 26u8;
 public const TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 27u8;
 
 public const TYPE_REFUSAL_INVALID_ARRAY_EXTENT: u8 = 28u8;
+public const TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT: u8 = 29u8;
 
 // type_records/type_system/types.rs::FixedArrayLength. A constant's
 // symbol is global to the resolution batch. An expression belongs to
@@ -162,15 +169,127 @@ public data DomainPredicate [copy] {
     facts: |rel|::PageHandleSpan;
 }
 
+// Indexed by data or domain symbol. The static argument and its resolved
+// binding live on the owner's page. A zero handle means no selection.
+public data CleanupSelection [copy] {
+    application: |rel|::PageHandle;
+    subject: u32;
+}
+
+// Indexed by machine symbol. The handles refer to the declaring page's
+// existing expressions and their corresponding TypedPage rows.
+public data RankingExpressionCustody [copy] {
+    subjects: |rel|::PageHandleSpan;
+    view: |symbols|::RankingViewSelection;
+    view_arguments: |rel|::PageHandleSpan;
+    rank_range: |rel|::PageHandle;
+}
+
+// Indexed by the declared operator machine, not by its unqualified spelling.
+public data PolicyOperator [copy] {
+    owner: u32;
+    spelling: u8;
+    left: bool;
+    right: bool;
+}
+
+// Content and Nat are declaration identities from the selected toolchain
+// files. Only the current projection may interpret an embed as a proof term.
+public data ProjectionSymbols [copy] {
+    content: u32;
+    interval: u32;
+    natural: u32;
+    machine_symbol: u32;
+    embed: u32;
+}
+
+// Two applications may share both the member and its function type while
+// selecting different providers. Keep the applied trait identity as well.
+public data BoundaryApplication [copy] {
+    // Trait and member arguments have distinct binders.
+    member_arguments: u32;
+    symbol: u32;
+    receiver: u32;
+    signature: u32;
+}
+
+// Waiting behavior belongs to the exact callable declaration. Two members
+// with identical parameter and result types can have different contracts.
+public data WaitingContract [copy] {
+    suspend_modality: u8;
+    block_modality: u8;
+}
+
+// The receiver helper returns the Build loan. Registration borrows
+// the tests field directly at the prepare_tests parameter type.
+public data SelectionReceiver [copy] {
+    case Helper(symbol: u32);
+    case Tests(shared: u32);
+}
+
+// One Build request on a frozen syntax page. A Product request names
+// static machine arguments. A root request names entries on the expression
+// handle page. Only the builder and the remaining values are evaluated.
+public data BuildSelection [copy] {
+    route: |symbols|::CallRoute;
+    protocol: u8;
+    // Used by enable_unsafe only. RawMemoryRead has atom number zero.
+    unsafe_atom: u8;
+    receiver: SelectionReceiver;
+    // IDs in boundary_applications, shared by checking and lowering.
+    prepare: u32;
+    commit: u32;
+    target: u32;
+    builder: |rel|::PageHandle;
+    names: |rel|::PageHandleSpan;
+    values: |rel|::PageHandleSpan;
+}
+
+public data DataParameters [copy] {
+    arguments: u32;
+    lifetimes: u32;
+}
+
+// A field symbol belongs to its declaration. Its storage type can differ
+// between applications of that declaration, even in one expression.
+public data FieldApplication [copy] {
+    receiver: u32;
+    symbol: u32;
+    type_id: u32;
+}
+
 public data TypedSyntaxSideTable {
+    data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
+    field_applications: [FieldApplication; MAX_TYPES];
+    field_application_count: u64;
+    waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
+    selections: [BuildSelection; MAX_TYPES];
+    selection_count: u64;
+    selection_ids: [u32; MAX_EXPR_TYPES];
+    projection: ProjectionSymbols;
+    policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
+    boundary_applications: [BoundaryApplication; MAX_TYPES];
+    boundary_count: u64;
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
+    // Indexed by the alias symbol. A carrier alone cannot distinguish an
+    // unqualified scalar alias from a constrained or applied declaration.
+    scalar_alias_targets: [u32; MAX_TYPED_SYMBOLS];
+    // The byte view keeps its storage type. The selected field domain
+    // belongs to the declaration, independent of the active source page.
+    byte_field_domains: [u32; MAX_TYPED_SYMBOLS];
+    numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
+    // Indexed by the exact requirement symbol, including overloaded names.
+    // Only ordinary, normally returning boundary signatures can use this lane.
+    boundary_owner: [u32; MAX_TYPED_SYMBOLS];
     // A nonzero owner identifies a variant. Its payload symbols immediately
     // follow it in declaration order, including when labels repeat across cases.
     variant_owner: [u32; MAX_TYPED_SYMBOLS];
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
     // Retain page coordinates so lowering can replay the checked facts without copying syntax.
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
+    cleanup_selections: [CleanupSelection; MAX_TYPED_SYMBOLS];
+    ranking_expression_custody: [RankingExpressionCustody; MAX_TYPED_SYMBOLS];
     domain_indices: [DomainIndex; |types|::TYPE_NODE_CAPACITY];
     fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
@@ -186,6 +305,8 @@ public data TypedSyntaxSideTable {
     member_fields: [u32; MAX_EXPR_TYPES];
     // Stage 03 selects a concrete symbol for each overloaded direct call.
     call_targets: [u32; MAX_EXPR_TYPES];
+    // An application completed from value arguments belongs to this page.
+    inferred_calls: [u32; MAX_EXPR_TYPES];
     refusal: TypeRefusal;
     // Additive ZII-safe canonical Stage 03 side-tables.
     sym_storage_usage: [u8; MAX_TYPED_SYMBOLS];
@@ -200,6 +321,54 @@ public machine domain_arity_matches(
     arity: u32
 ) -> bool {
     symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && typed.domain_predicates[(symbol - 1) as u64].indices.count == arity
+}
+
+// A lifetime-only application has a nominal receiver but no entries
+// in the type argument pool. The declared storage types remain valid.
+public machine valid_data_application(
+    typed: @TypedSyntaxSideTable,
+    receiver: u32
+) -> bool {
+    let owner: u64 = type_data_a(@typed.pool, receiver) as u64;
+    let first: u64 = type_data_b(@typed.pool, receiver) as u64;
+    let count: u64 = type_data_c(@typed.pool, receiver) as u64;
+    transition {
+        type_kind(@typed.pool, receiver) != TY_KIND_GENERIC_INSTANCE || owner == 0 || owner > typed.data_parameters.length -> false,
+        count != (typed.data_parameters[owner - 1].arguments as u64) -> false,
+        count == 0 -> typed.data_parameters[owner - 1].lifetimes != 0,
+        _ -> first + count <= typed.pool.args.length && first + count <= (typed.pool.args_count as u64)
+    }
+}
+
+public machine applied_field_type(
+    typed: @TypedSyntaxSideTable,
+    receiver: u32,
+    symbol: u32
+) -> u32 {
+    let field: u64 = symbol as u64;
+    transition {
+        field == 0 || field > typed.sym_types.length -> TYPE_NONE,
+        type_kind(@typed.pool, receiver) == TY_KIND_DATA -> typed.sym_types[field - 1],
+        !valid_data_application(typed, receiver) -> TYPE_NONE,
+        type_data_c(@typed.pool, receiver) == 0 -> typed.sym_types[field - 1],
+        _ -> find(typed, receiver, symbol, 0)
+    }
+
+    machine find(
+        typed: @TypedSyntaxSideTable,
+        receiver: u32,
+        symbol: u32,
+        slot: u64
+    ) -> u32
+        requires slot <= MAX_TYPES
+        terminates by MAX_TYPES - slot
+    {
+        transition {
+            slot >= typed.field_application_count || slot >= typed.field_applications.length -> TYPE_NONE,
+            typed.field_applications[slot].receiver == receiver && typed.field_applications[slot].symbol == symbol -> typed.field_applications[slot].type_id,
+            _ -> find(typed, receiver, symbol, slot + 1)
+        }
+    }
 }
 
 public machine is_variant(
@@ -291,6 +460,28 @@ public machine zero_typed_metrics(
     }
 }
 
+// Membership, member lookup and ranking all inspect the same underlying
+// type. A corrupt reference cycle stays a reference when the walk stops.
+public machine reference_carrier(
+    pool: @TypePool,
+    subject: u32
+) -> u32 {
+    peel(pool, subject, MAX_TYPES)
+
+    machine peel(
+        pool: @TypePool,
+        subject: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel
+    {
+        transition fuel > 0 && type_kind(pool, subject) == TY_KIND_REFERENCE {
+            true -> peel(pool, type_data_a(pool, subject), fuel - 1),
+            false -> subject
+        }
+    }
+}
+
 public machine type_kind(
     pool: @TypePool,
     type_id: u32
@@ -376,6 +567,140 @@ public machine is_numeric_type(
     type_id: u32
 ) -> bool {
     is_int_type(pool, type_id) || is_float_type(pool, type_id)
+}
+
+public machine boundary_signature(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id > MAX_TYPED_SYMBOLS -> TYPE_NONE,
+        typed.boundary_owner[id - 1] == 0 || (typed.boundary_owner[id - 1] as u64) > MAX_TYPED_SYMBOLS -> TYPE_NONE,
+        _ -> {
+            let signature: u32 = typed.sym_types[id - 1];
+            let output: u32 = type_data_c(@typed.pool, signature);
+            transition type_kind(@typed.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE && output != TYPE_NEVER {
+                true -> signature,
+                false -> TYPE_NONE
+            }
+        }
+    }
+}
+
+public machine find_boundary_application(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32,
+    receiver: u32,
+    member_arguments: u32
+) -> u32 {
+    scan(typed, symbol, receiver, member_arguments, 0)
+
+    machine scan(
+        typed: @TypedSyntaxSideTable,
+        symbol: u32,
+        receiver: u32,
+        member_arguments: u32,
+        index: u64
+    ) -> u32
+        requires index <= MAX_TYPES
+        terminates by MAX_TYPES - index
+    {
+        transition {
+            index >= typed.boundary_count || index >= typed.boundary_applications.length -> 0,
+            typed.boundary_applications[index].symbol == symbol && typed.boundary_applications[index].receiver == receiver && typed.boundary_applications[index].member_arguments == member_arguments ->
+                (index + 1) as u32,
+            _ -> scan(typed, symbol, receiver, member_arguments, index + 1)
+        }
+    }
+}
+
+public machine retain_boundary_application(
+    typed: @mutable TypedSyntaxSideTable,
+    symbol: u32,
+    receiver: u32,
+    member_arguments: u32,
+    signature: u32,
+    start: u64,
+    end: u64
+) -> u32 {
+    let index: u64 = typed.boundary_count;
+    let existing: u32 = find_boundary_application(typed, symbol, receiver, member_arguments);
+    transition {
+        !is_ok(typed) || boundary_signature(typed, symbol) == TYPE_NONE -> 0,
+        existing != 0 -> existing,
+        index >= typed.boundary_applications.length -> {
+            record_refusal(typed, TYPE_REFUSAL_CAPACITY, start, end, symbol, 0);
+            0
+        },
+        _ -> {
+            typed.boundary_applications[index] = BoundaryApplication {
+                symbol: symbol,
+                receiver: receiver,
+                member_arguments: member_arguments,
+                signature: signature
+            };
+            typed.boundary_count = index + 1;
+            (index + 1) as u32
+        }
+    }
+}
+
+public machine applied_boundary_signature(
+    typed: @TypedSyntaxSideTable,
+    application: u32
+) -> u32 {
+    let id: u64 = application as u64;
+    transition {
+        id == 0 || id > typed.boundary_count || id > typed.boundary_applications.length -> TYPE_NONE,
+        _ -> {
+            let row: BoundaryApplication = typed.boundary_applications[id - 1];
+            let member: u64 = row.symbol as u64;
+            let declared: u32 = boundary_signature(typed, row.symbol);
+            transition {
+                member == 0 || member > typed.boundary_owner.length || declared == TYPE_NONE -> TYPE_NONE,
+                row.receiver == TYPE_NONE && row.member_arguments == TYPE_NONE && row.signature == declared -> declared,
+                row.member_arguments != TYPE_NONE ->
+                    match row.receiver == TYPE_NONE && type_kind(@typed.pool, row.member_arguments) == TY_KIND_GENERIC_INSTANCE && type_data_a(
+                            @typed.pool,
+                            row.member_arguments
+                        ) == row.symbol && type_kind(@typed.pool, row.signature) == TY_KIND_MACHINE && type_data_b(@typed.pool, row.signature) == type_data_b(
+                            @typed.pool,
+                            declared
+                        ) && type_data_c(@typed.pool, row.signature) == type_data_c(@typed.pool, declared) {
+                        true -> row.signature,
+                        false -> TYPE_NONE
+                    },
+                type_kind(@typed.pool, row.receiver) != TY_KIND_GENERIC_INSTANCE || type_data_a(@typed.pool, row.receiver) != typed.boundary_owner[member - 1] ->
+                    TYPE_NONE,
+                type_kind(@typed.pool, row.signature) != TY_KIND_MACHINE || type_data_c(@typed.pool, row.signature) == TYPE_NEVER || type_data_c(@typed.pool, row.signature) == TYPE_NONE ->
+                    TYPE_NONE,
+                _ -> row.signature
+            }
+        }
+    }
+}
+
+public machine accepts_call_argument(
+    pool: @TypePool,
+    formal: u32,
+    actual: u32
+) -> bool {
+    types_compatible(pool, formal, actual) || lends_shared_argument(pool, formal, actual)
+}
+
+// read/invocations/calls/loans.rs checks the access granted to the callee.
+// Preserve the caller's reference type and any explicit borrow for loan checking.
+machine lends_shared_argument(
+    pool: @TypePool,
+    formal: u32,
+    actual: u32
+) -> bool {
+    let referent: u32 = type_data_a(pool, formal);
+    let access: u32 = type_data_b(pool, actual);
+    type_kind(pool, formal) == TY_KIND_REFERENCE && type_kind(pool, actual) == TY_KIND_REFERENCE && referent != TYPE_NONE && referent <= pool.count
+        && referent == type_data_a(pool, actual) && type_data_b(pool, formal) == REF_ACCESS_SHARED && access != REF_ACCESS_SHARED && access <= (|semantics|::REF_WRITE_ONLY as u32)
+        && |semantics|::ref_access_forms(access as u8, |semantics|::REF_SHARED)
 }
 
 public machine types_compatible(
@@ -504,6 +829,125 @@ machine same_type(
     }
 }
 
+// Static call operands without declaration symbols need a closed type identity.
+// The source batch shares one pool. Interned children precede their parents,
+// so an open parameter, foreign owner or missing child invalidates its parents.
+public machine structured_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    ty: u32
+) -> u32 {
+    closed_argument(resolved, pool, ty, false)
+}
+
+// A requirement needs a portable declaring application. The reference
+// rows here retain access and referee, but have no portable region identity.
+// This constraint is on the receiver arguments, not on the call signature.
+public machine portable_boundary_receiver(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    receiver: u32
+) -> bool {
+    type_kind(pool, receiver) == TY_KIND_GENERIC_INSTANCE && closed_argument(resolved, pool, receiver, true) == receiver
+}
+
+machine closed_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    ty: u32,
+    boundary: bool
+) -> u32 {
+    let kind: u8 = type_kind(pool, ty);
+    let limit: u64 = ty as u64;
+    transition {
+        limit == 0 || limit > MAX_TYPES || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_GENERIC_INSTANCE) ->
+            TYPE_NONE,
+        _ -> {
+            mutable closed: [bool; MAX_TYPES];
+            scan(resolved, pool, @mutable closed, 0, limit, boundary)
+        }
+    }
+
+    machine scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @TypePool,
+        closed: @mutable [bool; MAX_TYPES],
+        slot: u64,
+        limit: u64,
+        boundary: bool
+    ) -> u32
+        requires slot < limit && limit <= MAX_TYPES
+        terminates by limit - slot
+    {
+        let kind: u8 = pool.kind[slot];
+        let a: u64 = pool.data_a[slot] as u64;
+        let b: u32 = pool.data_b[slot];
+        let count: u32 = pool.data_c[slot];
+        let child: bool = a > 0 && a <= slot && closed[a - 1];
+        let owner: u8 = match boundary && slot + 1 == limit {
+            true -> |symbols|::KIND_TRAIT,
+            false -> |symbols|::KIND_DATA
+        };
+        let valid: bool = match {
+            kind == TY_KIND_REFERENCE -> !boundary && child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
+            kind == TY_KIND_SLICE -> child,
+            kind == TY_KIND_CONST_INTEGER -> a == (TYPE_U64 as u64) && slot + 1 < limit,
+            kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
+            kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
+                a > 0 && a <= |symbols|::MAX_SYMBOLS && a <= (resolved.symbol_count as u64) && resolved.symbol_kind[a - 1] == owner && resolved.type_parameters[a - 1].count == count
+                    && arguments(pool, @closed[..slot], b as u64, count as u64),
+            _ -> kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER
+        };
+        closed[slot] = valid;
+        let target: u64 = limit - 1;
+        transition {
+            valid && same_type(pool, slot, pool.kind[target], pool.data_a[target], pool.data_b[target], pool.data_c[target]) -> (slot + 1) as u32,
+            slot + 1 >= limit -> TYPE_NONE,
+            _ -> scan(resolved, pool, closed, slot + 1, limit, boundary)
+        }
+    }
+
+    machine arguments(
+        pool: @TypePool,
+        closed: @[bool],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= pool.args.length || index >= (pool.args_count as u64) -> false,
+            _ -> {
+                let id: u64 = pool.args[index] as u64;
+                transition id > 0 && id <= closed.length && closed[id - 1] {
+                    true -> arguments(pool, closed, index + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine intern_u64_argument(
+    pool: @mutable TypePool,
+    value: u64
+) -> u32 {
+    intern_type(pool, TY_KIND_CONST_INTEGER, TYPE_U64, (value & 4294967295u64) as u32, (value >> 32u64) as u32)
+}
+
+public machine argument_extent(
+    pool: @TypePool,
+    id: u32
+) -> FixedArrayLength {
+    transition type_kind(pool, id) == TY_KIND_CONST_INTEGER && type_data_a(pool, id) == TYPE_U64 {
+        true -> FixedArrayLength::Literal {
+                value: (type_data_b(pool, id) as u64) | ((type_data_c(pool, id) as u64) << 32u64)
+            },
+        false -> FixedArrayLength::Missing
+    }
+}
+
 public machine array_length(
     pool: @TypePool,
     array: u32
@@ -511,6 +955,19 @@ public machine array_length(
     let id: u64 = type_data_b(pool, array) as u64;
     transition type_kind(pool, array) == TY_KIND_ARRAY && id > 0 && id <= (pool.length_count as u64) && id <= pool.lengths.length {
         true -> pool.lengths[id - 1],
+        false -> FixedArrayLength::Missing
+    }
+}
+
+// lower/places/declaration.rs::zero_eligibility admits a fixed array
+// through its element. Source qualifications are checked before lowering.
+public machine scalar_array_extent(
+    pool: @TypePool,
+    array: u32
+) -> FixedArrayLength {
+    let element: u32 = type_data_a(pool, array);
+    transition element == TYPE_BOOL || (type_kind(pool, element) == TY_KIND_INT && type_data_b(pool, element) != 0) {
+        true -> array_length(pool, array),
         false -> FixedArrayLength::Missing
     }
 }
@@ -646,6 +1103,9 @@ public machine append_type_arg(
 public machine init_typed_side_table(
     typed: @mutable TypedSyntaxSideTable
 ) {
+    typed.projection = ProjectionSymbols { .. };
+    typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
+    typed.numeric_policy_modules = zero_value::<[bool; MAX_TYPED_SYMBOLS]>();
     typed.pool.count = 0u32;
     typed.pool.length_count = 0;
     typed.pool.args_count = 0u32;
@@ -659,16 +1119,28 @@ public machine init_typed_side_table(
     // Each page uses zero for absent IDs, unset flags and empty predicates.
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.selection_count = 0;
+    typed.scalar_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.boundary_count = 0;
+    typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
+    typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
+    typed.field_application_count = 0;
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
+    typed.cleanup_selections = zero_value::<[CleanupSelection; MAX_TYPED_SYMBOLS]>();
+    typed.ranking_expression_custody = zero_value::<[RankingExpressionCustody; MAX_TYPED_SYMBOLS]>();
     typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
     typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
     typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
     typed.expr_types = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.member_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.selection_ids = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.inferred_calls = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
     typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
     typed.expr_result_routes = zero_value::<[u8; MAX_EXPR_TYPES]>();
@@ -693,4 +1165,24 @@ public machine init_typed_side_table(
     _ = intern_type(@mutable typed.pool, TY_KIND_FLOAT, 64u32, 0u32, 0u32);
     _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32);
     _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_FLOAT, 0u32, 0u32, 0u32);
+}
+
+// A literal owns exactly its decoded bytes or lends them as a shared slice.
+public machine accepts_byte_literal(
+    pool: @TypePool,
+    id: u32,
+    length: u64
+) -> bool {
+    let kind: u8 = type_kind(pool, id);
+    let inner: u32 = type_data_a(pool, id);
+    transition {
+        kind == TY_KIND_REFERENCE ->
+            type_data_b(pool, id) == REF_ACCESS_SHARED && type_kind(pool, inner) == TY_KIND_SLICE && type_data_a(pool, inner) == TYPE_U8,
+        kind == TY_KIND_ARRAY && inner == TYPE_U8 ->
+            match array_length(pool, id) {
+                FixedArrayLength::Literal { value } -> value == length,
+                _ -> false
+            },
+        _ -> false
+    }
 }

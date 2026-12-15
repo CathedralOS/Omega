@@ -12,6 +12,27 @@ use {syntax_trees_text}/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as side;
 
+// A written predicate must be a typed definition of the installed
+// Strict<0> sort. Ordinary mathematical values cannot stand for facts.
+public machine is_strict_predicate(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|side|::TypedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let strict: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_STRICT);
+    let id: u64 = symbol as u64;
+    transition {
+        !strict.found || resolved.first_fixed_core == 0 || id == 0 || symbol > resolved.symbol_count || id > typed.sym_types.length || id > resolved.symbol_kind.length ->
+            false,
+        resolved.symbol_kind[id - 1] != |symbols|::KIND_MATHEMATICAL_DEFINITION -> false,
+        _ -> {
+            let sort: u32 = typed.sym_types[id - 1];
+            |side|::type_kind(@typed.pool, sort) == |side|::TY_KIND_MATHEMATICAL_SORT && (|side|::type_data_a(@typed.pool, sort) as u64) == (resolved.first_fixed_core as u64) +| strict.ordinal
+                && |side|::type_data_b(@typed.pool, sort) == 0 && |side|::type_data_c(@typed.pool, sort) == 0
+        }
+    }
+}
+
 machine slot_of(
     index: u32
 ) -> u64 {

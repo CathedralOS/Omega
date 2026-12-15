@@ -125,7 +125,8 @@ public machine compute_worker_coroutine_layout(
         frame_offset: 0u64,
         total_retained_bytes: 0u64
     };
-    match scalar_arg_count <= 4096u64 && sret_size <= 65536u64 && max_reply_bytes <= 65536u64 && extra_local_count <= 4096u64 && frame_size <= 65536u64 {
+    match scalar_arg_count <= 4096u64 && sret_size <= 65536u64 && max_reply_bytes <= 65536u64 && extra_local_count <= 4096u64 && frame_size <= 65536u64
+            && result_kind <= CORO_RESULT_STRUCTURAL {
         false -> invalid,
         _ -> {
             let after_scalars: u64 = CORO_HEADER_BYTES + scalar_arg_count * 8u64;

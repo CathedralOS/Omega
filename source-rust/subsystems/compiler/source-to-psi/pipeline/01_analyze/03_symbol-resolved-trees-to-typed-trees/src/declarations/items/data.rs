@@ -1,7 +1,7 @@
 use crate::contracts::proof_facts::lower_proof_facts;
 use crate::lowerer::Lowerer;
 use crate::lowerer::name::{lower_name, lower_names};
-use crate::signatures::type_parameters::lower_type_parameter;
+use crate::signatures::type_parameters::lower_type_parameter_span;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::types::type_reference::{lower_type_reference_into_table, retain_static_path_selection};
@@ -163,26 +163,27 @@ fn lower_data_definition_contents(
             )?;
     }
     if !data_definition.type_parameters.is_empty() {
-        let mut public = Vec::new();
-        let mut hidden = Vec::new();
-        for parameter in lowerer
+        let parameters = lowerer
             .source_trees
-            .data_type_parameters(data_definition.type_parameters)
-        {
-            let target = if matches!(parameter.kind, resolved::data::TypeParameterKind::SomeType) {
-                &mut hidden
-            } else {
-                &mut public
-            };
-            target.push(lower_type_parameter(lowerer, parameter)?);
-        }
-        if !public.is_empty() {
-            typed_data_definition.type_parameters =
-                lowerer.typed_trees.data_type_parameters.insert_many(public);
-        }
-        if !hidden.is_empty() {
-            typed_data_definition.package_parameters =
-                lowerer.typed_trees.data_type_parameters.insert_many(hidden);
+            .data_type_parameters(data_definition.type_parameters);
+        let is_package_parameter = |parameter: &resolved::data::TypeParameter| {
+            matches!(parameter.kind, resolved::data::TypeParameterKind::SomeType)
+        };
+        // SomeType lowers to a plain type. Defer these witnesses so each
+        // span retains declaration order and only public rows form the subject.
+        typed_data_definition.type_parameters = lower_type_parameter_span(
+            lowerer,
+            parameters
+                .iter()
+                .filter(|parameter| !is_package_parameter(parameter)),
+        )?;
+        if typed_data_definition.type_parameters.len() < parameters.len() {
+            typed_data_definition.package_parameters = lower_type_parameter_span(
+                lowerer,
+                parameters
+                    .iter()
+                    .filter(|parameter| is_package_parameter(parameter)),
+            )?;
         }
     }
 
@@ -202,16 +203,15 @@ fn lower_data_definition_contents(
                 .data_type_parameters
                 .span_or_empty(typed_data_definition.type_parameters);
             let type_reference_table = &mut tables.type_reference_table;
-            let arguments = parameters
-                .iter()
-                .map(|parameter| {
+            let mut arguments = HandleSpan::empty();
+            for parameter in parameters {
+                let argument =
                     type_reference_table.insert(typed::types::TypeReferenceNode::Named {
                         symbol: parameter.symbol,
                         name: parameter.name.clone(),
-                    })
-                })
-                .collect::<Vec<_>>();
-            let arguments = type_reference_table.insert_type_reference_handles(arguments);
+                    });
+                type_reference_table.push_type_reference_handle(&mut arguments, argument);
+            }
             type_reference_table.insert(typed::types::TypeReferenceNode::Generic {
                 base_symbol: typed_data_definition.symbol,
                 base_name: typed_data_definition.name.clone(),

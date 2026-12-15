@@ -1,3 +1,4 @@
+use native_record_places.omg as records;
 // Validate scalar proof declarations, unoptimized calls and callable
 // envelopes against the canonical module catalog.
 use module_catalog.omg as catalog;
@@ -445,7 +446,7 @@ public data ScalarGraph {
 public machine scalar_shape(
     c: @|catalog|::ModuleSectionCounts
 ) -> bool {
-    admissible_tables(c, false)
+    admissible_tables(c, false, false)
 }
 
 // A target-bound body may share its catalog with installed declarations.
@@ -453,12 +454,14 @@ public machine scalar_shape(
 // calls, synchronization and indirect dispatch remain outside this profile.
 machine admissible_tables(
     c: @|catalog|::ModuleSectionCounts,
-    selected: bool
+    selected: bool,
+    local_records: bool
 ) -> bool {
-    let declarations: bool = c.structural_type_count == 0 && c.structural_referent_count == 0 && c.structural_domain_count == 0 && c.qualification_change_count == 0
-        && c.service_count == 0 && c.service_parent_count == 0 && c.calling_abi_signature_count == 0 && c.calling_policy_request_count == 0 && c.service_schema_count == 0
-        && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0 && c.closed_conformance_count == 0
-        && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && c.native_layout_record_count == 0;
+    let declarations: bool = (c.structural_type_count == 0 || local_records) && c.structural_referent_count == 0 && c.structural_domain_count == 0
+        && c.qualification_change_count == 0 && c.service_count == 0 && c.service_parent_count == 0 && c.calling_abi_signature_count == 0 && c.calling_policy_request_count == 0
+        && c.service_schema_count == 0 && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0
+        && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && (c.native_layout_record_count == c.structural_type_count
+        || c.native_layout_record_count == 0);
     (declarations || (selected && c.program_entry_contract_count != 0 && c.service_schema_count != 0)) && c.qualification_establishment_count == 0
         && c.concrete_reach_count == 0 && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0 && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0
         && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0 && c.boundary_machine_count == 0 && c.calling_signature_count == 0
@@ -485,10 +488,40 @@ public machine bind_graph(
     evidence: @[|prefix|::IdentitySlot],
     graph: @mutable ScalarGraph
 ) -> bool {
+    bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, graph, false)
+}
+
+public machine natural_layouts(
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    counts: @|catalog|::ModuleSectionCounts,
+    selected: bool
+) -> bool {
+    counts.structural_type_count <= tables.structural_types.length && counts.native_layout_record_count <= tables.native_layouts.length && |records|::natural_inventory(
+        bytes,
+        @tables.structural_types[..counts.structural_type_count],
+        @tables.native_layouts[..counts.native_layout_record_count],
+        selected
+    )
+}
+
+public machine bind_program_graph(
+    bytes: @[u8],
+    first_table: u64,
+    identities: @[|prefix|::IdentitySlot],
+    parameters: @mutable [u32],
+    tables: @|catalog|::ModuleCatalogTables,
+    counts: @|catalog|::ModuleSectionCounts,
+    root: u64,
+    evidence: @[|prefix|::IdentitySlot],
+    graph: @mutable ScalarGraph,
+    local_records: bool
+) -> bool {
     let count: u64 = counts.machine_count;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     transition {
-        !admissible_tables(counts, root != 0) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
+        !admissible_tables(counts, root != 0, local_records) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
+        local_records && root == 0 && !natural_layouts(bytes, tables, counts, false) -> false,
         !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, graph) -> false,
         graph.count != count || p.offset != tables.proof_scope_end -> false,
         root != 0 && !select_closure(graph, root, evidence) -> false,

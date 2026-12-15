@@ -1834,3 +1834,445 @@ public machine audit_sealed_index_orders_across_stages(
         }
     }
 }
+
+// =========================================================================
+// Reused direct field reads (`#18192`) and repeated whole-view byte lengths
+// across direct reads or verified eliminated loop parameters (`#18192`, `#18084`).
+// Mirrors `fact_transport.rs::{collect_field_reads, whole_byte_length,
+// record_parameter_lengths}` and `fact_transport/lengths.rs`.
+// =========================================================================
+
+public data ForwardedValuePair [copy] {
+    machine_id: u64;
+    reused_value_id: u64;
+    original_value_id: u64;
+}
+
+public data FieldReadInstruction [copy] {
+    is_primitive_scalar_read: bool;
+    has_ownership_events: bool;
+    source_place_id: u64;
+    path_len: u8;
+    path_all_fields: bool;
+    path_digest: u64;
+    indices_empty: bool;
+    has_result: bool;
+    result_value_id: u64;
+    result_scalar_type: u32;
+    storage_scalar_type: u32;
+}
+
+public data EntryParameterLength [copy] {
+    place_id: u64;
+    value_id: u64;
+}
+
+public data ByteLengthInstruction [copy] {
+    is_byte_sequence_length: bool;
+    source_place_id: u64;
+    source_path_empty: bool;
+    indices_empty: bool;
+    source_is_shared_borrow: bool;
+    length_byte_offset: u64;
+    has_ownership_events: bool;
+    has_result: bool;
+    result_value_id: u64;
+    result_is_u64: bool;
+    original_op_is_byte_length: bool;
+    original_source_place_id: u64;
+    original_source_path_empty: bool;
+    original_source_is_shared_borrow: bool;
+    original_result_matches: bool;
+}
+
+public data EliminatedDescriptorBlock [copy] {
+    block_id: u64;
+    lowered_params_empty: bool;
+    lowered_params_equal_original: bool;
+    ops_output_tracks_descriptor: bool;
+    ops_have_unsupported_descriptor_use: bool;
+    orig_incoming_to_header: bool;
+    lowered_incoming_to_header: bool;
+    non_incoming_term_uses_descriptor: bool;
+    orig_is_jump: bool;
+    lowered_is_jump: bool;
+    orig_cleanup_empty: bool;
+    lowered_cleanup_empty: bool;
+    edges_match: bool;
+    lowered_structural_bindings_empty: bool;
+    orig_structural_arg_count: u8;
+    orig_arg_place_id: u64;
+    orig_arg_path_empty: bool;
+    orig_arg_access: u8;
+}
+
+machine is_direct_field_read(
+    row: FieldReadInstruction
+) -> bool {
+    row.is_primitive_scalar_read && !row.has_ownership_events && row.indices_empty && row.path_len > 0u8 && row.path_all_fields && row.has_result
+        && row.result_scalar_type == row.storage_scalar_type
+}
+
+data ValueMatch [copy] {
+    found: bool;
+    value_id: u64;
+    scalar_type: u32;
+}
+
+machine find_earliest_matching_field_read(
+    rows: @[FieldReadInstruction],
+    run_start: u64,
+    current_idx: u64,
+    probe: u64,
+    target_place: u64,
+    target_path_len: u8,
+    target_path_digest: u64
+) -> ValueMatch
+    requires run_start <= probe && probe <= current_idx && current_idx < rows.length
+    terminates by current_idx - probe
+{
+    transition probe < current_idx {
+        false -> ValueMatch { found: false, value_id: 0u64, scalar_type: 0u32 },
+        true -> {
+            let prior: FieldReadInstruction = rows[probe];
+            let matches: bool = is_direct_field_read(prior) && prior.source_place_id == target_place && prior.path_len == target_path_len && prior.path_digest == target_path_digest;
+            match matches {
+                true -> ValueMatch {
+                        found: true,
+                        value_id: prior.result_value_id,
+                        scalar_type: prior.result_scalar_type
+                    },
+                false -> find_earliest_matching_field_read(rows, run_start, current_idx, probe + 1u64, target_place, target_path_len, target_path_digest)
+            }
+        }
+    }
+}
+
+machine collect_field_reads_loop(
+    machine_id: u64,
+    rows: @[FieldReadInstruction],
+    row_count: u64,
+    idx: u64,
+    run_start: u64,
+    out_forwarded: @mutable [ForwardedValuePair],
+    written: u64
+) -> u64
+    requires row_count <= rows.length
+    requires run_start <= idx && idx <= row_count
+    requires written <= out_forwarded.length
+    ensures result <= out_forwarded.length
+    terminates by row_count - idx
+{
+    transition idx < row_count {
+        false -> written,
+        true -> {
+            let row: FieldReadInstruction = rows[idx];
+            match row.has_ownership_events || !row.is_primitive_scalar_read {
+                true -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, idx + 1u64, out_forwarded, written),
+                false ->
+                    match is_direct_field_read(row) {
+                        false -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written),
+                        true -> {
+                            let earlier: ValueMatch = find_earliest_matching_field_read(
+                                rows,
+                                run_start,
+                                idx,
+                                run_start,
+                                row.source_place_id,
+                                row.path_len,
+                                row.path_digest
+                            );
+                            match earlier.found && earlier.scalar_type == row.result_scalar_type {
+                                false -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written),
+                                true -> {
+                                    transition written < out_forwarded.length {
+                                        false -> written,
+                                        true -> {
+                                            out_forwarded[written] = ForwardedValuePair {
+                                                machine_id: machine_id,
+                                                reused_value_id: row.result_value_id,
+                                                original_value_id: earlier.value_id
+                                            };
+                                            collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `fact_transport.rs::collect_field_reads` (`#18192`).
+public machine collect_repeated_field_reads(
+    machine_id: u64,
+    rows: @[FieldReadInstruction],
+    row_count: u64,
+    out_forwarded: @mutable [ForwardedValuePair]
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= out_forwarded.length
+{
+    collect_field_reads_loop(machine_id, rows, row_count, 0u64, 0u64, out_forwarded, 0u64)
+}
+
+// Mirrors `fact_transport.rs::whole_byte_length` (`#18192`).
+public machine is_qualified_whole_byte_length(
+    row: ByteLengthInstruction
+) -> bool {
+    row.is_byte_sequence_length && row.length_byte_offset == 8u64 && row.source_path_empty && row.indices_empty && row.source_is_shared_borrow
+        && !row.has_ownership_events && row.has_result && row.result_is_u64
+}
+
+// Mirrors `fact_transport/lengths.rs::read` (`#18084`).
+public machine is_verified_original_byte_length(
+    row: ByteLengthInstruction
+) -> bool {
+    is_qualified_whole_byte_length(row) && row.original_op_is_byte_length && row.original_source_path_empty && row.original_source_is_shared_borrow
+        && row.original_result_matches
+}
+
+machine verify_eliminated_blocks_loop(
+    entry_block_id: u64,
+    header_block_id: u64,
+    root_place_id: u64,
+    param_place_id: u64,
+    param_access: u8,
+    blocks: @[EliminatedDescriptorBlock],
+    block_count: u64,
+    idx: u64,
+    established: bool
+) -> bool
+    requires block_count <=
+    blocks.length
+    requires idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> established,
+        true -> {
+            let blk: EliminatedDescriptorBlock = blocks[idx];
+            let params_ok: bool = match blk.block_id == header_block_id {
+                true -> blk.lowered_params_empty,
+                false -> blk.lowered_params_equal_original
+            };
+            let ops_ok: bool = !blk.ops_output_tracks_descriptor && !blk.ops_have_unsupported_descriptor_use;
+            let incoming_match: bool = blk.orig_incoming_to_header == blk.lowered_incoming_to_header;
+            match params_ok && ops_ok && incoming_match {
+                false -> false,
+                true ->
+                    match blk.orig_incoming_to_header {
+                        false ->
+                            match blk.non_incoming_term_uses_descriptor {
+                                true -> false,
+                                false ->
+                                    verify_eliminated_blocks_loop(
+                                        entry_block_id,
+                                        header_block_id,
+                                        root_place_id,
+                                        param_place_id,
+                                        param_access,
+                                        blocks,
+                                        block_count,
+                                        idx + 1u64,
+                                        established
+                                    )
+                            },
+                        true -> {
+                            let is_entry: bool = blk.block_id == entry_block_id;
+                            let expected_place: u64 = match is_entry {
+                                true -> root_place_id,
+                                false -> param_place_id
+                            };
+                            let edge_ok: bool = blk.orig_is_jump && blk.lowered_is_jump && blk.orig_cleanup_empty && blk.lowered_cleanup_empty
+                                && blk.edges_match && blk.lowered_structural_bindings_empty && blk.orig_structural_arg_count == 1u8 && blk.orig_arg_path_empty
+                                && blk.orig_arg_access == param_access && blk.orig_arg_place_id == expected_place;
+                            match edge_ok {
+                                false -> false,
+                                true ->
+                                    verify_eliminated_blocks_loop(
+                                        entry_block_id,
+                                        header_block_id,
+                                        root_place_id,
+                                        param_place_id,
+                                        param_access,
+                                        blocks,
+                                        block_count,
+                                        idx + 1u64,
+                                        established || is_entry
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `fact_transport/lengths.rs::{eliminated, Descriptor::preserved}` (`#18084`).
+public machine verify_eliminated_slice_parameter(
+    entry_block_id: u64,
+    header_block_id: u64,
+    root_place_id: u64,
+    param_place_id: u64,
+    root_contract_matches_param: bool,
+    param_access: u8,
+    block_counts_match: bool,
+    blocks: @[EliminatedDescriptorBlock],
+    block_count: u64
+) -> bool
+    requires block_count <=
+    blocks.length
+{
+    match block_counts_match && header_block_id != entry_block_id && root_place_id != param_place_id && root_contract_matches_param {
+        false -> false,
+        true -> verify_eliminated_blocks_loop(entry_block_id, header_block_id, root_place_id, param_place_id, param_access, blocks, block_count, 0u64, false)
+    }
+}
+
+machine find_entry_length_loop(
+    entry_lengths: @[EntryParameterLength],
+    entry_count: u64,
+    place_id: u64,
+    idx: u64
+) -> ValueMatch
+    requires entry_count <= entry_lengths.length && idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx < entry_count {
+        false -> ValueMatch { found: false, value_id: 0u64, scalar_type: 0u32 },
+        true ->
+            match entry_lengths[idx].place_id == place_id {
+                true -> ValueMatch {
+                        found: true,
+                        value_id: entry_lengths[idx].value_id,
+                        scalar_type: 0u32
+                    },
+                false -> find_entry_length_loop(entry_lengths, entry_count, place_id, idx + 1u64)
+            }
+    }
+}
+
+machine collect_reused_lengths_loop(
+    machine_id: u64,
+    entry_lengths: @[EntryParameterLength],
+    entry_count: u64,
+    block_reads: @[ByteLengthInstruction],
+    read_count: u64,
+    has_eliminated_descriptor: bool,
+    elim_root_place: u64,
+    elim_param_place: u64,
+    idx: u64,
+    out_forwarded: @mutable [ForwardedValuePair],
+    written: u64
+) -> u64
+    requires entry_count <= entry_lengths.length
+    requires read_count <= block_reads.length
+    requires idx <= read_count
+    requires written <= out_forwarded.length
+    ensures result <= out_forwarded.length
+    terminates by read_count - idx
+{
+    transition idx < read_count {
+        false -> written,
+        true -> {
+            let row: ByteLengthInstruction = block_reads[idx];
+            let verified: bool = is_verified_original_byte_length(row);
+            let identity_ok: bool = verified && (row.source_place_id == row.original_source_place_id || (has_eliminated_descriptor && row.source_place_id == elim_root_place
+                && row.original_source_place_id == elim_param_place));
+            match identity_ok {
+                false ->
+                    collect_reused_lengths_loop(
+                        machine_id,
+                        entry_lengths,
+                        entry_count,
+                        block_reads,
+                        read_count,
+                        has_eliminated_descriptor,
+                        elim_root_place,
+                        elim_param_place,
+                        idx + 1u64,
+                        out_forwarded,
+                        written
+                    ),
+                true -> {
+                    let entry_hit: ValueMatch = find_entry_length_loop(entry_lengths, entry_count, row.source_place_id, 0u64);
+                    match entry_hit.found {
+                        false ->
+                            collect_reused_lengths_loop(
+                                machine_id,
+                                entry_lengths,
+                                entry_count,
+                                block_reads,
+                                read_count,
+                                has_eliminated_descriptor,
+                                elim_root_place,
+                                elim_param_place,
+                                idx + 1u64,
+                                out_forwarded,
+                                written
+                            ),
+                        true -> {
+                            transition written < out_forwarded.length {
+                                false -> written,
+                                true -> {
+                                    out_forwarded[written] = ForwardedValuePair {
+                                        machine_id: machine_id,
+                                        reused_value_id: row.result_value_id,
+                                        original_value_id: entry_hit.value_id
+                                    };
+                                    collect_reused_lengths_loop(
+                                        machine_id,
+                                        entry_lengths,
+                                        entry_count,
+                                        block_reads,
+                                        read_count,
+                                        has_eliminated_descriptor,
+                                        elim_root_place,
+                                        elim_param_place,
+                                        idx + 1u64,
+                                        out_forwarded,
+                                        written + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fact_transport/lengths.rs::collect` + `record_parameter_lengths` (`#18192`, `#18084`).
+public machine collect_reused_parameter_lengths(
+    machine_id: u64,
+    entry_lengths: @[EntryParameterLength],
+    entry_count: u64,
+    block_reads: @[ByteLengthInstruction],
+    read_count: u64,
+    has_eliminated_descriptor: bool,
+    elim_root_place: u64,
+    elim_param_place: u64,
+    out_forwarded: @mutable [ForwardedValuePair]
+) -> u64
+    requires entry_count <= entry_lengths.length
+    requires read_count <= block_reads.length
+    ensures result <= out_forwarded.length
+{
+    collect_reused_lengths_loop(
+        machine_id,
+        entry_lengths,
+        entry_count,
+        block_reads,
+        read_count,
+        has_eliminated_descriptor,
+        elim_root_place,
+        elim_param_place,
+        0u64,
+        out_forwarded,
+        0u64
+    )
+}

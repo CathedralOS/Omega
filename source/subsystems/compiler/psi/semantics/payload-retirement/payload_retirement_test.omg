@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -133,6 +132,34 @@ machine entry_snapshots_walk_test()
         64u64
     );
     assert_true(!r_cyc.ok);
+
+    // Unknown access tag and unknown type shape must fail closed.
+    let r_bad_acc: |snap|::SnapshotWalkResult = |snap|::collect_parameter_entry_snapshots(
+        9u8,
+        10u64,
+        2u64,
+        @types[..],
+        @fields[..],
+        @mutable stack[..],
+        @mutable ancestors[..],
+        @mutable out[..],
+        64u64
+    );
+    assert_true(!r_bad_acc.ok && r_bad_acc.count == 0u64);
+
+    let bad_shape_types: [|snap|::SnapshotTypeRow; 1] = [|snap|::SnapshotTypeRow { shape: 99u8, scalar_type: 0u8, fields_start: 0u64, fields_len: 0u64, elem_type: 0u64, array_len: 0u64, array_is_literal: false }];
+    let r_bad_shape: |snap|::SnapshotWalkResult = |snap|::collect_parameter_entry_snapshots(
+        |snap|::ACCESS_OWNED,
+        10u64,
+        0u64,
+        @bad_shape_types[..],
+        @fields[..],
+        @mutable stack[..],
+        @mutable ancestors[..],
+        @mutable out[..],
+        64u64
+    );
+    assert_true(!r_bad_shape.ok);
 }
 
 machine premise_merge_and_intersection_test()
@@ -148,26 +175,35 @@ machine premise_merge_and_intersection_test()
     assert_true(|ret|::contains_rebound_premises(@retained[..], 3u64, @reb_sorted[..], 2u64));
     assert_true(|ret|::contains_rebound_premises(@retained[..], 3u64, @reb_unsorted[..], 2u64));
     assert_true(!|ret|::contains_rebound_premises(@retained[..], 3u64, @reb_missing[..], 2u64));
+    let unsorted_ret: [u64; 3] = [50u64, 10u64, 30u64];
+    assert_true(!|ret|::contains_rebound_premises(@unsorted_ret[..], 3u64, @reb_sorted[..], 2u64));
 
     // Extending with subset is a no-op; extending with [20, 30, 60] merges canonically to [10,20,30,50,60].
     let n_same: u64 = |ret|::extend_canonical_premises(@mutable retained[..], 3u64, @reb_sorted[..], 2u64, @mutable scratch[..]);
     assert_true(n_same == 3u64);
     let extra: [u64; 3] = [20u64, 30u64, 60u64];
+    mutable small_scratch: [u64; 3] = [0u64, 0u64, 0u64];
+    assert_true(|ret|::extend_canonical_premises(@mutable retained[..], 3u64, @extra[..], 3u64, @mutable small_scratch[..]) == 0u64);
+    assert_true(retained[0u64] == 10u64 && retained[1u64] == 30u64 && retained[2u64] == 50u64);
     let n_merged: u64 = |ret|::extend_canonical_premises(@mutable retained[..], 3u64, @extra[..], 3u64, @mutable scratch[..]);
     assert_true(n_merged == 5u64);
     assert_true(retained[0u64] == 10u64 && retained[1u64] == 20u64 && retained[2u64] == 30u64 && retained[3u64] == 50u64 && retained[4u64] == 60u64);
 
-    // Common premises intersection keeps [20, 50].
+    // Common premises intersection keeps [20, 50]; unsorted incoming fails closed to 0.
     let inc: [u64; 3] = [15u64, 20u64, 50u64];
     let n_common: u64 = |ret|::retain_common_premises(@mutable retained[..], n_merged, @inc[..], 3u64);
     assert_true(n_common == 2u64 && retained[0u64] == 20u64 && retained[1u64] == 50u64);
+    let inc_unsorted: [u64; 2] = [50u64, 20u64];
+    assert_true(|ret|::retain_common_premises(@mutable retained[..], n_common, @inc_unsorted[..], 2u64) == 0u64);
 
-    // Captured premises keeps elements in local OR common.
+    // Captured premises keeps elements in local OR common; unsorted fails closed to 0.
     mutable cap_in: [u64; 4] = [5u64, 10u64, 20u64, 30u64];
     let loc: [u64; 2] = [10u64, 40u64];
     let com: [u64; 2] = [20u64, 50u64];
     let n_cap: u64 = |ret|::retain_captured_premises(@mutable cap_in[..], 4u64, @loc[..], 2u64, @com[..], 2u64);
     assert_true(n_cap == 2u64 && cap_in[0u64] == 10u64 && cap_in[1u64] == 20u64);
+    let loc_unsorted: [u64; 2] = [40u64, 10u64];
+    assert_true(|ret|::retain_captured_premises(@mutable cap_in[..], n_cap, @loc_unsorted[..], 2u64, @com[..], 2u64) == 0u64);
 }
 
 machine retirement_and_scalar_observation_test()
@@ -204,6 +240,36 @@ machine retirement_and_scalar_observation_test()
     assert_true(rc.obs_kept == 2u64 && rc.quals_kept == 2u64 && rc.proj_kept == 2u64);
     assert_true(quals[0u64] == 100u64 && quals[1u64] == 300u64);
 
+    // Unsorted content_independent fails closed to retaining zero CI quals and zero overlapping projected quals.
+    let ci_unsorted: [u64; 2] = [300u64, 100u64];
+    mutable quals_u: [u64; 2] = [100u64, 300u64];
+    mutable proj_u: [|ret|::ProjectedQualRow; 2] = [
+        |ret|::ProjectedQualRow {
+            domain: 200u64,
+            path_len: 1u64,
+            overlaps_write: false,
+            is_strict_ancestor_of_write: false
+        },
+        |ret|::ProjectedQualRow {
+            domain: 100u64,
+            path_len: 1u64,
+            overlaps_write: true,
+            is_strict_ancestor_of_write: true
+        }
+    ];
+    let rc_u: |ret|::RetireCounts = |ret|::retire_contract(
+        2u64,
+        @ci_unsorted[..],
+        2u64,
+        @obs_overlaps[..],
+        3u64,
+        @mutable quals_u[..],
+        2u64,
+        @mutable proj_u[..],
+        2u64
+    );
+    assert_true(rc_u.obs_kept == 2u64 && rc_u.quals_kept == 0u64 && rc_u.proj_kept == 1u64);
+
     // Whole-root write (path_len = 0) clears everything immediately.
     let rc0: |ret|::RetireCounts = |ret|::retire_contract(0u64, @ci[..], 2u64, @obs_overlaps[..], 3u64, @mutable quals[..], 2u64, @mutable proj[..], 2u64);
     assert_true(rc0.obs_kept == 0u64 && rc0.quals_kept == 0u64 && rc0.proj_kept == 0u64);
@@ -233,7 +299,7 @@ machine retirement_and_scalar_observation_test()
     let o_up: |ret|::ObserveResult = |ret|::classify_scalar_observation(true, true, prev_entry, 55u64, 1u8);
     assert_true(o_up.action == |ret|::OBS_ACTION_UPGRADE_ENTRY);
 
-    // Provider referent prefix finds the LAST Referent crossing.
+    // Provider referent prefix finds the LAST Referent crossing and rejects unknown step tags.
     let steps: [u8; 4] = [
         |ret|::STEP_FIELD,
         |ret|::STEP_REFERENT,
@@ -243,4 +309,6 @@ machine retirement_and_scalar_observation_test()
     assert_true(|ret|::provider_referent_prefix_len(@steps[..]) == 3u64);
     let no_ref: [u8; 2] = [|ret|::STEP_FIELD, |ret|::STEP_ELEMENT];
     assert_true(|ret|::provider_referent_prefix_len(@no_ref[..]) == 18446744073709551615u64);
+    let bad_steps: [u8; 3] = [|ret|::STEP_FIELD, |ret|::STEP_REFERENT, 9u8];
+    assert_true(|ret|::provider_referent_prefix_len(@bad_steps[..]) == 18446744073709551615u64);
 }

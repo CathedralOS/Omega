@@ -205,7 +205,7 @@ public machine plan_when_nonzero_blocks(
     current_block: u64,
     next_block: u64
 ) -> OpControlRegion {
-    match next_block <= 1000000000u64 {
+    match next_block <= 4294967293u64 {
         false -> OpControlRegion {
                 ok: false,
                 entry_block: 0u64,
@@ -230,7 +230,7 @@ public machine plan_while_nonzero_blocks(
     current_block: u64,
     next_block: u64
 ) -> OpControlRegion {
-    match next_block <= 1000000000u64 {
+    match next_block <= 4294967292u64 {
         false -> OpControlRegion {
                 ok: false,
                 entry_block: 0u64,

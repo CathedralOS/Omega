@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -63,6 +62,11 @@ public machine test_op_control_process_exit_and_no_normal()
 
     let lp: |cft|::OpControlRegion = |cft|::plan_while_nonzero_blocks(1u64, 7u64);
     assert_true(lp.ok && lp.test_block == 7u64 && lp.body_block == 8u64 && lp.continuation_block == 9u64 && lp.next_block == 10u64);
+    // Exact SelectedBlockId(u32) boundary checks.
+    assert_true(|cft|::plan_when_nonzero_blocks(1u64, 4294967293u64).ok);
+    assert_true(!|cft|::plan_when_nonzero_blocks(1u64, 4294967294u64).ok);
+    assert_true(|cft|::plan_while_nonzero_blocks(1u64, 4294967292u64).ok);
+    assert_true(!|cft|::plan_while_nonzero_blocks(1u64, 4294967293u64).ok);
 
     // ProcessExit routing.
     assert_true(|cft|::classify_process_exit_route(true, 1u64, true, 0u64, true, false, false, false, false) == |cft|::EXIT_ROUTE_CHECKED_CALL);

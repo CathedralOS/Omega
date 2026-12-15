@@ -63,6 +63,13 @@ public machine test_provenance_and_completion_claims(
     let e2: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_node(9u64, 11u32));
     require_true(e2.len == 13u64 && e2.bytes[0] == 2u8 && e2.bytes[1] == 9u8 && e2.bytes[9] == 11u8);
 
+    let e_bad: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::ValueDefinitionSite {
+        kind: 99u8,
+        block: 9u64,
+        position_or_node: 11u32
+    });
+    require_true(e_bad.len == 0u64);
+
     // CompletionClaimSource prefers `entry_input` over `content_root`, falls back to `content_root`.
     let c_both: |cc|::CompletionClaimSource = |cc|::CompletionClaimSource {
         claim: 1u64,
@@ -491,4 +498,69 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
     bufs.proved.rows[1] = |vr|::MachineRangesRow { machine_id: 2u64, ranges: bufs.m_ranges_a };
     let unsort_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
     require_true(unsort_m.status == |vr|::TRANSPORT_INTEGRITY_UNSORTED_ORDER);
+
+    // Invalid shift carrier_bits (0 and >64) fail closed instead of silently skipping shift.
+    let small_val: |vr|::ValueRange = |vr|::ValueRange {
+        min: |vr|::i128_from_u64(4u64),
+        max: |vr|::i128_from_u64(8u64)
+    };
+    let shift_64: |vr|::ValueRange = |vr|::ValueRange {
+        min: |vr|::i128_from_u64(64u64),
+        max: |vr|::i128_from_u64(64u64)
+    };
+    require_true(!|vr|::value_range_shift_right(small_val, shift_64, 128u8, false).some);
+    require_true(!|vr|::value_range_shift_right(small_val, small_val, 0u8, false).some);
+    let shl_over: |vr|::ValueRange = |vr|::value_range_shift_left_checked(small_val, shift_64, full_u64, 128u8);
+    require_true(|vr|::value_range_eq(shl_over, full_u64));
+
+    // Bitwise OR upper bound never under-approximates values above u64::MAX.
+    let big_max: |vr|::I128 = |vr|::I128 { hi: 1i64, lo: 0u64 };
+    let big_carrier: |vr|::ValueRange = |vr|::ValueRange { min: |vr|::i128_from_u64(0u64), max: big_max };
+    let big_or: |vr|::ValueRange = |vr|::value_range_bitwise_or(big_carrier, big_carrier, big_carrier);
+    require_true(|vr|::i128_eq(big_or.max, big_max));
+
+    // Out-of-range ValueOrder bitsets fail closed to ORDER_DECISION_NONE.
+    require_true(|vr|::value_order_decides(|vr|::ValueOrder { bits: 8u8 }, |vr|::value_order_less()) == |vr|::ORDER_DECISION_NONE);
+    require_true(|vr|::value_order_decides(|vr|::value_order_less(), |vr|::ValueOrder { bits: 8u8 }) == |vr|::ORDER_DECISION_NONE);
+
+    // Corrupted SelectedValueRanges.count > SEL_VR_MAX_ENTRIES fails closed on lookup.
+    mutable sel_vr: |vr|::SelectedValueRanges;
+    |vr|::selected_value_ranges_clear(@mutable sel_vr);
+    sel_vr.ok = true;
+    |vr|::selected_value_ranges_set(@mutable sel_vr, 1u64, small_val);
+    require_true(|vr|::selected_value_ranges_lookup(@sel_vr, 1u64).some);
+    sel_vr.count = |vr|::SEL_VR_MAX_ENTRIES + 1u64;
+    require_true(!|vr|::selected_value_ranges_lookup(@sel_vr, 1u64).some);
+}
+
+// Mirrors `known_bits.rs::word_refinement_checks_both_orders_and_the_modulus_boundary`
+// and `unsigned_bounds_do_not_discard_wrapped_negative_words` (`e3055ccf0`).
+public machine test_value_range_refine_word_preserves_wrapped_words(
+    _bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    let last: |vr|::I128 = |vr|::i128_from_u64(18446744073709551615u64);
+    let last_m1: |vr|::I128 = |vr|::i128_from_u64(18446744073709551614u64);
+    let zero: |vr|::I128 = |vr|::i128_from_i64(0i64);
+    let one: |vr|::I128 = |vr|::i128_from_i64(1i64);
+    let neg_one: |vr|::I128 = |vr|::i128_from_i64(-1i64);
+
+    let signed: |vr|::ValueRange = |vr|::ValueRange { min: neg_one, max: one };
+    let mask_signed: |vr|::ValueRange = |vr|::ValueRange { min: neg_one, max: zero };
+    let unsigned: |vr|::ValueRange = |vr|::ValueRange { min: zero, max: last };
+    let below_wrap: |vr|::ValueRange = |vr|::ValueRange { min: zero, max: last_m1 };
+    let zero_to_one: |vr|::ValueRange = |vr|::ValueRange { min: zero, max: one };
+
+    // Span is `u64::MAX + 1 > u64::MAX`: wrapped `-1` and `u64::MAX` collide,
+    // so refinement must preserve `current` in both argument orders.
+    require_true(|vr|::value_range_eq(|vr|::value_range_refine_word(signed, unsigned), signed));
+    require_true(|vr|::value_range_eq(|vr|::value_range_refine_word(unsigned, signed), unsigned));
+    require_true(|vr|::value_range_eq(|vr|::value_range_refine_word(mask_signed, unsigned), mask_signed));
+
+    // Span is `u64::MAX` (exactly at the modulus boundary): every 64-bit word has
+    // a unique representative, so intersection narrows cleanly to `[0, 1]` in both orders.
+    require_true(|vr|::value_range_eq(|vr|::value_range_refine_word(signed, below_wrap), zero_to_one));
+    require_true(|vr|::value_range_eq(|vr|::value_range_refine_word(below_wrap, signed), zero_to_one));
 }

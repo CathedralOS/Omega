@@ -3588,3 +3588,92 @@ public machine test_read_only_csr_bfs_and_kahn_aggregate_worklist(
     require_true(bad_resolved == 0u64);
     require_true(!resolved_flags[0u64] && !resolved_flags[1u64] && !resolved_flags[2u64]);
 }
+
+public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    // 24 blocks (> EULER_MAX_BLOCKS = 16):
+    // 0 (entry) -> chain 1..19 (idom[i] = i - 1), branch 20 (idom = 0), 21 (idom = 20), unreachable 22..23 (idom = 99).
+    mutable idoms: [u64; 24];
+    fill_idoms(@mutable idoms[..], 0u64);
+    idoms[20u64] = 0u64;
+    idoms[21u64] = 20u64;
+    idoms[22u64] = 99u64;
+    idoms[23u64] = 99u64;
+
+    mutable reachable: [bool; 24];
+    mutable tin: [u64; 24];
+    mutable tout: [u64; 24];
+    reachable[23u64] = true;
+    tin[23u64] = 99u64;
+    tout[23u64] = 99u64;
+    mutable child_offsets: [u64; 25];
+    child_offsets[0u64] = 55u64;
+    mutable child_cursors: [u64; 24];
+    mutable child_targets: [u64; 24];
+    mutable stack_nodes: [u64; 24];
+    mutable stack_cursors: [u64; 24];
+
+    require_true(|invariant_parameters|::build_dominator_euler_from_idom_into(
+        24u64,
+        0u64,
+        @idoms[..],
+        @mutable reachable[..],
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable child_offsets[..],
+        @mutable child_cursors[..],
+        @mutable child_targets[..],
+        @mutable stack_nodes[..],
+        @mutable stack_cursors[..]
+    ));
+    require_true(|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 19u64));
+    require_true(|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 5u64, 19u64));
+    require_true(|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 20u64, 21u64));
+    require_true(!|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 1u64, 21u64));
+    require_true(!|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 22u64));
+    require_true(!|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 23u64, 23u64));
+
+    // Undersized scratch fails closed (returns false and zeroes reachable/tin/tout).
+    mutable tiny_stack: [u64; 4];
+    require_true(!|invariant_parameters|::build_dominator_euler_from_idom_into(
+        24u64,
+        0u64,
+        @idoms[..],
+        @mutable reachable[..],
+        @mutable tin[..],
+        @mutable tout[..],
+        @mutable child_offsets[..],
+        @mutable child_cursors[..],
+        @mutable child_targets[..],
+        @mutable tiny_stack[..],
+        @mutable stack_cursors[..]
+    ));
+    require_true(!reachable[0u64] && tin[0u64] == 0u64 && tout[0u64] == 0u64);
+    require_true(!|invariant_parameters|::euler_slices_dominates(24u64, @reachable[..], @tin[..], @tout[..], 0u64, 0u64));
+
+    test_buffers.dominator_masks[0u64] = 0u64;
+
+    machine fill_idoms(
+        buf: @mutable [u64],
+        i: u64
+    )
+        requires buf.length == 24u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            false -> {},
+            true -> {
+                buf[i] = match i == 0u64 {
+                    true -> 0u64,
+                    false -> i - 1u64
+                };
+                fill_idoms(buf, i + 1u64)
+            }
+        }
+    }
+}
+

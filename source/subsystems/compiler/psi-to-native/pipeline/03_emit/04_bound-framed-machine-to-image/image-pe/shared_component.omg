@@ -61,12 +61,37 @@ public machine assign_export_ordinals(
     transition explicit_ordinals.length == 0u64 {
         true -> fail_res,
         _ -> {
-            let max_explicit: u16 = copy_explicit(explicit_ordinals, out_ordinals, 0u64, 0u16);
-            let assigned: bool = fill_named(named_order, 0u64, out_ordinals, 1u16, max_explicit);
-            transition assigned {
+            let copied: CopyExplicitResult = copy_explicit(explicit_ordinals, out_ordinals, 0u64, 0u16);
+            transition copied.ok {
                 false -> fail_res,
-                _ -> summarize(out_ordinals, 0u64, 65535u16, 0u16)
+                _ -> {
+                    let assigned: bool = fill_named(named_order, 0u64, out_ordinals, 1u16, copied.max_explicit);
+                    transition assigned {
+                        false -> fail_res,
+                        _ -> summarize(out_ordinals, 0u64, 65535u16, 0u16)
+                    }
+                }
             }
+        }
+    }
+
+    machine contains_ord_prefix(
+        ords: @[u16],
+        ordinal_index: u64,
+        limit: u64,
+        needle: u16
+    ) -> bool
+        requires ordinal_index <= limit && limit <= ords.length
+        terminates by limit - ordinal_index
+    {
+        transition ordinal_index < limit {
+            true -> {
+                transition ords[ordinal_index] == needle {
+                    true -> true,
+                    _ -> contains_ord_prefix(ords, ordinal_index + 1u64, limit, needle)
+                }
+            },
+            _ -> false
         }
     }
 
@@ -75,21 +100,26 @@ public machine assign_export_ordinals(
         dst: @mutable [u16],
         ordinal_index: u64,
         max_explicit: u16
-    ) -> u16
+    ) -> CopyExplicitResult
         requires ordinal_index <= src.length && src.length == dst.length
         terminates by src.length - ordinal_index
     {
         transition ordinal_index < src.length {
             true -> {
                 let v: u16 = src[ordinal_index];
-                dst[ordinal_index] = v;
-                let next_max: u16 = match v > max_explicit {
-                    true -> v,
-                    false -> max_explicit
-                };
-                copy_explicit(src, dst, ordinal_index + 1u64, next_max)
+                transition v != 0u16 && contains_ord_prefix(@dst[..], 0u64, ordinal_index, v) {
+                    true -> CopyExplicitResult { ok: false, max_explicit: 0u16 },
+                    _ -> {
+                        dst[ordinal_index] = v;
+                        let next_max: u16 = match v > max_explicit {
+                            true -> v,
+                            false -> max_explicit
+                        };
+                        copy_explicit(src, dst, ordinal_index + 1u64, next_max)
+                    }
+                }
             },
-            _ -> max_explicit
+            _ -> CopyExplicitResult { ok: true, max_explicit: max_explicit }
         }
     }
 
@@ -230,6 +260,11 @@ public machine assign_export_ordinals(
     }
 }
 
+data CopyExplicitResult [copy] {
+    ok: bool;
+    max_explicit: u16;
+}
+
 // Mirrors `IMAGE_EXPORT_DIRECTORY` table offset and RVA calculation.
 public machine plan_export_directory_layout(
     function_slots: u64,
@@ -246,7 +281,7 @@ public machine plan_export_directory_layout(
         names_rva: 0u32,
         ordinals_rva: 0u32
     };
-    transition function_slots > 1000000u64 || named_count > 1000000u64 {
+    transition function_slots == 0u64 || function_slots > 1000000u64 || named_count > 1000000u64 {
         true -> fail_res,
         _ -> compute_layout(function_slots, named_count, directory_rva, fail_res)
     }
@@ -275,7 +310,8 @@ public machine plan_export_directory_layout(
             true -> |sec|::OptU32 { some: true, value: 0u32 },
             _ -> directory_rva_of(directory_rva, ordinals_at)
         };
-        transition !f_rva.some || !n_rva.some || !o_rva.some {
+        let s_rva: |sec|::OptU32 = directory_rva_of(directory_rva, strings_at);
+        transition !f_rva.some || !n_rva.some || !o_rva.some || !s_rva.some {
             true -> fail_res,
             _ ->
                 ExportDirectoryLayout {

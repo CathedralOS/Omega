@@ -1,0 +1,240 @@
+// Normal returns settle live affine subtrees in reverse establishment
+// order. Operation results precede the parameters that were live on entry.
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_artifact_wire}/structural_operation_encode.omg as structural;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+
+// A scalar or unit return transfers no structural result. A case passed
+// as an owned argument has already transferred its obligation.
+public machine return_discards(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    block_index: u64,
+    structural_result: bool
+) -> bool {
+    let start: u64 = input.cleanup_action_count;
+    let end: u64 = input.op_count;
+    let slot: u64 = input.block_ext_count;
+    let param_count: u64 = input.structural_param_count;
+    transition {
+        first > end || end > input.ops.length -> false,
+        !structural_result && !collect(input, first, end) -> false,
+        !parameters(input, first, end, param_count) -> false,
+        start == input.cleanup_action_count -> true,
+        block_index >= |scalar|::MAX_BLOCKS || start >= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || input.cleanup_action_count < start ->
+            false,
+        structural_result -> {
+            transition slot > 0 && slot <= input.block_exts.length && (input.block_exts[slot - 1].block_slot as u64) == block_index {
+                false -> false,
+                true -> {
+                    input.block_exts[slot - 1].first_cleanup = start as u32;
+                    input.block_exts[slot - 1].cleanup_count = (input.cleanup_action_count -| start) as u32;
+                    true
+                }
+            }
+        },
+        slot >= input.block_exts.length -> false,
+        _ -> {
+            input.block_exts[slot] = |codec|::PublishedBlockExt {
+                block_slot: block_index as u32,
+                has_cleanup_override: true,
+                first_cleanup: start as u32,
+                cleanup_count: (input.cleanup_action_count -| start) as u32,
+                ..
+            };
+            input.block_ext_count = slot + 1;
+            true
+        }
+    }
+}
+
+machine collect(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    end: u64
+) -> bool
+    terminates by end
+{
+    transition {
+        end <= first -> true,
+        end > input.ops.length -> false,
+        _ -> {
+            let op: |scalar|::ScalarOperation = input.ops[end - 1];
+            transition {
+                op.kind == |codec|::OP_STRUCTURAL_DISPATCH && !discard_case(input, op.constant) -> false,
+                _ -> collect(input, first, end - 1)
+            }
+        }
+    }
+}
+
+machine discard_case(
+    input: @mutable |codec|::CanonicalPublishInput,
+    index: u64
+) -> bool {
+    transition {
+        index >= input.struct_op_count || index >= input.struct_ops.length -> false,
+        _ -> {
+            let row: |codec|::PublishedStructOp = input.struct_ops[index];
+            let result: u64 = row.result_idx as u64;
+            transition {
+                row.op_tag != |structural|::OP_ESTABLISH_SCALAR_CASE && row.op_tag != |structural|::OP_ESTABLISH_STRUCTURAL_CASE -> true,
+                result >= input.struct_op_result_count || result >= input.struct_op_results.length -> false,
+                _ -> {
+                    let home: |codec|::PublishedStructOpResult = input.struct_op_results[result];
+                    let id: u64 = home.structural_type;
+                    let at: u64 = input.cleanup_action_count;
+                    transition {
+                        home.multiplicity != |tags|::MULTIPLICITY_AFFINE -> true,
+                        id == 0 || id > input.structural_types.length || id > input.structural_type_count -> false,
+                        transferred(input, home.place_id, input.struct_arg_count) -> true,
+                        _ -> {
+                            let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+                            transition {
+                                ty.id != id || ty.owns_linear_claim || !ty.no_code_affine_cleanup || !ty.descriptor_cleanup || at >= input.cleanup_actions.length ->
+                                    false,
+                                _ -> {
+                                    // DiscardRoot consumes this exact, still-owned place.
+                                    input.cleanup_actions[at] = |codec|::PublishedCleanupAction { tag: 1, place_id: home.place_id, .. };
+                                    input.cleanup_action_count = at + 1;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transferred(
+    input: @|codec|::CanonicalPublishInput,
+    place: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 || count > input.struct_args.length -> false,
+        input.struct_args[count - 1].place_id == place && input.struct_args[count - 1].access == |tags|::ACCESS_OWNED -> true,
+        _ -> transferred(input, place, count - 1)
+    }
+}
+
+// A projected transfer is recorded by the move's owned operand. Use the
+// operation range of this block, never moves from an earlier machine.
+machine parameters(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    end: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining > input.structural_params.length -> false,
+        _ -> {
+            let param: |codec|::PublishedStructuralParam = input.structural_params[remaining - 1];
+            transition {
+                param.access == |tags|::ACCESS_OWNED && !settle(input, param, first, end) -> false,
+                param.position == 0 -> true,
+                _ -> parameters(input, first, end, remaining - 1)
+            }
+        }
+    }
+}
+
+machine settle(
+    input: @mutable |codec|::CanonicalPublishInput,
+    param: |codec|::PublishedStructuralParam,
+    first: u64,
+    end: u64
+) -> bool
+    terminates by end
+{
+    transition {
+        end <= first -> true,
+        end > input.ops.length -> false,
+        _ -> {
+            let op: |scalar|::ScalarOperation = input.ops[end - 1];
+            transition {
+                op.kind != |codec|::OP_STRUCTURAL_DISPATCH -> settle(input, param, first, end - 1),
+                op.constant >= input.struct_ops.length -> false,
+                _ -> {
+                    let row: |codec|::PublishedStructOp = input.struct_ops[op.constant];
+                    let at: u64 = row.first_a as u64;
+                    transition {
+                        row.op_tag != |structural|::OP_MOVE_STRUCTURAL_VALUE -> settle(input, param, first, end - 1),
+                        at >= input.struct_args.length || row.count_a != 1 -> false,
+                        input.struct_args[at].place_id != param.place_id -> settle(input, param, first, end - 1),
+                        _ -> {
+                            let moved: |codec|::PublishedStructArg = input.struct_args[at];
+                            complement(input, param, moved)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// partial_affine.rs::fields_residuals. Stage 06 admits a single immediate
+// child and retires the entire parameter for subsequent uses.
+machine complement(
+    input: @mutable |codec|::CanonicalPublishInput,
+    param: |codec|::PublishedStructuralParam,
+    moved: |codec|::PublishedStructArg
+) -> bool {
+    let at: u64 = moved.first_seg as u64;
+    let id: u64 = param.structural_type;
+    transition {
+        moved.seg_count != 1 || at >= input.path_seg_count || at >= input.path_segs.length -> false,
+        id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
+        _ -> {
+            let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+            let selected: u64 = input.path_segs[at].field_index as u64;
+            parent.id == id && parent.multiplicity == |tags|::MULTIPLICITY_AFFINE && !parent.owns_linear_claim && parent.no_code_affine_cleanup
+                && parent.descriptor_cleanup && selected < parent.field_count && siblings(
+                input,
+                param.place_id,
+                selected,
+                parent.first_field,
+                parent.field_count
+            )
+        }
+    }
+}
+
+machine siblings(
+    input: @mutable |codec|::CanonicalPublishInput,
+    root: u64,
+    selected: u64,
+    first: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let at: u64 = (first +| remaining) -| 1;
+    transition {
+        remaining == 0 -> true,
+        at >= input.structural_field_count || at >= input.structural_fields.length -> false,
+        selected == remaining - 1 -> siblings(input, root, selected, first, remaining - 1),
+        _ -> {
+            let field: |codec|::PublishedStructuralField = input.structural_fields[at];
+            let ok: bool = match field.field_type {
+                |fields|::FieldType::Scalar { .. } -> true,
+                |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, root, remaining - 1, type_id),
+                |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, root, remaining - 1, field.inline_carrier),
+                _ -> false
+            };
+            transition ok {
+                true -> siblings(input, root, selected, first, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}

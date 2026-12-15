@@ -1,0 +1,380 @@
+// Mirrors typed-trees/callables/machine_specializations.rs. Keep receipt
+// positions stable and sort only the positions within each run.
+use {symbol_table}/storage.omg;
+
+// One-based starts into the shared state roster and captured-state table.
+public data StateSpan [copy] {
+    start: u32;
+    count: u32;
+}
+
+public data InstantiationReceipt [copy] {
+    instance: |storage|::SymbolHandle;
+    template: |storage|::SymbolHandle;
+    lexical_owner: |storage|::SymbolHandle;
+    source_states: StateSpan;
+    instance_states: StateSpan;
+    correspondence: StateSpan;
+}
+
+// Singleton appends merge equal adjacent powers of two. At most one
+// run per bit of the row count survives. The positions live in by_instance.
+public data InstanceRuns {
+    row_count: u64;
+    run_count: u64;
+    lengths: [u64; 64];
+}
+
+public machine same_symbol(
+    left: |storage|::SymbolHandle,
+    right: |storage|::SymbolHandle
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+machine precedes(
+    left: |storage|::SymbolHandle,
+    right: |storage|::SymbolHandle
+) -> bool {
+    left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
+}
+
+machine copy_newer_run(
+    newer: @[u64],
+    scratch: @mutable [u64],
+    position: u64
+)
+    requires position <= newer.length, newer.length <= scratch.length
+    terminates by newer.length - position
+{
+    transition position < newer.length {
+        false -> {},
+        true -> {
+            scratch[position] = newer[position];
+            copy_newer_run(newer, scratch, position + 1u64)
+        }
+    }
+}
+
+// The newer run wins a tie when filling from the end. This leaves
+// equal instances in their original recording order.
+machine merge_from_end(
+    rows: @[InstantiationReceipt],
+    positions: @mutable [u64],
+    newer: @[u64],
+    end: u64,
+    remaining: u64
+) -> bool
+    requires end <= positions.length, remaining <= newer.length, remaining <= end
+    terminates by end
+{
+    transition remaining > 0u64 && end > 0u64 {
+        false -> true,
+        true -> {
+            let newer_row: u64 = newer[remaining - 1u64];
+            match remaining < end {
+                false -> {
+                    positions[end - 1u64] = newer_row;
+                    merge_from_end(rows, positions, newer, end - 1u64, remaining - 1u64)
+                },
+                true -> {
+                    let older_row: u64 = positions[end - 1u64 - remaining];
+                    match older_row < rows.length && newer_row < rows.length {
+                        false -> false,
+                        true ->
+                            match precedes(rows[newer_row].instance, rows[older_row].instance) {
+                                true -> {
+                                    positions[end - 1u64] = older_row;
+                                    merge_from_end(rows, positions, newer, end - 1u64, remaining)
+                                },
+                                false -> {
+                                    positions[end - 1u64] = newer_row;
+                                    merge_from_end(rows, positions, newer, end - 1u64, remaining - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_runs(
+    rows: @[InstantiationReceipt],
+    positions: @mutable [u64],
+    middle: u64,
+    scratch: @mutable [u64]
+) -> bool
+    requires middle > 0u64, middle < positions.length
+{
+    let older: u64 = positions[middle - 1u64];
+    let newer: u64 = positions[middle];
+    match older < rows.length && newer < rows.length {
+        false -> false,
+        true ->
+            match precedes(rows[newer].instance, rows[older].instance) {
+                false -> true,
+                true ->
+                    match positions.length == 2u64 {
+                        true -> {
+                            positions[0u64] = newer;
+                            positions[1u64] = older;
+                            true
+                        },
+                        false -> {
+                            let count: u64 = positions.length - middle;
+                            match count <= scratch.length {
+                                false -> false,
+                                true -> {
+                                    copy_newer_run(@positions[middle..], scratch, 0u64);
+                                    let end: u64 = positions.length;
+                                    merge_from_end(rows, positions, @scratch[..count], end, count)
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine collapse_runs(
+    rows: @[InstantiationReceipt],
+    by_instance: @mutable [u64],
+    scratch: @mutable [u64],
+    runs: @mutable InstanceRuns,
+    count: u64
+) -> bool
+    requires count <= 64u64
+    terminates by count
+{
+    transition count >= 2u64 {
+        false -> true,
+        true -> {
+            let older: u64 = runs.lengths[count - 2u64];
+            let newer: u64 = runs.lengths[count - 1u64];
+            let end: u64 = runs.row_count;
+            match newer < older {
+                true -> true,
+                false ->
+                    match end <= by_instance.length && newer > 0u64 && newer < end && older > 0u64 && older <= end - newer {
+                        false -> false,
+                        true -> {
+                            let start: u64 = end - newer - older;
+                            match start < end && older < end - start {
+                                false -> false,
+                                true ->
+                                    match merge_runs(rows, @mutable by_instance[start..end], older, scratch) {
+                                        false -> false,
+                                        true -> {
+                                            runs.lengths[count - 2u64] = end - start;
+                                            runs.run_count = count - 1u64;
+                                            collapse_runs(rows, by_instance, scratch, runs, count - 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Append one recorded row. The scratch slice is reusable across tables.
+// Check capacity before publishing a new run.
+public machine index_next_receipt(
+    rows: @[InstantiationReceipt],
+    by_instance: @mutable [u64],
+    scratch: @mutable [u64],
+    runs: @mutable InstanceRuns
+) -> bool {
+    let position: u64 = runs.row_count;
+    let count: u64 = runs.run_count;
+    match position < rows.length && position < by_instance.length && count < 64u64 {
+        false -> false,
+        true ->
+            match position + 1u64 == rows.length && rows.length / 2u64 <= scratch.length {
+                false -> false,
+                true -> {
+                    by_instance[position] = position;
+                    runs.lengths[count] = 1u64;
+                    runs.row_count = position + 1u64;
+                    runs.run_count = count + 1u64;
+                    collapse_runs(rows, by_instance, scratch, runs, count + 1u64)
+                }
+            }
+    }
+}
+
+machine append_receipts(
+    rows: @[InstantiationReceipt],
+    by_instance: @mutable [u64],
+    scratch: @mutable [u64],
+    runs: @mutable InstanceRuns,
+    position: u64
+) -> bool
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position < rows.length {
+        false -> true,
+        true ->
+            match index_next_receipt(@rows[..position + 1u64], by_instance, scratch, runs) {
+                false -> false,
+                true -> append_receipts(rows, by_instance, scratch, runs, position + 1u64)
+            }
+    }
+}
+
+public machine index_receipts(
+    rows: @[InstantiationReceipt],
+    by_instance: @mutable [u64],
+    scratch: @mutable [u64],
+    runs: @mutable InstanceRuns
+) -> bool {
+    match rows.length <= by_instance.length && rows.length / 2u64 <= scratch.length {
+        false -> false,
+        true -> {
+            runs.row_count = 0u64;
+            runs.run_count = 0u64;
+            append_receipts(rows, by_instance, scratch, runs, 0u64)
+        }
+    }
+}
+
+machine lower_bound(
+    rows: @[InstantiationReceipt],
+    positions: @[u64],
+    instance: |storage|::SymbolHandle,
+    start: u64,
+    length: u64,
+    end: u64
+) -> u64
+    requires start <= end, end <= positions.length, length <= end - start
+    ensures result <= end
+    terminates by length
+{
+    let half: u64 = length / 2u64;
+    transition half < length && half < end - start {
+        false -> start,
+        true -> {
+            let middle: u64 = start + half;
+            match middle < end {
+                false -> end,
+                true -> {
+                    let row: u64 = positions[middle];
+                    let remaining: u64 = length - half;
+                    match remaining > 0u64 && row < rows.length && precedes(rows[row].instance, instance) {
+                        true -> lower_bound(rows, positions, instance, middle + 1u64, remaining - 1u64, end),
+                        false -> lower_bound(rows, positions, instance, start, half, end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_matches(
+    rows: @[InstantiationReceipt],
+    positions: @[u64],
+    instance: |storage|::SymbolHandle,
+    position: u64,
+    end: u64,
+    output: @mutable [u64],
+    count: u64
+) -> u64
+    requires position <= end, end <= positions.length, count <= output.length
+    ensures result <= output.length
+    terminates by end - position
+{
+    transition position < end && count < output.length {
+        false -> count,
+        true -> {
+            let row: u64 = positions[position];
+            match row < rows.length && same_symbol(rows[row].instance, instance) {
+                false -> count,
+                true -> {
+                    output[count] = row;
+                    collect_matches(rows, positions, instance, position + 1u64, end, output, count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine collect_runs(
+    rows: @[InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @InstanceRuns,
+    instance: |storage|::SymbolHandle,
+    output: @mutable [u64],
+    run_index: u64,
+    offset: u64,
+    count: u64
+) -> u64
+    requires run_index <= 64u64, offset <= by_instance.length, count <= output.length
+    ensures result <= output.length
+    terminates by 64u64 - run_index
+{
+    transition run_index < runs.run_count && run_index < 64u64 && count < output.length {
+        false -> count,
+        true -> {
+            let length: u64 = runs.lengths[run_index];
+            match length <= by_instance.length - offset {
+                false -> count,
+                true -> {
+                    let end: u64 = offset + length;
+                    let first: u64 = lower_bound(rows, by_instance, instance, offset, length, end);
+                    let written: u64 = collect_matches(rows, by_instance, instance, first, end, output, count);
+                    collect_runs(rows, by_instance, runs, instance, output, run_index + 1u64, end, written)
+                }
+            }
+        }
+    }
+}
+
+machine covers_receipts(
+    runs: @InstanceRuns,
+    row_count: u64,
+    capacity: u64
+) -> bool {
+    runs.row_count == row_count && row_count <= capacity && runs.run_count <= 64u64 && ((row_count == 0u64) == (runs.run_count == 0u64))
+}
+
+// Write at most output.length matches in recording order. The indexed
+// prefix must stay unchanged until the next rebuild.
+public machine for_instance_rows(
+    rows: @[InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @InstanceRuns,
+    instance: |storage|::SymbolHandle,
+    output: @mutable [u64]
+) -> u64
+    ensures result <= output.length
+{
+    match covers_receipts(runs, rows.length, by_instance.length) {
+        false -> 0u64,
+        true -> collect_runs(rows, by_instance, runs, instance, output, 0u64, 0u64, 0u64)
+    }
+}
+
+public data ReceiptLookup [copy] {
+    position: u64;
+    ambiguous: bool;
+}
+
+public machine find_receipt(
+    rows: @[InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @InstanceRuns,
+    instance: |storage|::SymbolHandle
+) -> ReceiptLookup {
+    mutable matches: [u64; 2];
+    let count: u64 = for_instance_rows(rows, by_instance, runs, instance, @mutable matches[..]);
+    match count == 1u64 {
+        true -> ReceiptLookup { position: matches[0], ambiguous: false },
+        false -> ReceiptLookup {
+                position: rows.length,
+                ambiguous: count > 1u64 || !covers_receipts(runs, rows.length, by_instance.length)
+            }
+    }
+}

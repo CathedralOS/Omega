@@ -134,7 +134,7 @@ public machine validate_hardware_entry(
         transition effect_index < effects.length {
             true -> {
                 let eff: u8 = effects[effect_index];
-                transition eff == CTRL_RETURN {
+                transition eff == CTRL_RETURN || eff > CTRL_PRIVILEGED_STOP {
                     true -> HW_ENTRY_ERR_ORDINARY_RETURN,
                     _ -> scan_controls(effects, effect_index + 1u64, saw_stop || eff == CTRL_PRIVILEGED_STOP)
                 }

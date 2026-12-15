@@ -283,7 +283,7 @@ public machine test_assigned_place_and_array_literal_destinations()
     // 0: Constrained -> 1 (Reference -> 2: Other)
     // 3: Reference -> 4 (Constrained -> 5: Slice -> 2: Other)
     // 6: Constrained -> 7 (FixedArray -> 2: Other)
-    let types: [|construction_destinations|::DestTypeNode; 8] = [
+    let types: [|construction_destinations|::DestTypeNode; 9] = [
         |construction_destinations|::DestTypeNode {
             valid: true,
             node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
@@ -323,6 +323,11 @@ public machine test_assigned_place_and_array_literal_destinations()
             valid: true,
             node_kind: |construction_destinations|::DEST_TYPE_FIXED_ARRAY,
             inner_type_index: 2u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_REFERENCE,
+            inner_type_index: 6u32
         }
     ];
 
@@ -333,11 +338,66 @@ public machine test_assigned_place_and_array_literal_destinations()
     assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 3u32, true), 3u32);
 
     // Array literal destination peels Constrained (6) -> FixedArray (7) with element (2).
-    let arr_ok: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 6u32);
-    assert_equal_u32(arr_ok.carrier_index, 7u32);
-    assert_equal_u32(arr_ok.element_type_index, 2u32);
-    let arr_none: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 2u32);
-    assert_equal_u32(arr_none.carrier_index, |construction_destinations|::DEST_ABSENT);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 8u32, true), 6u32);
+    let array: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 6u32);
+    assert_equal_bool(array.found, true);
+    assert_equal_u32(array.carrier_index, 7u32);
+    assert_equal_u32(array.element_type_index, 2u32);
+    let slice: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 4u32);
+    assert_equal_bool(slice.found, true);
+    assert_equal_u32(slice.carrier_index, 5u32);
+    assert_equal_u32(slice.element_type_index, 2u32);
+    let scalar: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 2u32);
+    assert_equal_u32(scalar.carrier_index, |construction_destinations|::DEST_ABSENT);
+}
+
+public machine test_unavailable_assignment_and_array_destinations()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let types: [|construction_destinations|::DestTypeNode; 6] = [
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
+            inner_type_index: 1u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
+            inner_type_index: 0u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_REFERENCE,
+            inner_type_index: 0u32
+        },
+        |construction_destinations|::DestTypeNode { valid: false, .. },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_SLICE,
+            inner_type_index: 3u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_REFERENCE,
+            inner_type_index: 3u32
+        }
+    ];
+    let absent: u32 = |construction_destinations|::DEST_ABSENT;
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 0u32, true), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 0u32, false), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 2u32, true), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 3u32, true), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 5u32, true), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 6u32, false), absent);
+    let cyclic: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 0u32);
+    assert_equal_bool(cyclic.found, false);
+    assert_equal_u32(cyclic.carrier_index, absent);
+    assert_equal_u32(cyclic.element_type_index, absent);
+    let stale_element: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 4u32);
+    assert_equal_bool(stale_element.found, false);
+    assert_equal_u32(stale_element.carrier_index, absent);
+    assert_equal_u32(stale_element.element_type_index, absent);
 }
 
 // 6. Mathematical binder elision permits eliding leading level binders while rejecting elided Type binders.
@@ -345,18 +405,29 @@ public machine test_mathematical_binder_elision_and_constructor_guard()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
-    let binders: [u32; 3] = [
-        |construction_destinations|::BINDER_KIND_LEVEL_OR_VALUE,
+    let binders: [u32; 4] = [
+        |construction_destinations|::BINDER_KIND_LEVEL,
+        |construction_destinations|::BINDER_KIND_LEVEL,
         |construction_destinations|::BINDER_KIND_TYPE,
+        |construction_destinations|::BINDER_KIND_VALUE
+    ];
+    let inferred_levels: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 2u64);
+    assert_equal_bool(inferred_levels.valid && inferred_levels.elided_count == 2u64, true);
+    let explicit_levels: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 4u64);
+    assert_equal_bool(explicit_levels.valid && explicit_levels.elided_count == 0u64, true);
+    let missing_type: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 1u64);
+    assert_equal_bool(missing_type.valid, false);
+    let value_first: [u32; 2] = [
+        |construction_destinations|::BINDER_KIND_VALUE,
         |construction_destinations|::BINDER_KIND_TYPE
     ];
-    let ok_elide: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 2u64);
-    assert_equal_bool(ok_elide.elided_count == 1u64, true);
-    assert_equal_bool(ok_elide.valid, true);
-
-    // Eliding 2 binders would elide a Type binder -> rejected.
-    let bad_elide: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 1u64);
-    assert_equal_bool(bad_elide.valid, false);
+    let missing_value: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@value_first[..], 1u64);
+    assert_equal_bool(missing_value.valid, false);
+    let unknown_kind: [u32; 1] = [0u32];
+    let missing_kind: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@unknown_kind[..], 0u64);
+    assert_equal_bool(missing_kind.valid, false);
+    let too_many: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 5u64);
+    assert_equal_bool(too_many.valid, false);
 
     assert_equal_u32(
         |construction_destinations|::classify_unreceived_constructor_landing(true, false, false),
@@ -374,7 +445,7 @@ public machine test_block_tail_destination_demand()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
-    let exprs: [|construction_destinations|::DestExprNode; 4] = [
+    let expressions: [|construction_destinations|::DestExprNode; 4] = [
         |construction_destinations|::DestExprNode {
             valid: true,
             node_kind: |construction_destinations|::DEST_EXPR_BLOCK,
@@ -396,9 +467,11 @@ public machine test_block_tail_destination_demand()
             tail_expr_index: 0u32
         }
     ];
-    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 0u32), true);
-    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 2u32), false);
-    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 3u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..2], 0u32), true);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..], 2u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..], 3u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..1], 0u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..], |construction_destinations|::DEST_ABSENT), false);
 }
 
 // 8. Unreceived call carrier accepts families agreeing on one bare carrier and rejects conflicting or generic families.
@@ -557,33 +630,60 @@ public machine test_array_literal_carrier_inference()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
+    let absent: u32 = |constructor_inference|::CTOR_INFER_ABSENT;
     let homogeneous: [u32; 3] = [32u32, 32u32, 32u32];
-    let fixed: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
-        @homogeneous[..],
-        false,
-        false,
-        false,
-        |constructor_inference|::CTOR_INFER_ABSENT
-    );
+    // Without a destination the receiving fields carry no information.
+    let fixed: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@homogeneous[..], false, true, true, 64u32);
     assert_equal_u32(fixed.carrier_kind, |constructor_inference|::ARRAY_CARRIER_FIXED);
     assert_equal_u32(fixed.element_type_identity, 32u32);
     assert_equal_bool(fixed.fixed_length == 3u64, true);
 
-    // Slice destination promotes homogeneous literal to Slice carrier.
-    let slice_res: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@homogeneous[..], true, true, true, 32u32);
-    assert_equal_u32(slice_res.carrier_kind, |constructor_inference|::ARRAY_CARRIER_SLICE);
-    assert_equal_u32(slice_res.element_type_identity, 32u32);
+    let slice: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@homogeneous[..], true, true, true, 32u32);
+    assert_equal_u32(slice.carrier_kind, |constructor_inference|::ARRAY_CARRIER_SLICE);
+    assert_equal_u32(slice.element_type_identity, 32u32);
+    assert_equal_bool(slice.fixed_length == 0u64, true);
 
-    // Mixed element identities fail closed.
-    let mixed: [u32; 2] = [32u32, 64u32];
-    let bad: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
-        @mixed[..],
-        false,
-        false,
-        false,
-        |constructor_inference|::CTOR_INFER_ABSENT
+    let empty: [u32; 0] = [];
+    let unconstrained: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@empty[..], false, true, true, 32u32);
+    assert_equal_u32(unconstrained.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+    let empty_array: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@empty[..], true, true, false, 0u32);
+    assert_equal_u32(empty_array.carrier_kind, |constructor_inference|::ARRAY_CARRIER_FIXED);
+    assert_equal_u32(empty_array.element_type_identity, 0u32);
+    assert_equal_bool(empty_array.fixed_length == 0u64, true);
+    let empty_slice: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@empty[..], true, true, true, 32u32);
+    assert_equal_u32(empty_slice.carrier_kind, |constructor_inference|::ARRAY_CARRIER_SLICE);
+    assert_equal_u32(empty_slice.element_type_identity, 32u32);
+
+    let unresolved: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
+        @homogeneous[..],
+        true,
+        true,
+        true,
+        absent
     );
-    assert_equal_u32(bad.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+    assert_equal_u32(unresolved.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+    assert_equal_u32(unresolved.element_type_identity, absent);
+    let invalid_destination: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
+        @empty[..],
+        true,
+        false,
+        false,
+        32u32
+    );
+    assert_equal_u32(invalid_destination.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+
+    let mixed: [u32; 2] = [32u32, 64u32];
+    let conflict: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(@mixed[..], false, false, false, absent);
+    assert_equal_u32(conflict.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
+    let missing_element: [u32; 2] = [absent, 32u32];
+    let incomplete: |constructor_inference|::ArrayCarrierResult = |constructor_inference|::infer_array_literal_carrier(
+        @missing_element[..],
+        true,
+        true,
+        false,
+        32u32
+    );
+    assert_equal_u32(incomplete.carrier_kind, |constructor_inference|::ARRAY_CARRIER_NONE);
 }
 
 // 12. Call-result substitution eligibility fast-paths monomorphic calls and enforces arity and const literal checks.
@@ -591,29 +691,51 @@ public machine test_call_result_substitution_eligibility()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
-    let empty_params: [|constructor_inference|::CallResultParamRow; 0] = [];
-    let mono: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(77u32, @empty_params[..], 0u64);
-    assert_equal_u32(mono.status, |constructor_inference|::CALL_RESULT_MONOMORPHIC);
-    assert_equal_u32(mono.return_type, 77u32);
+    let no_parameters: [|constructor_inference|::CallResultParamRow; 0] = [];
+    let monomorphic: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(0u32, @no_parameters[..], 0u64);
+    assert_equal_u32(monomorphic.status, |constructor_inference|::CALL_RESULT_MONOMORPHIC);
+    assert_equal_u32(monomorphic.return_type, 0u32);
+    let missing_return: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(
+        |constructor_inference|::CTOR_INFER_ABSENT,
+        @no_parameters[..],
+        0u64
+    );
+    assert_equal_u32(missing_return.status, |constructor_inference|::CALL_RESULT_NONE);
 
-    let ok_params: [|constructor_inference|::CallResultParamRow; 2] = [
-        |constructor_inference|::CallResultParamRow {
-            kind: |constructor_inference|::PARAM_KIND_TYPE,
-            operand_type_valid: true,
-            const_literal_valid: false
-        },
-        |constructor_inference|::CallResultParamRow {
-            kind: |constructor_inference|::PARAM_KIND_CONST,
-            operand_type_valid: true,
-            const_literal_valid: true
-        }
-    ];
-    let inst: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @ok_params[..], 2u64);
-    assert_equal_u32(inst.status, |constructor_inference|::CALL_RESULT_INSTANTIATE);
+    mutable parameters: [|constructor_inference|::CallResultParamRow; 2];
+    parameters[0u64] = |constructor_inference|::CallResultParamRow {
+        kind: |constructor_inference|::PARAM_KIND_TYPE,
+        operand_type_valid: true,
+        const_literal_valid: false
+    };
+    parameters[1u64] = |constructor_inference|::CallResultParamRow {
+        kind: |constructor_inference|::PARAM_KIND_CONST,
+        operand_type_valid: true,
+        const_literal_valid: true
+    };
+    let instantiated: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(instantiated.status, |constructor_inference|::CALL_RESULT_INSTANTIATE);
+    assert_equal_u32(instantiated.return_type, 88u32);
 
-    // Arity mismatch or invalid const literal returns NONE.
-    let bad_arity: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @ok_params[..], 1u64);
-    assert_equal_u32(bad_arity.status, |constructor_inference|::CALL_RESULT_NONE);
+    let missing_argument: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 1u64);
+    assert_equal_u32(missing_argument.status, |constructor_inference|::CALL_RESULT_NONE);
+    parameters[1u64].const_literal_valid = false;
+    let invalid_constant: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(invalid_constant.status, |constructor_inference|::CALL_RESULT_NONE);
+    assert_equal_u32(invalid_constant.return_type, |constructor_inference|::CTOR_INFER_ABSENT);
+    parameters[1u64].kind = |constructor_inference|::PARAM_KIND_VALUE;
+    let invalid_value: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(invalid_value.status, |constructor_inference|::CALL_RESULT_NONE);
+    parameters[1u64].const_literal_valid = true;
+    let valid_value: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(valid_value.status, |constructor_inference|::CALL_RESULT_INSTANTIATE);
+    parameters[1u64].kind = |constructor_inference|::PARAM_KIND_OTHER;
+    let unsupported_binder: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(unsupported_binder.status, |constructor_inference|::CALL_RESULT_NONE);
+    parameters[1u64].kind = |constructor_inference|::PARAM_KIND_CONST;
+    parameters[0u64].operand_type_valid = false;
+    let missing_operand: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(88u32, @parameters[..], 2u64);
+    assert_equal_u32(missing_operand.status, |constructor_inference|::CALL_RESULT_NONE);
 }
 
 // 13. Locator inactive const defaulting fills only unused const params on external-binding locators, and operand binding skips bare lifetime data.
@@ -621,33 +743,55 @@ public machine test_locator_const_defaults_and_operand_binding_source()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
-    let params: [|constructor_inference|::LocatorParamRow; 3] = [
-        |constructor_inference|::LocatorParamRow {
-            symbol: 1u32,
-            is_const_param: true,
-            used_in_case_payload: true
-        },
-        |constructor_inference|::LocatorParamRow {
-            symbol: 2u32,
-            is_const_param: true,
-            used_in_case_payload: false
-        },
-        |constructor_inference|::LocatorParamRow {
-            symbol: 3u32,
-            is_const_param: false,
-            used_in_case_payload: false
-        }
-    ];
-    mutable slots: [u32; 3] = [
-        |constructor_inference|::CTOR_INFER_ABSENT,
-        |constructor_inference|::CTOR_INFER_ABSENT,
-        |constructor_inference|::CTOR_INFER_ABSENT
-    ];
-    let filled: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @params[..], @mutable slots[..], 999u32);
-    assert_equal_bool(filled == 1u64, true);
-    assert_equal_u32(slots[0u64], |constructor_inference|::CTOR_INFER_ABSENT);
-    assert_equal_u32(slots[1u64], 999u32);
-    assert_equal_u32(slots[2u64], |constructor_inference|::CTOR_INFER_ABSENT);
+    let active_length: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
+        symbol: 1u32,
+        is_const_param: true,
+        used_in_case_payload: true
+    };
+    let inactive_length: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
+        symbol: 2u32,
+        is_const_param: true,
+        used_in_case_payload: false
+    };
+    let unused_version: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
+        symbol: 3u32,
+        is_const_param: true,
+        used_in_case_payload: false
+    };
+    let type_parameter: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
+        symbol: 4u32,
+        is_const_param: false,
+        used_in_case_payload: false
+    };
+    let parameters: [|constructor_inference|::LocatorParamRow; 3] = [active_length, inactive_length, unused_version];
+    let absent: u32 = |constructor_inference|::CTOR_INFER_ABSENT;
+    mutable inferred: [u32; 3] = [absent, absent, absent];
+    let incomplete_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(
+        true,
+        @parameters[0u64..2u64],
+        @mutable inferred[0u64..2u64],
+        17u32
+    );
+    assert_equal_bool(incomplete_count == 0u64, true);
+    let ordinary_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(false, @parameters[..], @mutable inferred[..], 17u32);
+    assert_equal_bool(ordinary_count == 0u64, true);
+    let missing_default_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @parameters[..], @mutable inferred[..], absent);
+    assert_equal_bool(missing_default_count == 0u64, true);
+
+    let filled_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @parameters[..], @mutable inferred[..], 0u32);
+    assert_equal_bool(filled_count == 2u64, true);
+    assert_equal_u32(inferred[0u64], absent);
+    assert_equal_u32(inferred[1u64], 0u32);
+    assert_equal_u32(inferred[2u64], 0u32);
+    let repeated_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @parameters[..], @mutable inferred[..], 17u32);
+    assert_equal_bool(repeated_count == 0u64, true);
+    assert_equal_u32(inferred[1u64], 0u32);
+    assert_equal_u32(inferred[2u64], 0u32);
+
+    let mixed_parameters: [|constructor_inference|::LocatorParamRow; 3] = [type_parameter, inactive_length, unused_version];
+    let mixed_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @mixed_parameters[..], @mutable inferred[..], 17u32);
+    assert_equal_bool(mixed_count == 0u64, true);
+    assert_equal_u32(inferred[0u64], absent);
 
     assert_equal_u32(
         |constructor_inference|::classify_operand_binding_source(true, true, true, true, false, false),

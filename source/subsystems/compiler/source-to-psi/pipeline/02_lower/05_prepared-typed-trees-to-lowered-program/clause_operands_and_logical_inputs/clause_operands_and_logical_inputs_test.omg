@@ -248,3 +248,148 @@ public machine test_projected_arrival_validation()
         }
     };
 }
+
+public machine test_mathematical_prefix_validation()
+    satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
+    crashes? Trap
+{
+    // Transparent non-generic mathematical definition with 3 ordinary parameters:
+    // (state: 100, scale: 101, index: 102) -> 200; supplying first 2 leaves (102) -> 200.
+    mutable formals: [|op|::MathFormalParam; 8];
+    formals[0u64] = |op|::MathFormalParam { is_ordinary: true, value_type: 100u64 };
+    formals[1u64] = |op|::MathFormalParam { is_ordinary: true, value_type: 101u64 };
+    formals[2u64] = |op|::MathFormalParam { is_ordinary: true, value_type: 102u64 };
+    mutable required_params: [u64; 8];
+    required_params[0u64] = 102u64;
+    mutable out_domains: [u64; 8];
+
+    let base_input: |op|::MathPrefixInput = |op|::MathPrefixInput {
+        expected_is_callable: true,
+        in_mathematical_context: true,
+        has_definition: true,
+        has_definition_body: true,
+        binders_empty: true,
+        has_application: false,
+        is_served: true,
+        is_visible: true,
+        applies_nothing: true,
+        has_receiver: false,
+        has_evidence_arguments: false,
+        has_waiting_acknowledgement: false,
+        has_runtime_call: false,
+        actual_count: 2u64,
+        formal_count: 3u64,
+        result_is_ordinary: true,
+        result_type: 200u64,
+        has_callable_contract: true,
+        required_has_result: true,
+        required_result_type: 200u64,
+        required_param_count: 1u64
+    };
+    let ok: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals, @required_params, @mutable out_domains);
+    match ok.matched && (ok.status == |op|::op_ok()) && (ok.supplied_count == 2u64) && (ok.remaining_count == 1u64) && (out_domains[0u64] == 100u64)
+            && (out_domains[1u64] == 101u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Proof body argument result verification: exact match passes, wrong type rejects.
+    mutable has_res: [bool; 8];
+    has_res[0u64] = true;
+    has_res[1u64] = true;
+    mutable res_types: [u64; 8];
+    res_types[0u64] = 100u64;
+    res_types[1u64] = 101u64;
+    let body_ok: u64 = |op|::validate_mathematical_prefix_body_args(@out_domains, @has_res, @res_types, 2u64);
+    res_types[1u64] = 999u64;
+    let body_bad: u64 = |op|::validate_mathematical_prefix_body_args(@out_domains, @has_res, @res_types, 2u64);
+    match (body_ok == |op|::op_ok()) && (body_bad == |op|::op_reject()) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Outside mathematical context (or generic definition) falls through as matched=false.
+    let non_math: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(
+        |op|::MathPrefixInput {
+            expected_is_callable: true,
+            in_mathematical_context: false,
+            has_definition: true,
+            has_definition_body: true,
+            binders_empty: true,
+            has_application: false,
+            is_served: true,
+            is_visible: true,
+            applies_nothing: true,
+            has_receiver: false,
+            has_evidence_arguments: false,
+            has_waiting_acknowledgement: false,
+            has_runtime_call: false,
+            actual_count: 2u64,
+            formal_count: 3u64,
+            result_is_ordinary: true,
+            result_type: 200u64,
+            has_callable_contract: true,
+            required_has_result: true,
+            required_result_type: 200u64,
+            required_param_count: 1u64
+        },
+        @formals,
+        @required_params,
+        @mutable out_domains
+    );
+    match !non_math.matched && (non_math.status == |op|::op_ok()) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Incompatible remaining domain type rejects with code 37.
+    required_params[0u64] = 999u64;
+    let bad_sig: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals, @required_params, @mutable out_domains);
+    // Dependent supplied parameter returns op_unserved with code 35.
+    required_params[0u64] = 102u64;
+    formals[0u64] = |op|::MathFormalParam { is_ordinary: false, value_type: 100u64 };
+    let dep_sup: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals, @required_params, @mutable out_domains);
+    // Fully saturated application (remaining == 0) rejects with code 37.
+    formals[0u64] = |op|::MathFormalParam { is_ordinary: true, value_type: 100u64 };
+    let full_sat: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(
+        |op|::MathPrefixInput {
+            expected_is_callable: true,
+            in_mathematical_context: true,
+            has_definition: true,
+            has_definition_body: true,
+            binders_empty: true,
+            has_application: false,
+            is_served: true,
+            is_visible: true,
+            applies_nothing: true,
+            has_receiver: false,
+            has_evidence_arguments: false,
+            has_waiting_acknowledgement: false,
+            has_runtime_call: false,
+            actual_count: 3u64,
+            formal_count: 3u64,
+            result_is_ordinary: true,
+            result_type: 200u64,
+            has_callable_contract: true,
+            required_has_result: true,
+            required_result_type: 200u64,
+            required_param_count: 0u64
+        },
+        @formals,
+        @required_params,
+        @mutable out_domains
+    );
+    match bad_sig.matched && (bad_sig.status == |op|::op_reject()) && (bad_sig.error_code == 37u64) && dep_sup.matched && (dep_sup.status == |op|::op_unserved())
+            && (dep_sup.error_code == 35u64) && full_sat.matched && (full_sat.status == |op|::op_reject()) && (full_sat.error_code == 37u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

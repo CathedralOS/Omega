@@ -78,6 +78,31 @@ machine word<'text>(
     }
 }
 
+public machine test_compact_runs_cross_simd_windows()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    // The identifier and following whitespace each extend one byte past
+    // a full window. The comment must hide its internal run boundaries.
+    let source: @[u8] = "abcdefghijklmno_abcdefghijklmno_abcdefghijklmno_abcdefghijklmno_9                                                                \t/* let x */let x9";
+    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+    check(result.status == |lexer|::OK && stream.finished && stream.token_len == 6u64);
+    check(stream.kinds[0] == |tokens|::KIND_IDENTIFIER && stream.starts[0] == 0u32);
+    check(stream.kinds[1] == |tokens|::KIND_WHITESPACE && stream.starts[1] == 65u32);
+    check(stream.kinds[2] == |tokens|::KIND_COMMENT_BLOCK && stream.starts[2] == 130u32);
+    check(stream.kinds[3] == |tokens|::compact_encode_keyword(|keywords|::KW_LET) && stream.starts[3] == 141u32);
+    check(stream.kinds[4] == |tokens|::KIND_WHITESPACE && stream.starts[4] == 144u32);
+    check(stream.kinds[5] == |tokens|::KIND_IDENTIFIER && stream.starts[5] == 145u32);
+    check(stream.starts[6] == 147u32);
+
+    // r at a run boundary must still reach the raw-quote diagnostic.
+    let raw: @[u8] = "let abcdefghijklmnop = r##\"0123456789012345678901234567890123456789\"##";
+    let rejected: |lexer|::LexResult = |lexer|::lex_unit_reusing(raw, @mutable stream);
+    check(rejected.status == |lexer|::OUTSIDE_LEXICAL_PROFILE && rejected.span_start == 23 && rejected.span_end == 27);
+    check(!stream.finished && stream.token_len == 0u64);
+}
+
 public machine test_declaration_with_nested_comment_and_literals()
     satisfies IngestTests::run
     crashes? Trap
@@ -708,22 +733,66 @@ public machine test_policy_signature_pages_across_declarations()
         file.roots.tables.generics.type_count = parameters as u32;
         file.roots.clauses.used = clauses as u32;
         file.roots.clauses.fact_count = facts as u32;
-        |machines|::parse_machine_prefix(
-            source,
-            @mutable file.roots.clauses,
-            @mutable file.roots.parameters,
-            @mutable file.roots.tables,
-            @file.tokens,
-            |input|::cursor_advance(@file.tokens, cursor),
-            false,
-            false,
-            false,
-            |ids|::ident_missing(),
-            1u32,
-            @mutable file.roots.members[..],
-            0u32
-        )
+        parse_signature_at_cursor(source, file, cursor)
     }
+}
+
+public machine test_requirement_realizations_share_the_file_page()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let capacity: u64 = file.roots.clauses.realizations.length;
+    // resolve_pipeline_test.omg has 132 machines satisfying the same requirement.
+    transition capacity >= 132 && capacity <= 4294967295 {
+        false -> check(false),
+        true -> {
+            check(realize(@mutable file, capacity - 1) in |machines|::MachineResult::Parsed);
+            check((file.roots.clauses.realization_count as u64) == capacity);
+            check(file.roots.clauses.realizations[capacity - 1].trait_reference.generation == 1);
+            check(realize(@mutable file, capacity) in |machines|::MachineResult::Incomplete);
+            check((file.roots.clauses.realization_count as u64) == capacity);
+        }
+    }
+
+    machine realize(
+        file: @mutable |syntax|::ParsedText,
+        used: u64
+    ) -> |machines|::MachineResult
+        requires used <= 4294967295
+        crashes? Trap
+    {
+        let source: @[u8] = "machine f() satisfies Tests::run {}";
+        |parser|::clear(@mutable file.roots);
+        mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
+        cursor.source_owner = |owner|::owner_retain(@mutable file.roots.tables.text, 1u32, 0u32, file.tokens.source_len);
+        file.roots.clauses.realization_count = used as u32;
+        parse_signature_at_cursor(source, file, cursor)
+    }
+}
+
+machine parse_signature_at_cursor(
+    source: @[u8],
+    file: @mutable |syntax|::ParsedText,
+    cursor: |input|::ParserCursor
+) -> |machines|::MachineResult
+    crashes? Trap
+{
+    |machines|::parse_machine_prefix(
+        source,
+        @mutable file.roots.clauses,
+        @mutable file.roots.parameters,
+        @mutable file.roots.tables,
+        @file.tokens,
+        |input|::cursor_advance(@file.tokens, cursor),
+        false,
+        false,
+        false,
+        |ids|::ident_missing(),
+        1u32,
+        @mutable file.roots.members[..],
+        0u32
+    )
 }
 
 public machine test_domain_carriers_and_indices()

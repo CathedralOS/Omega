@@ -771,6 +771,16 @@ public data IdentityCopyResult [copy] {
     next_pos: u64;
 }
 
+public machine is_valid_identity(
+    family: u8,
+    code: u16
+) -> bool {
+    match family >= 1u8 && family <= 14u8 && code >= 1u16 {
+        true -> (code as u64) <= (FAMILY_COUNT[family as u64] as u64),
+        _ -> false
+    }
+}
+
 public machine write_identity(
     family: u8,
     code: u16,
@@ -806,7 +816,7 @@ public machine write_identity(
             true -> {
                 let start: u64 = ID_START[entry_index] as u64;
                 let len: u64 = ID_LEN[entry_index] as u64;
-                match start <= 12479 && len <= 12479 - start {
+                match start <= 12479 && len <= 12479 - start && write_offset <= output.length && len <= output.length - write_offset {
                     true -> copy_loop(start, start + len, output, write_offset),
                     _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
                 }

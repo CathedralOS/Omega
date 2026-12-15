@@ -1,6 +1,6 @@
 use {omega}/build/dependency.omg;
 use typed_trees_test.omg as ttest;
-use specializations_refusals_test.omg as srtest;
+use deferred_refusals_test.omg as refusal_tests;
 use pattern_service_reach_test.omg as pstest;
 use declarations_helpers_test.omg as dhtest;
 use refinement_scope_test.omg as rstest;
@@ -11,6 +11,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "typed_trees" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../symbol-resolved-trees/symbol-table" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "application_rows_and_callback_slots" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "applied_domain_applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "applied_trait_scopes" }));
@@ -107,7 +109,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "type_system_indices" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "witness_sizing_and_predicates" }));
     _ = builder.tests.group::<|ttest|::TypedTreesTests::run, |ttest|::with_typed_trees_bufs>();
-    _ = builder.tests.group::<|srtest|::SpecRefusalTests::run, |srtest|::with_spec_refusal_bufs>();
+    _ = builder.tests.group::<|refusal_tests|::DeferredRefusalTests::run>();
     _ = builder.tests.group::<|pstest|::PatternServiceTests::run, |pstest|::with_pattern_service_bufs>();
     _ = builder.tests.group::<|dhtest|::DeclHelpersTests::run, |dhtest|::with_decl_helpers_bufs>();
     _ = builder.tests.group::<|rstest|::RefinementScopeTests::run, |rstest|::with_refinement_scope_bufs>();

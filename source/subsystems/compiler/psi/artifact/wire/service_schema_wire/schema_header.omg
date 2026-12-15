@@ -145,10 +145,34 @@ public machine encode(
     text: @[u8],
     identities: @[|wire|::ByteSpan]
 ) -> |wire|::WireCursor {
-    // Three indices, two list counts, package flag and optional digest.
-    let fixed: u64 = match header.has_trait_package {
-        true -> 53,
-        false -> 21
+    write(output, offset, header, text, identities, true)
+}
+
+// A surface has its own local identity table. The enclosing module has
+// not yet interned the declaration and application at this boundary.
+public machine encode_surface(
+    output: @mutable [u8],
+    offset: u64,
+    header: @Header,
+    text: @[u8],
+    identities: @[|wire|::ByteSpan]
+) -> |wire|::WireCursor {
+    write(output, offset, header, text, identities, false)
+}
+
+machine write(
+    output: @mutable [u8],
+    offset: u64,
+    header: @Header,
+    text: @[u8],
+    identities: @[|wire|::ByteSpan],
+    include_keys: bool
+) -> |wire|::WireCursor {
+    let fixed: u64 = match {
+        include_keys && header.has_trait_package -> 53,
+        include_keys -> 21,
+        header.has_trait_package -> 45,
+        _ -> 13
     };
     transition {
         identities.length > 4294967295 -> |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, offset: offset },
@@ -160,9 +184,15 @@ public machine encode(
             transition code != |wire|::OK {
                 true -> |wire|::WireCursor { code: code, offset: offset },
                 false -> {
-                    let declaration: |wire|::WireCursor = |wire|::write_u32_le(output, offset, header.declaration);
-                    let application: |wire|::WireCursor = |wire|::write_u32_le(output, declaration.offset, header.application);
-                    let name: |wire|::WireCursor = |wire|::write_u32_le(output, application.offset, header.trait_name);
+                    let first: u64 = match include_keys {
+                        true -> {
+                            let declaration: |wire|::WireCursor = |wire|::write_u32_le(output, offset, header.declaration);
+                            let application: |wire|::WireCursor = |wire|::write_u32_le(output, declaration.offset, header.application);
+                            application.offset
+                        },
+                        false -> offset
+                    };
+                    let name: |wire|::WireCursor = |wire|::write_u32_le(output, first, header.trait_name);
                     let count: |wire|::WireCursor = |wire|::write_u32_le(output, name.offset, identities.length as u32);
                     let table: |wire|::WireCursor = write_identities(output, count.offset, text, identities, 0);
                     match table.code == |wire|::OK {

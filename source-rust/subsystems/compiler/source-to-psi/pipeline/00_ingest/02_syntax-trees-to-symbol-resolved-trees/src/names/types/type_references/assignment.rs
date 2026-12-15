@@ -384,17 +384,29 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
     Ok(())
 }
 
-fn lookup_cleanup_machine(
-    cleanup_entries: &[(SymbolHandle, SymbolHandle)],
-    entry: SymbolHandle,
-) -> Option<SymbolHandle> {
-    let position = cleanup_entries
-        .binary_search_by_key(&entry.arena_index(), |(candidate, _)| {
-            candidate.arena_index()
-        })
-        .ok()?;
-    let (candidate, machine) = cleanup_entries[position];
-    (candidate == entry).then_some(machine)
+// Machine children contain binders and fields before the states. Only the
+// first state denotes the machine itself in a `dropped by` selection.
+fn lookup_cleanup_machine(symbols: &SymbolTable, selected: SymbolHandle) -> SymbolHandle {
+    let Some(state) = symbols.try_get(selected) else {
+        return selected;
+    };
+    if state.kind != SymbolKind::State
+        || symbols
+            .try_get(state.parent)
+            .is_none_or(|parent| parent.kind != SymbolKind::Machine)
+    {
+        return selected;
+    }
+    let entry = symbols
+        .child_handles(state.parent)
+        .and_then(|mut children| {
+            children.find(|child| symbols.get(*child).kind == SymbolKind::State)
+        });
+    if entry == Some(selected) {
+        state.parent
+    } else {
+        selected
+    }
 }
 
 pub(in crate::names) fn assign_type_reference_symbols(
@@ -402,31 +414,6 @@ pub(in crate::names) fn assign_type_reference_symbols(
     symbols: &SymbolTable,
     openings: &mut crate::names::runtime_callable_types::CallableOpenings,
 ) {
-    let needs_cleanup_entries = program
-        .data_definitions
-        .iter()
-        .any(|data| data.cleanup_selection.is_some())
-        || program
-            .domain_definitions
-            .iter()
-            .any(|domain| domain.cleanup_selection.is_some());
-    let mut cleanup_entries = if needs_cleanup_entries {
-        program
-            .machines
-            .iter()
-            .filter_map(|machine| {
-                let entry = program.machine_state_handles(machine.states).first()?;
-                Some((program.machine_state(*entry).symbol, machine.symbol))
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    if cleanup_entries.len() > 1
-        && !cleanup_entries.is_sorted_by_key(|(entry, _)| entry.arena_index())
-    {
-        cleanup_entries.sort_by_key(|(entry, _)| entry.arena_index());
-    }
     let slot_table = TraitParameterSlotTable::of(program, symbols);
     let type_constraints = &program.tables.types.constraints;
     let data_type_parameters = &mut program.tables.declarations.data_type_parameters;
@@ -483,9 +470,7 @@ pub(in crate::names) fn assign_type_reference_symbols(
                     selection,
                     false,
                 );
-                if let Some(machine) = lookup_cleanup_machine(&cleanup_entries, selection.symbol) {
-                    selection.symbol = machine;
-                }
+                selection.symbol = lookup_cleanup_machine(symbols, selection.symbol);
             }
             assign_type_parameter_constraint_symbols(
                 symbols,
@@ -648,10 +633,8 @@ pub(in crate::names) fn assign_type_reference_symbols(
                 false,
             );
         }
-        if let Some(selection) = &mut domain.cleanup_selection
-            && let Some(machine) = lookup_cleanup_machine(&cleanup_entries, selection.symbol)
-        {
-            selection.symbol = machine;
+        if let Some(selection) = &mut domain.cleanup_selection {
+            selection.symbol = lookup_cleanup_machine(symbols, selection.symbol);
         }
         assign_type_parameter_constraint_symbols(
             symbols,
@@ -1351,5 +1334,50 @@ fn assign_static_operand_types(
         for nested in &mut application.arguments {
             assign_static_operand_types(symbols, types, constraints, parameters, nested);
         }
+    }
+}
+
+#[test]
+fn only_the_first_machine_state_selects_the_cleanup_owner() {
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::SymbolNameRef;
+
+    let mut builder = SymbolTableBuilder::default();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let declarations = builder.insert_children(
+        root,
+        [
+            (SymbolKind::Machine, SymbolNameRef::Static("release")),
+            (SymbolKind::Trait, SymbolNameRef::Static("Consumer")),
+        ],
+    );
+    let owner = declarations.start();
+    let children = builder.insert_children(
+        owner,
+        [
+            (SymbolKind::TypeParameter, SymbolNameRef::Static("Element")),
+            (SymbolKind::State, SymbolNameRef::Static("entry")),
+            (SymbolKind::State, SymbolNameRef::Static("finish")),
+        ],
+    );
+    let requirement = builder
+        .insert_children(
+            declarations.handle_at(1),
+            [(SymbolKind::State, SymbolNameRef::Static("consume"))],
+        )
+        .start();
+    let symbols = builder.finish();
+    let entry = children.handle_at(1);
+    let stale = SymbolHandle::from_parts(entry.arena_index(), entry.generation() + 1);
+    assert_eq!(lookup_cleanup_machine(&symbols, entry), owner);
+    for selected in [
+        children.start(),
+        children.handle_at(2),
+        owner,
+        requirement,
+        stale,
+        SymbolHandle::invalid(),
+    ] {
+        assert_eq!(lookup_cleanup_machine(&symbols, selected), selected);
     }
 }

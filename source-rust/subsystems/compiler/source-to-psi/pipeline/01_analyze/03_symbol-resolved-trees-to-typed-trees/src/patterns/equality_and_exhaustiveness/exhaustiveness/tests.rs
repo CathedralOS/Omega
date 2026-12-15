@@ -291,6 +291,33 @@ fn a_boolean_element_at_a_parameter_index_has_two_values() {
 }
 
 #[test]
+fn coverage_follows_a_field_through_a_builtin_index() {
+    for text in [
+        "data Row { flag: bool; } data Table { rows: [Row; 8]; } machine covered(table: @Table, index: u64) requires index < 8 { transition table.rows[index].flag { true -> {}, false -> {} } }",
+        "data Row { flag: bool; } machine covered(items: @[Row], index: u64) requires index < items.length { transition items[index].flag { true -> {}, false -> {} } }",
+        "data Row { flag: bool; } machine covered(items: @[Row; 2], index: u64) requires index < 2 { transition { items[index].flag == true -> {}, items[index].flag == false -> {} } }",
+    ] {
+        crate::lower_symbol_resolved_trees(&resolve(text))
+            .unwrap_or_else(|error| panic!("{text}: {error:?}"));
+    }
+    for text in [
+        "data Row { flag: bool; } machine uncovered(items: @[Row; 2], index: u64) requires index < 2 { transition items[index].flag { true -> {} } }",
+        "data Row { flag: bool; } machine uncovered(items: @[Row; 2]) { transition { items[0u64].flag == true -> {}, items[1u64].flag == false -> {} } }",
+        "data Row { flag: bool; } machine flip(items: @mutable [Row; 2]) -> bool { items[0u64].flag = true; false } machine uncovered(items: @mutable [Row; 2]) { transition { items[0u64].flag == true -> {}, flip(items) == true -> {}, items[0u64].flag == false -> {} } }",
+    ] {
+        let error = crate::lower_symbol_resolved_trees(&resolve(text))
+            .expect_err("only stable reads of the same field can cover both outcomes");
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                TypingRefusalKind::DispatchUncoveredSubject
+            )),
+            "{text}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn an_authored_indexer_is_an_effectful_guard_evaluation() {
     let program = resolve(
         "data Buffer { flag: bool; } machine [] select(buffer: @mutable Buffer, index: u64) -> bool { buffer.flag = true; false } machine uncovered(buffer: @mutable Buffer) { transition { buffer.flag == true -> {}, buffer[0u64] -> {}, buffer.flag == false -> {} } }",

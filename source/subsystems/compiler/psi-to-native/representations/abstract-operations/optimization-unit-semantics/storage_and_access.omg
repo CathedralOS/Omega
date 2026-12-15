@@ -81,7 +81,7 @@ public machine structural_access_can_supply(
     presented: u8
 ) -> bool {
     match source == ACCESS_OWNED {
-        true -> true,
+        true -> presented <= ACCESS_WRITE_ONLY_BORROW,
         _ ->
             match source == ACCESS_SHARED_BORROW {
                 true -> presented == ACCESS_SHARED_BORROW,

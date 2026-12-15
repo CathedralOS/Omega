@@ -1,0 +1,100 @@
+// A Build is selected by the source planner, not by searching all imported
+// machines for a spelling. Keep its typed receiver tied to the lowered row.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_declaration_encoding}/tags.omg as declaration;
+use storage_types.omg as storage;
+
+machine original_parameter(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    local: |ir|::LoweredLocal,
+    machine_symbol: u32,
+    borrow: u32
+) -> bool {
+    let slot: u64 = (local.sym_id as u64) -| 1;
+    transition {
+        !local.is_param || local.type_id != borrow || local.sym_id == 0 || local.sym_id > resolved.symbol_count -> false,
+        slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
+        _ -> resolved.symbol_kind[slot] == |symbols|::KIND_PARAMETER && resolved.symbol_parent[slot] == machine_symbol && typed.sym_types[slot] == borrow
+    }
+}
+
+// Return the nominal type of the borrowed plan, or TYPE_NONE on mismatch.
+public machine receiver_type(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    symbol: u32,
+    plan: u32
+) -> u32 {
+    let index: u64 = (machine_id as u64) -| 1;
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || !|ir|::is_ok(program) -> |types|::TYPE_NONE,
+        machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length -> |types|::TYPE_NONE,
+        symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
+        plan == 0 || plan != resolved.build_plan || plan > resolved.symbol_count || (plan as u64) > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
+        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE || resolved.machine_attached_data[slot] != 0 -> |types|::TYPE_NONE,
+        resolved.symbol_kind[(plan - 1) as u64] != |symbols|::KIND_DATA -> |types|::TYPE_NONE,
+        _ -> {
+            let row: |ir|::LoweredMachine = program.machines[index];
+            let parameter: u64 = row.param_start as u64;
+            let signature: u32 = typed.sym_types[slot];
+            let argument: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+            transition {
+                row.sym_id != symbol || row.return_type != |types|::TYPE_UNIT || row.param_count != 1 -> |types|::TYPE_NONE,
+                row.param_start != row.local_start || row.local_count == 0 || parameter >= (program.local_count as u64) || parameter >= program.locals.length ->
+                    |types|::TYPE_NONE,
+                program.residual_requires[index] || !(program.locals[parameter].entry_range in |ir|::EntryRange::Unrestricted) -> |types|::TYPE_NONE,
+                |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 || |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT ->
+                    |types|::TYPE_NONE,
+                argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) -> |types|::TYPE_NONE,
+                _ -> {
+                    let borrow: u32 = typed.pool.args[argument];
+                    let record: u32 = |types|::type_data_a(@typed.pool, borrow);
+                    let kind: u8 = |types|::type_kind(@typed.pool, record);
+                    transition {
+                        !original_parameter(resolved, typed, program.locals[parameter], symbol, borrow) -> |types|::TYPE_NONE,
+                        |types|::type_kind(@typed.pool, borrow) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, borrow) != |types|::REF_ACCESS_MUTABLE ->
+                            |types|::TYPE_NONE,
+                        kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> |types|::TYPE_NONE,
+                        kind == |types|::TY_KIND_GENERIC_INSTANCE && (!|types|::valid_data_application(typed, record) || |types|::type_data_c(@typed.pool, record) != 0) ->
+                            |types|::TYPE_NONE,
+                        |types|::type_data_a(@typed.pool, record) != plan -> |types|::TYPE_NONE,
+                        _ -> record
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check the translated parameter before the encoder seals the module.
+// The map is rebuilt per publication and includes nested storage types.
+public machine matches_parameter(
+    input: @|codec|::CanonicalPublishInput,
+    map: @|storage|::TypeMap,
+    entry: u64,
+    record: u32
+) -> bool {
+    let ty: u64 = record as u64;
+    transition {
+        entry == 0 || entry > input.machine_count || entry > input.machines.length || ty == 0 || ty > map.ids.length -> false,
+        _ -> {
+            let row: |codec|::PublishedMachineSpec = input.machines[entry - 1];
+            let first: u64 = row.first_structural_param as u64;
+            transition {
+                row.param_count != 0 || row.structural_param_count != 1 || row.param_order_count != 1 -> false,
+                first >= input.structural_param_count || first >= input.structural_params.length -> false,
+                _ -> {
+                    let parameter: |codec|::PublishedStructuralParam = input.structural_params[first];
+                    parameter.position == 0 && parameter.access == |declaration|::ACCESS_MUTABLE_BORROW && parameter.structural_type != 0 && parameter.structural_type == map.ids[ty - 1]
+                }
+            }
+        }
+    }
+}

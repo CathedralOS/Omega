@@ -21,6 +21,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/machine_body_catalog.omg as body;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -464,12 +465,51 @@ machine put_machine_body(
     put_u32(writer, target, 2u32);
     put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     match fixture {
+        ReportFixture::Trapping { primitive } -> {
+            put_id(writer, target, 2u64);
+            put_bool(writer, target, false);
+            put_bool(writer, target, false);
+            put_u8(writer, target, 1u8);
+            put_id(writer, target, 4u64);
+            put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
+            put_u8(writer, target, 91u8);
+            put_u8(writer, target, primitive);
+            put_id(writer, target, 1u64);
+            match primitive != 8u8 {
+                true -> put_id(writer, target, 3u64),
+                false -> {}
+            };
+            put_bool(writer, target, false);
+        },
         ReportFixture::Sealed -> put_safety_op(writer, target, 2u64, 4u64, 101u64),
         ReportFixture::ContentAndCalls -> put_call_op(writer, target, 2u64, 4u64, 2u64),
         _ -> put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0")
     };
     match fixture {
         ReportFixture::Crash { cause } -> put_crash_terminator(writer, target, cause),
+        ReportFixture::Conditional { nested } -> {
+            put_u8(writer, target, 15u8);
+            put_id(writer, target, 4u64);
+            put_id(writer, target, 11u64);
+            put_id(writer, target, 2u64);
+            put_zero_u32_list(writer, target, 5u64);
+            put_id(writer, target, 12u64);
+            put_id(writer, target, 3u64);
+            put_zero_u32_list(writer, target, 4u64);
+            match nested {
+                false -> put_u32(writer, target, 0u32),
+                true -> {
+                    put_u32(writer, target, 1u32);
+                    put_u8(writer, target, 6u8); // InvokeOwned
+                    put_id(writer, target, 1u64);
+                    put_u8(writer, target, 1u8);
+                    put_u32(writer, target, 0u32);
+                    put_id(writer, target, 1u64);
+                    put_id(writer, target, 2u64);
+                    put_zero_u32_list(writer, target, 2u64);
+                }
+            };
+        },
         _ -> put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0")
     };
     put_bool(writer, target, false);
@@ -480,6 +520,8 @@ data ReportFixture [copy] {
     case Populated;
     case Sealed;
     case Crash(cause: u8);
+    case Conditional(nested: bool);
+    case Trapping(primitive: u8);
     case Boundary;
     case ContentAndCalls;
     case MachineBodies;
@@ -871,6 +913,23 @@ machine verify_populated_report_with_header(
     expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     match fixture {
+        ReportFixture::Trapping { primitive } -> {
+            expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:2 kind=TrappingInteger { operation: ");
+            match primitive {
+                1u8 -> expect_segment(actual, @mutable pos, "Add { left: ValueId(1), right: ValueId(3) }"),
+                2u8 -> expect_segment(actual, @mutable pos, "Subtract { left: ValueId(1), right: ValueId(3) }"),
+                3u8 -> expect_segment(actual, @mutable pos, "Multiply { left: ValueId(1), right: ValueId(3) }"),
+                4u8 -> expect_segment(actual, @mutable pos, "Divide { left: ValueId(1), right: ValueId(3) }"),
+                5u8 -> expect_segment(actual, @mutable pos, "Remainder { left: ValueId(1), right: ValueId(3) }"),
+                6u8 -> expect_segment(actual, @mutable pos, "ShiftLeft { value: ValueId(1), count: ValueId(3) }"),
+                7u8 -> expect_segment(actual, @mutable pos, "ShiftRight { value: ValueId(1), count: ValueId(3) }"),
+                8u8 -> expect_segment(actual, @mutable pos, "Convert { operand: ValueId(1) }"),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            expect_segment(actual, @mutable pos, " }\n");
+        },
         ReportFixture::Sealed ->
             expect_segment(
                 actual,
@@ -920,6 +979,10 @@ machine verify_populated_report_with_header(
     );
     expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
+    match fixture {
+        ReportFixture::Crash { cause as _ } -> expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,a;2:1:0/1,l,l,r\n"),
+        _ -> expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n")
+    };
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -938,13 +1001,13 @@ machine verify_populated_report(
     verify_populated_report_with_header(actual, fingerprint, false, ReportFixture::Populated);
 }
 
-machine check_crash_report(
+machine check_operation_report(
     bufs: @mutable ModuleReportTestBufs,
-    cause: u8
+    fixture: ReportFixture,
+    valid: bool
 )
     crashes? Trap
 {
-    let fixture: ReportFixture = ReportFixture::Crash { cause: cause };
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], fixture);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     let artifact: @[u8] = @bufs.artifact[0..art_len];
@@ -952,7 +1015,7 @@ machine check_crash_report(
     let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable bufs.report[..]);
     let n: u64 = result.written;
     match {
-        cause == 0u8 -> require_ok(!result.ok && n == 0),
+        !valid -> require_ok(!result.ok && n == 0),
         result.ok && n <= bufs.report.length -> {
             match |mi|::read(
                     artifact,
@@ -977,15 +1040,71 @@ machine check_crash_report(
     }
 }
 
+public machine test_module_report_trapping_arithmetic(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 1u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 2u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 3u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 4u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 5u8 }, true);
+}
+
+public machine test_module_report_trapping_shifts_and_conversion(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 6u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 7u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 8u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 9u8 }, false);
+}
+
+// A call on the second edge suppresses the entire branch, including the
+// first edge. Both encodings must work in an exact-fit output buffer.
+public machine test_control_conditional_cleanup(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    mutable branch: [u8; 18];
+    mutable unknown: [u8; 8];
+    check_branch(bufs, false, @mutable branch[..], "/1,l,l,q:11:2:12:3");
+    check_branch(bufs, true, @mutable unknown[..], "/1,l,l,?");
+
+    machine check_branch(
+        b: @mutable ModuleReportTestBufs,
+        nested: bool,
+        out: @mutable [u8],
+        expected: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::writer_new();
+        put_machine_body(@mutable writer, @mutable b.semantic[..], 1u64, ReportFixture::Conditional { nested: nested });
+        mutable state: |body|::MachineSyncScanState = |body|::zero_machine_sync_scan_state();
+        require_ok(expected.length == out.length);
+        let status: u8 = |body|::scan_machine_body_sync(@b.semantic[..], 0u64, writer.offset, false, |body|::SYNC_SCAN_CONTROL, @mutable state, out);
+        require_ok(status == |codec|::CODEC_OK && state.out_ok && state.out_pos == expected.length);
+        require_ok(slices_equal(@out[..], expected));
+    }
+}
+
 public machine test_module_report_crash_terminators(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    check_crash_report(bufs, |tags|::CRASH_CAUSE_TRAP);
-    check_crash_report(bufs, |tags|::CRASH_CAUSE_ABORT);
-    check_crash_report(bufs, 0u8);
+    check_operation_report(bufs, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_TRAP }, true);
+    check_operation_report(bufs, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_ABORT }, true);
+    check_operation_report(bufs, ReportFixture::Crash { cause: 0u8 }, false);
 }
 
 public machine test_module_report_refuses_machine_only_contracts(
@@ -1484,6 +1603,7 @@ machine verify_boundary_and_contract_report(
     );
     expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0,2:3 map=000000000000\n");
+    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,r;2:1:0/1,l,l,r\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -1682,6 +1802,7 @@ machine verify_content_projection_and_sync_report(
     );
     expect_segment(actual, @mutable pos, "terminator machine=machine:2 block=block:1 kind=Return { edge: EdgeId(1), value: ValueId(4), cleanup_actions: [] }\n");
     expect_segment(actual, @mutable pos, "psisync-v6.1 report rows=6 obligations=0 first_row=0 first_tag=0 layout=1:0:2,2:3 map=000000000000\n");
+    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,c:2,r;2:1:0/1,l,l,r\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -2299,6 +2420,7 @@ machine verify_machine_bodies_report(
         @mutable pos,
         "psisync-v6.1 report rows=24 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:23 slots=10:0 map=000000000000000000268d00000000000000000000000000\n"
     );
+    expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,l,l,l,l,l,c:2,s:1:2/2,b:10,?,l,l,l,l,l,l,l,l,l,l,l,u;2:1:0/1,r\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -2335,6 +2457,16 @@ public machine test_module_report_machine_bodies_and_control_cycle(
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     require_ok(!|report|::synchronization_free(@bufs.artifact[s_start..s_end], @summary, @bufs.tables));
+                    // The entry, roster and digest are authentic. An effectful
+                    // image can be inspected but cannot acquire local custody.
+                    let expected: |cm|::TerminalPsiIdentity = |cm|::TerminalPsiIdentity {
+                        vocabulary_marker: summary.identity.vocabulary_marker,
+                        program_fingerprint: summary.identity.program_fingerprint
+                    };
+                    match |report|::admit_local_publication(@bufs.artifact[..art_len], @expected, 1, summary.counts.machine_count) {
+                        |report|::LocalPublication::Refused -> {},
+                        |report|::LocalPublication::Admitted { module as _ } -> require_ok(false)
+                    };
                     let fp: [u8; 32] = summary.identity.program_fingerprint;
 
                     // Positive twin: exact byte-for-byte verification of `control_cycle`,

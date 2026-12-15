@@ -784,11 +784,16 @@ public machine ieee_float_op_signature_matches(
     parameters: @[ScalarTypeDesc],
     result: ScalarTypeDesc
 ) -> bool {
-    let expected_op: ScalarTypeDesc = ieee_float_op_operand_type(op, format);
-    let expected_res: ScalarTypeDesc = ieee_float_op_result_type(op, format);
-    transition parameters.length != ieee_float_op_operand_count(op) || !scalar_type_eq(result, expected_res) {
+    transition ieee_float_op_ordinal(op) >= IEEE_FLOAT_ARITH_OP_COUNT || format > FLOAT_FMT_BINARY64 {
         true -> false,
-        _ -> all_match(parameters, expected_op, 0u64)
+        _ -> {
+            let expected_op: ScalarTypeDesc = ieee_float_op_operand_type(op, format);
+            let expected_res: ScalarTypeDesc = ieee_float_op_result_type(op, format);
+            transition parameters.length != ieee_float_op_operand_count(op) || !scalar_type_eq(result, expected_res) {
+                true -> false,
+                _ -> all_match(parameters, expected_op, 0u64)
+            }
+        }
     }
 
     machine all_match(
@@ -840,7 +845,7 @@ public machine conventional_atomic_once_layout(
     integer: |arith|::ClosedIntegerDesc,
     declaration_matches: bool
 ) -> ConventionalSumGeometry {
-    transition !declaration_matches || integer.carrier == |arith|::CARRIER_ADDRESS || !|arith|::is_fixed_integer_word(integer) {
+    transition !declaration_matches || integer.carrier == |arith|::CARRIER_ADDRESS || !|arith|::is_fixed_integer_word(integer) || !|ops|::is_atomic_supported_integer_bits(integer.bits) {
         true ->
             ConventionalSumGeometry {
                 valid: false,
@@ -907,38 +912,43 @@ public machine nearest_ieee_float_supports_target(
     realization: NearestIeeeFloatRealization,
     target: |tp|::NativeTarget
 ) -> bool {
-    let op_kind: u8 = realization.op.kind;
-    transition !realization.has_x86_scalar_fma {
-        true -> {
-            transition target.architecture == |tp|::ARCH_AARCH64 {
-                true -> true,
-                _ -> {
-                    transition target.architecture == |tp|::ARCH_X86_64 {
-                        true -> {
-                            op_kind != FOP_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD
-                        },
+    transition ieee_float_op_ordinal(realization.op) >= IEEE_FLOAT_ARITH_OP_COUNT || realization.format > FLOAT_FMT_BINARY64 {
+        true -> false,
+        _ -> {
+            let op_kind: u8 = realization.op.kind;
+            transition !realization.has_x86_scalar_fma {
+                true -> {
+                    transition target.architecture == |tp|::ARCH_AARCH64 {
+                        true -> true,
                         _ -> {
-                            transition target.architecture == |tp|::ARCH_WASM32 || target.architecture == |tp|::ARCH_WASM64 {
+                            transition target.architecture == |tp|::ARCH_X86_64 {
                                 true -> {
-                                    op_kind != FOP_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_BINARY
-                                        && op_kind != FOP_DIRECTED_SQUARE_ROOT
+                                    op_kind != FOP_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD
                                 },
-                                _ -> false
+                                _ -> {
+                                    transition target.architecture == |tp|::ARCH_WASM32 || target.architecture == |tp|::ARCH_WASM64 {
+                                        true -> {
+                                            op_kind != FOP_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_BINARY
+                                                && op_kind != FOP_DIRECTED_SQUARE_ROOT
+                                        },
+                                        _ -> false
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> {
-            transition target.architecture == |tp|::ARCH_X86_64 && op_kind == FOP_FUSED_MULTIPLY_ADD {
-                true -> {
-                    |tp|::profile_has_native_realization(realization.x86_fma_profile) && |tp|::native_target_eq(
-                        |tp|::profile_native_target(realization.x86_fma_profile, target),
-                        target
-                    )
                 },
-                _ -> false
+                _ -> {
+                    transition target.architecture == |tp|::ARCH_X86_64 && op_kind == FOP_FUSED_MULTIPLY_ADD {
+                        true -> {
+                            |tp|::profile_has_native_realization(realization.x86_fma_profile) && |tp|::native_target_eq(
+                                |tp|::profile_native_target(realization.x86_fma_profile, target),
+                                target
+                            )
+                        },
+                        _ -> false
+                    }
+                }
             }
         }
     }
@@ -962,6 +972,20 @@ public machine compiler_import_process_exit(
         4u8 -> COMPILER_IMPORT_WINDOWS_PROCESS_EXIT,
         10u8 -> COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT,
         _ -> COMPILER_IMPORT_NONE
+    }
+}
+
+// Mirrors `CompilerImport::process_exit_for_target` (`#16042`).
+public machine compiler_import_process_exit_for_target(
+    target: |tp|::NativeTarget
+) -> u8 {
+    match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_X64, target), target) {
+        true -> COMPILER_IMPORT_WINDOWS_PROCESS_EXIT,
+        false ->
+            match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_ARM64, target), target) {
+                true -> COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT,
+                false -> COMPILER_IMPORT_NONE
+            }
     }
 }
 
@@ -1022,7 +1046,12 @@ public machine native_binding_stack_permits(
                     let slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(profile);
                     slot.exists && slot.schema == |tp|::ENTRY_SCHEMA_HOSTED_APP
                 },
-                _ -> |pubf|::digest32_eq(@stack.execution.receipt, receipt)
+                _ -> {
+                    transition stack.kind == STACK_BOUNDED {
+                        true -> |pubf|::digest32_eq(@stack.execution.receipt, receipt),
+                        _ -> false
+                    }
+                }
             }
         }
     }
@@ -1090,7 +1119,10 @@ public machine foreign_execution_is_complete(
             exec.provider_report != 0u64 && !digest32_is_zero(@exec.commitment_or_receipt)
         },
         _ -> {
-            !digest32_is_zero(@exec.commitment_or_receipt)
+            transition exec.kind == FOREIGN_EXEC_NATIVE_BINDING {
+                true -> !digest32_is_zero(@exec.commitment_or_receipt),
+                _ -> false
+            }
         }
     }
 }

@@ -316,3 +316,28 @@ fn a_shared_pattern_inspects_and_lends_its_noncopy_field() {
     );
     program.judged(|_| {}).accepted();
 }
+
+#[test]
+fn record_guards_require_a_boolean_at_the_written_condition() {
+    for dispatch in ["transition", "match"] {
+        let source = |condition: &str| {
+            format!(
+                "data Pair {{ value: u64; }} \
+                 machine choose(x: Pair) -> u64 {{ \
+                    {dispatch} x {{ Pair {{ value }} if {condition} -> value, _ -> 0u64 }} \
+                 }}"
+            )
+        };
+        Program::of(&source("value == 1u64"));
+        let refusal = Program::try_of(&[("product/main.omg", &source("value"))])
+            .err()
+            .expect("a u64 cannot decide a branch");
+        assert_eq!(refusal.stage, "lowering", "{dispatch}: {refusal:?}");
+        assert!(
+            refusal.message.starts_with("Violation:"),
+            "{dispatch}: {refusal:?}"
+        );
+        assert!(refusal.message.contains("bool"), "{dispatch}: {refusal:?}");
+        assert_eq!(refusal.at, "value", "{dispatch}: {refusal:?}");
+    }
+}

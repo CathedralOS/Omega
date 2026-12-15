@@ -191,7 +191,7 @@ public machine encode_binding(
 ) -> EncodeResult
     requires pos <= out.length
 {
-    transition out.length - pos < 9u64 {
+    transition out.length - pos < 9u64 || binding.operation > ACT_OP_STEP_SPLIT_PROGRESS {
         true -> EncodeResult { ok: false, len: pos },
         _ -> {
             let r1: |cb|::WriteResult = |cb|::write_u64(out, pos, binding.boundary);
@@ -265,13 +265,18 @@ machine put_case(
 ) -> EncodeResult
     requires pos <= out.length
 {
-    let r_tag: EncodeResult = match c.tag < U32_MAX_U64 {
-        true -> put_u32(out, pos, c.tag as u32),
-        _ -> put_wide_tag(out, pos, c.tag)
-    };
-    transition !r_tag.ok || r_tag.len > out.length {
+    transition c.field_count > 3u8 {
         true -> EncodeResult { ok: false, len: pos },
-        _ -> put_case_fields(out, r_tag.len, c)
+        _ -> {
+            let r_tag: EncodeResult = match c.tag < U32_MAX_U64 {
+                true -> put_u32(out, pos, c.tag as u32),
+                _ -> put_wide_tag(out, pos, c.tag)
+            };
+            transition !r_tag.ok || r_tag.len > out.length {
+                true -> EncodeResult { ok: false, len: pos },
+                _ -> put_case_fields(out, r_tag.len, c)
+            }
+        }
     }
 
     machine put_wide_tag(
@@ -311,7 +316,12 @@ machine put_case(
                                     _ -> {
                                         transition c.field_count == 2u8 {
                                             true -> r1,
-                                            _ -> put_field(out, r1.len, c.f2)
+                                            _ -> {
+                                                transition c.field_count == 3u8 {
+                                                    true -> put_field(out, r1.len, c.f2),
+                                                    _ -> EncodeResult { ok: false, len: pos }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -332,14 +342,20 @@ public machine encode_activation_call(
 ) -> EncodeResult
     requires pos <= out.length
 {
-    let r0: EncodeResult = put_u64(out, pos, call.boundary);
-    transition !r0.ok || r0.len > out.length {
+    let profile_ok: bool = call.profile >= |tp|::PROFILE_LINUX_ARM64 && call.profile <= |tp|::PROFILE_WASM64_FREESTANDING;
+    transition !profile_ok || call.action.kind > ACTION_STEP_SPLIT {
         true -> EncodeResult { ok: false, len: pos },
         _ -> {
-            let r1: EncodeResult = put_u8(out, r0.len, profile_wire_tag(call.profile));
-            transition !r1.ok || r1.len > out.length {
+            let r0: EncodeResult = put_u64(out, pos, call.boundary);
+            transition !r0.ok || r0.len > out.length {
                 true -> EncodeResult { ok: false, len: pos },
-                _ -> encode_action(call.action, out, r1.len)
+                _ -> {
+                    let r1: EncodeResult = put_u8(out, r0.len, profile_wire_tag(call.profile));
+                    transition !r1.ok || r1.len > out.length {
+                        true -> EncodeResult { ok: false, len: pos },
+                        _ -> encode_action(call.action, out, r1.len)
+                    }
+                }
             }
         }
     }
@@ -364,7 +380,8 @@ public machine encode_activation_call(
                     4u8 -> encode_park_lease(a, out, r_kind.len),
                     5u8 -> encode_open_lease(a, out, r_kind.len),
                     6u8 -> encode_lease_get(a, out, r_kind.len),
-                    _ -> encode_resume_lease(a, out, r_kind.len)
+                    7u8 -> encode_resume_lease(a, out, r_kind.len),
+                    _ -> EncodeResult { ok: false, len: pos }
                 }
         }
     }
@@ -376,22 +393,27 @@ public machine encode_activation_call(
     ) -> EncodeResult
         requires pos <= out.length
     {
-        let r0: EncodeResult = put_u8(out, pos, a.storage);
-        transition !r0.ok || r0.len > out.length {
+        transition a.storage > STORAGE_SPLIT {
             true -> EncodeResult { ok: false, len: pos },
             _ -> {
-                let r1: EncodeResult = put_u64(out, r0.len, a.worker);
-                transition !r1.ok || r1.len > out.length {
+                let r0: EncodeResult = put_u8(out, pos, a.storage);
+                transition !r0.ok || r0.len > out.length {
                     true -> EncodeResult { ok: false, len: pos },
                     _ -> {
-                        let r2: EncodeResult = put_field(out, r1.len, a.tag_field);
-                        transition !r2.ok || r2.len > out.length {
+                        let r1: EncodeResult = put_u64(out, r0.len, a.worker);
+                        transition !r1.ok || r1.len > out.length {
                             true -> EncodeResult { ok: false, len: pos },
                             _ -> {
-                                let r3: EncodeResult = put_case(out, r2.len, a.case0);
-                                transition !r3.ok || r3.len > out.length {
+                                let r2: EncodeResult = put_field(out, r1.len, a.tag_field);
+                                transition !r2.ok || r2.len > out.length {
                                     true -> EncodeResult { ok: false, len: pos },
-                                    _ -> put_case(out, r3.len, a.case1)
+                                    _ -> {
+                                        let r3: EncodeResult = put_case(out, r2.len, a.case0);
+                                        transition !r3.ok || r3.len > out.length {
+                                            true -> EncodeResult { ok: false, len: pos },
+                                            _ -> put_case(out, r3.len, a.case1)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -679,19 +701,24 @@ machine place_home(
     cursor: u32,
     shape: FrameShapeArg
 ) -> CursorStep {
-    let w: u32 = match shape.class == FRAME_VCLASS_BORROWED_REF || shape.class == FRAME_VCLASS_BORROWED_SCALAR_REF {
-        true -> 8u32,
-        _ -> shape.byte_size
-    };
-    let al: CursorStep = align_up_16_u32(cursor);
-    transition !al.ok || al.start > 4294967295u32 - w {
+    transition shape.class > FRAME_VCLASS_BORROWED_SCALAR_REF {
         true -> CursorStep { ok: false, start: 0u32, width: 0u32, next_cursor: 0u32 },
-        _ -> CursorStep {
-                ok: true,
-                start: al.start,
-                width: w,
-                next_cursor: al.start + w
+        _ -> {
+            let w: u32 = match shape.class == FRAME_VCLASS_BORROWED_REF || shape.class == FRAME_VCLASS_BORROWED_SCALAR_REF {
+                true -> 8u32,
+                _ -> shape.byte_size
+            };
+            let al: CursorStep = align_up_16_u32(cursor);
+            transition !al.ok || al.start > 4294967295u32 - w {
+                true -> CursorStep { ok: false, start: 0u32, width: 0u32, next_cursor: 0u32 },
+                _ -> CursorStep {
+                        ok: true,
+                        start: al.start,
+                        width: w,
+                        next_cursor: al.start + w
+                    }
             }
+        }
     }
 }
 
@@ -707,11 +734,13 @@ public machine plan_fixed_call_frame(
     has_result: bool,
     result_shape: FrameShapeArg
 ) -> FixedCallFrameSummary {
+    let arch_policy_ok: bool = (arch == |tp|::ARCH_X86_64 && (policy == CALL_POLICY_SYSV || policy == CALL_POLICY_MICROSOFT_X64)) || (arch == |tp|::ARCH_AARCH64
+        && policy == CALL_POLICY_AAPCS64) || ((arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64) && policy == CALL_POLICY_WASM);
     let expected_shadow: u32 = match policy == CALL_POLICY_MICROSOFT_X64 {
         true -> 32u32,
         _ -> 0u32
     };
-    transition stack_alignment != 16u32 || shadow_bytes != expected_shadow || !is_call_return || has_callbacks {
+    transition !arch_policy_ok || stack_alignment != 16u32 || shadow_bytes != expected_shadow || !is_call_return || has_callbacks {
         true -> invalid_frame(),
         _ -> {
             let has_lr: bool = arch == |tp|::ARCH_AARCH64;

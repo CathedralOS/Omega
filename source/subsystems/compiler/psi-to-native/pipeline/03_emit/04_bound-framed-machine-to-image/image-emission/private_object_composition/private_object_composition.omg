@@ -204,21 +204,21 @@ public machine require_definitions(
 }
 
 machine demand_list_contains(
-    demands: @[u64; 16],
+    demands: @[u64],
     demand_len: u64,
     identity: u64
 ) -> bool
-    requires demand_len <= MAX_COMPOSITION_DEMANDS
+    requires demand_len <= demands.length
 {
     scan(demands, 0u64, demand_len, identity)
 
     machine scan(
-        demands: @[u64; 16],
+        demands: @[u64],
         demand_index: u64,
         demand_len: u64,
         identity: u64
     ) -> bool
-        requires demand_index <= demand_len && demand_len <= MAX_COMPOSITION_DEMANDS
+        requires demand_index <= demand_len && demand_len <= demands.length
         terminates by demand_len - demand_index
     {
         transition demand_index < demand_len {
@@ -270,25 +270,25 @@ data ExpandDemandsResult [copy] {
 }
 
 machine append_unique_demands(
-    demands: @mutable [u64; 16],
+    demands: @mutable [u64],
     demand_len: u64,
-    refs: @[u64; 4],
+    refs: @[u64],
     ref_len: u64
 ) -> AppendDemandsResult
-    requires demand_len <= MAX_COMPOSITION_DEMANDS && ref_len <= MAX_PRIVATE_REFS_PER_BODY
-    ensures result.demand_len <= MAX_COMPOSITION_DEMANDS
+    requires demand_len <= demands.length && ref_len <= refs.length
+    ensures result.demand_len >= demand_len && result.demand_len <= demands.length
 {
     append_one(demands, demand_len, refs, 0u64, ref_len)
 
     machine append_one(
-        demands: @mutable [u64; 16],
+        demands: @mutable [u64],
         demand_len: u64,
-        refs: @[u64; 4],
+        refs: @[u64],
         ref_index: u64,
         ref_len: u64
     ) -> AppendDemandsResult
-        requires demand_len <= MAX_COMPOSITION_DEMANDS && ref_index <= ref_len && ref_len <= MAX_PRIVATE_REFS_PER_BODY
-        ensures result.demand_len <= MAX_COMPOSITION_DEMANDS
+        requires demand_len <= demands.length && ref_index <= ref_len && ref_len <= refs.length
+        ensures result.demand_len >= demand_len && result.demand_len <= demands.length
         terminates by ref_len - ref_index
     {
         transition ref_index < ref_len {
@@ -299,7 +299,7 @@ machine append_unique_demands(
                 transition already_present {
                     true -> append_one(demands, demand_len, refs, ref_index + 1u64, ref_len),
                     false -> {
-                        transition demand_len < MAX_COMPOSITION_DEMANDS {
+                        transition demand_len < demands.length {
                             true -> {
                                 demands[demand_len] = candidate;
                                 append_one(demands, demand_len + 1u64, refs, ref_index + 1u64, ref_len)
@@ -314,10 +314,13 @@ machine append_unique_demands(
 }
 
 // Mirrors the demand-closure, custody, and Windows-helper agreement checks of
-// `private_object_composition.rs::compose_private_function_objects`.
-public machine validate_private_object_composition(
+// `private_object_composition.rs::compose_private_function_objects` over
+// caller-supplied reusable demand scratch (fails closed with `COMP_ERR_CAPACITY`
+// if `demands` cannot hold all transitive demands).
+public machine validate_private_object_composition_with_scratch(
     root: @RootObjectSummary,
-    private_objects: @[PrivateObjectSummary]
+    private_objects: @[PrivateObjectSummary],
+    demands: @mutable [u64]
 ) -> u32 {
     transition root.demand_len > MAX_PRIVATE_REFS_PER_BODY {
         true -> COMP_ERR_CAPACITY,
@@ -333,33 +336,15 @@ public machine validate_private_object_composition(
                     transition root.has_composition_source || root.existing_private_count != 0u64 {
                         true -> COMP_ERR_NOT_UNLINKED_ROOT,
                         false -> {
-                            mutable demands: [u64; 16] = [
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64
-                            ];
-                            let init_res: AppendDemandsResult = append_unique_demands(@mutable demands, 0u64, @root.demands, root.demand_len);
+                            let init_res: AppendDemandsResult = append_unique_demands(demands, 0u64, @root.demands[..], root.demand_len);
                             transition init_res.overflow {
                                 true -> COMP_ERR_CAPACITY,
                                 false -> {
-                                    let expanded: ExpandDemandsResult = expand_demands(@mutable demands, 0u64, init_res.demand_len, private_objects);
+                                    let expanded: ExpandDemandsResult = expand_demands(demands, 0u64, init_res.demand_len, private_objects);
                                     transition expanded.status != COMP_OK {
                                         true -> expanded.status,
                                         false -> {
-                                            let custody_status: u32 = check_private_custody(root, private_objects, @demands, expanded.demand_len, 0u64);
+                                            let custody_status: u32 = check_private_custody(root, private_objects, demands, expanded.demand_len, 0u64);
                                             transition custody_status != COMP_OK {
                                                 true -> custody_status,
                                                 false ->
@@ -377,14 +362,14 @@ public machine validate_private_object_composition(
     }
 
     machine expand_demands(
-        demands: @mutable [u64; 16],
+        demands: @mutable [u64],
         next_demand: u64,
         demand_len: u64,
         private_objects: @[PrivateObjectSummary]
     ) -> ExpandDemandsResult
-        requires next_demand <= demand_len && demand_len <= MAX_COMPOSITION_DEMANDS
-        ensures result.demand_len <= MAX_COMPOSITION_DEMANDS
-        terminates by MAX_COMPOSITION_DEMANDS - next_demand
+        requires next_demand <= demand_len && demand_len <= demands.length
+        ensures result.demand_len <= demands.length
+        terminates by demands.length - next_demand
     {
         transition next_demand < demand_len {
             false -> ExpandDemandsResult { status: COMP_OK, demand_len: demand_len },
@@ -398,15 +383,10 @@ public machine validate_private_object_composition(
                         transition priv_obj.demand_len > MAX_PRIVATE_REFS_PER_BODY {
                             true -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
                             false -> {
-                                let append_res: AppendDemandsResult = append_unique_demands(demands, demand_len, @priv_obj.demands, priv_obj.demand_len);
+                                let append_res: AppendDemandsResult = append_unique_demands(demands, demand_len, @priv_obj.demands[..], priv_obj.demand_len);
                                 transition append_res.overflow {
                                     true -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: append_res.demand_len },
-                                    false -> {
-                                        transition next_demand + 1u64 <= append_res.demand_len {
-                                            true -> expand_demands(demands, next_demand + 1u64, append_res.demand_len, private_objects),
-                                            false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: append_res.demand_len }
-                                        }
-                                    }
+                                    false -> expand_demands(demands, next_demand + 1u64, append_res.demand_len, private_objects)
                                 }
                             }
                         }
@@ -419,11 +399,11 @@ public machine validate_private_object_composition(
     machine check_private_custody(
         root: @RootObjectSummary,
         private_objects: @[PrivateObjectSummary],
-        demands: @[u64; 16],
+        demands: @[u64],
         demand_len: u64,
         object_index: u64
     ) -> u32
-        requires demand_len <= MAX_COMPOSITION_DEMANDS && object_index <= private_objects.length
+        requires demand_len <= demands.length && object_index <= private_objects.length
         terminates by private_objects.length - object_index
     {
         transition object_index < private_objects.length {
@@ -486,4 +466,14 @@ public machine validate_private_object_composition(
             }
         }
     }
+}
+
+// Mirrors the demand-closure, custody, and Windows-helper agreement checks of
+// `private_object_composition.rs::compose_private_function_objects`.
+public machine validate_private_object_composition(
+    root: @RootObjectSummary,
+    private_objects: @[PrivateObjectSummary]
+) -> u32 {
+    mutable demands: [u64; 16];
+    validate_private_object_composition_with_scratch(root, private_objects, @mutable demands[..])
 }

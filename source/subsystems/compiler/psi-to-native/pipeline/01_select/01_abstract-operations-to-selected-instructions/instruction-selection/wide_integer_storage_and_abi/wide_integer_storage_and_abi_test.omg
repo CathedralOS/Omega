@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -32,8 +31,6 @@ public machine test_wide_geometry_memory_chunks_and_slots()
     assert_true(|w|::wide_mem_bytes(65u64) == 9u64);
     assert_true(|w|::needs_top_limb_canonicalize(65u64));
     assert_true(!|w|::needs_top_limb_canonicalize(128u64));
-    assert_true(|w|::wide_read_base_offset(24u64, 0u64) == 24u64);
-    assert_true(|w|::wide_read_base_offset(24u64, 1u64) == 0u64);
 
     // 120-bit integer: 15 bytes = 1 full limb (8B) + 7 tail bytes -> chunks 4, 2, 1.
     let zero_chunk: |w|::WideTailChunk = |w|::WideTailChunk { byte_offset: 0u64, shift_bits: 0u64, width_bytes: 0u64 };
@@ -44,7 +41,7 @@ public machine test_wide_geometry_memory_chunks_and_slots()
     assert_true(load_plan.full_limbs == 1u64);
     assert_true(load_plan.tail_bytes == 7u64);
     assert_true(load_plan.tail_chunk_count == 3u64);
-    assert_true(load_plan.needs_base_add);
+    assert_true(load_plan.base_byte_offset == 16u64);
     assert_true(load_plan.needs_canonicalize);
     assert_true(chunks[0u64].byte_offset == 8u64);
     assert_true(chunks[0u64].shift_bits == 0u64);
@@ -61,8 +58,11 @@ public machine test_wide_geometry_memory_chunks_and_slots()
     assert_true(store_plan.valid);
     assert_true(store_plan.full_limbs == 2u64);
     assert_true(store_plan.tail_chunk_count == 0u64);
-    assert_true(!store_plan.needs_base_add);
+    assert_true(store_plan.base_byte_offset == 0u64);
     assert_true(!store_plan.needs_canonicalize);
+
+    let displaced: |w|::WideMemoryTransferPlan = |w|::plan_wide_memory_transfer(128u64, 32u64, true, @mutable chunks[..]);
+    assert_true(displaced.valid && displaced.base_byte_offset == 32u64 && displaced.full_limbs == 2u64);
 
     // Idempotent wide slot allocation.
     let empty_slot: |w|::WideSlotRecord = |w|::WideSlotRecord { value_id: 0u64, byte_size: 0u64, alignment: 0u64 };

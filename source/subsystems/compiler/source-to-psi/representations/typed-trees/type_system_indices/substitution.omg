@@ -1,0 +1,216 @@
+// Substitute the receiver's parameters into a declared type. Pool
+// entries are interned after their children. Mark only reachable entries in
+// descending order, then rebuild them bottom up, sharing unchanged types.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use typed_syntax_side_table.omg as types;
+
+public machine instantiate(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    declared: u32,
+    pool: @mutable |types|::TypePool
+) -> u32 {
+    let root: u64 = declared as u64;
+    transition {
+        |types|::type_kind(pool, receiver) != |types|::TY_KIND_GENERIC_INSTANCE -> declared,
+        root == 0 || root >(pool.count as u64) || root > |types|::MAX_TYPES -> |types|::TYPE_NONE,
+        _ -> {
+            mutable ids: [u32; |types|::MAX_TYPES] = zero_value::<[u32; |types|::MAX_TYPES]>();
+            ids[root - 1] = declared;
+            transition walk(resolved, receiver, pool, @mutable ids[..], root, root, true) && walk(resolved, receiver, pool, @mutable ids[..], root, root, false) {
+                true -> ids[root - 1],
+                false -> |types|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine walk(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    pool: @mutable |types|::TypePool,
+    ids: @mutable [u32],
+    limit: u64,
+    remaining: u64,
+    mark: bool
+) -> bool
+    requires remaining <= limit && limit <= ids.length && limit <= |types|::MAX_TYPES
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let slot: u64 = match mark {
+                true -> remaining - 1,
+                false -> limit - remaining
+            };
+            transition {
+                slot >= ids.length || slot >= |types|::MAX_TYPES -> false,
+                ids[slot] != 0 && !visit(resolved, receiver, pool, ids, slot, mark) -> false,
+                _ -> walk(resolved, receiver, pool, ids, limit, remaining - 1, mark)
+            }
+        }
+    }
+}
+
+machine parameter(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    receiver: u32,
+    symbol: u32,
+    original: u32
+) -> u32 {
+    let owner: u64 = |types|::type_data_a(pool, receiver) as u64;
+    let param: u64 = symbol as u64;
+    transition {
+        owner == 0 || owner > |symbols|::MAX_SYMBOLS || param == 0 || param > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
+        (resolved.symbol_parent[param - 1] as u64) != owner -> original,
+        _ -> {
+            let first: u64 = resolved.type_parameters[owner - 1].start.arena_index as u64;
+            let slot: u64 = resolved.symbol_decl_index[param - 1] as u64;
+            let base: u64 = |types|::type_data_b(pool, receiver) as u64;
+            let count: u64 = |types|::type_data_c(pool, receiver) as u64;
+            transition first > 0 && slot >= first - 1 && slot - (first - 1) < count {
+                true -> {
+                    let index: u64 = base + (slot - (first - 1));
+                    transition index < (pool.args_count as u64) && index < pool.args.length {
+                        true -> pool.args[index],
+                        false -> |types|::TYPE_NONE
+                    }
+                },
+                false -> |types|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine child(
+    ids: @mutable [u32],
+    parent: u64,
+    id: u32,
+    mark: bool
+) -> u32 {
+    let index: u64 = id as u64;
+    transition index > 0 && index <= parent && index <= ids.length {
+        false -> |types|::TYPE_NONE,
+        true -> {
+            match mark {
+                true -> {
+                    ids[index - 1] = id;
+                },
+                false -> {}
+            };
+            ids[index - 1]
+        }
+    }
+}
+
+// A field may depend on the receiver through the element, the extent,
+// or both. Only the declaration owning the binder may replace its length.
+machine substitute_array(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    pool: @mutable |types|::TypePool,
+    original: u32,
+    element: u32
+) -> u32 {
+    let length: |types|::FixedArrayLength = |types|::array_length(pool, original);
+    let applied: |types|::FixedArrayLength = match length {
+        |types|::FixedArrayLength::ConstParameter { symbol } -> {
+            let binding: u32 = parameter(resolved, pool, receiver, symbol, |types|::TYPE_NONE);
+            match |types|::argument_extent(pool, binding) {
+                |types|::FixedArrayLength::Missing -> length,
+                _ -> |types|::argument_extent(pool, binding)
+            }
+        },
+        _ -> length
+    };
+    |types|::intern_array(pool, element, applied)
+}
+
+machine visit(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    pool: @mutable |types|::TypePool,
+    ids: @mutable [u32],
+    slot: u64,
+    mark: bool
+) -> bool
+    requires slot < ids.length && slot < |types|::MAX_TYPES
+{
+    let kind: u8 = pool.kind[slot];
+    let a: u32 = pool.data_a[slot];
+    let b: u32 = pool.data_b[slot];
+    let c: u32 = pool.data_c[slot];
+    let original: u32 = ids[slot];
+    let result: u32 = match {
+        kind == |types|::TY_KIND_GENERIC_PARAM && !mark -> parameter(resolved, pool, receiver, a, original),
+        kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY -> {
+            let inner: u32 = child(ids, slot, a, mark);
+            match {
+                inner == 0 -> |types|::TYPE_NONE,
+                kind == |types|::TY_KIND_ARRAY && !mark -> substitute_array(resolved, receiver, pool, original, inner),
+                inner == a -> original,
+                _ -> |types|::intern_type(pool, kind, inner, b, c)
+            }
+        },
+        kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE -> {
+            let callable: bool = kind == |types|::TY_KIND_MACHINE;
+            let base: u32 = match callable {
+                true -> a,
+                false -> b
+            };
+            let count: u32 = match callable {
+                true -> b,
+                false -> c
+            };
+            let result_type: u32 = match callable {
+                true -> child(ids, slot, c, mark),
+                false -> a
+            };
+            let start: u32 = pool.args_count;
+            let before: u32 = pool.count;
+            let ok: bool = result_type != 0 && arguments(pool, ids, slot, mark, base as u64, count as u64);
+            let instance: u32 = match {
+                !ok -> |types|::TYPE_NONE,
+                mark -> original,
+                callable -> |types|::intern_type(pool, kind, start, count, result_type),
+                _ -> |types|::intern_type(pool, kind, result_type, start, count)
+            };
+            // Existing instances own their own argument spans.
+            match before == pool.count {
+                true -> {
+                    pool.args_count = start;
+                },
+                false -> {}
+            };
+            instance
+        },
+        _ -> original
+    };
+    ids[slot] = result;
+    result != |types|::TYPE_NONE
+}
+
+machine arguments(
+    pool: @mutable |types|::TypePool,
+    ids: @mutable [u32],
+    parent: u64,
+    mark: bool,
+    at: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        at >= pool.args.length || at >= (pool.args_count as u64) -> false,
+        _ -> {
+            let arg: u32 = child(ids, parent, pool.args[at], mark);
+            transition arg != 0 && (mark || |types|::append_type_arg(pool, arg)) {
+                true -> arguments(pool, ids, parent, mark, at + 1, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}

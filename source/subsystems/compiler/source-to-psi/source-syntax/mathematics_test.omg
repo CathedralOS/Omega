@@ -27,12 +27,12 @@ public machine test_math_declarations_share_the_file_pages()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "public boundary let f<T>(a [erased]: T): (x: T) -> T -> F(x)(a); let same(x: u64): u64 = (x);";
+    let source: @[u8] = "public boundary let project<Element>(seed [erased]: Element): (value: Element) -> Element -> Family(value)(seed); let same(value: u64): u64 = (value);";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 2 && file.roots.tables.mathematics.used.parameters == 2u32);
     check(file.roots.tables.mathematics.parameters[0].erased && !file.roots.tables.mathematics.parameters[1].erased);
-    check(file.roots.tables.mathematics.used.arguments == 2u32);
-    check(file.roots.tables.mathematics.arguments[0].arena_index != file.roots.tables.mathematics.arguments[1].arena_index);
+    check(file.roots.tables.expressions.handle_count == 2u32);
+    check(file.roots.tables.expressions.expression_handles[0].arena_index != file.roots.tables.expressions.expression_handles[1].arena_index);
     match file.roots.items[0] {
         |parser|::Root::Mathematical { declaration } -> {
             check(declaration.is_public && declaration.type_parameters.count == 1u32);
@@ -54,6 +54,46 @@ public machine test_math_declarations_share_the_file_pages()
             check(declaration.body in |math|::Body::Definition);
         },
         _ -> check(false)
+    }
+}
+
+public machine test_chained_type_applications_share_the_expression_page_with_nested_calls()
+    satisfies MathematicalTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("boundary let project(): Family(lower,);", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary let project(): Family()(lower,,upper);", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.handle_count == 0 && file.roots.tables.mathematics.used.types == 0);
+    let source: @[u8] = "boundary let project(): Family(lower, distance(start, end))()(upper);";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.mathematics.used.types == 4 && file.roots.tables.expressions.handle_count == 5);
+    check_application(file.roots.tables.mathematics.types[1], 1, 3, 2);
+    check_application(file.roots.tables.mathematics.types[2], 2, 0, 0);
+    check_application(file.roots.tables.mathematics.types[3], 3, 5, 1);
+    check(file.roots.tables.expressions.expression_handles[2].arena_index == 1);
+    check(file.roots.tables.expressions.expression_handles[1].arena_index < file.roots.tables.expressions.expression_handles[3].arena_index);
+    check((file.roots.tables.expressions.expression_handles[4].arena_index as u64) == file.roots.tables.expressions.count);
+
+    machine check_application(
+        node: |math|::TypeNode,
+        target: u32,
+        start: u32,
+        count: u32
+    )
+        crashes? Trap
+    {
+        match node {
+            |math|::TypeNode::Application { callee, arguments } -> {
+                check(callee.arena_index == target && arguments.start.arena_index == start && arguments.count == count);
+                let generation: u32 = match count == 0 {
+                    true -> 0,
+                    false -> callee.generation
+                };
+                check(arguments.start.generation == generation);
+            },
+            _ -> check(false)
+        }
     }
 }
 

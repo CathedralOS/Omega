@@ -7,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "typed_trees_type_system_indices" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../symbol-resolved-trees/symbol-table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = builder.tests.group::<|index_tests|::TypeSystemIndicesTests::run>();
 }

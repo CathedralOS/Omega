@@ -79,7 +79,8 @@ public machine decode_machine_body_prefix_reader(
 ) -> u8 {
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
-    decode_body_with_sites(reader, bytes, out_row, @empty[..0], @mutable sites)
+    mutable goals: [|evidence|::GoalLink; 1];
+    decode_body_with_sites(reader, bytes, out_row, @empty[..0], @mutable sites, @mutable goals[..0])
 }
 
 public machine decode_body_with_sites(
@@ -87,13 +88,14 @@ public machine decode_body_with_sites(
     bytes: @[u8],
     out_row: @mutable MachineBodyRow,
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     sites.owner = 0;
     let start_offset: u64 = reader.offset;
     mutable summary: MachineBodyRow = zero_machine_body_row();
     summary.start = start_offset;
-    let status: u8 = decode_machine_fields(reader, bytes, keys, sites, @mutable summary);
+    let status: u8 = decode_machine_fields(reader, bytes, keys, sites, goals, @mutable summary);
     match status == |codec|::CODEC_OK {
         true -> {
             summary.blocks_end = reader.offset;
@@ -313,6 +315,7 @@ machine decode_machine_fields(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 1: id
@@ -332,7 +335,7 @@ machine decode_machine_fields(
                     let attachment_result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
                     match attachment_result.status != |codec|::CODEC_OK {
                         true -> attachment_result.status,
-                        false -> decode_machine_header_collections(reader, bytes, keys, sites, summary)
+                        false -> decode_machine_header_collections(reader, bytes, keys, sites, goals, summary)
                     }
                 }
             }
@@ -345,6 +348,7 @@ machine decode_machine_header_collections(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 4: ranked_scc
@@ -375,7 +379,7 @@ machine decode_machine_header_collections(
                                         true -> completions_result.status,
                                         false -> {
                                             summary.loan_completion_count = completions_result.value;
-                                            decode_machine_content_and_blocks(reader, bytes, keys, sites, summary)
+                                            decode_machine_content_and_blocks(reader, bytes, keys, sites, goals, summary)
                                         }
                                     }
                                 }
@@ -393,6 +397,7 @@ machine decode_machine_content_and_blocks(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow
 ) -> u8 {
     // Field 9: content_identity_reshuffles
@@ -415,7 +420,7 @@ machine decode_machine_content_and_blocks(
                             sites.owner = summary.machine_id;
                             // Field 12: blocks
                             summary.blocks_start = reader.offset;
-                            decode_blocks_list(reader, bytes, keys, sites, summary)
+                            decode_blocks_list(reader, bytes, keys, sites, goals, summary)
                         }
                     }
                 }
@@ -942,6 +947,7 @@ machine decode_blocks_list(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow
 ) -> u8 {
     let block_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 30u64);
@@ -949,7 +955,7 @@ machine decode_blocks_list(
         true -> block_count.status,
         false -> {
             summary.block_count = block_count.value;
-            decode_block_rows(reader, bytes, keys, sites, summary, block_count.value, 0u64)
+            decode_block_rows(reader, bytes, keys, sites, goals, summary, block_count.value, 0u64)
         }
     }
 }
@@ -959,6 +965,7 @@ machine decode_block_rows(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow,
     remaining_blocks: u64,
     previous_block: u64
@@ -974,11 +981,11 @@ machine decode_block_rows(
             let block_status: u8 = match {
                 block.status != |codec|::CODEC_OK -> block.status,
                 block.value <= previous_block -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                _ -> decode_block_contents(reader, bytes, keys, sites, summary, is_entry)
+                _ -> decode_block_contents(reader, bytes, keys, sites, goals, summary, is_entry)
             };
             match block_status != |codec|::CODEC_OK {
                 true -> block_status,
-                false -> decode_block_rows(reader, bytes, keys, sites, summary, remaining_blocks - 1u64, block.value)
+                false -> decode_block_rows(reader, bytes, keys, sites, goals, summary, remaining_blocks - 1u64, block.value)
             }
         }
     }
@@ -989,6 +996,7 @@ machine decode_block_contents(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     summary: @mutable MachineBodyRow,
     is_entry: bool
 ) -> u8 {
@@ -1014,7 +1022,7 @@ machine decode_block_contents(
                 operation_count.value > MAX_U64 - summary.operation_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                 _ -> {
                     summary.operation_count = summary.operation_count + operation_count.value;
-                    let ops_status: u8 = decode_operation_rows(reader, bytes, keys, sites, operation_count.value);
+                    let ops_status: u8 = decode_operation_rows(reader, bytes, keys, sites, goals, operation_count.value);
                     let term_status: u8 = match ops_status == |codec|::CODEC_OK {
                         true -> decode_terminator(reader, bytes, keys, sites),
                         false -> ops_status
@@ -1050,7 +1058,8 @@ machine skip_value_declaration_rows(
     match remaining_declarations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let status: u8 = skip_single_value_declaration(reader, bytes);
+            mutable ignored: |places|::ScalarTypeWire;
+            let status: u8 = read_single_value_declaration(reader, bytes, @mutable ignored);
             match status != |codec|::CODEC_OK {
                 true -> status,
                 false -> skip_value_declaration_rows(reader, bytes, remaining_declarations - 1u64)
@@ -1059,18 +1068,25 @@ machine skip_value_declaration_rows(
     }
 }
 
-machine skip_single_value_declaration(
+machine read_single_value_declaration(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    result: @mutable |places|::ScalarTypeWire
 ) -> u8 {
     let value_id_status: u8 = |wire|::read_id(reader, bytes).status;
-    let type_status: u8 = match value_id_status == |codec|::CODEC_OK {
-        true -> |places|::decode_scalar_type_wire(reader, bytes).status,
-        false -> value_id_status
-    };
-    match type_status == |codec|::CODEC_OK {
-        true -> |wire|::read_u64(reader, bytes).status,
-        false -> type_status
+    transition value_id_status == |codec|::CODEC_OK {
+        false -> value_id_status,
+        true -> {
+            let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+            result.tag = ty.value.tag;
+            result.sub_tag = ty.value.sub_tag;
+            result.width_bits = ty.value.width_bits;
+            result.contract_id = ty.value.contract_id;
+            match ty.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, bytes).status,
+                false -> ty.status
+            }
+        }
     }
 }
 
@@ -1199,6 +1215,7 @@ machine decode_operation_rows(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
     remaining_operations: u64
 ) -> u8
     terminates by remaining_operations
@@ -1206,10 +1223,10 @@ machine decode_operation_rows(
     match remaining_operations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let operation_status: u8 = decode_single_operation(reader, bytes, keys, sites);
+            let operation_status: u8 = decode_single_operation(reader, bytes, keys, sites, goals);
             match operation_status != |codec|::CODEC_OK {
                 true -> operation_status,
-                false -> decode_operation_rows(reader, bytes, keys, sites, remaining_operations - 1u64)
+                false -> decode_operation_rows(reader, bytes, keys, sites, goals, remaining_operations - 1u64)
             }
         }
     }
@@ -1219,7 +1236,8 @@ machine decode_single_operation(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let operation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let matched_before: u64 = sites.matched;
@@ -1231,12 +1249,13 @@ machine decode_single_operation(
         true -> skip_optional_id_flag(reader, bytes),
         false -> reach_status
     };
+    mutable scalar_result: |places|::ScalarTypeWire;
     let result_status: u8 = match contract_status == |codec|::CODEC_OK {
-        true -> decode_operation_result(reader, bytes, keys, sites),
+        true -> decode_operation_result(reader, bytes, keys, sites, @mutable scalar_result),
         false -> contract_status
     };
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
-        true -> decode_operation_kind(reader, bytes, keys, sites),
+        true -> decode_operation_kind(reader, bytes, keys, sites, goals, scalar_result),
         false -> result_status
     };
     match keys.length > 0 && kind_status == |codec|::CODEC_OK {
@@ -1253,13 +1272,14 @@ machine decode_operation_result(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    result: @mutable |places|::ScalarTypeWire
 ) -> u8 {
     let result_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         result_tag.status != |codec|::CODEC_OK -> result_tag.status,
         result_tag.value == 0u8 -> |codec|::CODEC_OK,
-        result_tag.value == 1u8 -> skip_single_value_declaration(reader, bytes),
+        result_tag.value == 1u8 -> read_single_value_declaration(reader, bytes, result),
         result_tag.value == 2u8 -> decode_structural_operation_result(reader, bytes, keys, sites),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
@@ -1343,7 +1363,9 @@ machine decode_operation_kind(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
+    result: |places|::ScalarTypeWire
 ) -> u8 {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
@@ -1351,10 +1373,63 @@ machine decode_operation_kind(
         false -> {
             let operation_tag: u8 = tag_result.value;
             transition {
+                operation_tag >= 24 && operation_tag <= 32 -> read_integer_goal(reader, bytes, keys, sites, goals, operation_tag, result),
                 operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
                 operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
                 operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+// A matching seal must name the goal for these exact SSA values and
+// this result carrier. Keep the coordinates during the normal catalog walk.
+machine read_integer_goal(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
+    operation: u8,
+    result: |places|::ScalarTypeWire
+) -> u8 {
+    let left: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition left.status == |codec|::CODEC_OK {
+        false -> left.status,
+        true -> {
+            let right: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            transition right.status == |codec|::CODEC_OK {
+                false -> right.status,
+                true -> {
+                    let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match obligation.status == |codec|::CODEC_OK {
+                        true -> {
+                            let site: |evidence|::IntegerSite = |evidence|::IntegerSite {
+                                operation: operation,
+                                sign: match result.tag == |places|::SCALAR_INTEGER {
+                                    true -> result.sub_tag,
+                                    false -> 0
+                                },
+                                width: result.width_bits,
+                                left: left.value,
+                                right: right.value
+                            };
+                            let i: u64 = |evidence|::match_index(keys, sites, obligation.value);
+                            match {
+                                i >= keys.length -> {},
+                                i >= goals.length -> {
+                                    sites.exhausted = true;
+                                },
+                                _ -> {
+                                    goals[i].site = site;
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                    obligation.status
+                }
             }
         }
     }
@@ -1401,7 +1476,7 @@ machine decode_operation_kind_low(
             skip_fixed_ids(reader, bytes, 2u64),
         operation_tag == 9u8 || operation_tag == 19u8 || operation_tag == 20u8 || operation_tag == 37u8 -> |wire|::read_id(reader, bytes).status,
         operation_tag == 21u8 -> read_safety_operands(reader, bytes, keys, sites, 1),
-        operation_tag >= 22u8 && operation_tag <= 32u8 -> read_safety_operands(reader, bytes, keys, sites, 2),
+        operation_tag >= 22u8 && operation_tag <= 23u8 -> read_safety_operands(reader, bytes, keys, sites, 2),
         operation_tag == 45u8 -> skip_fixed_ids(reader, bytes, 3u64),
         operation_tag == 33u8 -> decode_scalar_call(reader, bytes),
         operation_tag == 34u8 || operation_tag == 39u8 -> decode_call_unit_or_structural_scalar(reader, bytes, keys, sites),
@@ -5947,8 +6022,19 @@ public const SYNC_SCAN_STATS: u8 = 0u8;
 public const SYNC_SCAN_LAYOUT: u8 = 1u8;
 public const SYNC_SCAN_SLOTS: u8 = 2u8;
 public const SYNC_SCAN_MAP: u8 = 3u8;
+public const SYNC_SCAN_CONTROL: u8 = 4u8;
+
+// Cleanup calls suppress the *whole* successor roster in control-v1. Check
+// all arms before committing any edge bytes to the bounded output.
+public data SyncTerminatorPass [copy] {
+    case Layout;
+    case CheckCleanup;
+    case NestedCall;
+    case WriteEdges;
+}
 
 public data MachineSyncScanState [copy] {
+    term_pass: SyncTerminatorPass;
     rows: u64;
     obligations: u64;
     first_row: u64;
@@ -5963,6 +6049,7 @@ public data MachineSyncScanState [copy] {
 public machine zero_machine_sync_scan_state(
 ) -> MachineSyncScanState {
     MachineSyncScanState {
+        term_pass: SyncTerminatorPass::Layout,
         rows: 0u64,
         obligations: 0u64,
         first_row: 0u64,
@@ -6137,13 +6224,22 @@ public machine sync_observe_row(
             },
         mode == SYNC_SCAN_SLOTS -> {},
         mode == SYNC_SCAN_MAP -> sync_write_hex_byte(state, out, tag),
+        mode == SYNC_SCAN_CONTROL ->
+            match {
+                tag == 0u8 -> sync_write_slice(state, out, ",l"),
+                tag >= 71u8 && tag <= 75u8 -> {
+                    sync_write_slice(state, out, ",e:");
+                    sync_write_u64(state, out, tag as u64);
+                },
+                _ -> sync_write_slice(state, out, ",?")
+            },
         _ -> {
             state.out_ok = false;
         }
     }
 }
 
-machine sync_observe_slot(
+machine sync_observe_boundary(
     state: @mutable MachineSyncScanState,
     out: @mutable [u8],
     mode: u8,
@@ -6169,7 +6265,18 @@ machine sync_observe_slot(
                 false -> sync_write_byte(state, out, 48u8)
             };
         },
+        mode == SYNC_SCAN_CONTROL -> {
+            match is_exit {
+                true -> sync_write_slice(state, out, ",x:"),
+                false -> sync_write_slice(state, out, ",b:")
+            };
+            sync_write_u64(state, out, boundary_id);
+        },
         _ -> {}
+    };
+    match mode != SYNC_SCAN_CONTROL {
+        true -> sync_observe_row(state, out, mode, 38u8),
+        false -> {}
     }
 }
 
@@ -6315,8 +6422,16 @@ machine sync_observe_operation(
                     match callee.status != |codec|::CODEC_OK {
                         true -> callee.status,
                         false -> {
-                            sync_observe_callee(state, out, mode, callee.value);
-                            sync_observe_row(state, out, mode, 0u8);
+                            match mode == SYNC_SCAN_CONTROL {
+                                true -> {
+                                    sync_write_slice(state, out, ",c:");
+                                    sync_write_u64(state, out, callee.value);
+                                },
+                                false -> {
+                                    sync_observe_callee(state, out, mode, callee.value);
+                                    sync_observe_row(state, out, mode, 0u8);
+                                }
+                            };
                             |codec|::CODEC_OK
                         }
                     }
@@ -6327,8 +6442,7 @@ machine sync_observe_operation(
                     match boundary.status != |codec|::CODEC_OK {
                         true -> boundary.status,
                         false -> {
-                            sync_observe_slot(state, out, mode, boundary.value, false);
-                            sync_observe_row(state, out, mode, 38u8);
+                            sync_observe_boundary(state, out, mode, boundary.value, false);
                             |codec|::CODEC_OK
                         }
                     }
@@ -6381,7 +6495,7 @@ machine sync_observe_operation(
     }
 }
 
-machine sync_scan_cleanup_actions_for_layout(
+machine sync_scan_cleanup_actions(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
@@ -6437,7 +6551,12 @@ machine sync_scan_cleanup_actions_for_layout(
                         match callee.status != |codec|::CODEC_OK {
                             true -> callee.status,
                             false -> {
-                                sync_observe_callee(st, dst, SYNC_SCAN_LAYOUT, callee.value);
+                                match st.term_pass {
+                                    SyncTerminatorPass::Layout -> sync_observe_callee(st, dst, SYNC_SCAN_LAYOUT, callee.value),
+                                    _ -> {
+                                        st.term_pass = SyncTerminatorPass::NestedCall;
+                                    }
+                                };
                                 let tr_s: u8 = skip_claim_transfers(r, b, ks, ss);
                                 match tr_s == |codec|::CODEC_OK {
                                     true -> skip_counted_ids(r, b),
@@ -6457,7 +6576,32 @@ machine sync_scan_cleanup_actions_for_layout(
     }
 }
 
-machine sync_scan_successor_edge_for_layout(
+machine sync_successor_ids(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    state: @mutable MachineSyncScanState,
+    out: @mutable [u8]
+) -> u8 {
+    let edge: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match edge.status != |codec|::CODEC_OK {
+        true -> edge.status,
+        false -> {
+            let target: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match state.term_pass {
+                SyncTerminatorPass::WriteEdges -> {
+                    sync_write_slice(state, out, ":");
+                    sync_write_u64(state, out, edge.value);
+                    sync_write_slice(state, out, ":");
+                    sync_write_u64(state, out, target.value);
+                },
+                _ -> {}
+            };
+            target.status
+        }
+    }
+}
+
+machine sync_scan_successor_edge(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
@@ -6465,7 +6609,7 @@ machine sync_scan_successor_edge_for_layout(
     state: @mutable MachineSyncScanState,
     out: @mutable [u8]
 ) -> u8 {
-    let ids_s: u8 = skip_fixed_ids(reader, bytes, 2u64);
+    let ids_s: u8 = sync_successor_ids(reader, bytes, state, out);
     let args_s: u8 = match ids_s == |codec|::CODEC_OK {
         true -> skip_counted_ids(reader, bytes),
         false -> ids_s
@@ -6483,12 +6627,12 @@ machine sync_scan_successor_edge_for_layout(
         false -> ep_s
     };
     match st_s == |codec|::CODEC_OK {
-        true -> sync_scan_cleanup_actions_for_layout(reader, bytes, keys, sites, state, out),
+        true -> sync_scan_cleanup_actions(reader, bytes, keys, sites, state, out),
         false -> st_s
     }
 }
 
-machine sync_scan_case_successors_for_layout(
+machine sync_scan_case_successors(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
@@ -6502,7 +6646,11 @@ machine sync_scan_case_successors_for_layout(
     transition remaining_cases == 0u64 || !state.out_ok {
         true -> |codec|::CODEC_OK,
         false -> {
-            let ids_s: u8 = skip_fixed_ids(reader, bytes, 3u64);
+            let pair: u8 = sync_successor_ids(reader, bytes, state, out);
+            let ids_s: u8 = match pair == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> pair
+            };
             let pay_s: u8 = match ids_s == |codec|::CODEC_OK {
                 true -> skip_counted_ids(reader, bytes),
                 false -> ids_s
@@ -6512,18 +6660,18 @@ machine sync_scan_case_successors_for_layout(
                 false -> pay_s
             };
             let cl_s: u8 = match st_s == |codec|::CODEC_OK {
-                true -> sync_scan_cleanup_actions_for_layout(reader, bytes, keys, sites, state, out),
+                true -> sync_scan_cleanup_actions(reader, bytes, keys, sites, state, out),
                 false -> st_s
             };
             match cl_s != |codec|::CODEC_OK {
                 true -> cl_s,
-                false -> sync_scan_case_successors_for_layout(reader, bytes, keys, sites, remaining_cases - 1u64, state, out)
+                false -> sync_scan_case_successors(reader, bytes, keys, sites, remaining_cases - 1u64, state, out)
             }
         }
     }
 }
 
-machine sync_scan_terminator_for_layout(
+machine sync_scan_terminator(
     bytes: @[u8],
     term_offset: u64,
     term_tag: u8,
@@ -6541,26 +6689,26 @@ machine sync_scan_terminator_for_layout(
                 2u8 -> {
                     let ids_s: u8 = skip_fixed_ids(@mutable r, bytes, 2u64);
                     match ids_s == |codec|::CODEC_OK {
-                        true -> sync_scan_cleanup_actions_for_layout(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_cleanup_actions(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
                         false -> ids_s
                     }
                 },
                 13u8 -> {
                     let edge_s: u8 = |wire|::read_id(@mutable r, bytes).status;
                     match edge_s == |codec|::CODEC_OK {
-                        true -> sync_scan_cleanup_actions_for_layout(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_cleanup_actions(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
                         false -> edge_s
                     }
                 },
-                14u8 -> sync_scan_successor_edge_for_layout(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
+                14u8 -> sync_scan_successor_edge(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
                 15u8 -> {
                     let cond_s: u8 = |wire|::read_id(@mutable r, bytes).status;
                     let t_s: u8 = match cond_s == |codec|::CODEC_OK {
-                        true -> sync_scan_successor_edge_for_layout(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_successor_edge(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
                         false -> cond_s
                     };
                     match t_s == |codec|::CODEC_OK {
-                        true -> sync_scan_successor_edge_for_layout(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_successor_edge(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
                         false -> t_s
                     }
                 },
@@ -6576,7 +6724,7 @@ machine sync_scan_terminator_for_layout(
                             let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, bytes, 36u64);
                             match cnt.status != |codec|::CODEC_OK {
                                 true -> cnt.status,
-                                false -> sync_scan_case_successors_for_layout(@mutable r, bytes, ks, @mutable dummy_sites, cnt.value, state, out)
+                                false -> sync_scan_case_successors(@mutable r, bytes, ks, @mutable dummy_sites, cnt.value, state, out)
                             }
                         }
                     }
@@ -6588,7 +6736,7 @@ machine sync_scan_terminator_for_layout(
                         false -> ids_s
                     };
                     match cl_s == |codec|::CODEC_OK {
-                        true -> sync_scan_cleanup_actions_for_layout(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
+                        true -> sync_scan_cleanup_actions(@mutable r, bytes, ks, @mutable dummy_sites, state, out),
                         false -> cl_s
                     }
                 },
@@ -6620,6 +6768,60 @@ machine sync_scan_terminator_for_layout(
     }
 }
 
+machine sync_has_cleanup_roster(
+    tag: u8
+) -> bool {
+    tag == 2u8 || (tag >= 13u8 && tag <= 16u8) || tag == 18u8
+}
+
+machine sync_nested_call(
+    phase: SyncTerminatorPass
+) -> bool {
+    match phase {
+        SyncTerminatorPass::NestedCall -> true,
+        _ -> false
+    }
+}
+
+machine sync_control_terminator(
+    bytes: @[u8],
+    term_offset: u64,
+    tag: u8,
+    state: @mutable MachineSyncScanState,
+    out: @mutable [u8]
+) -> u8 {
+    state.term_pass = SyncTerminatorPass::CheckCleanup;
+    let status: u8 = match sync_has_cleanup_roster(tag) {
+        true -> sync_scan_terminator(bytes, term_offset, tag, state, out),
+        false -> |codec|::CODEC_OK
+    };
+    transition {
+        status != |codec|::CODEC_OK -> status,
+        sync_nested_call(state.term_pass) -> {
+            sync_write_slice(state, out, ",?");
+            |codec|::CODEC_OK
+        },
+        tag >= 14u8 && tag <= 16u8 -> {
+            match tag {
+                14u8 -> sync_write_slice(state, out, ",j"),
+                15u8 -> sync_write_slice(state, out, ",q"),
+                _ -> sync_write_slice(state, out, ",s")
+            };
+            state.term_pass = SyncTerminatorPass::WriteEdges;
+            sync_scan_terminator(bytes, term_offset, tag, state, out)
+        },
+        _ -> {
+            match {
+                tag == 2u8 || tag == 18u8 -> sync_write_slice(state, out, ",r"),
+                tag == 13u8 -> sync_write_slice(state, out, ",u"),
+                tag == 4u8 -> sync_write_slice(state, out, ",a"),
+                _ -> sync_write_slice(state, out, ",?")
+            };
+            |codec|::CODEC_OK
+        }
+    }
+}
+
 machine sync_observe_terminator(
     bytes: @[u8],
     term_offset: u64,
@@ -6631,8 +6833,9 @@ machine sync_observe_terminator(
         false -> |codec|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             let term_tag: u8 = bytes[term_offset];
-            match term_tag {
-                17u8 -> {
+            match {
+                mode == SYNC_SCAN_CONTROL && term_tag != 17u8 -> sync_control_terminator(bytes, term_offset, term_tag, state, out),
+                term_tag == 17u8 -> {
                     mutable r: |wire|::WireReader = |wire|::WireReader { offset: term_offset + 1u64 };
                     let edge_s: u8 = |wire|::read_id(@mutable r, bytes).status;
                     let boundary: |wire|::ReadU64Result = match edge_s == |codec|::CODEC_OK {
@@ -6642,77 +6845,27 @@ machine sync_observe_terminator(
                     match boundary.status != |codec|::CODEC_OK {
                         true -> boundary.status,
                         false -> {
-                            sync_observe_slot(state, out, mode, boundary.value, true);
-                            sync_observe_row(state, out, mode, 38u8);
+                            sync_observe_boundary(state, out, mode, boundary.value, true);
                             |codec|::CODEC_OK
                         }
                     }
                 },
-                21u8 -> {
+                term_tag == 21u8 -> {
                     sync_observe_row(state, out, mode, 142u8);
                     |codec|::CODEC_OK
                 },
-                2u8 -> {
-                    let s: u8 = match mode == SYNC_SCAN_LAYOUT {
-                        true -> sync_scan_terminator_for_layout(bytes, term_offset, term_tag, state, out),
+                sync_has_cleanup_roster(term_tag) || term_tag == 19u8 -> {
+                    let status: u8 = match mode == SYNC_SCAN_LAYOUT {
+                        true -> {
+                            state.term_pass = SyncTerminatorPass::Layout;
+                            sync_scan_terminator(bytes, term_offset, term_tag, state, out)
+                        },
                         false -> |codec|::CODEC_OK
                     };
                     sync_observe_row(state, out, mode, 0u8);
-                    s
+                    status
                 },
-                13u8 -> {
-                    let s: u8 = match mode == SYNC_SCAN_LAYOUT {
-                        true -> sync_scan_terminator_for_layout(bytes, term_offset, term_tag, state, out),
-                        false -> |codec|::CODEC_OK
-                    };
-                    sync_observe_row(state, out, mode, 0u8);
-                    s
-                },
-                14u8 -> {
-                    let s: u8 = match mode == SYNC_SCAN_LAYOUT {
-                        true -> sync_scan_terminator_for_layout(bytes, term_offset, term_tag, state, out),
-                        false -> |codec|::CODEC_OK
-                    };
-                    sync_observe_row(state, out, mode, 0u8);
-                    s
-                },
-                15u8 -> {
-                    let s: u8 = match mode == SYNC_SCAN_LAYOUT {
-                        true -> sync_scan_terminator_for_layout(bytes, term_offset, term_tag, state, out),
-                        false -> |codec|::CODEC_OK
-                    };
-                    sync_observe_row(state, out, mode, 0u8);
-                    s
-                },
-                16u8 -> {
-                    let s: u8 = match mode == SYNC_SCAN_LAYOUT {
-                        true -> sync_scan_terminator_for_layout(bytes, term_offset, term_tag, state, out),
-                        false -> |codec|::CODEC_OK
-                    };
-                    sync_observe_row(state, out, mode, 0u8);
-                    s
-                },
-                18u8 -> {
-                    let s: u8 = match mode == SYNC_SCAN_LAYOUT {
-                        true -> sync_scan_terminator_for_layout(bytes, term_offset, term_tag, state, out),
-                        false -> |codec|::CODEC_OK
-                    };
-                    sync_observe_row(state, out, mode, 0u8);
-                    s
-                },
-                19u8 -> {
-                    let s: u8 = match mode == SYNC_SCAN_LAYOUT {
-                        true -> sync_scan_terminator_for_layout(bytes, term_offset, term_tag, state, out),
-                        false -> |codec|::CODEC_OK
-                    };
-                    sync_observe_row(state, out, mode, 0u8);
-                    s
-                },
-                4u8 -> {
-                    sync_observe_row(state, out, mode, 0u8);
-                    |codec|::CODEC_OK
-                },
-                20u8 -> {
+                term_tag == 4u8 || term_tag == 20u8 -> {
                     sync_observe_row(state, out, mode, 0u8);
                     |codec|::CODEC_OK
                 },
@@ -6723,7 +6876,7 @@ machine sync_observe_terminator(
 }
 
 // Stream synchronization observations (stats, layout callees, boundary slots, or
-// hex tag map) directly from a validated machine body span `@bytes[start..end]`.
+// hex tag map, or executable control sites) directly from a validated machine body span `@bytes[start..end]`.
 public machine scan_machine_body_sync(
     bytes: @[u8],
     start: u64,
@@ -6792,7 +6945,10 @@ public machine scan_machine_body_sync(
                         false -> {
                             match block_count.value == 0u64 {
                                 true -> {
-                                    sync_observe_row(state, out, mode, 255u8);
+                                    match mode == SYNC_SCAN_CONTROL {
+                                        true -> {},
+                                        false -> sync_observe_row(state, out, mode, 255u8)
+                                    };
                                     match reader.offset == body_bytes.length && state.out_ok {
                                         true -> |codec|::CODEC_OK,
                                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
@@ -6854,27 +7010,33 @@ public machine scan_machine_body_sync(
                     true -> skip_optional_id_flag(r, b),
                     false -> reach_s
                 };
+                mutable scalar_result: |places|::ScalarTypeWire;
                 let res_s: u8 = match cont_s == |codec|::CODEC_OK {
-                    true -> decode_operation_result(r, b, ks, ss),
+                    true -> decode_operation_result(r, b, ks, ss, @mutable scalar_result),
                     false -> cont_s
                 };
+                mutable goals: [|evidence|::GoalLink; 1];
                 let op_tag_offset: u64 = r.offset;
                 let kind_s: u8 = match res_s == |codec|::CODEC_OK {
-                    true -> decode_operation_kind(r, b, ks, ss),
+                    true -> decode_operation_kind(r, b, ks, ss, @mutable goals[..0], scalar_result),
                     false -> res_s
                 };
-                let obs_s: u8 = match kind_s == |codec|::CODEC_OK {
-                    true -> sync_observe_operation(b, op_tag_offset, local_cat, scan_mode, st, dst),
-                    false -> kind_s
-                };
-                let cross: |wire|::ReadOptIdResult = match obs_s == |codec|::CODEC_OK {
+                let cross: |wire|::ReadOptIdResult = match kind_s == |codec|::CODEC_OK {
                     true -> |wire|::read_optional_id(r, b),
-                    false -> |wire|::ReadOptIdResult { status: obs_s, present: false, value: 0u64 }
+                    false -> |wire|::ReadOptIdResult { status: kind_s, present: false, value: 0u64 }
                 };
-                match cross.status != |codec|::CODEC_OK {
-                    true -> cross.status,
+                let obs_s: u8 = match {
+                    cross.status != |codec|::CODEC_OK -> cross.status,
+                    cross.present && scan_mode == SYNC_SCAN_CONTROL -> {
+                        sync_write_slice(st, dst, ",?");
+                        |codec|::CODEC_OK
+                    },
+                    _ -> sync_observe_operation(b, op_tag_offset, local_cat, scan_mode, st, dst)
+                };
+                match obs_s != |codec|::CODEC_OK {
+                    true -> obs_s,
                     false -> {
-                        match cross.present {
+                        match cross.present && scan_mode != SYNC_SCAN_CONTROL {
                             true -> sync_observe_row(st, dst, scan_mode, 121u8),
                             false -> {}
                         };
@@ -6928,29 +7090,38 @@ public machine scan_machine_body_sync(
                                 match op_cnt.status != |codec|::CODEC_OK {
                                     true -> op_cnt.status,
                                     false -> {
+                                        match scan_mode == SYNC_SCAN_CONTROL {
+                                            true -> {
+                                                sync_write_slice(st, dst, "/");
+                                                sync_write_u64(st, dst, blk.value);
+                                            },
+                                            false -> {}
+                                        };
                                         let ops_s: u8 = scan_ops(r, b, ks, ss, op_cnt.value, local_cat, scan_mode, st, dst);
                                         let term_offset: u64 = r.offset;
                                         let term_s: u8 = match ops_s == |codec|::CODEC_OK {
                                             true -> decode_terminator(r, b, ks, ss),
                                             false -> ops_s
                                         };
-                                        let term_obs_s: u8 = match term_s == |codec|::CODEC_OK {
-                                            true -> sync_observe_terminator(b, term_offset, scan_mode, st, dst),
+                                        let asm_offset: u64 = r.offset;
+                                        let asm_s: u8 = match term_s == |codec|::CODEC_OK {
+                                            true -> decode_optional_assembly_exit(r, b),
                                             false -> term_s
                                         };
-                                        let asm_offset: u64 = r.offset;
-                                        let asm_s: u8 = match term_obs_s == |codec|::CODEC_OK {
-                                            true -> decode_optional_assembly_exit(r, b),
-                                            false -> term_obs_s
-                                        };
-                                        match asm_s != |codec|::CODEC_OK {
-                                            true -> asm_s,
-                                            false -> {
-                                                match asm_offset < b.length && b[asm_offset] != 0u8 {
+                                        let has_assembly_exit: bool = asm_offset < b.length && b[asm_offset] != 0u8;
+                                        match {
+                                            asm_s != |codec|::CODEC_OK -> asm_s,
+                                            has_assembly_exit && scan_mode == SYNC_SCAN_CONTROL -> {
+                                                sync_write_slice(st, dst, ",?");
+                                                |codec|::CODEC_OK
+                                            },
+                                            _ -> {
+                                                let obs: u8 = sync_observe_terminator(b, term_offset, scan_mode, st, dst);
+                                                match has_assembly_exit {
                                                     true -> sync_observe_row(st, dst, scan_mode, 142u8),
                                                     false -> {}
                                                 };
-                                                |codec|::CODEC_OK
+                                                obs
                                             }
                                         }
                                     }

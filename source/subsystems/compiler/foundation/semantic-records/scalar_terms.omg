@@ -5,6 +5,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/scalar_terms/`
 // (`scalar_terms.rs`, `value_queries.rs`, `validation/validation.rs`).
 
+use numerics/arithmetic.omg;
 use numerics/integer_carrier.omg;
 use semantic-records/scalars.omg;
 use semantic-records/integer_types.omg;
@@ -124,6 +125,8 @@ public const MAX_FULL_SCALAR_NODES: u64 = 32u64;
 public const MAX_FULL_SCALAR_PROJECTIONS: u64 = 32u64;
 public const MAX_FULL_SCALAR_PATH_SEGMENTS: u64 = 32u64;
 public const MAX_FULL_SCALAR_ARGUMENTS: u64 = 32u64;
+// Enough shared storage for two maximum-width fixed operands.
+public const MAX_FULL_SCALAR_LIMBS: u64 = 128u64;
 public const MAX_MATH_NODES: u64 = 32u64;
 public const MAX_INLINE_PATH_SEGMENTS: u64 = 8u64;
 
@@ -177,16 +180,12 @@ public data FullScalarNode [copy] {
     float_format: u8;
     byte_predicate: u8;
     wide_is_negative: bool;
-    wide_fits_compact: bool;
-    wide_admitted: bool;
     left_node: u16;
     right_node: u16;
     child_start: u16;
     child_len: u16;
     identifier: u64;
     float_bits: u64;
-    wide_low_bits: u64;
-    wide_high_bits: u64;
     integer_value: |integer_types|::IntegerVal;
     primary_int_type: |integer_types|::IntegerType;
     secondary_int_type: |integer_types|::IntegerType;
@@ -202,6 +201,8 @@ public data FullScalarArena {
     path_segment_len: u64;
     arguments: [u16; 32];
     argument_len: u64;
+    limbs: [u64; 128];
+    limb_len: u64;
 }
 
 public data ScalarBuildResult [copy] {
@@ -220,9 +221,22 @@ public data ScalarOptTypedInt [copy] {
     value: |integer_types|::IntegerVal;
 }
 
+public data EvaluatedMagnitude [copy] {
+    negative: bool;
+    start: u16;
+    length: u16;
+}
+
+// One compact word per node, one arena of input limbs and another
+// arena for wide intermediates. Ranges are local to one evaluation.
+public const MAX_EVALUATED_LIMBS: u64 = 288u64;
+
 public data FullScalarEvalTable {
     integers: [ScalarOptTypedInt; 32];
     booleans: [ScalarOptBool; 32];
+    magnitudes: [EvaluatedMagnitude; 32];
+    limbs: [u64; 288];
+    limb_len: u64;
 }
 
 public data RemainderOperandsResult [copy] {
@@ -652,16 +666,12 @@ public machine zero_scalar_node(
         float_format: 0u8,
         byte_predicate: 0u8,
         wide_is_negative: false,
-        wide_fits_compact: false,
-        wide_admitted: false,
         left_node: 0u16,
         right_node: 0u16,
         child_start: 0u16,
         child_len: 0u16,
         identifier: 0u64,
         float_bits: 0u64,
-        wide_low_bits: 0u64,
-        wide_high_bits: 0u64,
         integer_value: |integer_types|::int_val_u(0u64),
         primary_int_type: |integer_types|::int_type_width_binder(),
         secondary_int_type: |integer_types|::int_type_width_binder(),
@@ -926,6 +936,57 @@ machine integer_type_has_width(
     !|integer_types|::int_type_is_unbounded(integer_type)
 }
 
+// Rust's IeeeFloatValue encodes the width in Binary32(u32) or Binary64(u64).
+// A flat node must enforce the same range before its bits can identify a value.
+machine validate_float_representation(
+    node: @FullScalarNode,
+    format: u8
+) -> u8 {
+    transition {
+        format == |scalars|::IEEE_FMT_BINARY64 -> SCALAR_OK,
+        format != |scalars|::IEEE_FMT_BINARY32 -> SCALAR_ERR_INVALID_KIND,
+        node.kind == SCALAR_KIND_IEEE_FLOAT_LITERAL && node.float_bits > 0xffffffffu64 -> SCALAR_ERR_LITERAL_OUTSIDE_TYPE,
+        _ -> SCALAR_OK
+    }
+}
+
+machine validate_float_bits_operand(
+    operand: @FullScalarNode,
+    format: u8
+) -> u8 {
+    match scalar_type_equals(full_scalar_node_type(operand), scalar_type_ieee_float(format)) {
+        true -> validate_float_representation(operand, format),
+        false -> SCALAR_ERR_MISMATCHED_SCALAR_TYPES
+    }
+}
+
+// Wide literals use child_start and child_len as a range in the limb
+// table. An empty range cannot denote a wide integer.
+public machine wide_magnitude(
+    arena: @FullScalarArena,
+    limb_start: u16,
+    limb_count: u16
+) -> @[u64] {
+    let start: u64 = limb_start as u64;
+    let count: u64 = limb_count as u64;
+    let end: u64 = start + count;
+    match start <= end && end <= arena.limb_len && arena.limb_len <= MAX_FULL_SCALAR_LIMBS && end <= MAX_FULL_SCALAR_LIMBS {
+        true -> @arena.limbs[start..end],
+        false -> @arena.limbs[0u64..0u64]
+    }
+}
+
+machine valid_wide_literal(
+    arena: @FullScalarArena,
+    node: @FullScalarNode
+) -> bool {
+    node.kind == SCALAR_KIND_WIDE_INTEGER && |integer_types|::int_type_admits_wide(
+        node.primary_int_type,
+        node.wide_is_negative,
+        wide_magnitude(arena, node.child_start, node.child_len)
+    )
+}
+
 public machine validate_full_scalar_node(
     arena: @FullScalarArena,
     node_index: u64
@@ -933,9 +994,16 @@ public machine validate_full_scalar_node(
     requires node_index < MAX_FULL_SCALAR_NODES
 {
     let result_type: |scalars|::ScalarTypeDesc = full_scalar_node_type(@arena.nodes[node_index]);
-    match result_type.kind == |scalars|::SCALAR_TYPE_CALLABLE {
-        true -> SCALAR_ERR_OPAQUE_CALLABLE,
-        false -> dispatch_kind(arena, node_index)
+    transition {
+        result_type.kind == |scalars|::SCALAR_TYPE_CALLABLE -> SCALAR_ERR_OPAQUE_CALLABLE,
+        result_type.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT -> {
+            let status: u8 = validate_float_representation(@arena.nodes[node_index], result_type.float_format);
+            match status == SCALAR_OK {
+                true -> dispatch_kind(arena, node_index),
+                false -> status
+            }
+        },
+        _ -> dispatch_kind(arena, node_index)
     }
 
     machine dispatch_kind(
@@ -1385,7 +1453,7 @@ public machine validate_full_scalar_node(
     ) -> u8
         requires node_index < MAX_FULL_SCALAR_NODES
     {
-        match arena.nodes[node_index].wide_admitted && !arena.nodes[node_index].wide_fits_compact {
+        match valid_wide_literal(arena, @arena.nodes[node_index]) {
             true -> SCALAR_OK,
             false -> SCALAR_ERR_INVALID_WIDE_LITERAL
         }
@@ -1400,11 +1468,7 @@ public machine validate_full_scalar_node(
     {
         match left_index < node_index {
             false -> SCALAR_ERR_OUT_OF_BOUNDS,
-            true ->
-                match scalar_type_equals(full_scalar_node_type(@arena.nodes[left_index]), scalar_type_ieee_float(arena.nodes[node_index].float_format)) {
-                    true -> SCALAR_OK,
-                    false -> SCALAR_ERR_MISMATCHED_SCALAR_TYPES
-                }
+            true -> validate_float_bits_operand(@arena.nodes[left_index], arena.nodes[node_index].float_format)
         }
     }
 }
@@ -1487,6 +1551,76 @@ public machine scalar_push_integer(
     scalar_arena_push_checked(arena, node)
 }
 
+public machine scalar_push_wide_integer(
+    arena: @mutable FullScalarArena,
+    carrier: |integer_types|::IntegerType,
+    negative: bool,
+    limbs: @[u64]
+) -> ScalarBuildResult {
+    let slot: u64 = arena.node_len;
+    match slot >= MAX_FULL_SCALAR_NODES {
+        true -> ScalarBuildResult { status: SCALAR_ERR_CAPACITY, node_index: 0u16 },
+        false -> {
+            let status: u8 = store_wide_literal(arena, slot, carrier, negative, limbs);
+            match status == SCALAR_OK {
+                true -> {
+                    arena.node_len = slot + 1u64;
+                    ScalarBuildResult { status: status, node_index: slot as u16 }
+                },
+                false -> ScalarBuildResult { status: status, node_index: 0u16 }
+            }
+        }
+    }
+}
+
+// Construction and normalization publish the same checked representation.
+// No arena state changes until the range and the value are both admitted.
+machine store_wide_literal(
+    arena: @mutable FullScalarArena,
+    slot: u64,
+    carrier: |integer_types|::IntegerType,
+    negative: bool,
+    limbs: @[u64]
+) -> u8
+    requires slot < MAX_FULL_SCALAR_NODES
+{
+    let start: u64 = arena.limb_len;
+    transition {
+        start > MAX_FULL_SCALAR_LIMBS || limbs.length > MAX_FULL_SCALAR_LIMBS - start -> SCALAR_ERR_CAPACITY,
+        !|integer_types|::int_type_admits_wide(carrier, negative, limbs) -> SCALAR_ERR_INVALID_WIDE_LITERAL,
+        _ -> {
+            let end: u64 = start + limbs.length;
+            copy_limbs(@mutable arena.limbs[start..end], limbs, 0u64);
+            arena.limb_len = end;
+            mutable node: FullScalarNode = zero_scalar_node();
+            node.kind = SCALAR_KIND_WIDE_INTEGER;
+            node.primary_int_type = carrier;
+            node.wide_is_negative = negative;
+            node.child_start = start as u16;
+            node.child_len = limbs.length as u16;
+            arena.nodes[slot] = node;
+            SCALAR_OK
+        }
+    }
+}
+
+machine copy_limbs(
+    destination: @mutable [u64],
+    source: @[u64],
+    position: u64
+)
+    requires position <= source.length && source.length <= destination.length
+    terminates by source.length - position
+{
+    match position < source.length {
+        false -> {},
+        true -> {
+            destination[position] = source[position];
+            copy_limbs(destination, source, position + 1u64)
+        }
+    }
+}
+
 public machine scalar_push_value(
     arena: @mutable FullScalarArena,
     value_id: u64,
@@ -1532,26 +1666,20 @@ public machine scalar_push_ieee_float_bits(
     ) -> ScalarBuildResult
         requires operand_index < MAX_FULL_SCALAR_NODES
     {
-        let expected: |scalars|::ScalarTypeDesc = scalar_type_ieee_float(format);
-        match scalar_type_equals(full_scalar_node_type(@arena.nodes[operand_index]), expected) {
-            false -> ScalarBuildResult { status: SCALAR_ERR_MISMATCHED_SCALAR_TYPES, node_index: 0u16 },
-            true ->
-                match arena.nodes[operand_index].kind == SCALAR_KIND_IEEE_FLOAT_LITERAL {
-                    true -> {
-                        let bits_value: u64 = match format == |scalars|::IEEE_FMT_BINARY32 {
-                            true -> arena.nodes[operand_index].float_bits & 4294967295u64,
-                            false -> arena.nodes[operand_index].float_bits
-                        };
-                        scalar_push_integer(arena, ieee_float_bits_type(format), |integer_types|::int_val_u(bits_value))
-                    },
-                    false -> {
-                        mutable node: FullScalarNode = zero_scalar_node();
-                        node.kind = SCALAR_KIND_IEEE_FLOAT_BITS;
-                        node.float_format = format;
-                        node.left_node = operand_node;
-                        scalar_arena_push_checked(arena, node)
-                    }
-                }
+        let status: u8 = validate_float_bits_operand(@arena.nodes[operand_index], format);
+        transition {
+            status != SCALAR_OK -> ScalarBuildResult { status: status, node_index: 0u16 },
+            arena.nodes[operand_index].kind == SCALAR_KIND_IEEE_FLOAT_LITERAL -> {
+                let bits: u64 = arena.nodes[operand_index].float_bits;
+                scalar_push_integer(arena, ieee_float_bits_type(format), |integer_types|::int_val_u(bits))
+            },
+            _ -> {
+                mutable node: FullScalarNode = zero_scalar_node();
+                node.kind = SCALAR_KIND_IEEE_FLOAT_BITS;
+                node.float_format = format;
+                node.left_node = operand_node;
+                scalar_arena_push_checked(arena, node)
+            }
         }
     }
 }
@@ -1843,6 +1971,38 @@ public machine scalar_policy_div_rem(
 // Single-pass bottom-up O(N) closed-term evaluator (`value_queries.rs` 1:1)
 // ---------------------------------------------------------------------------
 
+machine evaluated_limbs(
+    output: @FullScalarEvalTable,
+    node_index: u64
+) -> @[u64]
+    requires node_index < MAX_FULL_SCALAR_NODES
+{
+    let start: u64 = output.magnitudes[node_index].start as u64;
+    let length: u64 = output.magnitudes[node_index].length as u64;
+    let end: u64 = start + length;
+    match start <= end && end <= output.limb_len && end <= MAX_EVALUATED_LIMBS {
+        true -> @output.limbs[start..end],
+        false -> @output.limbs[0u64..0u64]
+    }
+}
+
+public machine normalize_wide_result(
+    arena: @mutable FullScalarArena,
+    output: @FullScalarEvalTable,
+    node_index: u64
+) -> bool
+    requires node_index < MAX_FULL_SCALAR_NODES
+{
+    let magnitude: EvaluatedMagnitude = output.magnitudes[node_index];
+    transition {
+        magnitude.length == 0u16 || output.integers[node_index].some || arena.nodes[node_index].kind == SCALAR_KIND_WIDE_INTEGER -> false,
+        _ -> {
+            let carrier: |integer_types|::OptIntegerType = scalar_type_as_integer(full_scalar_node_type(@arena.nodes[node_index]));
+            carrier.some && store_wide_literal(arena, node_index, carrier.value, magnitude.negative, evaluated_limbs(output, node_index)) == SCALAR_OK
+        }
+    }
+}
+
 public machine eval_full_scalar_arena(
     arena: @FullScalarArena,
     output: @mutable FullScalarEvalTable
@@ -1850,6 +2010,14 @@ public machine eval_full_scalar_arena(
     let limit: u64 = match arena.node_len <= MAX_FULL_SCALAR_NODES {
         true -> arena.node_len,
         false -> MAX_FULL_SCALAR_NODES
+    };
+    // Reserve disjoint slots for compact values, the source limb pool
+    // and computed results. Reusing the table clears every visited range.
+    output.limb_len = MAX_FULL_SCALAR_NODES + MAX_FULL_SCALAR_LIMBS;
+    let count: u64 = arena.limb_len;
+    match count <= MAX_FULL_SCALAR_LIMBS {
+        true -> copy_limbs(@mutable output.limbs[MAX_FULL_SCALAR_NODES..(MAX_FULL_SCALAR_NODES + MAX_FULL_SCALAR_LIMBS)], @arena.limbs[0u64..count], 0u64),
+        false -> {}
     };
     scan(arena, output, 0u64, limit)
 
@@ -1880,11 +2048,270 @@ public machine eval_full_scalar_arena(
             false -> done(),
             true -> {
                 output.integers[node_index] = eval_int_at(arena, output, node_index);
+                record_integer(arena, output, node_index);
                 output.booleans[node_index] = eval_bool_at(arena, output, node_index);
                 scan(arena, output, node_index + 1u64, limit)
             }
         }
         machine done() {
+        }
+    }
+
+    machine record_integer(
+        arena: @FullScalarArena,
+        output: @mutable FullScalarEvalTable,
+        node_index: u64
+    )
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let compact: ScalarOptTypedInt = output.integers[node_index];
+        let kind: u8 = arena.nodes[node_index].kind;
+        output.magnitudes[node_index] = EvaluatedMagnitude { negative: false, start: 0u16, length: 0u16 };
+        transition {
+            compact.some && |integer_types|::int_type_admits_val(compact.integer_type, compact.value) -> record_compact(output, node_index, compact.value),
+            kind == SCALAR_KIND_WIDE_INTEGER && (arena.nodes[node_index].child_start as u64) < MAX_FULL_SCALAR_LIMBS && valid_wide_literal(arena, @arena.nodes[node_index]) -> {
+                let start: u64 = MAX_FULL_SCALAR_NODES + arena.nodes[node_index].child_start as u64;
+                output.magnitudes[node_index] = EvaluatedMagnitude {
+                    negative: arena.nodes[node_index].wide_is_negative,
+                    start: start as u16,
+                    length: arena.nodes[node_index].child_len
+                };
+            },
+            kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST -> record_conversion(arena, output, node_index),
+            full_scalar_is_shift_kind(kind) || kind == SCALAR_KIND_INTEGER_BITWISE_AND || kind == SCALAR_KIND_INTEGER_BITWISE_OR || kind == SCALAR_KIND_INTEGER_BITWISE_XOR || kind == SCALAR_KIND_INTEGER_BITWISE_NOT ->
+                eval_wide_word(arena, output, node_index),
+            ((kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_SATURATING_REMAINDER) || (kind >= SCALAR_KIND_WRAPPING_ADD && kind <= SCALAR_KIND_SATURATING_MULTIPLY)) && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
+                eval_wide_arithmetic(arena, output, node_index),
+            _ -> {}
+        }
+    }
+
+    // Casts and widening preserve the mathematical value. A checked
+    // conversion can reuse the operand's range even when the target
+    // needs a different compact representation.
+    machine record_conversion(
+        arena: @FullScalarArena,
+        output: @mutable FullScalarEvalTable,
+        node_index: u64
+    )
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let operand: u64 = arena.nodes[node_index].left_node as u64;
+        match operand < node_index && validate_full_scalar_node(arena, node_index) == SCALAR_OK {
+            false -> {},
+            true -> {
+                let target: |integer_types|::IntegerType = arena.nodes[node_index].secondary_int_type;
+                let magnitude: EvaluatedMagnitude = output.magnitudes[operand];
+                let compact: |integer_types|::OptIntegerVal = |integer_types|::compact_from_magnitude(
+                    target,
+                    magnitude.negative,
+                    evaluated_limbs(output, operand)
+                );
+                transition {
+                    compact.some -> {
+                        output.integers[node_index] = ScalarOptTypedInt { some: true, integer_type: target, value: compact.value };
+                        output.magnitudes[node_index] = magnitude;
+                    },
+                    |integer_types|::int_type_admits_wide(target, magnitude.negative, evaluated_limbs(output, operand)) -> {
+                        output.magnitudes[node_index] = magnitude;
+                    },
+                    _ -> {}
+                }
+            }
+        }
+    }
+
+    machine record_compact(
+        output: @mutable FullScalarEvalTable,
+        node_index: u64,
+        value: |integer_types|::IntegerVal
+    )
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        output.limbs[node_index] = |integer_types|::absolute_value(value);
+        output.magnitudes[node_index] = EvaluatedMagnitude {
+            negative: value.is_signed && value.signed_val < 0i64,
+            start: node_index as u16,
+            length: 1u16
+        };
+    }
+
+    machine eval_wide_word(
+        arena: @FullScalarArena,
+        output: @mutable FullScalarEvalTable,
+        node_index: u64
+    )
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        match validate_full_scalar_node(arena, node_index) == SCALAR_OK {
+            false -> {},
+            true -> {
+                mutable limbs: [u64; 128];
+                let result: |integer_types|::MagnitudeResult = word_result(@arena.nodes[node_index], output, node_index, @mutable limbs[..]);
+                match result.length > 0u64 && result.length <= MAX_FULL_SCALAR_LIMBS {
+                    false -> {},
+                    true -> record_integer_result(output, node_index, arena.nodes[node_index].primary_int_type, result.negative, @limbs[0u64..result.length])
+                }
+            }
+        }
+    }
+
+    machine word_result(
+        node: @FullScalarNode,
+        output: @FullScalarEvalTable,
+        node_index: u64,
+        limbs: @mutable [u64]
+    ) -> |integer_types|::MagnitudeResult
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let left: u64 = node.left_node as u64;
+        let right: u64 = node.right_node as u64;
+        let unary: bool = node.kind == SCALAR_KIND_INTEGER_BITWISE_NOT;
+        transition {
+            left >= node_index || (!unary && right >= node_index) -> |integer_types|::MagnitudeResult { negative: false, length: 0u64 },
+            _ -> {
+                let left_negative: bool = output.magnitudes[left].negative;
+                let left_limbs: @[u64] = evaluated_limbs(output, left);
+                let right_negative: bool = !unary && right < node_index && output.magnitudes[right].negative;
+                let right_limbs: @[u64] = match !unary && right < node_index {
+                    true -> evaluated_limbs(output, right),
+                    false -> @output.limbs[0u64..0u64]
+                };
+                match full_scalar_is_shift_kind(node.kind) {
+                    true ->
+                        |integer_types|::shift_signed_magnitude(
+                            node.primary_int_type,
+                            node.kind == SCALAR_KIND_EXACT_SHIFT_LEFT || node.kind == SCALAR_KIND_WRAPPING_SHIFT_LEFT,
+                            node.kind == SCALAR_KIND_WRAPPING_SHIFT_LEFT || node.kind == SCALAR_KIND_WRAPPING_SHIFT_RIGHT,
+                            left_negative,
+                            left_limbs,
+                            right_negative,
+                            right_limbs,
+                            limbs
+                        ),
+                    false ->
+                        |integer_types|::bitwise_signed_magnitudes(
+                            node.primary_int_type,
+                            bitwise_operation(node.kind),
+                            left_negative,
+                            left_limbs,
+                            right_negative,
+                            right_limbs,
+                            limbs
+                        )
+                }
+            }
+        }
+    }
+
+    machine bitwise_operation(
+        kind: u8
+    ) -> u8 {
+        transition {
+            kind == SCALAR_KIND_INTEGER_BITWISE_AND -> |integer_types|::BITWISE_AND,
+            kind == SCALAR_KIND_INTEGER_BITWISE_OR -> |integer_types|::BITWISE_OR,
+            kind == SCALAR_KIND_INTEGER_BITWISE_XOR -> |integer_types|::BITWISE_XOR,
+            _ -> |integer_types|::BITWISE_NOT
+        }
+    }
+
+    machine arithmetic_policy(
+        kind: u8
+    ) -> u8 {
+        transition {
+            kind == SCALAR_KIND_WRAPPING_DIVIDE || kind == SCALAR_KIND_WRAPPING_REMAINDER || kind == SCALAR_KIND_WRAPPING_ADD || kind == SCALAR_KIND_WRAPPING_SUBTRACT || kind == SCALAR_KIND_WRAPPING_MULTIPLY ->
+                |arithmetic|::ARITH_WRAPPING,
+            kind == SCALAR_KIND_SATURATING_DIVIDE || kind == SCALAR_KIND_SATURATING_REMAINDER || kind == SCALAR_KIND_SATURATING_ADD || kind == SCALAR_KIND_SATURATING_SUBTRACT || kind == SCALAR_KIND_SATURATING_MULTIPLY ->
+                |arithmetic|::ARITH_SATURATING,
+            _ -> |arithmetic|::ARITH_EXACT
+        }
+    }
+
+    machine eval_wide_arithmetic(
+        arena: @FullScalarArena,
+        output: @mutable FullScalarEvalTable,
+        node_index: u64
+    )
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let left: u64 = arena.nodes[node_index].left_node as u64;
+        let right: u64 = arena.nodes[node_index].right_node as u64;
+        match left < node_index && right < node_index {
+            false -> {},
+            true -> {
+                let kind: u8 = arena.nodes[node_index].kind;
+                let left_negative: bool = output.magnitudes[left].negative;
+                let right_negative: bool = output.magnitudes[right].negative;
+                let left_limbs: @[u64] = evaluated_limbs(output, left);
+                let right_limbs: @[u64] = evaluated_limbs(output, right);
+                mutable limbs: [u64; 128];
+                let raw: |integer_types|::MagnitudeResult = match kind >= SCALAR_KIND_EXACT_DIVIDE && kind <= SCALAR_KIND_SATURATING_REMAINDER {
+                    true -> {
+                        mutable scratch: [u64; 128];
+                        |integer_types|::divide_signed_magnitudes(
+                            arena.nodes[node_index].primary_int_type,
+                            arithmetic_policy(kind),
+                            left_negative,
+                            left_limbs,
+                            right_negative,
+                            right_limbs,
+                            kind == SCALAR_KIND_EXACT_REMAINDER || kind == SCALAR_KIND_WRAPPING_REMAINDER || kind == SCALAR_KIND_SATURATING_REMAINDER,
+                            @mutable limbs[..],
+                            @mutable scratch[..]
+                        )
+                    },
+                    false ->
+                        match kind == SCALAR_KIND_EXACT_MULTIPLY || kind == SCALAR_KIND_WRAPPING_MULTIPLY || kind == SCALAR_KIND_SATURATING_MULTIPLY {
+                            true -> |integer_types|::multiply_signed_magnitudes(left_negative, left_limbs, right_negative, right_limbs, @mutable limbs[..]),
+                            false ->
+                                |integer_types|::add_signed_magnitudes(
+                                    left_negative,
+                                    left_limbs,
+                                    right_negative != (kind == SCALAR_KIND_EXACT_SUBTRACT || kind == SCALAR_KIND_WRAPPING_SUBTRACT || kind == SCALAR_KIND_SATURATING_SUBTRACT),
+                                    right_limbs,
+                                    @mutable limbs[..]
+                                )
+                        }
+                };
+                let result: |integer_types|::MagnitudeResult = match kind >= SCALAR_KIND_WRAPPING_ADD {
+                    true -> |integer_types|::apply_magnitude_policy(arena.nodes[node_index].primary_int_type, arithmetic_policy(kind), raw, @mutable limbs[..]),
+                    false -> raw
+                };
+                match result.length > 0u64 && result.length <= MAX_FULL_SCALAR_LIMBS {
+                    false -> {},
+                    true -> record_integer_result(output, node_index, arena.nodes[node_index].primary_int_type, result.negative, @limbs[0u64..result.length])
+                }
+            }
+        }
+    }
+
+    machine record_integer_result(
+        output: @mutable FullScalarEvalTable,
+        node_index: u64,
+        carrier: |integer_types|::IntegerType,
+        negative: bool,
+        limbs: @[u64]
+    )
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let compact: |integer_types|::OptIntegerVal = |integer_types|::compact_from_magnitude(carrier, negative, limbs);
+        let start: u64 = output.limb_len;
+        transition {
+            compact.some -> {
+                output.integers[node_index] = ScalarOptTypedInt { some: true, integer_type: carrier, value: compact.value };
+                record_compact(output, node_index, compact.value)
+            },
+            start <= MAX_EVALUATED_LIMBS && limbs.length <= MAX_EVALUATED_LIMBS - start && |integer_types|::int_type_admits_wide(carrier, negative, limbs) -> {
+                let end: u64 = start + limbs.length;
+                copy_limbs(@mutable output.limbs[start..end], limbs, 0u64);
+                output.limb_len = end;
+                output.magnitudes[node_index] = EvaluatedMagnitude {
+                    negative: negative,
+                    start: start as u16,
+                    length: limbs.length as u16
+                };
+            },
+            _ -> {}
         }
     }
 
@@ -1896,35 +2323,47 @@ public machine eval_full_scalar_arena(
         requires node_index < MAX_FULL_SCALAR_NODES
     {
         let kind: u8 = arena.nodes[node_index].kind;
-        match kind == SCALAR_KIND_INTEGER {
-            true -> ScalarOptTypedInt {
+        transition {
+            kind == SCALAR_KIND_INTEGER ->
+                ScalarOptTypedInt {
                     some: true,
                     integer_type: arena.nodes[node_index].primary_int_type,
                     value: arena.nodes[node_index].integer_value
                 },
-            false ->
-                match kind == SCALAR_KIND_INTEGER_BITWISE_NOT || kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST {
-                    true -> eval_unary_int(arena, output, node_index, kind),
-                    false ->
-                        match full_scalar_is_shift_kind(kind) {
-                            true -> eval_shift_int(arena, output, node_index, kind),
-                            false ->
-                                match kind == SCALAR_KIND_INTEGER_BITWISE_AND || (kind >= SCALAR_KIND_INTEGER_BITWISE_OR && kind <= SCALAR_KIND_INTEGER_BITWISE_XOR)
-                                        || (kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_SATURATING_REMAINDER) || (kind >= SCALAR_KIND_WRAPPING_ADD
-                                        && kind <= SCALAR_KIND_SATURATING_MULTIPLY) {
-                                    true -> eval_binary_int(arena, output, node_index, kind),
-                                    false -> none_typed_int()
-                                }
-                        }
+            kind == SCALAR_KIND_IEEE_FLOAT_BITS -> eval_float_bits(arena, node_index),
+            kind == SCALAR_KIND_INTEGER_BITWISE_NOT -> eval_bitwise_not(arena, output, node_index),
+            full_scalar_is_shift_kind(kind) -> eval_shift_int(arena, output, node_index, kind),
+            kind > SCALAR_KIND_INTEGER_LESS_OR_EQUAL && full_scalar_is_binary_kind(kind) -> eval_binary_int(arena, output, node_index, kind),
+            _ -> none_typed_int()
+        }
+    }
+
+    // Publish the projection before visiting expressions that consume it.
+    machine eval_float_bits(
+        arena: @FullScalarArena,
+        node_index: u64
+    ) -> ScalarOptTypedInt
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let operand_index: u64 = arena.nodes[node_index].left_node as u64;
+        let format: u8 = arena.nodes[node_index].float_format;
+        transition {
+            operand_index >= node_index -> none_typed_int(),
+            arena.nodes[operand_index].kind != SCALAR_KIND_IEEE_FLOAT_LITERAL -> none_typed_int(),
+            validate_float_bits_operand(@arena.nodes[operand_index], format) != SCALAR_OK -> none_typed_int(),
+            _ ->
+                ScalarOptTypedInt {
+                    some: true,
+                    integer_type: ieee_float_bits_type(format),
+                    value: |integer_types|::int_val_u(arena.nodes[operand_index].float_bits)
                 }
         }
     }
 
-    machine eval_unary_int(
+    machine eval_bitwise_not(
         arena: @FullScalarArena,
         output: @mutable FullScalarEvalTable,
-        node_index: u64,
-        kind: u8
+        node_index: u64
     ) -> ScalarOptTypedInt
         requires node_index < MAX_FULL_SCALAR_NODES
     {
@@ -1934,21 +2373,12 @@ public machine eval_full_scalar_arena(
             true -> {
                 let operand_val: ScalarOptTypedInt = output.integers[operand_index];
                 let source_type: |integer_types|::IntegerType = arena.nodes[node_index].primary_int_type;
-                let target_type: |integer_types|::IntegerType = arena.nodes[node_index].secondary_int_type;
                 match operand_val.some && |integer_types|::int_type_eq(operand_val.integer_type, source_type) {
                     false -> none_typed_int(),
                     true -> {
-                        let computed: |integer_types|::OptIntegerVal = match kind {
-                            16u8 -> |integer_types|::int_type_bitwise_not(source_type, operand_val.value),
-                            17u8 -> |integer_types|::int_type_widen_val(source_type, target_type, operand_val.value),
-                            _ -> |integer_types|::int_type_exact_cast_val(source_type, target_type, operand_val.value)
-                        };
-                        let result_type: |integer_types|::IntegerType = match kind == SCALAR_KIND_INTEGER_BITWISE_NOT {
-                            true -> source_type,
-                            false -> target_type
-                        };
+                        let computed: |integer_types|::OptIntegerVal = |integer_types|::int_type_bitwise_not(source_type, operand_val.value);
                         match computed.some {
-                            true -> ScalarOptTypedInt { some: true, integer_type: result_type, value: computed.value },
+                            true -> ScalarOptTypedInt { some: true, integer_type: source_type, value: computed.value },
                             false -> none_typed_int()
                         }
                     }
@@ -2051,7 +2481,7 @@ public machine eval_full_scalar_arena(
             true -> |integer_types|::int_type_admits_exact_add_operands(result_type, lhs.integer_type, rhs.integer_type),
             false -> |integer_types|::int_type_admits_exact_subtract_operands(result_type, lhs.integer_type, rhs.integer_type)
         };
-        match admitted {
+        match admitted && |integer_types|::int_type_admits_val(lhs.integer_type, lhs.value) && |integer_types|::int_type_admits_val(rhs.integer_type, rhs.value) {
             false -> none_typed_int(),
             true -> {
                 let computed: |integer_types|::OptIntegerVal = match kind == SCALAR_KIND_EXACT_ADD {
@@ -2147,22 +2577,43 @@ public machine eval_full_scalar_arena(
             true -> {
                 let lhs: ScalarOptTypedInt = output.integers[left_index];
                 let rhs: ScalarOptTypedInt = output.integers[right_index];
-                match lhs.some && rhs.some && |integer_types|::int_type_eq(lhs.integer_type, arena.nodes[node_index].primary_int_type) {
-                    false -> none_bool(),
-                    true -> {
-                        let cmp: u8 = |integer_types|::int_type_compare_with(lhs.integer_type, lhs.value, rhs.integer_type, rhs.value);
-                        match cmp == |integer_types|::INT_CMP_INVALID {
-                            true -> none_bool(),
-                            false ->
-                                match kind {
-                                    12u8 -> ScalarOptBool { some: true, value: cmp == |integer_types|::INT_CMP_EQ },
-                                    13u8 -> ScalarOptBool { some: true, value: cmp == |integer_types|::INT_CMP_LT },
-                                    _ -> ScalarOptBool { some: true, value: cmp != |integer_types|::INT_CMP_GT }
-                                }
-                        }
-                    }
+                let carrier: |integer_types|::IntegerType = arena.nodes[node_index].primary_int_type;
+                let order: u8 = match lhs.some && rhs.some {
+                    true ->
+                        match |integer_types|::int_type_eq(lhs.integer_type, carrier) {
+                            true -> |integer_types|::int_type_compare_with(lhs.integer_type, lhs.value, rhs.integer_type, rhs.value),
+                            false -> |integer_types|::INT_CMP_INVALID
+                        },
+                    false -> compare_wide_operands(arena, output, carrier, left_index, right_index)
+                };
+                transition {
+                    order == |integer_types|::INT_CMP_INVALID -> none_bool(),
+                    kind == SCALAR_KIND_INTEGER_EQUAL -> ScalarOptBool { some: true, value: order == |integer_types|::INT_CMP_EQ },
+                    kind == SCALAR_KIND_INTEGER_LESS_THAN -> ScalarOptBool { some: true, value: order == |integer_types|::INT_CMP_LT },
+                    _ -> ScalarOptBool { some: true, value: order != |integer_types|::INT_CMP_GT }
                 }
             }
+        }
+    }
+
+    machine compare_wide_operands(
+        arena: @FullScalarArena,
+        output: @FullScalarEvalTable,
+        carrier: |integer_types|::IntegerType,
+        left: u64,
+        right: u64
+    ) -> u8
+        requires left < MAX_FULL_SCALAR_NODES && right < MAX_FULL_SCALAR_NODES
+    {
+        match integer_comparison_operands_match(carrier, full_scalar_node_type(@arena.nodes[left]), full_scalar_node_type(@arena.nodes[right])) {
+            false -> |integer_types|::INT_CMP_INVALID,
+            true ->
+                |integer_types|::compare_signed_magnitudes(
+                    output.magnitudes[left].negative,
+                    evaluated_limbs(output, left),
+                    output.magnitudes[right].negative,
+                    evaluated_limbs(output, right)
+                )
         }
     }
 }

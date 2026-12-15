@@ -247,7 +247,7 @@ public machine test_atomic_call_selection_ordering_lattice_and_publish()
     require_true(pub_conflict.status == 2u8);
 }
 
-public machine test_domain_progress_profile_cleanup_type_alias_and_conformance_items()
+public machine test_domain_progress_profile_cleanup_and_type_alias_items()
     satisfies Stage03ItemsAndAtomicsTests::run
     crashes? Trap
 {
@@ -295,46 +295,38 @@ public machine test_domain_progress_profile_cleanup_type_alias_and_conformance_i
         has_access_policy: false
     }) == 0u8);
 
-    // 2. Domain cleanup lifetime binding (empty fast path + indexed lookup + arity mismatch)
-    let machines: [|it|::CleanupMachineRow; 1] = [|it|::CleanupMachineRow { machine_symbol: 10u32, lifetime_param_start: 0u32, lifetime_param_count: 2u32, }];
-    let machine_lps: [u32; 2] = [100u32, 101u32];
-    let valid_args: [u32; 2] = [200u32, 201u32];
-    let bad_args: [u32; 1] = [200u32];
-    mutable bindings: [|it|::CleanupLifetimeBinding; 2] = [
-        |it|::CleanupLifetimeBinding { parameter_name_id: 0u32, argument_name_id: 0u32 },
-        |it|::CleanupLifetimeBinding { parameter_name_id: 0u32, argument_name_id: 0u32 }
+    // Read the selected machine's nonzero parameter offset in declaration order.
+    let machines: [|it|::CleanupMachineRow; 2] = [
+        |it|::CleanupMachineRow { .. },
+        |it|::CleanupMachineRow {
+            machine_symbol: 2,
+            lifetime_parameter_start: 1,
+            lifetime_parameter_count: 2
+        }
     ];
+    let parameters: [u32; 3] = [99, 100, 101];
+    let arguments: [u32; 2] = [201, 200];
+    mutable bindings: [|it|::CleanupLifetimeBinding; 2] = [
+        |it|::CleanupLifetimeBinding { .. },
+        |it|::CleanupLifetimeBinding { .. }
+    ];
+    let empty: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(0, @machines[..0], @parameters[..0], @arguments[..0], @mutable bindings[..0]);
+    require_true(empty.status == |it|::CLEANUP_BOUND && empty.bound_count == 0 && !empty.looked_up_machine);
 
-    let fast_empty: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(
-        0u32,
-        true,
-        @machines[..],
-        @machine_lps[..],
-        @valid_args[0u64..0u64],
-        @mutable bindings[..]
-    );
-    require_true(fast_empty.status == 0u8);
-    require_true(fast_empty.bound_count == 0u32);
-    require_true(!fast_empty.looked_up_machine);
+    let absent: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(0, @machines[..], @parameters[..], @arguments[..], @mutable bindings[..]);
+    require_true(absent.status == |it|::CLEANUP_INVALID_LIFETIMES && absent.bound_count == 0);
+    let mismatched: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(2, @machines[..], @parameters[..], @arguments[..1], @mutable bindings[..]);
+    require_true(mismatched.status == |it|::CLEANUP_INVALID_LIFETIMES && mismatched.bound_count == 0);
+    let truncated: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(2, @machines[..], @parameters[..2], @arguments[..], @mutable bindings[..]);
+    require_true(truncated.status == |it|::CLEANUP_INVALID_LIFETIMES && truncated.bound_count == 0);
+    let full: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(2, @machines[..], @parameters[..], @arguments[..], @mutable bindings[..1]);
+    require_true(full.status == |it|::CLEANUP_BINDINGS_FULL && full.bound_count == 0);
+    require_true(bindings[0].parameter_name_id == 0 && bindings[1].parameter_name_id == 0);
 
-    let bound_ok: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(0u32, true, @machines[..], @machine_lps[..], @valid_args[..], @mutable bindings[..]);
-    require_true(bound_ok.status == 0u8);
-    require_true(bound_ok.bound_count == 2u32);
-    require_true(bound_ok.looked_up_machine);
-    require_true(bindings[0u64].parameter_name_id == 100u32);
-    require_true(bindings[0u64].argument_name_id == 200u32);
-    require_true(bindings[1u64].parameter_name_id == 101u32);
-    require_true(bindings[1u64].argument_name_id == 201u32);
-
-    let bound_arity_err: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(
-        0u32,
-        true,
-        @machines[..],
-        @machine_lps[..],
-        @bad_args[..],
-        @mutable bindings[..]
-    );
-    require_true(bound_arity_err.status == 1u8);
+    let bound: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(2, @machines[..], @parameters[..], @arguments[..], @mutable bindings[..]);
+    require_true(bound.status == |it|::CLEANUP_BOUND && bound.bound_count == 2 && bound.looked_up_machine);
+    require_true(bindings[0].parameter_name_id == 100 && bindings[0].argument_name_id == 201);
+    require_true(bindings[1].parameter_name_id == 101 && bindings[1].argument_name_id == 200);
 
     // 3. Type alias asserted multiplicity check
     require_true(|it|::check_type_alias_multiplicity(0u8, 2u8) == 0u8);
@@ -342,48 +334,57 @@ public machine test_domain_progress_profile_cleanup_type_alias_and_conformance_i
     require_true(|it|::check_type_alias_multiplicity(3u8, 3u8) == 0u8);
     require_true(|it|::check_type_alias_multiplicity(1u8, 2u8) == 1u8);
     require_true(|it|::check_type_alias_multiplicity(3u8, 2u8) == 1u8);
+}
 
-    // 4. Conformance refinement refusal and trait lifetime ordinal binding
-    let conf_lps: [u32; 3] = [50u32, 60u32, 70u32];
-    let trait_largs: [u32; 2] = [70u32, 50u32];
-    let bad_trait_largs: [u32; 1] = [99u32];
-    mutable out_ords: [u32; 2] = [0u32, 0u32];
+public machine test_trait_lifetime_slots_keep_repeated_and_reordered_binders()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    let parameters: [u32; 2] = [50, 60];
+    let reordered: [u32; 3] = [60, 50, 60];
+    let missing: [u32; 2] = [50, 99];
+    mutable ordinals: [u32; 4] = [10, 11, 12, 13];
 
-    let ref_err: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+    let refinement: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
         true,
-        @conf_lps[..],
-        @trait_largs[0u64..0u64],
-        @mutable out_ords[..]
+        @parameters[..],
+        @reordered[..0],
+        @mutable ordinals[..]
     );
-    require_true(ref_err.status == 1u8);
-
-    let conf_empty: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+    require_true(refinement.status == |it|::CONFORMANCE_REFINEMENT && refinement.ordinal_count == 0);
+    let empty: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
         false,
-        @conf_lps[..],
-        @trait_largs[0u64..0u64],
-        @mutable out_ords[..]
+        @parameters[..],
+        @reordered[..0],
+        @mutable ordinals[..0]
     );
-    require_true(conf_empty.status == 0u8);
-    require_true(conf_empty.ordinal_count == 0u32);
-
-    let conf_ok: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+    require_true(empty.status == |it|::CONFORMANCE_BOUND && empty.ordinal_count == 0);
+    let full: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
         false,
-        @conf_lps[..],
-        @trait_largs[..],
-        @mutable out_ords[..]
+        @parameters[..],
+        @reordered[..],
+        @mutable ordinals[..2]
     );
-    require_true(conf_ok.status == 0u8);
-    require_true(conf_ok.ordinal_count == 2u32);
-    require_true(out_ords[0u64] == 2u32);
-    require_true(out_ords[1u64] == 0u32);
+    require_true(full.status == |it|::CONFORMANCE_ORDINALS_FULL && full.ordinal_count == 0);
+    require_true(ordinals[0] == 10 && ordinals[1] == 11);
 
-    let conf_missing: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+    let bound: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
         false,
-        @conf_lps[..],
-        @bad_trait_largs[..],
-        @mutable out_ords[..]
+        @parameters[..],
+        @reordered[..],
+        @mutable ordinals[..]
     );
-    require_true(conf_missing.status == 2u8);
+    require_true(bound.status == |it|::CONFORMANCE_BOUND && bound.ordinal_count == 3);
+    require_true(ordinals[0] == 1 && ordinals[1] == 0 && ordinals[2] == 1 && ordinals[3] == 13);
+
+    let refused: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+        false,
+        @parameters[..],
+        @missing[..],
+        @mutable ordinals[..]
+    );
+    require_true(refused.status == |it|::CONFORMANCE_INVALID_LIFETIME && refused.ordinal_count == 0);
+    require_true(ordinals[0] == 1 && ordinals[1] == 0 && ordinals[2] == 1 && ordinals[3] == 13);
 }
 
 public machine test_generic_data_derivation_and_body_completion_checks()
@@ -474,18 +475,29 @@ public machine test_data_parameter_partitioning_and_cleanup_subject()
     satisfies Stage03ItemsAndAtomicsTests::run
     crashes? Trap
 {
-    let mixed: [bool; 4] = [false, true, false, true];
-    let p_gen: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@mixed[..], false);
-    require_true(p_gen.public_count == 2u64 && p_gen.hidden_package_count == 2u64);
-    require_true(p_gen.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_GENERIC_PARAMS);
+    mutable indices: [u64; 5] = [99, 99, 99, 99, 99];
+    let mixed: [bool; 4] = [true, false, true, false];
+    let generic: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@mixed[..], @mutable indices[..], false);
+    require_true(generic.public_count == 2 && generic.hidden_package_count == 2);
+    require_true(generic.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJECT_GENERIC_PARAMETERS);
+    require_true(indices[0] == 1 && indices[1] == 3 && indices[2] == 0 && indices[3] == 2 && indices[4] == 99);
 
-    let p_inst: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@mixed[..], true);
-    require_true(p_inst.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_GENERIC_INSTANCE);
+    let instance: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@mixed[..], @mutable indices[..4], true);
+    require_true(instance.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJECT_GENERIC_INSTANCE);
 
     let hidden_only: [bool; 2] = [true, true];
-    let p_nullary: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@hidden_only[..], false);
-    require_true(p_nullary.public_count == 0u64 && p_nullary.hidden_package_count == 2u64);
-    require_true(p_nullary.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_NAMED_NULLARY);
+    let nullary: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@hidden_only[..], @mutable indices[..], false);
+    require_true(nullary.public_count == 0 && nullary.hidden_package_count == 2);
+    require_true(nullary.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJECT_NAMED_NULLARY);
+    require_true(indices[0] == 0 && indices[1] == 1 && indices[2] == 0);
+
+    let public_only: [bool; 3] = [false, false, false];
+    let visible: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@public_only[..], @mutable indices[..], false);
+    require_true(visible.public_count == 3 && visible.hidden_package_count == 0);
+    require_true(indices[0] == 0 && indices[1] == 1 && indices[2] == 2);
+    let empty: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@public_only[..0], @mutable indices[..0], false);
+    require_true(empty.public_count == 0 && empty.hidden_package_count == 0);
+    require_true(empty.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJECT_NAMED_NULLARY);
 }
 
 public machine test_machine_header_fast_paths_and_owned_data_cow_gate()

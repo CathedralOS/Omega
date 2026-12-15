@@ -1,0 +1,567 @@
+// 1:1 Omega port of the core predicates and reachability/bit-width analyses
+// from `selected_rewrites/vector_promotion/cleanup_passes.rs`.
+
+public const COND_EQUAL: u32 = 0u32;
+public const COND_NOT_EQUAL: u32 = 1u32;
+public const COND_U64_LT: u32 = 2u32;
+public const COND_I64_LT: u32 = 3u32;
+public const COND_U64_GE: u32 = 4u32;
+public const COND_I64_GE: u32 = 5u32;
+public const COND_U64_LE: u32 = 6u32;
+public const COND_I64_LE: u32 = 7u32;
+public const COND_U64_GT: u32 = 8u32;
+public const COND_I64_GT: u32 = 9u32;
+
+public const EXT_SIGN_I8: u32 = 1u32;
+public const EXT_SIGN_I16: u32 = 2u32;
+public const EXT_SIGN_I32: u32 = 3u32;
+public const EXT_ZERO_U8: u32 = 4u32;
+public const EXT_ZERO_U16: u32 = 5u32;
+public const EXT_ZERO_U32: u32 = 6u32;
+public const EXT_AND_IMM: u32 = 7u32;
+public const EXT_AND_MASK: u32 = 8u32;
+public const EXT_EXTRACT_ZERO_SHIFT: u32 = 9u32;
+
+public const SIGN_BIT_U64: u64 = 9223372036854775808u64;
+public const ALL_BITS_U64: u64 = 18446744073709551615u64;
+
+// Mirrors `cleanup_passes.rs::eval_select_condition`.
+public machine eval_select_condition(
+    cond: u32,
+    lhs: u64,
+    rhs: u64
+) -> bool {
+    let sl: u64 = lhs ^ SIGN_BIT_U64;
+    let sr: u64 = rhs ^ SIGN_BIT_U64;
+    match cond {
+        0u32 -> lhs == rhs,
+        1u32 -> lhs != rhs,
+        2u32 -> lhs < rhs,
+        3u32 -> sl < sr,
+        4u32 -> lhs >= rhs,
+        5u32 -> sl >= sr,
+        6u32 -> lhs <= rhs,
+        7u32 -> sl <= sr,
+        8u32 -> lhs > rhs,
+        9u32 -> sl > sr,
+        _ -> false
+    }
+}
+
+// Mirrors `split_x86_tbl_u8x16::bytes_already_valid`:
+// true iff every byte in `word` is `< 16 || >= 128`.
+public machine bytes_already_valid_for_x86_tbl(
+    word: u64
+) -> bool {
+    check_bytes(word, 8u64)
+
+    machine check_bytes(
+        w: u64,
+        rem: u64
+    ) -> bool
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let b: u64 = w & 255u64;
+                let invalid: bool = b >= 16u64 && b < 128u64;
+                match invalid {
+                    true -> false,
+                    _ -> check_bytes(w >> 8u64, rem - 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `forward_split_store32_to_load64::ranges_overlap`.
+public machine ranges_overlap_u32(
+    a: u32,
+    alen: u32,
+    b: u32,
+    blen: u32
+) -> bool {
+    let a64: u64 = a as u64;
+    let al64: u64 = alen as u64;
+    let b64: u64 = b as u64;
+    let bl64: u64 = blen as u64;
+    let a_end: u64 = a64 + al64;
+    let b_end: u64 = b64 + bl64;
+    a64 < b_end && b64 < a_end
+}
+
+// Returns the minimum unsigned bit width (1..=64) required to represent `v`.
+public machine unsigned_bits_of_u64(
+    v: u64
+) -> u8 {
+    match v == 0u64 {
+        true -> 1u8,
+        _ -> count_width(v, 0u8, 64u8)
+    }
+
+    machine count_width(
+        cur: u64,
+        bits: u8,
+        rem: u8
+    ) -> u8
+        requires bits <= 64u8 && rem <= 64u8 && bits + rem <= 64u8
+        terminates by rem
+    {
+        transition cur > 0u64 && rem > 0u8 {
+            true -> count_width(cur >> 1u64, bits + 1u8, rem - 1u8),
+            _ -> bits
+        }
+    }
+}
+
+// Mirrors `eliminate_redundant_extensions::signed_bits_of_i64` on raw two's complement `bits`.
+public machine signed_bits_of_i64_bits(
+    bits: u64
+) -> u8 {
+    match bits == 0u64 {
+        true -> 1u8,
+        _ -> {
+            let is_neg: bool = (bits & SIGN_BIT_U64) != 0u64;
+            let mag: u64 = match is_neg {
+                true -> bits ^ ALL_BITS_U64,
+                _ -> bits
+            };
+            match mag == 0u64 {
+                true -> 1u8,
+                _ -> {
+                    let w: u8 = unsigned_bits_of_u64(mag);
+                    match w < 64u8 {
+                        true -> w + 1u8,
+                        _ -> 64u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_low_bit_mask(
+    mask: u64
+) -> bool {
+    match mask == ALL_BITS_U64 {
+        true -> true,
+        _ ->
+            match mask > 0u64 {
+                true -> (mask & (mask + 1u64)) == 0u64,
+                _ -> false
+            }
+    }
+}
+
+public machine trailing_ones_u64(
+    mask: u64
+) -> u8 {
+    count_ones(mask, 0u8, 64u8)
+
+    machine count_ones(
+        cur: u64,
+        acc: u8,
+        rem: u8
+    ) -> u8
+        requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
+        terminates by rem
+    {
+        transition (cur & 1u64) != 0u64 && rem > 0u8 {
+            true -> count_ones(cur >> 1u64, acc + 1u8, rem - 1u8),
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `eliminate_redundant_extensions` redundancy check (lines 2510-2533).
+public machine is_extension_redundant(
+    ext_kind: u32,
+    mask_or_width: u64,
+    has_cb: bool,
+    src_cb: u8,
+    has_sb: bool,
+    src_sb: u8
+) -> bool {
+    let valid_cb: bool = has_cb && src_cb >= 1u8 && src_cb <= 64u8;
+    let valid_sb: bool = has_sb && src_sb >= 1u8 && src_sb <= 64u8;
+    match ext_kind {
+        1u32 -> valid_sb && src_sb <= 8u8,
+        2u32 -> valid_sb && src_sb <= 16u8,
+        3u32 -> valid_sb && src_sb <= 32u8,
+        4u32 -> valid_cb && src_cb <= 8u8,
+        5u32 -> valid_cb && src_cb <= 16u8,
+        6u32 -> valid_cb && src_cb <= 32u8,
+        7u32 -> is_low_bit_mask(mask_or_width) && valid_cb && src_cb <= trailing_ones_u64(mask_or_width),
+        8u32 -> mask_or_width >= 1u64 && mask_or_width <= 64u64 && valid_cb && (src_cb as u64) <= mask_or_width,
+        9u32 -> mask_or_width >= 1u64 && mask_or_width <= 64u64 && valid_cb && (src_cb as u64) <= mask_or_width,
+        _ -> false
+    }
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64
+    requires idx < 64u64
+{
+    1u64 << idx
+}
+
+// Mirrors `cleanup_passes.rs::all_protected_reachable_after_fold` for up to 64 blocks.
+// `succ_masks[b]` has bit `s` set iff block `b` has an outgoing edge to block `s`.
+public machine all_protected_reachable_after_fold(
+    succ_masks: @[u64],
+    num_blocks: u64,
+    entry_idx: u64,
+    folded_idx: u64,
+    live_target_idx: u64,
+    protected_mask: u64
+) -> bool
+    requires num_blocks <= 64u64 && num_blocks <= succ_masks.length && entry_idx < num_blocks && folded_idx < num_blocks && live_target_idx < num_blocks
+{
+    let valid_mask: u64 = match num_blocks == 64u64 {
+        true -> ALL_BITS_U64,
+        _ -> {
+            let top_bit: u64 = bit_u64(num_blocks);
+            match top_bit > 0u64 {
+                true -> top_bit - 1u64,
+                _ -> 0u64
+            }
+        }
+    };
+    match (protected_mask & (ALL_BITS_U64 ^ valid_mask)) != 0u64 {
+        true -> false,
+        _ -> {
+            let reached: u64 = expand(succ_masks, num_blocks, folded_idx, bit_u64(live_target_idx), valid_mask, bit_u64(entry_idx), num_blocks);
+            (reached & protected_mask) == protected_mask
+        }
+    }
+
+    machine step_all(
+        succ_masks: @[u64],
+        n: u64,
+        folded_idx: u64,
+        live_mask: u64,
+        valid_mask: u64,
+        cur: u64,
+        b: u64,
+        next: u64
+    ) -> u64
+        requires n <= 64u64 && n <= succ_masks.length && b <= n
+        terminates by n - b
+    {
+        transition b < n {
+            true -> {
+                let is_reached: bool = (cur & bit_u64(b)) != 0u64;
+                let added: u64 = match is_reached {
+                    true ->
+                        match b == folded_idx {
+                            true -> next | live_mask,
+                            _ -> next | (succ_masks[b] & valid_mask)
+                        },
+                    _ -> next
+                };
+                step_all(succ_masks, n, folded_idx, live_mask, valid_mask, cur, b + 1u64, added)
+            },
+            _ -> next
+        }
+    }
+
+    machine expand(
+        succ_masks: @[u64],
+        n: u64,
+        folded_idx: u64,
+        live_mask: u64,
+        valid_mask: u64,
+        cur: u64,
+        rem: u64
+    ) -> u64
+        requires n <= 64u64 && n <= succ_masks.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let next: u64 = step_all(succ_masks, n, folded_idx, live_mask, valid_mask, cur, 0u64, cur);
+                match next == cur {
+                    true -> cur,
+                    _ -> expand(succ_masks, n, folded_idx, live_mask, valid_mask, next, rem - 1u64)
+                }
+            },
+            _ -> cur
+        }
+    }
+}
+
+public const SPLIT_STORE_KIND_GPR: u8 = 1u8;
+public const SPLIT_STORE_KIND_XMM: u8 = 2u8;
+
+public data SplitStore32Entry [copy] {
+    slot_id: u32;
+    byte_offset: u32;
+    value_kind: u8;
+    value_vreg: u32;
+}
+
+public data SplitStore32PairMatch [copy] {
+    matched: bool;
+    low_kind: u8;
+    low_vreg: u32;
+    high_kind: u8;
+    high_vreg: u32;
+}
+
+machine split_store32_key_less(
+    entry: SplitStore32Entry,
+    slot_id: u32,
+    byte_offset: u32
+) -> bool {
+    match entry.slot_id != slot_id {
+        true -> entry.slot_id < slot_id,
+        false -> entry.byte_offset < byte_offset
+    }
+}
+
+machine lower_bound_split_store32(
+    entries: @[SplitStore32Entry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    search_span(entries, entry_count, slot_id, byte_offset, 0u64, entry_count)
+
+    machine search_span(
+        rows: @[SplitStore32Entry],
+        limit_count: u64,
+        slot_id: u32,
+        byte_offset: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match split_store32_key_less(rows[mid_index], slot_id, byte_offset) {
+                                    true -> search_span(rows, limit_count, slot_id, byte_offset, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, slot_id, byte_offset, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_split_stores32_right(
+    entries: @mutable [SplitStore32Entry],
+    write_index: u64,
+    insert_index: u64
+)
+    requires write_index < entries.length && insert_index <= write_index
+    terminates by write_index - insert_index
+{
+    transition write_index > insert_index {
+        false -> {},
+        true -> {
+            entries[write_index] = entries[write_index - 1u64];
+            shift_split_stores32_right(entries, write_index - 1u64, insert_index)
+        }
+    }
+}
+
+machine is_valid_split_store_kind(
+    kind: u8
+) -> bool {
+    kind == SPLIT_STORE_KIND_GPR || kind == SPLIT_STORE_KIND_XMM
+}
+
+machine split_stores32_strictly_sorted(
+    entries: @[SplitStore32Entry],
+    entry_count: u64,
+    entry_index: u64
+) -> bool
+    requires entry_count <= entries.length && entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count {
+        false -> true,
+        true -> {
+            let current: SplitStore32Entry = entries[entry_index];
+            let ordered: bool = match entry_index == 0u64 {
+                true -> true,
+                false -> split_store32_key_less(entries[entry_index - 1u64], current.slot_id, current.byte_offset)
+            };
+            match ordered {
+                false -> false,
+                true -> split_stores32_strictly_sorted(entries, entry_count, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `stores32.insert((slot, off), val)` in `cleanup_passes.rs::forward_split_store32_to_load64`.
+public machine record_split_store32(
+    entries: @mutable [SplitStore32Entry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    value_kind: u8,
+    value_vreg: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match !is_valid_split_store_kind(value_kind) || !split_stores32_strictly_sorted(@entries[..], entry_count, 0u64) {
+        true -> entry_count,
+        false -> {
+            let candidate: SplitStore32Entry = SplitStore32Entry {
+                slot_id: slot_id,
+                byte_offset: byte_offset,
+                value_kind: value_kind,
+                value_vreg: value_vreg
+            };
+            let tail_is_smaller: bool = match entry_count == 0u64 {
+                true -> true,
+                false -> split_store32_key_less(entries[entry_count - 1u64], slot_id, byte_offset)
+            };
+            match tail_is_smaller {
+                true ->
+                    match entry_count < entries.length {
+                        true -> {
+                            entries[entry_count] = candidate;
+                            entry_count + 1u64
+                        },
+                        false -> entry_count
+                    },
+                false -> {
+                    let found_index: u64 = lower_bound_split_store32(@entries[..], entry_count, slot_id, byte_offset);
+                    match found_index < entry_count && entries[found_index].slot_id == slot_id && entries[found_index].byte_offset == byte_offset {
+                        true -> {
+                            entries[found_index] = candidate;
+                            entry_count
+                        },
+                        false ->
+                            match entry_count < entries.length {
+                                true -> {
+                                    shift_split_stores32_right(entries, entry_count, found_index);
+                                    entries[found_index] = candidate;
+                                    entry_count + 1u64
+                                },
+                                false -> entry_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the sorted FlatMap pair lookup `(stores32.get(&(slot, off)), stores32.get(&(slot, off + 4)))`
+// in `cleanup_passes.rs::forward_split_store32_to_load64`.
+public machine lookup_split_store32_pair(
+    entries: @[SplitStore32Entry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32
+) -> SplitStore32PairMatch
+    requires entry_count <= entries.length
+{
+    let no_match: SplitStore32PairMatch = SplitStore32PairMatch {
+        matched: false,
+        low_kind: 0u8,
+        low_vreg: 0u32,
+        high_kind: 0u8,
+        high_vreg: 0u32
+    };
+    match byte_offset <= 4294967291u32 && split_stores32_strictly_sorted(entries, entry_count, 0u64) {
+        false -> no_match,
+        true -> {
+            let low_index: u64 = lower_bound_split_store32(entries, entry_count, slot_id, byte_offset);
+            match low_index < entry_count && entries[low_index].slot_id == slot_id && entries[low_index].byte_offset == byte_offset {
+                false -> no_match,
+                true -> {
+                    let high_offset: u32 = byte_offset + 4u32;
+                    let high_index: u64 = lower_bound_split_store32(entries, entry_count, slot_id, high_offset);
+                    match high_index < entry_count && entries[high_index].slot_id == slot_id && entries[high_index].byte_offset == high_offset {
+                        false -> no_match,
+                        true -> {
+                            let low_kind: u8 = entries[low_index].value_kind;
+                            let high_kind: u8 = entries[high_index].value_kind;
+                            match is_valid_split_store_kind(low_kind) && is_valid_split_store_kind(high_kind) {
+                                false -> no_match,
+                                true ->
+                                    SplitStore32PairMatch {
+                                        matched: true,
+                                        low_kind: low_kind,
+                                        low_vreg: entries[low_index].value_vreg,
+                                        high_kind: high_kind,
+                                        high_vreg: entries[high_index].value_vreg
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `stores32.retain(...)` overlap invalidation in `cleanup_passes.rs::forward_split_store32_to_load64`.
+public machine invalidate_split_stores32_range(
+    entries: @mutable [SplitStore32Entry],
+    entry_count: u64,
+    slot_id: u32,
+    write_offset: u32,
+    write_width: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    compact(entries, entry_count, slot_id, write_offset, write_width, 0u64, 0u64)
+
+    machine compact(
+        entries: @mutable [SplitStore32Entry],
+        entry_count: u64,
+        slot_id: u32,
+        write_offset: u32,
+        write_width: u32,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires entry_count <= entries.length && write_index <= read_index && read_index <= entry_count
+        ensures result <= entry_count
+        terminates by entry_count - read_index
+    {
+        transition read_index < entry_count {
+            false -> write_index,
+            true -> {
+                let entry: SplitStore32Entry = entries[read_index];
+                let keep_entry: bool = entry.slot_id != slot_id || !ranges_overlap_u32(entry.byte_offset, 4u32, write_offset, write_width);
+                match keep_entry {
+                    true -> {
+                        entries[write_index] = entry;
+                        compact(entries, entry_count, slot_id, write_offset, write_width, read_index + 1u64, write_index + 1u64)
+                    },
+                    false -> compact(entries, entry_count, slot_id, write_offset, write_width, read_index + 1u64, write_index)
+                }
+            }
+        }
+    }
+}

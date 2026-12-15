@@ -6,6 +6,425 @@ use crate::source_state::trait_definition::AppliedTraitScope;
 use diagnostics::{RefusalKind, ResolutionRefusalKind, TypingRefusalKind};
 
 #[test]
+fn named_callable_requires_all_static_arguments_without_a_finite_family() {
+    let source = "data Reader = machine() -> u32 reaches none;
+         machine read<Storage, Element>() -> u32 { 1u32 }
+         machine select_reader() -> Reader { read::<u64, u32> }";
+    let resolved = crate::resolve_fixture(source);
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let declaration = typed.realized_machine_named("read").unwrap().symbol;
+    let owner = typed
+        .realized_machine_named("select_reader")
+        .unwrap()
+        .symbol;
+    let table = &typed.expression_table;
+    let (application, _) = table
+        .static_machine_applications()
+        .find(|(_, row)| row.binding_declaration == declaration && row.lexical_owner == owner)
+        .expect("closed reader selection");
+    let arguments = table.static_machine_application_arguments(application);
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(arguments[0].path[0].as_str(), "u64");
+    assert_eq!(arguments[1].path[0].as_str(), "u32");
+
+    let open = crate::resolve_fixture(&source.replace("read::<u64, u32>", "read::<u64>"));
+    let error = crate::lower_symbol_resolved_trees(&open).expect_err("missing Element");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::RuntimeCallableInvalid
+        ))
+    );
+    assert!(error.message.contains("every static argument closed"));
+}
+
+#[test]
+fn named_callable_checks_the_family_after_the_closed_prefix() {
+    let source = "data Reader = machine<Width: u32>() -> u32
+             requires Width == 16 || Width == 32 reaches none;
+         machine read<Storage, Width: u32>() -> u32 { Width }
+         machine select_reader() -> Reader { read::<u64> }";
+    let resolved = crate::resolve_fixture(source);
+    crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let restricted =
+        crate::resolve_fixture(&source.replace("Storage, Width", "Storage, const Width"));
+    let error =
+        crate::lower_symbol_resolved_trees(&restricted).expect_err("runtime-capable family");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::RuntimeCallableInvalid
+        ))
+    );
+    assert!(error.message.contains("`const`-only machine"));
+}
+
+#[test]
+fn named_callable_counts_only_distinct_additional_evidence_binders() {
+    use crate::source_state::{data::TypeParameterKind, machine::GenericConformanceBound};
+    let resolved =
+        crate::resolve_fixture("machine read<Storage>() {} machine provide<Policy>() {}");
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let mut reader = typed.realized_machine_named("read").unwrap().clone();
+    let provider = typed.realized_machine_named("provide").unwrap();
+    let bound = |machine| {
+        let parameter = typed.machine_type_parameters(machine).first().unwrap();
+        GenericConformanceBound {
+            binder: parameter.symbol,
+            binder_name: parameter.name.clone(),
+            trait_symbol: symbols::SymbolHandle::invalid(),
+            trait_name: Default::default(),
+            lifetime_arguments: Vec::new(),
+            arguments: Vec::new(),
+        }
+    };
+    reader.conformance_bounds = vec![bound(&reader), bound(provider), bound(provider)];
+    let parameters = typed.machine_callable_parameters(&reader);
+    assert_eq!(parameters.len(), 2);
+    assert_eq!(
+        typed.machine_callable_parameter_count(&reader),
+        parameters.len()
+    );
+    assert_eq!(parameters[0].name.as_str(), "Storage");
+    assert_eq!(parameters[1].name.as_str(), "Policy");
+    assert!(matches!(
+        parameters[1].kind,
+        TypeParameterKind::Implementation
+    ));
+}
+
+#[test]
+fn pinned_call_lifetimes_keep_statement_and_expression_operands_in_order() {
+    let resolved = crate::resolve_fixture(
+        "machine consume<'storage, 'view, Value>() {}
+         machine read<'storage, 'view, Value>() -> u32 { 1u32 }
+         machine inspect<'input, 'output>() -> u32 {
+             consume::<'output, 'input, u32>();
+             read::<'input, 'output, u32>()
+         }",
+    );
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let table = &typed.expression_table;
+    let owner = typed.realized_machine_named("inspect").unwrap().symbol;
+    for (name, arguments) in [
+        ("consume", ["output", "input"]),
+        ("read", ["input", "output"]),
+    ] {
+        let declaration = typed.realized_machine_named(name).unwrap().symbol;
+        let (handle, application) = table
+            .static_machine_applications()
+            .find(|(_, row)| row.lifetime_binding_declaration == declaration)
+            .unwrap();
+        assert_eq!(application.lexical_owner, owner);
+        assert_eq!(table.static_machine_application_arguments(handle).len(), 1);
+        let bindings = table.static_machine_application_lifetimes(handle);
+        assert_eq!(bindings.len(), 2);
+        assert_eq!(bindings[0].parameter.as_str(), "storage");
+        assert_eq!(bindings[1].parameter.as_str(), "view");
+        assert_eq!(bindings[0].argument.as_str(), arguments[0]);
+        assert_eq!(bindings[1].argument.as_str(), arguments[1]);
+    }
+}
+
+#[test]
+fn pinned_call_lifetimes_require_a_state_parent() {
+    use crate::source_resolved::name::DiagnosticName;
+    use crate::source_state::{TypedTrees, references::StaticArgumentCall, statement::TableCall};
+    use symbols::{SymbolHandle, SymbolKind, SymbolNameRef};
+
+    let mut symbols = crate::source_symbols::SymbolTableBuilder::default();
+    let state = symbols.insert_root(SymbolKind::State, SymbolNameRef::Static("read"));
+    let resolved = crate::source_resolved::SymbolResolvedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let mut typed = TypedTrees::default();
+    let call = TableCall {
+        target_symbol: state,
+        ..Default::default()
+    };
+    let error = crate::signatures::lexical_context::pin_call_lifetimes(
+        Some(&resolved),
+        &mut typed,
+        SymbolHandle::invalid(),
+        StaticArgumentCall::Statement(&call),
+        &[DiagnosticName::generated_static("input")],
+    )
+    .expect_err("a state needs a declaring machine");
+    assert!(error.message.contains("declared target"));
+    assert_eq!(
+        typed.expression_table.static_machine_applications().count(),
+        0
+    );
+}
+
+#[test]
+fn pinned_call_lifetimes_refuse_invalid_targets_and_arity_before_retaining_operands() {
+    use crate::signatures::lexical_context::pin_expression_lifetimes;
+    use crate::source_resolved::name::DiagnosticName;
+    use crate::source_state::expression::{
+        ExpressionNode, StaticMachineArgument, TableCallExpression,
+    };
+
+    let resolved = crate::resolve_fixture("machine read<'storage, 'view, Value>() {}");
+    let mut typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let declaration = typed.realized_machine_named("read").unwrap().symbol;
+    let written = [DiagnosticName::generated_static("input")];
+    let initial_count = typed.expression_table.static_machine_applications().count();
+    for (target_symbol, reason) in [
+        (symbols::SymbolHandle::invalid(), "declared target"),
+        (declaration, "argument count"),
+    ] {
+        let call = TableCallExpression {
+            target_symbol,
+            machine_arguments: Box::new([StaticMachineArgument::default()]),
+            ..Default::default()
+        };
+        let expression = typed
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(call)));
+        let error = pin_expression_lifetimes(
+            Some(&resolved),
+            &mut typed,
+            declaration,
+            expression,
+            &written,
+        )
+        .expect_err("invalid explicit lifetime group");
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::InvalidLifetimeArgument
+            ))
+        );
+        assert!(error.message.contains(reason));
+        assert_eq!(
+            typed.expression_table.static_machine_applications().count(),
+            initial_count
+        );
+        assert!(
+            !typed
+                .expression_table
+                .call_node(expression)
+                .unwrap()
+                .authored_machine_application
+                .is_valid()
+        );
+    }
+}
+
+#[test]
+fn nested_machine_bindings_keep_their_owners_across_deep_lexical_chains() {
+    let resolved = crate::resolve_fixture(
+        "machine outer<Source>() {
+             machine prepare<Destination>() {
+                 machine stage() {
+                     machine encode<const Format: u32>() {
+                         machine forward() {
+                             machine publish<Policy>() {}
+                         }
+                     }
+                 }
+             }
+         }",
+    );
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let declaration = |name: &str| {
+        typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == name)
+            .unwrap()
+    };
+    let declared = |name: &str| {
+        typed
+            .machine_type_parameters(declaration(name))
+            .last()
+            .unwrap()
+            .symbol
+    };
+    let expected = [
+        declared("outer"),
+        declared("prepare"),
+        declared("encode"),
+        declared("publish"),
+    ];
+    let publish = declaration("publish");
+    let parameters = typed.machine_type_parameters(publish);
+    // Only machine headers contribute rows in this fixture. Each header
+    // publishes one span with its inherited and local parameters together.
+    let published_rows: usize = typed
+        .machines()
+        .iter()
+        .map(|machine| machine.type_parameters.len())
+        .sum();
+    assert_eq!(typed.data_type_parameters.len(), published_rows);
+    assert_eq!(parameters.len(), expected.len());
+    for (parameter, symbol) in parameters.iter().zip(expected) {
+        assert_eq!(parameter.symbol, symbol);
+    }
+    assert_eq!(parameters[0].name.as_str(), "Source");
+    assert_eq!(parameters[1].name.as_str(), "Destination");
+    assert_eq!(parameters[2].name.as_str(), "Format");
+    assert_eq!(
+        parameters[2],
+        typed.machine_type_parameters(declaration("encode"))[2]
+    );
+    assert_eq!(parameters[3].name.as_str(), "Policy");
+    let captured =
+        crate::signatures::lexical_context::captured_arguments(Some(&resolved), publish.symbol, 0);
+    assert_eq!(captured.len(), 3);
+    for (argument, parameter) in captured.iter().zip(parameters) {
+        assert_eq!(argument.symbol, parameter.symbol);
+        assert_eq!(
+            argument.path.as_ref(),
+            std::slice::from_ref(&parameter.name)
+        );
+    }
+    assert!(
+        crate::signatures::lexical_context::captured_arguments(
+            Some(&resolved),
+            declaration("outer").symbol,
+            0,
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn nested_machine_bindings_precede_authored_arguments_exactly_once() {
+    use crate::expressions::expression::lower_static_machine_argument;
+    use crate::source_resolved::expression::{StaticMachineArgument, StaticSymbolApplication};
+    use crate::source_resolved::name::DiagnosticName;
+
+    let resolved = crate::resolve_fixture(
+        "machine assemble<Environment>() {
+             machine convert<Destination>() {}
+             machine reset() {}
+         }
+         machine standalone() {}",
+    );
+    let mut typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let symbol = |name: &str| {
+        typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == name)
+            .unwrap()
+            .symbol
+    };
+    let assemble = symbol("assemble");
+    let convert = symbol("convert");
+    let reset = symbol("reset");
+    let standalone = symbol("standalone");
+    let environment =
+        typed.machine_type_parameters(typed.machine_by_symbol(assemble).unwrap())[0].symbol;
+    let authored = StaticMachineArgument {
+        path: Box::new([DiagnosticName::generated_static("u32")]),
+        ..Default::default()
+    };
+    let direct = crate::signatures::lexical_context::call_arguments(
+        Some(&resolved),
+        &mut typed,
+        assemble,
+        None,
+        convert,
+        std::slice::from_ref(&authored),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(direct.len(), 2);
+    assert_eq!(direct[0].symbol, environment);
+    assert_eq!(direct[1].path[0].as_str(), "u32");
+
+    let applied = StaticMachineArgument {
+        symbol: convert,
+        application: Some(Box::new(StaticSymbolApplication {
+            member: arena::Handle::invalid(),
+            lifetime_arguments: Box::default(),
+            arguments: Box::new([authored]),
+        })),
+        ..Default::default()
+    };
+    let selected =
+        lower_static_machine_argument(Some(&resolved), &mut typed, None, &applied).unwrap();
+    assert_eq!(selected.application.unwrap().arguments, direct);
+
+    let nested = StaticMachineArgument {
+        symbol: reset,
+        ..Default::default()
+    };
+    let selected =
+        lower_static_machine_argument(Some(&resolved), &mut typed, None, &nested).unwrap();
+    let captured = selected.application.unwrap().arguments;
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].symbol, environment);
+    let bare = StaticMachineArgument {
+        symbol: standalone,
+        ..Default::default()
+    };
+    let selected = lower_static_machine_argument(Some(&resolved), &mut typed, None, &bare).unwrap();
+    assert!(selected.application.is_none());
+}
+
+#[test]
+fn trait_lifetime_slots_keep_repeated_and_reordered_binders() {
+    let resolved = crate::resolve_fixture(
+        "trait Lease<'left, 'right, 'view> {}
+         Borrowed<'storage, 'access> satisfies Lease<'access, 'storage, 'access> {}
+         trait Reads<'source, 'target> { machine read() reaches none; }
+         machine inspect<'input, 'output>() satisfies Reads<'output, 'input>::read reaches none {}",
+    );
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let borrowed = typed
+        .conformances()
+        .iter()
+        .find(|record| typed.symbols.name(record.symbol) == "Borrowed")
+        .expect("named conformance");
+    assert_eq!(borrowed.trait_lifetime_arguments, [1, 0, 1]);
+    let inspect = typed
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "inspect")
+        .expect("machine with an exact requirement");
+    let requirements = typed.machine_trait_conformances(inspect);
+    assert_eq!(requirements.len(), 1);
+    assert_eq!(requirements[0].trait_lifetime_arguments, [1, 0]);
+}
+
+#[test]
+fn trait_lifetime_slots_refuse_an_unknown_later_binder() {
+    let resolved = crate::resolve_fixture(
+        "trait Lease<'left, 'right> {}
+         Borrowed<'storage> satisfies Lease<'storage, 'missing> {}",
+    );
+    let error = crate::lower_symbol_resolved_trees(&resolved).expect_err("missing lifetime");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::InvalidLifetimeArgument
+        ))
+    );
+    assert!(error.message.contains("Borrowed") && error.message.contains("missing"));
+}
+
+#[test]
+fn trait_lifetime_slots_report_the_missing_machine_argument() {
+    let source = "trait Reads<'source, 'target> { machine read() reaches none; }
+                  machine inspect<'input>() satisfies Reads<'input, 'missing>::read reaches none {}";
+    let resolved = crate::resolve_fixture(source);
+    let error = crate::lower_symbol_resolved_trees(&resolved).expect_err("missing lifetime");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::InvalidLifetimeArgument
+        ))
+    );
+    let span = error.source_span.expect("lifetime argument span").span;
+    assert_eq!(&source[span.start..span.end], "missing");
+}
+
+#[test]
 fn declared_conformer_cannot_be_more_visible_than_its_requirement() {
     let private_trait_public_conformer = r#"
         trait Secret {

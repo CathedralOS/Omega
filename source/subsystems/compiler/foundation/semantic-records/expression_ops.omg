@@ -832,36 +832,13 @@ public machine scalar_term_cmp(
         let ty_ord: u8 = cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type);
         match ty_ord != EXPR_CMP_EQ {
             true -> ty_ord,
-            false -> {
-                let left_neg: bool = left_arena.nodes[left_idx].wide_is_negative;
-                let right_neg: bool = right_arena.nodes[right_idx].wide_is_negative;
-                match left_neg != right_neg {
-                    true ->
-                        match left_neg {
-                            true -> EXPR_CMP_LT,
-                            false -> EXPR_CMP_GT
-                        },
-                    false -> {
-                        let hi_ord: u8 = cmp_u64(left_arena.nodes[left_idx].wide_high_bits, right_arena.nodes[right_idx].wide_high_bits);
-                        let mag_ord: u8 = match hi_ord != EXPR_CMP_EQ {
-                            true -> hi_ord,
-                            false -> cmp_u64(left_arena.nodes[left_idx].wide_low_bits, right_arena.nodes[right_idx].wide_low_bits)
-                        };
-                        match left_neg {
-                            false -> mag_ord,
-                            true ->
-                                match mag_ord == EXPR_CMP_LT {
-                                    true -> EXPR_CMP_GT,
-                                    false ->
-                                        match mag_ord == EXPR_CMP_GT {
-                                            true -> EXPR_CMP_LT,
-                                            false -> EXPR_CMP_EQ
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
+            false ->
+                |integer_types|::compare_signed_magnitudes(
+                    left_arena.nodes[left_idx].wide_is_negative,
+                    |scalar_terms|::wide_magnitude(left_arena, left_arena.nodes[left_idx].child_start, left_arena.nodes[left_idx].child_len),
+                    right_arena.nodes[right_idx].wide_is_negative,
+                    |scalar_terms|::wide_magnitude(right_arena, right_arena.nodes[right_idx].child_start, right_arena.nodes[right_idx].child_len)
+                )
         }
     }
 
@@ -1201,9 +1178,24 @@ public machine scalar_term_hash_into(
                     true -> 1u8,
                     false -> 0u8
                 };
-                hash_mix_u64(hash_mix_u64(hash_mix_u8(after_ty, sign_byte), arena.nodes[node_idx].wide_high_bits), arena.nodes[node_idx].wide_low_bits)
+                let limbs: @[u64] = |scalar_terms|::wide_magnitude(arena, arena.nodes[node_idx].child_start, arena.nodes[node_idx].child_len);
+                hash_limbs(hash_mix_u64(hash_mix_u8(after_ty, sign_byte), limbs.length), limbs, limbs.length)
             },
             _ -> state
+        }
+    }
+
+    machine hash_limbs(
+        state: u64,
+        limbs: @[u64],
+        remaining: u64
+    ) -> u64
+        requires remaining <= limbs.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> state,
+            _ -> hash_limbs(hash_mix_u64(state, limbs[remaining - 1u64]), limbs, remaining - 1u64)
         }
     }
 
@@ -1716,14 +1708,48 @@ public machine clone_or_substitute_scalar_arena(
         requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
     {
         let original: |scalar_terms|::FullScalarNode = source.nodes[node_index];
-        match enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_VALUE && original.identifier == replace_value_id {
-            true -> {
+        transition {
+            enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_VALUE && original.identifier == replace_value_id -> {
                 scratch.remap_nodes[node_index] = replacement_dest_node;
                 scratch.mapped_flags[node_index] = true;
                 |scalar_terms|::SCALAR_OK
             },
-            false -> emit_remapped(source, destination, scratch, original, node_index)
+            original.kind == |scalar_terms|::SCALAR_KIND_WIDE_INTEGER -> {
+                let limbs: @[u64] = |scalar_terms|::wide_magnitude(source, original.child_start, original.child_len);
+                let rebuilt: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer(
+                    destination,
+                    original.primary_int_type,
+                    original.wide_is_negative,
+                    limbs
+                );
+                record_rebuilt(scratch, node_index, rebuilt)
+            },
+            // Rebuild projections through the typed constructor so a newly
+            // literal operand supplies its exact bits before normalization.
+            enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS -> {
+                let operand: u16 = remap_child(scratch, original.left_node, node_index);
+                let rebuilt: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(destination, original.float_format, operand);
+                record_rebuilt(scratch, node_index, rebuilt)
+            },
+            _ -> emit_remapped(source, destination, scratch, original, node_index)
         }
+    }
+
+    machine record_rebuilt(
+        scratch: @mutable ExprWorkScratch,
+        node_index: u64,
+        rebuilt: |scalar_terms|::ScalarBuildResult
+    ) -> u8
+        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
+    {
+        match rebuilt.status == |scalar_terms|::SCALAR_OK {
+            true -> {
+                scratch.remap_nodes[node_index] = rebuilt.node_index;
+                scratch.mapped_flags[node_index] = true;
+            },
+            false -> {}
+        };
+        rebuilt.status
     }
 
     machine remap_child(
@@ -2002,40 +2028,11 @@ public machine normalize_scalar_arena(
                         true
                     },
                     false ->
-                        match kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS {
-                            true -> fold_float_bits(arena, node_index),
-                            false ->
-                                match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
-                                    true -> canonicalize_symmetric(arena, scratch, node_index),
-                                    false -> false
-                                }
+                        match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
+                            true -> canonicalize_symmetric(arena, scratch, node_index),
+                            false -> |scalar_terms|::normalize_wide_result(arena, eval_table, node_index)
                         }
                 }
-        }
-    }
-
-    machine fold_float_bits(
-        arena: @mutable |scalar_terms|::FullScalarArena,
-        node_index: u64
-    ) -> bool
-        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        let operand_index: u64 = arena.nodes[node_index].left_node as u64;
-        match operand_index < node_index && arena.nodes[operand_index].kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_LITERAL {
-            false -> false,
-            true -> {
-                let format: u8 = arena.nodes[node_index].float_format;
-                let bits_val: u64 = match format == |scalars|::IEEE_FMT_BINARY32 {
-                    true -> arena.nodes[operand_index].float_bits & 4294967295u64,
-                    false -> arena.nodes[operand_index].float_bits
-                };
-                mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
-                literal.kind = |scalar_terms|::SCALAR_KIND_INTEGER;
-                literal.primary_int_type = |scalar_terms|::ieee_float_bits_type(format);
-                literal.integer_value = |integer_types|::int_val_u(bits_val);
-                arena.nodes[node_index] = literal;
-                true
-            }
         }
     }
 

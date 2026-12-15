@@ -17,16 +17,40 @@ case cannot establish that PE or Mach-O forwards the same failure. Keep the
 last passing consumer in the next batch and replace its input with the real
 upstream producer. Record cross-target byte checks separately from execution.
 
+After rebasing, compare changed source imports as well as manifest edits.
+A newly used dependency can already exist in the repository manifest and
+be absent from a previous projection. Restore each affected package’s direct
+edges before checking it. Count only results that passed on both engines.
+Both engines crashing can also print `comparison agrees`.
+
 Derive each temporary manifest from its own root. For all retained packages,
 keep the original direct dependencies between them, even without a matching
 import. Accessing a field through another package can require its declaring
 package. For example, compiler_build reads BuildSourceSelection.source_id
 through the planner and needs inputs/anonymous-owner. Verify every retained
-path exists before compiling the group.
+path exists before compiling the group. Include the root in this check.
+For ParameterBoundsTests the lower_source_batch walk reads SourceId.index,
+so the source-to-psi root must keep its direct foundation/source-text edge.
+Compare the original direct edges whose endpoints remain against the scoped
+manifest after adding the test registration and provider grants.
 Preserve provider selections, bindings and bundled grants in dependency
 manifests. For the CLI, keep application/host_cpu/build.omg intact. Its
 HostCpu::capture implementation needs Build::select_provider even when
 every imported file is present.
+
+Before launching native comparisons for a changed shared implementation,
+run `omega --check <build.omg>` on the affected package and scoped consumer
+in one batch. Inspect the exit codes and first errors before paying for both
+native builds. A timeout before a test plan can mask a source refusal. The
+codec check found non-tail recursion in a Boolean chain at this step. Use
+a final transition arm for recursion, keep its decreasing measure and all
+refusal branches, then rerun the same checks. A passing check still needs
+execution through both Psi and native.
+
+When two checks fail creating package review sessions, check disk space
+and inode availability at the temporary path. Concurrent builds copy
+dependency inputs into separate sessions. Archive obsolete temporary
+projections and serialize the checks if the disk cannot fit both.
 
 If compilation grows before the first test, measure cache writes and resident
 memory independently. Trace the root test imports through package names and
@@ -35,6 +59,13 @@ with dependencies pulled in by Build declarations. In a temporary snapshot
 keep the root tests, real implementations and provider grants unchanged.
 Omit unrelated test registrations and probes only after checking all callers.
 Check the compiler and bundled library match before starting a large run.
+
+After rebasing, rebuild the temporary dependency list from the new imports.
+Filtering the test group alone still loads packages declared in transitive
+Build files. For SourceToNativeTests, check the source-to-psi manifest as
+well as the application manifest. Preserve system provider selection and
+compare the focused test body byte for byte with the rebased source. Report
+the file count from the compiler and which registrations were omitted.
 
 ## Work one layer at a time
 

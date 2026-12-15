@@ -413,10 +413,22 @@ public machine emit_bound_framed_image(
                     match !body_valid || !bound_route.accepted || !encoded_route.accepted {
                         true -> fail_emission(EMIT_ERR_UNSEALED_BOUND_FORM, 1u32, request),
                         false ->
-                            match saved_slots.length > MAX_EMIT_SAVED_SLOTS || body_instructions.length == 0u64 || body_instructions.length > MAX_EMIT_BODY_INSTRUCTIONS {
-                                true -> fail_emission(EMIT_ERR_CAPACITY, 1u32, request),
+                            match request.committed_frame_bytes >(request.bound_body.program.max_frame_bytes as u64) {
+                                true -> fail_emission(EMIT_ERR_FRAME_ENCODING, |frame_code|::FRAME_CODE_ERR_INVALID_FRAME_SIZE as u32, request),
                                 false ->
-                                    encode_frame_and_body(request, saved_slots, body_instructions, incoming_homes, data_section_bytes, workspace, output_image)
+                                    match saved_slots.length > MAX_EMIT_SAVED_SLOTS || body_instructions.length == 0u64 || body_instructions.length > MAX_EMIT_BODY_INSTRUCTIONS {
+                                        true -> fail_emission(EMIT_ERR_CAPACITY, 1u32, request),
+                                        false ->
+                                            encode_frame_and_body(
+                                                request,
+                                                saved_slots,
+                                                body_instructions,
+                                                incoming_homes,
+                                                data_section_bytes,
+                                                workspace,
+                                                output_image
+                                            )
+                                    }
                             }
                     }
                 }
@@ -554,8 +566,11 @@ public machine emit_bound_framed_image(
                                 let padding_ok: bool = match padding_bytes == 0u64 {
                                     true -> true,
                                     false ->
-                                        |text_placement|::write_x86_64_nop_padding(@mutable workspace.assembled_text[..], unpadded_bytes, padding_bytes)
-                                            && |text_placement|::matches_x86_64_nop_padding(@workspace.assembled_text[unpadded_bytes..padded_outcome.padded_bytes])
+                                        request.target_architecture == |target_profile|::ARCH_X86_64 && |text_placement|::write_x86_64_nop_padding(
+                                            @mutable workspace.assembled_text[..],
+                                            unpadded_bytes,
+                                            padding_bytes
+                                        ) && |text_placement|::matches_x86_64_nop_padding(@workspace.assembled_text[unpadded_bytes..padded_outcome.padded_bytes])
                                 };
                                 match !copy_prologue_ok || !copy_body_ok || !copy_epilogue_ok || !copy_return_ok || !padding_ok || epilogue_start != applied_epilogue_offset {
                                     true -> fail_emission(EMIT_ERR_TEXT_ASSEMBLY, 2u32, request),
@@ -602,34 +617,15 @@ public machine emit_bound_framed_image(
         requires padded_text_bytes > 0u64 && padded_text_bytes <= MAX_EMIT_TEXT_BYTES
     {
         let scope_valid: bool = |artifact_emission|::is_valid_evidence_scope_tag(request.evidence_scope_tag);
-        let empty_targets: [u64; 16] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ];
+        let empty_targets: [u64; 0] = [];
         let coverage_status: u8 = |artifact_emission|::validate_boundary_application_coverage(
             true,
             true,
             request.evidence_scope_tag,
             true,
             true,
-            @empty_targets,
-            0u64,
-            @empty_targets,
-            0u64
+            @empty_targets[..],
+            @empty_targets[..]
         );
         let homes_status: u32 = validate_incoming_homes_loop(incoming_homes, 0u64);
         match !scope_valid || coverage_status != |artifact_emission|::ERR_OK || homes_status != |structural_validation|::STATUS_OK {
@@ -807,29 +803,30 @@ public machine emit_bound_framed_image(
                                                 };
                                                 fail_emission(mapped_error, macho_result.status as u32, request)
                                             },
-                                            false -> {
-                                                let macho_entry_vaddr: u64 = match macho_result.plan.text_offset <= 1000000000000u64 {
-                                                    true -> 4294967296u64 + macho_result.plan.text_offset,
-                                                    false -> 4294967296u64
-                                                };
-                                                Stage04EmittedImageResult {
-                                                    status: EMIT_OK,
-                                                    detail_code: 0u32,
-                                                    target_architecture: request.target_architecture,
-                                                    object_format: request.object_format,
-                                                    prologue_byte_count: prologue_byte_count,
-                                                    body_byte_count: body_byte_count,
-                                                    epilogue_byte_count: epilogue_byte_count,
-                                                    unpadded_text_bytes: unpadded_text_bytes,
-                                                    padded_text_bytes: padded_text_bytes,
-                                                    prologue_step_count: prologue_step_count,
-                                                    epilogue_step_count: epilogue_step_count,
-                                                    applied_epilogue_offset: applied_epilogue_offset,
-                                                    image_byte_count: macho_result.bytes_written,
-                                                    entry_virtual_address: macho_entry_vaddr,
-                                                    text_file_offset: macho_result.plan.text_offset
+                                            false ->
+                                                match macho_result.plan.text_offset > 1000000000000u64 {
+                                                    true -> fail_emission(EMIT_ERR_IMAGE_EMISSION, 3u32, request),
+                                                    false -> {
+                                                        let macho_entry_vaddr: u64 = 4294967296u64 + macho_result.plan.text_offset;
+                                                        Stage04EmittedImageResult {
+                                                            status: EMIT_OK,
+                                                            detail_code: 0u32,
+                                                            target_architecture: request.target_architecture,
+                                                            object_format: request.object_format,
+                                                            prologue_byte_count: prologue_byte_count,
+                                                            body_byte_count: body_byte_count,
+                                                            epilogue_byte_count: epilogue_byte_count,
+                                                            unpadded_text_bytes: unpadded_text_bytes,
+                                                            padded_text_bytes: padded_text_bytes,
+                                                            prologue_step_count: prologue_step_count,
+                                                            epilogue_step_count: epilogue_step_count,
+                                                            applied_epilogue_offset: applied_epilogue_offset,
+                                                            image_byte_count: macho_result.bytes_written,
+                                                            entry_virtual_address: macho_entry_vaddr,
+                                                            text_file_offset: macho_result.plan.text_offset
+                                                        }
+                                                    }
                                                 }
-                                            }
                                         }
                                     }
                                 }

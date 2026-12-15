@@ -1,6 +1,7 @@
 // Prepare declarations before bodies, sharing symbols across the module.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_text}/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
@@ -15,12 +16,68 @@ data Pass [copy] {
     case Bodies;
 }
 
+machine prepare_page(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbols: @[u32],
+    phase: Pass,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires roots.count <= roots.items.length
+{
+    transition phase {
+        Pass::Declarations -> {
+            mutable initializers: [|rel|::PageHandle; |rside|::MAX_SYMBOLS];
+            index_constants(roots, resolved, symbols, 0, @mutable initializers[..]);
+            prepare_roots(roots, resolved, typed, symbols, phase, @initializers[..], 0, prepared);
+        },
+        Pass::Bodies -> {
+            let empty: [|rel|::PageHandle; 0] = [];
+            prepare_roots(roots, resolved, typed, symbols, phase, @empty[..], 0, prepared);
+        }
+    }
+
+    machine index_constants(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbols: @[u32],
+        index: u64,
+        initializers: @mutable [|rel|::PageHandle]
+    )
+        requires index <= roots.count && roots.count <= roots.items.length
+        terminates by roots.count - index
+    {
+        transition index < roots.count {
+            false -> {},
+            true -> {
+                let root: |parser|::Root = roots.items[index];
+                match root {
+                    |parser|::Root::Constant { declaration } -> {
+                        let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
+                        let slot: u64 = |stage04_prepare|::initializer_slot(symbol);
+                        match slot < initializers.length {
+                            true -> {
+                                initializers[slot] = declaration.initializer;
+                            },
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                index_constants(roots, resolved, symbols, index + 1, initializers)
+            }
+        }
+    }
+}
+
 machine prepare_roots(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     symbols: @[u32],
     phase: Pass,
+    initializers: @[|rel|::PageHandle],
     index: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
@@ -35,21 +92,21 @@ machine prepare_roots(
             match root {
                 |parser|::Root::Machine { declaration } -> {
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
-                    match declarations {
-                        true -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, declaration, sym, index as u32, prepared),
-                        false -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
+                    match {
+                        |rside|::body_deferred(resolved, sym) -> {},
+                        declarations -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
+                        _ -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
                     }
                 },
                 |parser|::Root::Data { item } ->
                     match item {
-                        |records|::DataItem::Definition { definition } ->
+                        |records|::DataItem::Definition { definition } -> {
+                            let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
                             match declarations {
-                                true -> {
-                                    let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
-                                    |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared);
-                                },
-                                false -> {}
-                            },
+                                true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared),
+                                false -> |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared)
+                            };
+                        },
                         _ -> {}
                     },
                 |parser|::Root::Measure { declaration } -> {
@@ -72,19 +129,28 @@ machine prepare_roots(
                 |parser|::Root::Constant { declaration } ->
                     match declarations {
                         true -> {
-                            let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
-                            |stage04_prepare|::prepare_const_declaration(@roots.tables, resolved, typed, declaration, sym, prepared);
+                            let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
+                            |stage04_prepare|::prepare_constant(@roots.tables, resolved, typed, declaration.initializer, symbol, initializers, prepared);
                         },
                         false -> {}
                     },
                 |parser|::Root::Domain { declaration } ->
                     match declarations {
                         true -> {},
-                        false -> |stage04_prepare|::prepare_domain_predicates(@roots.tables, resolved, typed, declaration, prepared)
+                        false ->
+                            |stage04_prepare|::prepare_predicates(
+                                lookup(resolved, symbols, index, |rside|::KIND_DOMAIN, prepared),
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                declaration.requires_facts,
+                                declaration.index_arguments.count > 0,
+                                prepared
+                            )
                     },
                 _ -> {}
             };
-            prepare_roots(roots, resolved, typed, symbols, phase, index + 1, prepared)
+            prepare_roots(roots, resolved, typed, symbols, phase, initializers, index + 1, prepared)
         }
     }
     machine lookup(
@@ -108,7 +174,7 @@ machine prepare_roots(
 public machine prepare_typed_file(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     |stage04_prepare|::init_prepared_side_table(prepared);
@@ -116,8 +182,9 @@ public machine prepare_typed_file(
     transition roots.count <= roots.items.length {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
-            prepare_roots(roots, resolved, typed, @single[..], Pass::Declarations, 0, prepared);
-            prepare_roots(roots, resolved, typed, @single[..], Pass::Bodies, 0, prepared);
+            prepare_page(roots, resolved, typed, @single[..], Pass::Declarations, prepared);
+            prepare_page(roots, resolved, typed, @single[..], Pass::Bodies, prepared);
+            |stage04_prepare|::close_applications(resolved, typed, prepared);
         }
     }
 }
@@ -129,8 +196,7 @@ public data PreparedPage {
     generation: u32;
     module_scope: u32;
     expr_const: [|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS];
-    call_spec_ids: [u32; |pside|::MAX_PREPARED_EXPRS];
-    call_route_kinds: [u8; |pside|::MAX_PREPARED_EXPRS];
+    calls: [|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS];
 }
 
 public data ModuleResult [copy] {
@@ -138,8 +204,15 @@ public data ModuleResult [copy] {
     case TypingFailed;
     case Capacity;
     case InvalidPage(source_id: u64);
-    // The module retains the full refusal. Return its location on the owning page.
-    case Refused(source_id: u64, start: u64);
+    case Refused(source_id: u64, refusal: |pside|::PrepareRefusal);
+}
+
+public machine save_page(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    page: @mutable PreparedPage
+) {
+    page.expr_const = prepared.expr_const;
+    page.calls = prepared.calls;
 }
 
 public machine load_page(
@@ -147,8 +220,7 @@ public machine load_page(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     prepared.expr_const = page.expr_const;
-    prepared.call_spec_ids = page.call_spec_ids;
-    prepared.call_route_kinds = page.call_route_kinds;
+    prepared.calls = page.calls;
 }
 
 machine visit(
@@ -173,8 +245,7 @@ machine visit(
                     page.module_scope = binding.module_scope;
                     let empty: PreparedPage = PreparedPage { .. };
                     page.expr_const = empty.expr_const;
-                    page.call_spec_ids = empty.call_spec_ids;
-                    page.call_route_kinds = empty.call_route_kinds;
+                    page.calls = empty.calls;
                 },
                 Pass::Bodies -> {}
             };
@@ -184,15 +255,93 @@ machine visit(
                     |typing|::load_binding(binding, resolved);
                     |typing|::load_page(types, typed);
                     load_page(page, prepared);
-                    prepare_roots(roots, resolved, typed, @binding.root_syms[..], phase, 0, prepared);
-                    page.expr_const = prepared.expr_const;
-                    page.call_spec_ids = prepared.call_spec_ids;
-                    page.call_route_kinds = prepared.call_route_kinds;
+                    prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared);
+                    save_page(prepared, page);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
-                        false -> ModuleResult::Refused { source_id: id, start: prepared.refusal.span_start }
+                        false -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine finish(
+    result: ModuleResult,
+    source_id: u64,
+    saved: @|resolve|::ResolvedPage,
+    prior: @|typing|::TypedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> ModuleResult {
+    |typing|::load_binding(saved, resolved);
+    |typing|::load_page(prior, typed);
+    let empty: PreparedPage = PreparedPage { .. };
+    load_page(@empty, prepared);
+    transition result in ModuleResult::Complete {
+        false -> result,
+        true -> {
+            |stage04_prepare|::close_applications(resolved, typed, prepared);
+            match |pside|::is_ok(prepared) {
+                true -> ModuleResult::Complete,
+                false -> ModuleResult::Refused { source_id: source_id, refusal: prepared.refusal }
+            }
+        }
+    }
+}
+
+// Preparing a named policy requires the concrete body of its forwarder.
+// A boundary call or a target selected only on the helper page cannot
+// stand in for the provider's closed machine specialization.
+public machine prepare_forwarding_call(
+    roots: @|parser|::ParsedRootItems,
+    entry: @|resolve|::ResolvedPage,
+    entry_types: @|typing|::TypedPage,
+    helpers: @|parser|::ParsedRootItems,
+    imported: @|resolve|::ResolvedPage,
+    helper_types: @|typing|::TypedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    provider: u32,
+    helper: u32,
+    site: |rel|::PageHandle,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool {
+    let call: u64 = site.arena_index as u64;
+    transition {
+        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> false,
+        imported.source_id <= entry.source_id || imported.generation <= entry.generation -> false,
+        site.generation != entry.generation || call == 0 || call > |pside|::MAX_PREPARED_EXPRS -> false,
+        _ -> {
+            // These pages belong to distinct workspaces. Borrow them in place
+            // and restore the provider's occurrences on refusal as well.
+            mutable output: [PreparedPage; 2];
+            |stage04_prepare|::init_prepared_side_table(prepared);
+            let first: ModuleResult = visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]);
+            let declarations: ModuleResult = match first in ModuleResult::Complete {
+                true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, prepared, @mutable output[1]),
+                false -> first
+            };
+            let body: ModuleResult = match declarations in ModuleResult::Complete {
+                true -> visit(roots, entry, entry_types, Pass::Bodies, resolved, typed, prepared, @mutable output[0]),
+                false -> declarations
+            };
+            let result: ModuleResult = match body in ModuleResult::Complete {
+                true -> visit(helpers, imported, helper_types, Pass::Bodies, resolved, typed, prepared, @mutable output[1]),
+                false -> body
+            };
+            match finish(result, entry.source_id, entry, entry_types, resolved, typed, prepared) {
+                ModuleResult::Complete -> {
+                    let owner: u32 = |pside|::find_monomorphic_spec(@prepared.specs, provider);
+                    let target: u32 = |pside|::find_monomorphic_spec(@prepared.specs, helper);
+                    // finish clears page-local facts. Restore only the provider's
+                    // occurrences alongside its resolved and typed pages.
+                    load_page(@output[0], prepared);
+                    owner != |pside|::SPEC_NONE && owner != target && target != |pside|::SPEC_NONE && |pside|::machine_spec(output[0].calls[call - 1]) == target
+                },
+                _ -> false
             }
         }
     }
@@ -224,11 +373,7 @@ public machine prepare_with_entry(
                 false -> declarations,
                 true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, 0)
             };
-            |typing|::load_binding(@saved, resolved);
-            |typing|::load_page(@prior, typed);
-            let empty: PreparedPage = PreparedPage { .. };
-            load_page(@empty, prepared);
-            result
+            finish(result, entry.source_id, @saved, @prior, resolved, typed, prepared)
         }
     }
 

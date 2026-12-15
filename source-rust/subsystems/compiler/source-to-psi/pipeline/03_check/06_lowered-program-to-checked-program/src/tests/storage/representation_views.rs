@@ -242,6 +242,54 @@ machine entry() crashes? Trap {
 }
 
 #[test]
+fn call_contracts_observe_the_bits_of_a_known_float() {
+    for (float, integer, raw, call) in [
+        ("f32", "u32", "0x3f800000", "check($(@value as @u32));"),
+        (
+            "f64",
+            "u64",
+            "0x3ff0000000000000",
+            "let observed: u64 = $(@value as @u64); check(observed);",
+        ),
+    ] {
+        let program = |bits: &str| {
+            format!(
+                r#"
+machine check(bits: {integer}) requires bits == {bits}{integer} {{}}
+machine main() {{
+    let value: {float} = 1.0{float};
+    {call}
+}}
+"#
+            )
+        };
+        assert_eq!(verdict(&program(raw)), "accepted");
+        assert_eq!(verdict(&program("0")), "rejected");
+    }
+}
+
+#[test]
+fn a_known_float_read_through_an_integer_view_keeps_its_bits() {
+    for (float, integer, raw) in [
+        ("f32", "u32", "0x3f800000"),
+        ("f64", "u64", "0x3ff0000000000000"),
+    ] {
+        let source = format!(
+            r#"
+machine main() crashes? Trap {{
+    let value: {float} = 1.0{float};
+    match $(@value as @{integer}) == {raw}{integer} {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}
+"#
+        );
+        assert_eq!(verdict(&source), "accepted", "{source}");
+    }
+}
+
+#[test]
 fn signed_view_writes_preserve_the_unsigned_backing_bits() {
     let saved = r#"
 machine entry() crashes? Trap {

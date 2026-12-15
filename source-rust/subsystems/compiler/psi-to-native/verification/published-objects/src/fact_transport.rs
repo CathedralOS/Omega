@@ -10,6 +10,7 @@
 //! tree maps.
 
 mod entry_lengths;
+mod lengths;
 mod widening;
 
 use abstract_operations::AbstractOperationPlan;
@@ -714,6 +715,98 @@ struct OperandDefinitions {
     /// Typed SSA identities from a single edge, an initial field snapshot,
     /// a borrowed extent or an exact integer conversion.
     forwarded: Vec<(MachineId, ValueId, ValueId)>,
+}
+
+/// In a run of primitive reads, the same direct field retains its value.
+/// Indexed reads cannot alter that field, but do not themselves establish
+/// an identity. End the run at any other operation or ownership event.
+fn collect_field_reads(
+    machine: MachineId,
+    instructions: &[legalized_operations::LegalizedScalarInstruction],
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    let mut reads = Vec::new();
+    for run in instructions.split(|row| {
+        !row.ownership.is_empty()
+            || !matches!(
+                row.kind,
+                LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+            )
+    }) {
+        if run.len() < 2 {
+            continue;
+        }
+        reads.clear();
+        for (position, row) in run.iter().enumerate() {
+            if let LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                source,
+                path,
+                indices,
+                storage_scalar,
+            } = &row.kind
+                && indices.is_empty()
+                && !path.is_empty()
+                && path
+                    .iter()
+                    .all(|part| matches!(part, StructuralPathSegment::Field(_)))
+                && let Some(result) = row.result
+                && result.scalar_type.as_checking() == *storage_scalar
+            {
+                reads.push(((*source, path.as_slice()), position, result));
+            }
+        }
+        reads.sort_unstable_by_key(|&(location, position, _)| (location, position));
+        for same in reads.chunk_by(|left, right| left.0 == right.0) {
+            let original = same[0].2;
+            for &(_, _, read) in &same[1..] {
+                if read.scalar_type == original.scalar_type {
+                    forwarded.push((machine, read.value, original.value));
+                }
+            }
+        }
+    }
+}
+
+/// A borrowed byte parameter carries one fixed extent for the invocation.
+/// Byte writes change its contents only. A whole-view length in the entry
+/// block dominates later reads, even when a loop changes its scalar cursor.
+/// Block parameters, local descriptors and projections can change identity.
+fn whole_byte_length(
+    row: &legalized_operations::LegalizedScalarInstruction,
+) -> Option<(semantic_vocabulary::PlaceId, ValueId)> {
+    entry_lengths::observed_length(row, false)
+}
+
+fn collect_parameter_lengths(
+    module: &TerminalModule,
+    function: &legalized_operations::LegalizedScalarFunction,
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    let Some(contract) = &function.structural else {
+        return;
+    };
+    let parameters = contract
+        .parameters
+        .iter()
+        .map(|row| &row.semantic)
+        .filter(|parameter| {
+            entry_lengths::fixed_shape(module, contract, parameter.place)
+                .is_some_and(|shape| shape.is_borrowed_view_byte_sequence())
+        });
+    lengths::collect(module, function, parameters, forwarded);
+}
+
+fn record_parameter_lengths(
+    machine: MachineId,
+    lengths: &[(semantic_vocabulary::PlaceId, ValueId)],
+    reads: impl Iterator<Item = (semantic_vocabulary::PlaceId, ValueId)>,
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    for (place, value) in reads {
+        if let Ok(index) = lengths.binary_search_by_key(&place, |&(original, _)| original) {
+            forwarded.push((machine, value, lengths[index].1));
+        }
+    }
 }
 
 /// A block parameter can share its incoming value only on a unique edge.
@@ -1999,11 +2092,16 @@ fn collect_legalized_exact_tokens(
             &evidence,
         );
         definitions.forwarded.extend(widened);
-        entry_lengths::collect(module, function, &mut definitions.forwarded);
+        collect_parameter_lengths(module, function, &mut definitions.forwarded);
         entry_lengths::collect_hoisted(module, function, selected_plan, &mut definitions);
         // Adjacency within one block excludes intervening writes, calls and
         // predecessor changes. A snapshot captured here can outlive the record.
         for block in &function.blocks {
+            collect_field_reads(
+                function.machine,
+                &block.instructions,
+                &mut definitions.forwarded,
+            );
             for pair in block.instructions.windows(2) {
                 if let Some((captured, original)) =
                     initial_field_snapshot(module, &pair[0], &pair[1])
@@ -3415,7 +3513,7 @@ mod tests {
         ScalarType::Integer(unsigned_u64())
     }
 
-    fn sample_terminal_module_with_contract()
+    pub(super) fn sample_terminal_module_with_contract()
     -> (TerminalModule, MachineId, ValueId, ValueId, ValueId) {
         let machine_id = MachineId::new(1).unwrap();
         let index_parameter = ValueId::new(1).unwrap();
@@ -3765,6 +3863,163 @@ mod tests {
         assert_eq!(fabricated_order_report.parameter_orders_in, 1);
         assert_eq!(fabricated_order_report.parameter_orders_substituted, 1);
         assert_eq!(fabricated_order_report.silent_substitution_count(), 1);
+    }
+
+    fn read_word(
+        value: u64,
+        kind: LegalizedScalarInstructionKind,
+    ) -> legalized_operations::LegalizedScalarInstruction {
+        use legalized_operations::{LegalizedScalarInstruction, LegalizedValueDefinition};
+        use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+        use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+        LegalizedScalarInstruction {
+            operation: OperationId::new(value).unwrap(),
+            result: Some(LegalizedValueDefinition {
+                value: ValueId::new(value).unwrap(),
+                scalar_type: ClosedScalarType::Integer(
+                    ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                ),
+                definition_site: ValueDefinitionSite::Node {
+                    block: BlockId::new(1).unwrap(),
+                    node: (value - 1) as u32,
+                },
+            }),
+            kind,
+            work: vec![],
+            effect: EffectLink {
+                input: value,
+                output: value + 1,
+            },
+            ownership: vec![],
+        }
+    }
+
+    #[test]
+    fn repeated_field_reads_stop_at_writes_and_do_not_cross_fields() {
+        use semantic_vocabulary::PlaceId;
+        let machine = MachineId::new(1).unwrap();
+        let field = |value, identity| {
+            read_word(
+                value,
+                LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                    source: PlaceId::new(1).unwrap(),
+                    path: vec![StructuralPathSegment::Field(
+                        terminal_psi::TerminalIdentityIndex(identity),
+                    )],
+                    storage_scalar: u64_scalar(),
+                    indices: vec![],
+                },
+            )
+        };
+        let collect = |rows: &[_]| {
+            let mut forwarded = Vec::new();
+            collect_field_reads(machine, rows, &mut forwarded);
+            forwarded
+        };
+        assert_eq!(
+            collect(&[field(1, 0), field(2, 1), field(3, 0)]),
+            vec![(machine, ValueId::new(3).unwrap(), ValueId::new(1).unwrap())]
+        );
+        assert!(collect(&[field(1, 0), field(2, 1)]).is_empty());
+        let mut barrier = field(2, 1);
+        barrier
+            .ownership
+            .push(operation_evidence::provenance::OwnershipEvent::Cleanup(
+                vec![],
+            ));
+        assert!(collect(&[field(1, 0), barrier, field(3, 0)]).is_empty());
+        let write = read_word(
+            2,
+            LegalizedScalarInstructionKind::ByteSequenceWrite {
+                destination: terminal_psi::StructuralArgument::whole(
+                    PlaceId::new(2).unwrap(),
+                    terminal_psi::StructuralAccess::MutableBorrow,
+                ),
+                indices: vec![],
+                index: ValueId::new(4).unwrap(),
+                value: ValueId::new(5).unwrap(),
+                length: ValueId::new(6).unwrap(),
+                obligation: ObligationId::new(1).unwrap(),
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            },
+        );
+        assert!(collect(&[field(1, 0), write, field(3, 0)]).is_empty());
+        let mut different = field(2, 0);
+        if let LegalizedScalarInstructionKind::PrimitiveScalarRead { source, .. } =
+            &mut different.kind
+        {
+            *source = PlaceId::new(2).unwrap();
+        }
+        assert!(collect(&[field(1, 0), different]).is_empty());
+    }
+
+    #[test]
+    fn byte_length_reuse_requires_the_whole_descriptor_and_exact_width() {
+        use operation_evidence::provenance::OwnershipEvent;
+        use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType, PlaceId};
+        let length = |place, value| {
+            read_word(
+                value,
+                LegalizedScalarInstructionKind::ByteSequenceLength {
+                    source: terminal_psi::StructuralArgument::whole(
+                        PlaceId::new(place).unwrap(),
+                        terminal_psi::StructuralAccess::SharedBorrow,
+                    ),
+                    indices: vec![],
+                    length_byte_offset: 8,
+                },
+            )
+        };
+        let machine = MachineId::new(1).unwrap();
+        let original = whole_byte_length(&length(1, 1)).unwrap();
+        let position = ValueId::new(5).unwrap();
+        let token = ExactOperationTokenRecord {
+            machine,
+            operator: ExactArithmeticKind::Subtract,
+            obligation: ObligationId::new(2).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([7; 32]),
+            left_value: ValueId::new(2),
+            right_value: Some(position),
+        };
+        let check = |read, cursor| {
+            let mut inputs = OperandDefinitions::default();
+            record_parameter_lengths(
+                machine,
+                &[original],
+                whole_byte_length(&read).into_iter(),
+                &mut inputs.forwarded,
+            );
+            let selected = ExactOperationTokenRecord {
+                left_value: Some(original.1),
+                right_value: Some(cursor),
+                ..token
+            };
+            audit_tokens_with_provenance(&[token], &[selected], &[], &inputs, true)
+        };
+        let valid = check(length(1, 2), position);
+        assert!(valid.is_clean(true));
+        assert_eq!(valid.exact_tokens_equivalent_inputs, 1);
+        for invalid in [
+            check(length(2, 2), position),
+            check(length(1, 2), ValueId::new(6).unwrap()),
+        ] {
+            assert!(!invalid.is_clean(true));
+            assert_eq!(invalid.silent_substitution_count(), 1);
+        }
+        let mut projected = length(1, 2);
+        if let LegalizedScalarInstructionKind::ByteSequenceLength { source, .. } =
+            &mut projected.kind
+        {
+            source.path.push(StructuralPathSegment::FixedIndex(0));
+        }
+        assert_eq!(whole_byte_length(&projected), None);
+        let mut changed = length(1, 3);
+        changed.ownership.push(OwnershipEvent::Cleanup(vec![]));
+        assert_eq!(whole_byte_length(&changed), None);
+        let mut narrow = length(1, 4);
+        narrow.result.as_mut().unwrap().scalar_type =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        assert_eq!(whole_byte_length(&narrow), None);
     }
 
     #[test]

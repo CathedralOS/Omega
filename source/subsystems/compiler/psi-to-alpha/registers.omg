@@ -1,0 +1,206 @@
+// R0 carries the result. R1 and R2 hold the spill pointer and stride.
+// R3..R15 are scratch. R16..R127 hold one machine's values. The upper
+// bank stages simultaneous block transfers and call arguments.
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use tape.omg;
+
+public const FIRST: u8 = 16;
+const STAGING: u8 = 128;
+
+public data Frame {
+    count: u64;
+    values: [|scalar|::ScalarValue; 112];
+}
+
+public machine register(
+    frame: @Frame,
+    id: u64
+) -> u8 {
+    find(frame, id, frame.count)
+
+    machine find(
+        frame: @Frame,
+        id: u64,
+        remaining: u64
+    ) -> u8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > frame.values.length -> 0,
+            frame.values[remaining - 1].id == id -> FIRST +% ((remaining - 1) as u8),
+            _ -> find(frame, id, remaining - 1)
+        }
+    }
+}
+
+machine add(
+    frame: @mutable Frame,
+    value: |scalar|::ScalarValue
+) -> bool {
+    let index: u64 = frame.count;
+    transition {
+        index >= frame.values.length || value.id == 0 || register(frame, value.id) != 0 -> false,
+        _ -> {
+            frame.values[index] = value;
+            frame.count = index + 1;
+            true
+        }
+    }
+}
+
+public machine assign(
+    frame: @mutable Frame,
+    row: @|inspect|::MachineSummary,
+    blocks: @|scalar|::ScalarBlocks,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation]
+) -> bool {
+    frame.count = 0;
+    bind(frame, parameters, row.first_parameter, row.body.parameter_count) && block_params(frame, blocks, row.body.first_block, row.body.block_count)
+        && results(frame, operations, row.first_operation, row.body.operation_count)
+
+    machine bind(
+        frame: @mutable Frame,
+        values: @[|scalar|::ScalarValue],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= values.length || !add(frame, values[index]) -> false,
+            _ -> bind(frame, values, index + 1, remaining - 1)
+        }
+    }
+
+    machine block_params(
+        frame: @mutable Frame,
+        blocks: @|scalar|::ScalarBlocks,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= blocks.rows.length -> false,
+            _ -> {
+                let block: |scalar|::ScalarBlock = blocks.rows[index];
+                transition bind(frame, @blocks.params[..], block.first_param, block.param_count) {
+                    true -> block_params(frame, blocks, index + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine results(
+        frame: @mutable Frame,
+        operations: @[|scalar|::ScalarOperation],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= operations.length -> false,
+            operations[index].kind != |scalar|::UNIT_CALL && !add(frame, operations[index].result) -> false,
+            _ -> results(frame, operations, index + 1, remaining - 1)
+        }
+    }
+}
+
+// Stage every source before overwriting any destination, even on a
+// back edge that exchanges two parameters.
+public machine transfer(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    frame: @Frame,
+    arguments: @[u64],
+    start: u64,
+    count: u64,
+    destination: u8
+) -> bool {
+    count <= 112 && copy_bank(t, out, frame, arguments, start, count, destination, true, 0) && copy_bank(
+        t,
+        out,
+        frame,
+        arguments,
+        start,
+        count,
+        destination,
+        false,
+        0
+    )
+
+    machine copy_bank(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        frame: @Frame,
+        arguments: @[u64],
+        start: u64,
+        count: u64,
+        destination: u8,
+        stage: bool,
+        index: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index
+    {
+        let slot: u64 = start +% index;
+        transition {
+            index == count -> true,
+            index >= 112 || slot >= arguments.length || (stage && register(frame, arguments[slot]) == 0) -> false,
+            _ -> {
+                let temp: u8 = STAGING +% (index as u8);
+                match stage {
+                    true -> |tape|::pair(t, out, |tape|::MOV, temp, register(frame, arguments[slot])),
+                    false -> |tape|::pair(t, out, |tape|::MOV, destination +% (index as u8), temp)
+                };
+                copy_bank(t, out, frame, arguments, start, count, destination, stage, index + 1)
+            }
+        }
+    }
+}
+
+public machine spill(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    count: u64,
+    restore: bool
+) {
+    walk(t, out, count, restore, 0)
+
+    machine walk(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        count: u64,
+        restore: bool,
+        index: u64
+    )
+        requires index <= count
+        terminates by count - index
+    {
+        transition index < count && count <= 112 {
+            true -> {
+                match restore {
+                    true -> {
+                        let reg: u8 = FIRST +% ((count - index - 1) as u8);
+                        |tape|::pair(t, out, |tape|::SUB, 1, 2);
+                        |tape|::pair(t, out, |tape|::LOAD, reg, 1);
+                    },
+                    false -> {
+                        let reg: u8 = FIRST +% (index as u8);
+                        |tape|::pair(t, out, |tape|::STORE, 1, reg);
+                        |tape|::pair(t, out, |tape|::ADD, 1, 2);
+                    }
+                };
+                walk(t, out, count, restore, index + 1)
+            },
+            false -> {}
+        }
+    }
+}

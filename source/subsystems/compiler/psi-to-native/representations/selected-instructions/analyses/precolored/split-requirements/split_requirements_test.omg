@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_u8(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -288,8 +286,7 @@ public machine test_rejects_ambiguous_cut_non_use_and_missing_transition()
         |sr|::EntryTransitionSpec { to_site_id: 9u32, from_view: 1u16, to_view: 4u16 }
     ];
     match |sr|::cut_index_require_transition(@amb_trans[..], 2u64, src_mask, 9u32, 4u16) {
-        false -> {
-        },
+        false -> {},
         true -> {
             crash Trap;
         }
@@ -371,4 +368,109 @@ public machine test_rejects_bad_topology_and_empty_domain_intersection()
     ];
     let dres: |sr|::DomainBuildResult = |sr|::build_home_domains(@bad_segs[..], 2u64, @mutable dom_masks[..], @mutable dom_closing[..]);
     assert_eq_u8(dres.status, |sr|::SPLIT_ERR_EMPTY_DOMAIN_INTERSECTION);
+
+    // Duplicate fragment block_id and out-of-bounds conn_count/span_count fail closed.
+    let dup_frags: [|sr|::FragmentSpec; 2] = [
+        |sr|::FragmentSpec { block_id: 1u32, start_point: 0u32, end_point: 2u32 },
+        |sr|::FragmentSpec { block_id: 1u32, start_point: 2u32, end_point: 4u32 }
+    ];
+    let no_conns: [|sr|::EdgeConnectorSpec; 0] = [];
+    let dup_spans: [|sr|::LegalitySpanSpec; 2] = [
+        |sr|::LegalitySpanSpec {
+            block_id: 1u32,
+            start_point: 0u32,
+            end_point: 2u32,
+            candidates_mask: 1u64
+        },
+        |sr|::LegalitySpanSpec {
+            block_id: 1u32,
+            start_point: 2u32,
+            end_point: 4u32,
+            candidates_mask: 1u64
+        }
+    ];
+    assert_eq_u8(
+        |sr|::validate_tree_topology(@dup_frags[..], 2u64, @no_conns[..], 0u64, @dup_spans[..], 2u64, @mutable slices[..]),
+        |sr|::SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK
+    );
+    assert_eq_u8(
+        |sr|::validate_tree_topology(@frags[..], 2u64, @no_conns[..], 1u64, @spans[..], 2u64, @mutable slices[..]),
+        |sr|::SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK
+    );
+    assert_eq_u8(|sr|::validate_tree_topology(@frags[..], 2u64, @no_conns[..], 0u64, @spans[..], 3u64, @mutable slices[..]), |sr|::SPLIT_ERR_NON_CANONICAL_SPAN);
+
+    // Out-of-range view_id >= 64 with empty span candidates_mask must not match 0 == 0 in cut_index_boundary.
+    let oob_view_fixed: [|sr|::FixedIntervalSpec; 1] = [|sr|::FixedIntervalSpec { block_id: 1u32, start_point: 0u32, site_id: 1u32, access: |sr|::ACCESS_USE, view_id: 64u16 }];
+    let empty_mask_span: |sr|::LegalitySpanSpec = |sr|::LegalitySpanSpec {
+        block_id: 1u32,
+        start_point: 0u32,
+        end_point: 2u32,
+        candidates_mask: 0u64
+    };
+    let oob_cut: |sr|::CutBoundaryResult = |sr|::cut_index_boundary(@oob_view_fixed[..], 1u64, empty_mask_span);
+    assert_eq_u8(oob_cut.status, |sr|::SPLIT_ERR_UNAUTHENTICATED_BREAK);
+
+    // Out-of-bounds fixed_count and trans_count fail closed.
+    let oob_fixed_cut: |sr|::CutBoundaryResult = |sr|::cut_index_boundary(@oob_view_fixed[..], 2u64, spans[0]);
+    assert_eq_u8(oob_fixed_cut.status, |sr|::SPLIT_ERR_UNAUTHENTICATED_BREAK);
+    let one_trans: [|sr|::EntryTransitionSpec; 1] = [|sr|::EntryTransitionSpec { to_site_id: 1u32, from_view: 0u16, to_view: 1u16 }];
+    match |sr|::cut_index_require_transition(@one_trans[..], 2u64, 1u64, 1u32, 1u16) {
+        false -> {},
+        true -> {
+            crash Trap;
+        }
+    };
+
+    // Undersized closing_scratch in partition_register_splits fails with SPLIT_ERR_CAPACITY.
+    let no_fixed: [|sr|::FixedIntervalSpec; 0] = [];
+    let no_trans: [|sr|::EntryTransitionSpec; 0] = [];
+    mutable tiny_closing: [|sr|::BlockMaskEntry; 1] = [|sr|::BlockMaskEntry { block_id: 0u32, mask: 0u64 }];
+    mutable out_segs: [|sr|::SourceSegmentOut; 4] = [bad_segs[0], bad_segs[0], bad_segs[0], bad_segs[0]];
+    let cap_split: |sr|::SplitResult = |sr|::partition_register_splits(
+        @frags[..],
+        2u64,
+        @no_conns[..],
+        0u64,
+        @spans[..],
+        2u64,
+        @no_fixed[..],
+        0u64,
+        @no_trans[..],
+        0u64,
+        @mutable slices[..],
+        @mutable tiny_closing[..],
+        @mutable out_segs[..]
+    );
+    assert_eq_u8(cap_split.status, |sr|::SPLIT_ERR_CAPACITY);
+
+    // Unknown opening_kind, empty new-domain mask, seg_count > segments.length, and closing_scratch overflow fail closed in build_home_domains.
+    let bad_open_segs: [|sr|::SourceSegmentOut; 1] = [|sr|::SourceSegmentOut { segment_id: 0u32, block_id: 1u32, start_point: 0u32, end_point: 2u32, candidates_mask: 1u64, opening_kind: 9u8, incoming_source_block: 0u32, cut_site_id: 0u32, destination_view: 0u16 }];
+    assert_eq_u8(
+        |sr|::build_home_domains(@bad_open_segs[..], 1u64, @mutable dom_masks[..], @mutable dom_closing[..]).status,
+        |sr|::SPLIT_ERR_NON_CANONICAL_SPAN
+    );
+
+    let zero_mask_segs: [|sr|::SourceSegmentOut; 1] = [|sr|::SourceSegmentOut { segment_id: 0u32, block_id: 1u32, start_point: 0u32, end_point: 2u32, candidates_mask: 0u64, opening_kind: |sr|::OPENING_SOURCE_START, incoming_source_block: 0u32, cut_site_id: 0u32, destination_view: 0u16 }];
+    assert_eq_u8(
+        |sr|::build_home_domains(@zero_mask_segs[..], 1u64, @mutable dom_masks[..], @mutable dom_closing[..]).status,
+        |sr|::SPLIT_ERR_EMPTY_DOMAIN_INTERSECTION
+    );
+    assert_eq_u8(|sr|::build_home_domains(@bad_segs[..], 3u64, @mutable dom_masks[..], @mutable dom_closing[..]).status, |sr|::SPLIT_ERR_CAPACITY);
+
+    let two_root_segs: [|sr|::SourceSegmentOut; 2] = [
+        bad_segs[0],
+        |sr|::SourceSegmentOut {
+            segment_id: 1u32,
+            block_id: 2u32,
+            start_point: 2u32,
+            end_point: 4u32,
+            candidates_mask: 2u64,
+            opening_kind: |sr|::OPENING_SOURCE_START,
+            incoming_source_block: 0u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        }
+    ];
+    mutable tiny_dom_closing: [|sr|::BlockDomainEntry; 1] = [|sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 }];
+    assert_eq_u8(|sr|::build_home_domains(@two_root_segs[..], 2u64, @mutable dom_masks[..], @mutable tiny_dom_closing[..]).status, |sr|::SPLIT_ERR_CAPACITY);
 }

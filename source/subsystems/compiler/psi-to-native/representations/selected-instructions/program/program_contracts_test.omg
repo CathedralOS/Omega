@@ -168,6 +168,14 @@ public machine test_seal_lookup_and_identity_sensitivity(
     |pc|::contracts_set_opportunistic_vectors(@mutable bufs.contracts, false);
     require_true(bufs.contracts.metadata_digest == meta_before);
     require_true(|pc|::contracts_identity(@bufs.contracts) != base_id);
+
+    // Unsorted or duplicate ABI rosters on caller-constructed contracts fail closed on lookup
+    bufs.contracts.function_abis[0u64].machine_id = 30u64;
+    bufs.contracts.function_abis[1u64].machine_id = 25u64;
+    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 25u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
+    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 30u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
+    bufs.contracts.function_abis[0u64].machine_id = 25u64;
+    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 25u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
 }
 
 public machine test_all_seven_rejection_invariants(

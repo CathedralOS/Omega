@@ -1,0 +1,82 @@
+// Map the lowered integer policy to the proof-bearing operation. Trapping
+// division has a crash site and never carries an arithmetic obligation.
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {psi_artifact_codec}/integer_evidence.omg as evidence;
+use {psi_artifact_wire}/structural_operation_encode.omg as wire;
+
+public machine operation(
+    inst: |ir|::LoweredInst
+) -> u8 {
+    let remainder: bool = inst.op == |ir|::OP_MOD;
+    match {
+        !remainder && inst.op != |ir|::OP_DIV -> 0,
+        inst.imm_u64 == 0 ->
+            match remainder {
+                true -> |wire|::OP_EXACT_INTEGER_REMAINDER,
+                false -> |wire|::OP_EXACT_INTEGER_DIVIDE
+            },
+        inst.imm_u64 == 1 ->
+            match remainder {
+                true -> |wire|::OP_WRAPPING_INTEGER_REMAINDER,
+                false -> |wire|::OP_WRAPPING_INTEGER_DIVIDE
+            },
+        inst.imm_u64 == 2 ->
+            match remainder {
+                true -> |wire|::OP_SATURATING_INTEGER_REMAINDER,
+                false -> |wire|::OP_SATURATING_INTEGER_DIVIDE
+            },
+        _ -> 0
+    }
+}
+
+// Use the checked SSA operand before remapping it to the machine's ValueId.
+// A singleton interval on a parameter or a load is still a premise. Only a
+// matching literal definition can supply an equality axiom.
+public machine fact(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    operand: u32
+) -> |evidence|::OperandFact {
+    let id: u64 = operand as u64;
+    let unknown: |evidence|::OperandFact = |evidence|::OperandFact { .. };
+    transition id > 0 && id <= program.inst_count as u64 && id <= program.insts.length && id <= verdict.ranges.length {
+        false -> unknown,
+        true -> {
+            let def: |ir|::LoweredInst = program.insts[id - 1];
+            let range: |checked|::Interval = verdict.ranges[id - 1];
+            let literal: bool = def.op == |ir|::OP_CONST_INT || def.op == |ir|::OP_CONST_UINT;
+            let low: i128 = range.minimum;
+            let high: i128 = range.maximum;
+            transition {
+                !range.known || low > high || low < -9223372036854775808i128 || high > 18446744073709551615i128 -> unknown,
+                literal && (low != high || (low & 18446744073709551615i128) != (def.imm_u64 as i128)) -> unknown,
+                _ ->
+                    |evidence|::OperandFact {
+                        is_const: literal,
+                        has_bounds: true,
+                        lo_neg: match low < 0 {
+                            true -> 1,
+                            false -> 0
+                        },
+                        lo_mag: magnitude(low),
+                        hi_neg: match high < 0 {
+                            true -> 1,
+                            false -> 0
+                        },
+                        hi_mag: magnitude(high)
+                    }
+            }
+        }
+    }
+
+    machine magnitude(
+        n: i128
+    ) -> u64 {
+        let mag: i128 = match n < 0 {
+            true -> 0i128 -% n,
+            false -> n
+        };
+        (mag & 18446744073709551615i128) as u64
+    }
+}

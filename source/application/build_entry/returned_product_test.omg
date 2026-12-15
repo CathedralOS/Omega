@@ -1,0 +1,272 @@
+use returned_product.omg as product;
+use receiver_inputs_test.omg as fixtures;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/storage.omg;
+use {psi_artifact_codec}/canonical_publish.omg as publish;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/module_inspection.omg as inspection;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/record_views.omg as views;
+
+public trait ReturnedProductTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// A checked unit entry returns its original record with Unselected active.
+// The two named alternatives reuse field 1 and use different identities.
+machine publish_plan(
+    b: @mutable |fixtures|::Buffers
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    |publish|::reset_publish_input(@mutable b.input);
+    b.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let machine_name: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::build");
+    let bytes: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Bytes");
+    let choice: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Choice");
+    let plan: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::Plan");
+    let unselected: u64 = |publish|::push_name_bytes(@mutable b.input, "Unselected");
+    let package: u64 = |publish|::push_name_bytes(@mutable b.input, "Choice::Package");
+    let successor: u64 = |publish|::push_name_bytes(@mutable b.input, "InterpretedBuild");
+    let name: u64 = |publish|::push_name_bytes(@mutable b.input, "name");
+    let entry: u64 = |publish|::push_name_bytes(@mutable b.input, "entry");
+    let field: u64 = |publish|::push_name_bytes(@mutable b.input, "product");
+    b.input.structural_fields[0] = |publish|::PublishedStructuralField {
+        id: 1,
+        name_start: name,
+        name_len: 4,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        inline_carrier: 1,
+        field_type: |fields|::FieldType::ByteSequence {
+            carrier: |fields|::ByteSequenceCarrierRecord {
+                tag: |fields|::TAG_CARRIER_BORROWED_VIEW,
+                access: |fields|::TAG_ACCESS_SHARED_BORROW,
+                capacity: 0
+            }
+        }
+    };
+    b.input.structural_fields[1] = b.input.structural_fields[0];
+    b.input.structural_fields[1].name_start = entry;
+    b.input.structural_fields[1].name_len = 5;
+    b.input.structural_fields[2] = |publish|::PublishedStructuralField {
+        id: 7,
+        name_start: field,
+        name_len: 7,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |fields|::FieldType::Structural { type_id: 2 },
+        ..
+    };
+    b.input.structural_field_count = 3;
+    b.input.structural_cases[0] = |publish|::PublishedStructuralCase { id: 2, name_start: unselected, name_len: 10, .. };
+    b.input.structural_cases[1] = |publish|::PublishedStructuralCase { id: 4, name_start: package, name_len: 15, field_count: 1, .. };
+    b.input.structural_cases[2] = |publish|::PublishedStructuralCase {
+        id: 8,
+        name_start: successor,
+        name_len: 16,
+        first_field: 1,
+        field_count: 1
+    };
+    b.input.structural_case_count = 3;
+    b.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: bytes,
+        name_len: 10,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    b.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
+        id: 2,
+        name_start: choice,
+        name_len: 11,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_SUM,
+        case_count: 3,
+        ..
+    };
+    b.input.structural_types[2] = |publish|::PublishedStructuralTypeSpec {
+        id: 3,
+        name_start: plan,
+        name_len: 9,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        first_field: 2,
+        field_count: 1,
+        ..
+    };
+    b.input.structural_type_count = 3;
+    check(|publish|::push_parameter_order(@mutable b.input, true));
+    check(|publish|::push_parameter_place(@mutable b.input, 0, 3, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
+    b.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    b.input.blocks.count = 1;
+    mutable key: [u8; 32];
+    key[0] = 17;
+    b.input.machines[0] = |publish|::PublishedMachineSpec {
+        package_key: key,
+        promises: |publish|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: machine_name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+        param_order_count: 1,
+        structural_place_count: 1,
+        structural_param_count: 1,
+        ..
+    };
+    b.input.machine_count = 1;
+    |publish|::publish_canonical_psiart_v4(@b.input, @mutable b.scratch, @mutable b.artifact[..])
+}
+
+public machine test_product_projects_the_active_case_on_the_returned_record(
+    b: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedProductTests::run
+    terminates?
+    crashes? Trap
+{
+    let published: |publish|::CanonicalPublishResult = publish_plan(b);
+    check(published.ok && published.written > 0 && published.written <= b.artifact.length);
+    let artifact: @[u8] = @b.artifact[..published.written];
+    let metadata: |inspection|::ModuleInspection = |inspection|::read(
+        artifact,
+        |closed|::default_load_limits(),
+        @mutable b.identities[..],
+        @mutable b.declarations[..],
+        @mutable b.metadata,
+        @mutable b.tables
+    );
+    match metadata {
+        |inspection|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let size: u64 = summary.sections.semantic_len;
+            check(start <= artifact.length && size <= artifact.length - start && summary.identity_count <= b.identities.length);
+            check(summary.counts.structural_type_count == 3);
+            mutable empty: [|views|::FieldSpan; 1];
+            let result: |engine|::RecordInvocation = |engine|::execute_record_with_contents(
+                artifact,
+                published.fingerprint,
+                1,
+                3,
+                |engine|::RecordInputs { .. },
+                @empty[..0],
+                "",
+                10000,
+                @mutable b.identities[..],
+                @mutable b.declarations[..],
+                @mutable b.metadata,
+                @mutable b.tables,
+                @mutable b.vm
+            );
+            check(result.event in |engine|::RunEvent::CompleteUnit && result.root_id > 0);
+            exercise(@artifact[start..start + size], @b.identities[..summary.identity_count], @b.tables.structural_types[..3], @mutable b.vm, result.root_id);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+machine exercise(
+    semantic: @[u8],
+    ids: @[|prefix|::IdentitySlot],
+    types: @[|catalog|::StructuralRow],
+    vm: @mutable |storage|::InterpreterState,
+    root: u64
+)
+    crashes? Trap
+{
+    mutable out: [u8; 32];
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Unselected);
+    check(|product|::read(semantic, ids, types, vm, 3, 0, @mutable out[..]) in |product|::Destination::InvalidPlan);
+    check(vm.field_map_count == 3 && vm.field_case_ids[0] == 4 && vm.field_case_ids[1] == 8 && vm.field_ids[2] == 7);
+    let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, vm.field_identities[2] as u64);
+    let package: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, 4);
+    let name: |storage|::PathKey = |storage|::path_append(package, |storage|::SEG_KIND_FIELD, vm.field_identities[0] as u64);
+    let successor: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, 8);
+    let entry: |storage|::PathKey = |storage|::path_append(successor, |storage|::SEG_KIND_FIELD, vm.field_identities[1] as u64);
+    check(|storage|::case_set(vm, root, path, 4));
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
+    check(|codec|::write_bytes(@mutable vm.byte_arena[..], 0, "xtinyproduct.omg").ok);
+    vm.byte_arena_used = 16;
+    mutable value: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_ARENA,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        type_id: 1,
+        root_id: root,
+        offset: 1,
+        len: 4,
+        cap: 4,
+        ..
+    };
+    check(|storage|::byte_field_set(vm, root, name, value));
+    match |product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) {
+        |product|::Destination::Named { variant, length } -> check(variant == |project|::PRODUCT_VARIANT_PACKAGE && length == 4),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 4 }, "tiny"));
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..3]) in |product|::Destination::Capacity);
+    vm.byte_arena[1] = 65;
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidProjectName);
+    vm.byte_arena[1] = 255;
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidText);
+
+    // The old field still exists under a different case. It cannot name
+    // the new entry, even though both fields have the same local ID.
+    check(|storage|::case_set(vm, root, path, 8));
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
+    value.offset = 5;
+    value.len = 11;
+    value.cap = 11;
+    check(|storage|::byte_field_set(vm, root, entry, value));
+    match |product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) {
+        |product|::Destination::Successor { length } -> check(length == 11),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 11 }, "product.omg"));
+    vm.byte_arena_used = 15;
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
+    vm.byte_arena_used = 16;
+    vm.byte_arena[5] = 47;
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidEntryPath);
+    check(|storage|::case_set(vm, root, path, 7));
+    check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidCase);
+}

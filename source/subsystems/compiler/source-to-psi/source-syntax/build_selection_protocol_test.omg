@@ -1,3 +1,7 @@
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use source-syntax/lower_source_batch.omg as lower;
 use source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/type_source_batch.omg as type_batch;
@@ -126,6 +130,17 @@ public machine test_product_calls_commit_by_ordinary_arity()
     product("machine f(b: @mutable Plan) -> Service { Build::service::<|app|::Channel>(b) }", "describe_service", 0);
 }
 
+public machine test_enable_unsafe_refuses_a_user_boundary_with_the_core_name()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    product(
+        "public boundary trait ForeignCodeExecution {} machine f(b: @mutable Plan) { Build::enable_unsafe::<ForeignCodeExecution>(b); }",
+        "",
+        |types|::TYPE_REFUSAL_NOT_CALLABLE
+    );
+}
+
 public machine test_product_arguments_obey_the_installed_signatures()
     satisfies BuildSelectionProtocolTests::run
     crashes? Trap
@@ -139,6 +154,44 @@ public machine test_product_arguments_obey_the_installed_signatures()
     );
 }
 
+public machine test_group_registration_borrows_the_installed_tests_facet()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan { tests: Tests; } public data Other { tests: u64; } public data Tests { disabled: bool; } public data Settings { timeout: u64; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @Tests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable Settings reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }";
+    verify_pages("machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::run>(); }", true, "register_test_group", 0, bytes, 50, true, 0);
+    verify_pages(
+        "machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::run, |suite|::setup>(); }",
+        true,
+        "register_test_group",
+        0,
+        bytes,
+        50,
+        true,
+        0
+    );
+    verify_pages(
+        "machine f(b: @mutable Other) { _ = b.tests.group::<|suite|::Tests::run>(); }",
+        true,
+        "",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        bytes,
+        50,
+        true,
+        0
+    );
+    verify_pages(
+        "machine f(b: @mutable Plan) { _ = Build::group::<|suite|::Tests::run>(b); }",
+        true,
+        "",
+        0,
+        bytes,
+        50,
+        true,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+}
+
 machine product(
     entry: @[u8],
     operation: @[u8],
@@ -146,8 +199,8 @@ machine product(
 )
     crashes? Trap
 {
-    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 }";
-    verify_pages(entry, true, operation, error, bytes, 50, true, 0);
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omg machine unrelated_module() { missing(); }public data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 } machine unrelated_shared() { missing(); }";
+    verify_pages(entry, true, operation, error, bytes, 92, true, 0);
 }
 
 public machine test_product_calls_require_the_installed_namespace_and_static_arity()
@@ -190,7 +243,7 @@ machine verify_pages(
     pages[0].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     check(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_page(@bytes[start..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
-    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
+    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, demand_imported_bodies: true, .. };
     let count_pages: u64 = match start > 15 {
         false -> 1,
         true -> {
@@ -269,7 +322,75 @@ machine verify_pages(
                         @mutable typed,
                         @mutable prepared,
                         @mutable facts[..count_pages + 1]
-                    ) in |prepare|::ModuleResult::Refused);
+                    ) in |prepare|::ModuleResult::Complete);
+                    check(count <= facts[0].calls.length);
+                    match facts[0].calls[count - 1].target {
+                        |prep|::CallTarget::Selection { request } -> {
+                            let id: u64 = match request > 0 {
+                                true -> (request - 1) as u64,
+                                false -> typed.selections.length
+                            };
+                            check(id < typed.selection_count && id < typed.selections.length);
+                            let row: |types|::BuildSelection = typed.selections[id];
+                            check(|side|::body_deferred(@symbols, symbols.selection_receiver) == (row.receiver in |types|::SelectionReceiver::Tests));
+                            match symbols.selection_target != 0 {
+                                true -> check(|side|::body_deferred(@symbols, symbols.selection_target) == (row.target == 0)),
+                                false -> {}
+                            };
+                            check(row.commit > 0 && (row.commit as u64) <= typed.boundary_applications.length && row.prepare != 0);
+                            match row.receiver {
+                                |types|::SelectionReceiver::Helper { symbol } -> check(symbol != 0 && symbol == symbols.selection_receiver),
+                                |types|::SelectionReceiver::Tests { shared } -> {
+                                    check(row.values.count == 0 && (row.prepare as u64) <= typed.boundary_applications.length);
+                                    let prepare: u32 = typed.boundary_applications[(row.prepare - 1) as u64].symbol;
+                                    check(prepare != 0 && prepare == |side|::find_child_by_name_and_kind(
+                                        @symbols,
+                                        symbols.selection_protocol,
+                                        |side|::lookup_name_id(@symbols.names, "prepare_tests"),
+                                        |side|::KIND_STATE
+                                    ));
+                                    check(|types|::type_kind(@typed.pool, shared) == |types|::TY_KIND_REFERENCE);
+                                }
+                            };
+                            check(typed.boundary_applications[(row.commit - 1) as u64].symbol == picked);
+                            check(row.builder.generation == 1 && row.builder.arena_index > 0);
+                            check(row.names.count > 0 && row.names.start.generation == 1);
+                            match row.route.kind {
+                                |side|::CALL_ROOT_PATH -> check(row.names.count == 2 && row.values.count == 0),
+                                |side|::CALL_ROOT_DESCRIPTION -> check(row.names.count == 1 && row.values.count == 1),
+                                |side|::CALL_PRODUCT -> check(row.target == 0 || (row.target == symbols.selection_target && row.values.count > 0)),
+                                _ -> {
+                                    crash Trap;
+                                }
+                            };
+                            mutable program: |ir|::LoweredProgram;
+                            check(|lower|::lower_with_entry(
+                                entry,
+                                @main,
+                                @first,
+                                bytes,
+                                @pages[..count_pages],
+                                @bindings[..count_pages],
+                                @output[..count_pages + 1],
+                                @facts[..count_pages + 1],
+                                @mutable symbols,
+                                @mutable typed,
+                                @mutable prepared,
+                                @mutable program
+                            ) in |lower|::ModuleResult::Complete);
+                            mutable checked: |verdict|::CheckedProgramVerdict;
+                            |checking|::check_lowered_program(@program, @typed, @mutable checked);
+                            check(|checking|::is_admitted(@checked));
+                            let at: u64 = find_commit(@program, request, 0);
+                            check(at > 0 && at < program.insts.length);
+                            program.insts[at - 1].selection = 0;
+                            |checking|::check_lowered_program(@program, @typed, @mutable checked);
+                            check(!|checking|::is_admitted(@checked));
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                 },
                 _ -> {
                     crash Trap;
@@ -279,5 +400,20 @@ machine verify_pages(
         _ -> {
             crash Trap;
         }
+    }
+}
+
+machine find_commit(
+    program: @|ir|::LoweredProgram,
+    request: u32,
+    index: u64
+) -> u64
+    requires index <= program.insts.length
+    terminates by program.insts.length - index
+{
+    transition {
+        index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
+        index > 0 && program.insts[index].selection == request && program.insts[index - 1].selection == request -> index,
+        _ -> find_commit(program, request, index + 1)
     }
 }

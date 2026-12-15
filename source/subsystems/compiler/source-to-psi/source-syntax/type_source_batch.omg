@@ -1,7 +1,10 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
 use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/foundation_import.omg as installed;
+use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
 use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/types.omg as references;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
@@ -9,6 +12,9 @@ use {syntax_trees_text}/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg;
+use {symbol_resolved_trees_to_typed_trees}/policy_operators.omg;
+use {symbol_resolved_trees_to_typed_trees}/projection_embeddings.omg as projections;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 
 public machine type_resolved_file(
@@ -17,7 +23,7 @@ public machine type_resolved_file(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    |stage03_type|::init_typed_side_table(resolved, typed);
+    |type_declarations|::init_typed_side_table(resolved, typed);
     let item_count: u64 = roots.count;
     transition item_count <= roots.items.length {
         false -> {},
@@ -25,7 +31,8 @@ public machine type_resolved_file(
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_page_bodies(source, roots, resolved, @empty[..0], item_count, typed);
+            |stage03_type|::complete_stored_fields(resolved, typed);
         }
     }
 }
@@ -41,7 +48,7 @@ machine type_aliases(
     requires root_index <= limit && limit <= roots.items.length
     terminates by limit - root_index
 {
-    transition root_index < limit && |stage03_type|::is_ok(typed) {
+    transition root_index < limit && |tside|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
             match root_entry {
@@ -49,7 +56,7 @@ machine type_aliases(
                     match item {
                         |records|::DataItem::Alias { definition } -> {
                             let alias_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TYPE_ALIAS, typed);
-                            |stage03_type|::type_type_alias(@roots.tables, resolved, @roots.signatures, @roots.parameters, definition, alias_sym, typed);
+                            |type_declarations|::type_type_alias(@roots.tables, resolved, @roots.signatures, @roots.parameters, definition, alias_sym, typed);
                         },
                         _ -> {}
                     },
@@ -72,7 +79,7 @@ machine type_signatures(
     requires root_index <= limit && limit <= roots.items.length
     terminates by limit - root_index
 {
-    transition root_index < limit && |stage03_type|::is_ok(typed) {
+    transition root_index < limit && |tside|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
             match root_entry {
@@ -80,37 +87,40 @@ machine type_signatures(
                     match item {
                         |records|::DataItem::Definition { definition } -> {
                             let data_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DATA, typed);
-                            |stage03_type|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed);
+                            |type_declarations|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed);
                         },
                         _ -> {}
                     },
                 |parser|::Root::Domain { declaration } -> {
                     let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
-                    |stage03_type|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
+                    |type_declarations|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
                 },
                 |parser|::Root::Measure { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
-                    |stage03_type|::type_measure_signature(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
+                    |type_declarations|::type_measure_signature(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
                 },
                 |parser|::Root::Proposition { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_PROPOSITION, typed);
-                    |stage03_type|::type_proposition(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
+                    |type_declarations|::type_proposition(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
                 },
                 |parser|::Root::Mathematical { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MATHEMATICAL_DEFINITION, typed);
-                    |stage03_type|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed);
+                    |type_declarations|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed);
                 },
                 |parser|::Root::Constant { declaration } -> {
                     let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
-                    _ = |stage03_type|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
+                    _ = |type_declarations|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
                 },
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
-                    type_requirements(roots, resolved, declaration.machines, owner, 0, typed);
+                    type_requirements(roots, resolved, declaration.machines, owner, declaration.is_boundary, 0, typed);
                 },
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    |stage03_type|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
+                    match |rside|::body_deferred(resolved, machine_sym) {
+                        true -> {},
+                        false -> |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed)
+                    };
                 },
                 _ -> {}
             };
@@ -124,6 +134,7 @@ machine type_signatures(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
         owner: u32,
+        boundary: bool,
         offset: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
@@ -141,10 +152,197 @@ machine type_signatures(
                 transition symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
-                        |stage03_type|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[slot], symbol, typed);
-                        type_requirements(roots, resolved, signatures, owner, offset + 1, typed)
+                        |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[slot], symbol, typed);
+                        let id: u64 = symbol as u64;
+                        match boundary && id > 0 && id <= typed.boundary_owner.length && supported_requirement(
+                                roots,
+                                roots.signatures.items[slot],
+                                owner == resolved.selection_protocol && resolved.generic_binders[id - 1].plain_types && !resolved.generic_binders[id - 1].bounded
+                            ) {
+                            true -> {
+                                typed.boundary_owner[id - 1] = owner;
+                            },
+                            false -> {}
+                        };
+                        type_requirements(roots, resolved, signatures, owner, boundary, offset + 1, typed)
                     }
                 }
+            }
+        }
+    }
+
+    // Other completions, obligations and erased arguments need their own
+    // invocation evidence. Never discard those by preparing a plain call.
+    machine supported_requirement(
+        roots: @|parser|::ParsedRootItems,
+        signature: |machine_decl|::Machine,
+        selection: bool
+    ) -> bool {
+        let parameters: @|machine_decl|::ParameterPage = @roots.parameters;
+        let first: u64 = signature.parameters.start.arena_index as u64;
+        let count: u64 = signature.parameters.count as u64;
+        let used: u64 = parameters.used as u64;
+        transition {
+            !signature.bodyless || (!selection && signature.generics.type_parameters.count != 0) || signature.native_callback_parameters.count != 0 -> false,
+            signature.service_reach_is_installation_bound -> false,
+            signature.service_reaches.count != 0 || signature.invokes.count != 0 || !supported_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) ->
+                false,
+            count == 0 -> true,
+            used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> false,
+            _ -> runtime_parameters(@parameters.items[..used], first - 1, count)
+        }
+    }
+
+    // Waiting clauses survive on the typed signature. Reject obligations
+    // that cannot yet be represented by a boundary application.
+    machine supported_clauses(
+        page: @|machine_decl|::ClausePage,
+        span: |rel|::PageHandleSpan,
+        generation: u32
+    ) -> bool {
+        let first: u64 = span.start.arena_index as u64;
+        let count: u64 = span.count as u64;
+        let used: u64 = page.used as u64;
+        transition {
+            count == 0 -> true,
+            generation == 0 || span.start.generation != generation -> false,
+            used > page.items.length || first == 0 || first > used || count > used - first + 1 -> false,
+            _ -> clauses(@page.items[..used], first - 1, count)
+        }
+    }
+
+    machine clauses(
+        items: @[|machine_decl|::OperationalClause],
+        index: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            index >= items.length || items[index].facts.count != 0 -> false,
+            _ -> {
+                let kind: |machine_decl|::ClauseKind = items[index].kind;
+                transition kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks {
+                    false -> false,
+                    true -> clauses(items, index + 1, count - 1)
+                }
+            }
+        }
+    }
+
+    machine runtime_parameters(
+        parameters: @[|machine_decl|::StateParameterNode],
+        at: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            at >= parameters.length || parameters[at].is_const || parameters[at].is_erased -> false,
+            _ -> runtime_parameters(parameters, at + 1, count - 1)
+        }
+    }
+}
+
+// domain_attachments.rs requires a projection on a domain of this package.
+machine select_projection(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::Machine,
+    machine_sym: u32,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let first: u64 = declaration.path.start.arena_index as u64;
+    transition {
+        declaration.path.count != 2 || first == 0 || first >= roots.members.length || first >= (roots.used as u64) -> {},
+        _ -> {
+            let owner: u64 = |projections|::subject(@roots.tables, resolved, @roots.clauses, declaration, machine_sym, typed) as u64;
+            match owner > 0 && owner <= resolved.symbol_name.length {
+                false -> {},
+                true -> {
+                    let span: |rel|::SyntaxSpan = roots.members[first - 1].source_span.span;
+                    let name: u32 = match span.start < span.end && span.end <= source.length {
+                        true -> |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]),
+                        false -> 0
+                    };
+                    let domain: u64 = |declarations|::attached_domain(resolved, name, resolved.symbol_name[owner - 1], resolved.domain_count) as u64;
+                    match domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module
+                            && |tside|::type_data_a(@typed.pool, |type_declarations|::get_sym_type(typed, domain as u32)) as u64 == owner {
+                        true -> {
+                            typed.projection.machine_symbol = machine_sym;
+                            typed.projection.embed = |rside|::find_direct_child_in_namespace(
+                                resolved,
+                                |rside|::ROOT_SYMBOL,
+                                |rside|::lookup_name_id(@resolved.names, "embed"),
+                                |rside|::NS_BUILTIN_FUNCTION
+                            );
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
+    }
+}
+
+// Signatures are available now, including those of later machines. Keep
+// initializer handles on their owning page and publish only symbol types.
+machine type_page_bodies(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_symbols: @[u32],
+    count: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires count <= roots.items.length
+{
+    mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
+    match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
+        true -> |stage03_type|::infer_unannotated_types_in_cohort(source, @roots.tables, resolved, @mutable pending[..count], typed),
+        false -> {}
+    };
+    type_bodies(source, roots, resolved, root_symbols, 0, count, typed)
+
+    machine collect(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        root_symbols: @[u32],
+        root: u64,
+        count: u64,
+        pending: @mutable [|stage03_type|::PendingConstant],
+        found: bool,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool
+        requires root <= count && count <= roots.items.length && count <= pending.length
+        terminates by count - root
+    {
+        transition root < count && |tside|::is_ok(typed) {
+            false -> found,
+            true -> {
+                let root_entry: |parser|::Root = roots.items[root];
+                let current: bool = match root_entry {
+                    |parser|::Root::Constant { declaration } -> {
+                        match declaration.type_reference.arena_index == 0 {
+                            false -> false,
+                            true -> {
+                                let symbol: u32 = root_symbol(resolved, root_symbols, root, |rside|::KIND_CONSTANT, typed);
+                                match symbol == |rside|::SYMBOL_NONE || declaration.initializer.arena_index == 0 {
+                                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                                    false -> {
+                                        pending[root] = |stage03_type|::PendingConstant { symbol: symbol, initializer: declaration.initializer };
+                                    }
+                                };
+                                true
+                            }
+                        }
+                    },
+                    _ -> false
+                };
+                collect(roots, resolved, root_symbols, root + 1, count, pending, found || current, typed)
             }
         }
     }
@@ -162,27 +360,55 @@ machine type_bodies(
     requires root_index <= limit && limit <= roots.items.length
     terminates by limit - root_index
 {
-    transition root_index < limit && |stage03_type|::is_ok(typed) {
+    transition root_index < limit && |tside|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
             match root_entry {
                 |parser|::Root::Constant { declaration } -> {
-                    let const_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
-                    |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, const_sym, typed);
+                    match declaration.type_reference.arena_index != 0 {
+                        true -> {
+                            let symbol: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                            |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, symbol, typed);
+                        },
+                        false -> {}
+                    };
                 },
                 |parser|::Root::Measure { declaration } ->
                     |stage03_type|::type_measure_body(source, @roots.tables, resolved, @roots.parameters, declaration, typed),
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } ->
+                            |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, definition.requires_facts, typed),
+                        _ -> {}
+                    },
                 |parser|::Root::Domain { declaration } ->
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
+                    match |rside|::body_deferred(resolved, machine_sym) {
+                        true -> {},
+                        false -> {
+                            select_projection(source, roots, declaration, machine_sym, resolved, typed);
+                            |stage03_type|::type_machine_body(
+                                source,
+                                @roots.tables,
+                                resolved,
+                                @roots.parameters,
+                                @roots.clauses,
+                                declaration,
+                                machine_sym,
+                                typed
+                            );
+                            typed.projection.machine_symbol = 0;
+                            typed.projection.embed = 0;
+                        }
+                    };
                 },
                 _ -> {}
             };
             type_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, typed)
         },
-        false -> |stage03_type|::check_array_extents(typed)
+        false -> |type_declarations|::check_array_extents(typed)
     }
 }
 
@@ -243,7 +469,10 @@ public data TypedPage {
     type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
     member_fields: [u32; |tside|::MAX_EXPR_TYPES];
+    selection_ids: [u32; |tside|::MAX_EXPR_TYPES];
     call_targets: [u32; |tside|::MAX_EXPR_TYPES];
+    // An application completed from value arguments belongs to this page.
+    inferred_calls: [u32; |tside|::MAX_EXPR_TYPES];
     membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
     fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
@@ -275,8 +504,11 @@ public machine current_binding(
         module_scope: resolved.active_module,
         static_syms: resolved.static_syms,
         type_syms: resolved.type_syms,
+        local_syms: resolved.local_syms,
+        result_owner: resolved.result_owner,
         expr_syms: resolved.expr_syms,
         call_routes: resolved.call_routes,
+        scalar_guarantee_owner: resolved.scalar_guarantee_owner,
         fact_syms: resolved.fact_syms,
         ..
     }
@@ -286,12 +518,7 @@ public machine load_binding(
     binding: @|resolve_batch|::ResolvedPage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) {
-    resolved.active_module = binding.module_scope;
-    resolved.static_syms = binding.static_syms;
-    resolved.type_syms = binding.type_syms;
-    resolved.expr_syms = binding.expr_syms;
-    resolved.call_routes = binding.call_routes;
-    resolved.fact_syms = binding.fact_syms;
+    |resolve_batch|::load_binding(binding, resolved);
 }
 
 public machine save_page(
@@ -303,6 +530,8 @@ public machine save_page(
     page.expr_types = typed.expr_types;
     page.member_fields = typed.member_fields;
     page.call_targets = typed.call_targets;
+    page.selection_ids = typed.selection_ids;
+    page.inferred_calls = typed.inferred_calls;
     page.membership_domains = typed.membership_domains;
     page.fact_indices = typed.fact_indices;
     page.fact_values = typed.fact_values;
@@ -320,12 +549,124 @@ public machine load_page(
     typed.expr_types = page.expr_types;
     typed.member_fields = page.member_fields;
     typed.call_targets = page.call_targets;
+    typed.selection_ids = page.selection_ids;
+    typed.inferred_calls = page.inferred_calls;
     typed.membership_domains = page.membership_domains;
     typed.fact_indices = page.fact_indices;
     typed.fact_values = page.fact_values;
     typed.fact_targets = page.fact_targets;
     typed.expr_meaning_kinds = page.expr_meaning_kinds;
     typed.expr_result_routes = page.expr_result_routes;
+}
+
+// qualification_casts.rs selects the domain on the authored occurrence.
+// The import belongs to this page. Only the selected module can supply it.
+machine select_cast_domains(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    slot: u64
+)
+    requires slot <= typed.membership_domains.length
+    terminates by typed.membership_domains.length - slot
+{
+    transition slot < roots.tables.expressions.count && slot < roots.tables.expressions.nodes.length && slot < typed.membership_domains.length {
+        false -> {},
+        true -> {
+            let node: |values|::ExpressionNode = roots.tables.expressions.nodes[slot];
+            match node {
+                |values|::ExpressionNode::Cast { expression } -> {
+                    let name: |references|::StaticName = expression.semantic_domain.name;
+                    let first: u64 = name.path.start.arena_index as u64;
+                    match name.path.count == 1 && first > 0 && first <= roots.tables.type_references.names.length {
+                        true -> {
+                            let alias: u32 = |declarations|::identifier_name(
+                                source,
+                                @roots.tables.type_references.generated_names,
+                                name.qualifier,
+                                false,
+                                resolved
+                            );
+                            let file: |rside|::FileAlias = |declarations|::imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+                            let scope: u64 = file.scope as u64;
+                            match alias != 0 && scope > 0 && scope <= typed.numeric_policy_modules.length && typed.numeric_policy_modules[scope - 1] {
+                                true -> {
+                                    let id: u32 = |declarations|::identifier_name(
+                                        source,
+                                        @roots.tables.type_references.generated_names,
+                                        roots.tables.type_references.names[first - 1],
+                                        false,
+                                        resolved
+                                    );
+                                    let symbol: u32 = |rside|::find_child_by_name_and_kind(resolved, file.scope, id, |rside|::KIND_DOMAIN);
+                                    match symbol > 0 && (symbol as u64) <= resolved.symbol_is_public.length && resolved.symbol_is_public[(symbol - 1) as u64] {
+                                        true -> {
+                                            typed.membership_domains[slot] = symbol;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            select_cast_domains(source, roots, resolved, typed, slot + 1)
+        }
+    }
+}
+
+machine retain_policy_operators(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    symbols: @[u32],
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    index: u64
+)
+    requires index <= roots.items.length
+    terminates by roots.items.length - index
+{
+    transition index < roots.count && index < roots.items.length && index < symbols.length {
+        false -> {},
+        true -> {
+            let item: |parser|::Root = roots.items[index];
+            match item {
+                |parser|::Root::Machine { declaration } -> {
+                    let first: u64 = declaration.path.start.arena_index as u64;
+                    match declaration.spelling.found && declaration.path.count == 2 && first > 0 && first < roots.members.length && first < (roots.used as u64) {
+                        true -> {
+                            let name: u32 = |declarations|::identifier_name(
+                                source,
+                                @roots.tables.type_references.generated_names,
+                                roots.members[first - 1],
+                                false,
+                                resolved
+                            );
+                            let owner: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, name, |rside|::KIND_DOMAIN);
+                            |policy_operators|::retain(
+                                source,
+                                @roots.tables.type_references,
+                                @roots.parameters,
+                                declaration,
+                                owner,
+                                symbols[index],
+                                resolved,
+                                typed
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            retain_policy_operators(source, roots, resolved, symbols, typed, index + 1)
+        }
+    }
 }
 
 machine visit(
@@ -362,14 +703,19 @@ machine visit(
                 Pass::Signatures -> {
                     load_page(page, typed);
                     type_signatures(roots, resolved, @binding.root_syms[..], 0, count, typed);
+                    match |policy_operators|::installed(typed, binding.module_scope) && |tside|::is_ok(typed) {
+                        true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
+                        false -> {}
+                    };
                 },
                 Pass::Bodies -> {
                     load_page(page, typed);
-                    type_bodies(source, roots, resolved, @binding.root_syms[..], 0, count, typed);
+                    select_cast_domains(source, roots, resolved, typed, 0);
+                    type_page_bodies(source, roots, resolved, @binding.root_syms[..], count, typed);
                 }
             };
             save_page(typed, page);
-            transition |stage03_type|::is_ok(typed) {
+            transition |tside|::is_ok(typed) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: typed.refusal }
             }
@@ -395,7 +741,7 @@ public machine type_with_entry(
         !|rside|::is_ok(resolved) -> ModuleResult::ResolutionFailed,
         additional.length != bindings.length || output.length <= additional.length -> ModuleResult::Capacity,
         _ -> {
-            |stage03_type|::init_typed_side_table(resolved, typed);
+            |type_declarations|::init_typed_side_table(resolved, typed);
             let saved: |resolve_batch|::ResolvedPage = current_binding(resolved);
             let phases: [Pass; 3] = [Pass::Aliases, Pass::Signatures, Pass::Bodies];
             let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases, 0);
@@ -423,7 +769,13 @@ public machine type_with_entry(
         terminates by 3 - phase
     {
         transition phase < 3 {
-            false -> ModuleResult::Complete,
+            false -> {
+                |stage03_type|::complete_stored_fields(resolved, typed);
+                transition |tside|::is_ok(typed) {
+                    true -> ModuleResult::Complete,
+                    false -> ModuleResult::Refused { source_id: entry_binding.source_id, refusal: typed.refusal }
+                }
+            },
             true -> {
                 let first: ModuleResult = visit(entry, roots, entry_binding, phases[phase], resolved, typed, @mutable output[0]);
                 transition first in ModuleResult::Complete {
@@ -466,6 +818,39 @@ public machine type_with_entry(
                         transition len <= tail.length {
                             false -> ModuleResult::InvalidPage { source_id: id },
                             true -> {
+                                let scope: u64 = bindings[index].module_scope as u64;
+                                match phase in Pass::Signatures && scope != 0 && scope <= typed.numeric_policy_modules.length {
+                                    true -> {
+                                        typed.numeric_policy_modules[scope - 1] = |installed|::is_numeric_policy(bytes, additional[index].file);
+                                        let module: u32 = bindings[index].module_scope;
+                                        match {
+                                            |installed|::is_content(bytes, additional[index].file) -> {
+                                                typed.projection.content = |rside|::find_child_by_name_and_kind(
+                                                    resolved,
+                                                    module,
+                                                    |rside|::lookup_name_id(@resolved.names, "Content"),
+                                                    |rside|::KIND_TRAIT
+                                                );
+                                                typed.projection.interval = |rside|::find_child_by_name_and_kind(
+                                                    resolved,
+                                                    module,
+                                                    |rside|::lookup_name_id(@resolved.names, "IntervalSet"),
+                                                    |rside|::KIND_DATA
+                                                );
+                                            },
+                                            |installed|::is_nat(bytes, additional[index].file) -> {
+                                                typed.projection.natural = |rside|::find_child_by_name_and_kind(
+                                                    resolved,
+                                                    module,
+                                                    |rside|::lookup_name_id(@resolved.names, "Nat"),
+                                                    |rside|::KIND_DATA
+                                                );
+                                            },
+                                            _ -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
                                 let result: ModuleResult = visit(
                                     @tail[..len],
                                     @additional[index].parsed.roots,

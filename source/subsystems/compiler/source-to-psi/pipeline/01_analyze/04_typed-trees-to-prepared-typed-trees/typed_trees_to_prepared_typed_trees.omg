@@ -1,22 +1,22 @@
-use {stage04_applied_conformances}/applied_conformances.omg as s4_00;
-use {stage04_applied_implementation_args}/applied_implementation_args.omg as s4_01;
-use {stage04_call_sites}/call_sites.omg as s4_02;
-use {stage04_callable_binder}/callable_binder.omg as s4_03;
-use {stage04_const_value_substitution}/const_value_substitution.omg as s4_04;
-use {stage04_defaults_interrupts_and_math}/interrupts_and_math_definitions.omg as s4_05;
-use {stage04_domain_applications}/domain_applications.omg as s4_06;
-use {stage04_finite_families_core}/dispatch_and_lowering.omg as s4_07;
-use {stage04_finite_families}/finite_families.omg as s4_08;
-use {stage04_mathematical_definitions}/mathematical_definitions.omg as s4_09;
-use {stage04_preparation_passes}/domain_applications.omg as s4_10;
-use {stage04_provider_methods}/provider_methods.omg as s4_11;
-use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg as s4_12;
-use {stage04_reflection_targets}/reflection_targets.omg as s4_13;
-use {stage04_requirement_applications}/requirement_applications.omg as s4_14;
-use {stage04_specialization_applications}/application_dispatch.omg as s4_15;
-use {stage04_specialization_index}/specialization_index.omg as s4_16;
-use {stage04_template_copy_validation}/template_copy_validation.omg as s4_17;
-use {stage04_type_expression_sites}/type_expression_sites.omg as s4_18;
+use {stage04_applied_conformances}/applied_conformances.omg;
+use {stage04_applied_implementation_args}/applied_implementation_args.omg as implementation_arguments;
+use {stage04_call_sites}/call_sites.omg;
+use {stage04_callable_binder}/callable_binder.omg;
+use {stage04_const_value_substitution}/const_value_substitution.omg as constant_substitution;
+use {stage04_defaults_interrupts_and_math}/interrupts_and_math_definitions.omg as interrupts_and_math;
+use {stage04_domain_applications}/domain_applications.omg;
+use {stage04_finite_families_core}/dispatch_and_lowering.omg as family_dispatch;
+use {stage04_finite_families_core}/finite_families.omg;
+use {stage04_mathematical_definitions}/mathematical_definitions.omg;
+use {stage04_preparation_passes}/domain_applications.omg as preparation_passes;
+use {stage04_provider_methods}/provider_methods.omg;
+use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg as integer_families;
+use {stage04_reflection_targets}/reflection_targets.omg;
+use {stage04_requirement_applications}/requirement_applications.omg;
+use {stage04_specialization_applications}/application_dispatch.omg as specialization_applications;
+use {stage04_specialization_index}/specialization_index.omg;
+use {stage04_template_copy_validation}/template_copy_validation.omg as template_validation;
+use {stage04_type_expression_sites}/type_expression_sites.omg;
 
 public const STAGE_OK: u64 = 0u64;
 public const STAGE_ERR_GATE: u64 = 1u64;
@@ -31,8 +31,8 @@ public machine validate_stage_envelope(
     type_param_count: u64,
     bound_count: u64
 ) -> StageEnvelopeResult {
-    let gate_ok: bool = |s4_15|::machine_has_callable_parameters(type_param_count, bound_count);
-    transition !gate_ok {
+    let has_callable_parameters: bool = |specialization_applications|::machine_has_callable_parameters(type_param_count, bound_count);
+    transition !has_callable_parameters {
         true -> {
             StageEnvelopeResult {
                 status: STAGE_ERR_GATE,
@@ -41,9 +41,9 @@ public machine validate_stage_envelope(
             }
         },
         false -> {
-            _ = |s4_00|::classify_conformance_specialization_work(false, 0u64, false, 0u64, 0u64);
-            _ = |s4_01|::should_skip_conformance_header_row(false, false, 0u64, 0u64);
-            _ = |s4_02|::classify_applied_site(|s4_02|::CallNodeRow {
+            _ = |applied_conformances|::classify_conformance_specialization_work(false, 0u64, false, 0u64, 0u64);
+            _ = |implementation_arguments|::should_skip_conformance_header_row(false, false, 0u64, 0u64);
+            _ = |call_sites|::classify_applied_site(|call_sites|::CallNodeRow {
                 site_kind: 0u8,
                 target_symbol: 0u64,
                 application_handle: 0u64,
@@ -53,8 +53,8 @@ public machine validate_stage_envelope(
                 argument_offset: 0u64,
                 argument_count: 0u64
             });
-            _ = |s4_03|::evaluate_callable_binder(
-                |s4_03|::CallbackBinderContract {
+            _ = |callable_binder|::evaluate_callable_binder(
+                |callable_binder|::CallbackBinderContract {
                     has_invokes: false,
                     reaches_closed: false,
                     has_conformance_bounds: false,
@@ -67,7 +67,7 @@ public machine validate_stage_envelope(
                     blocks: false,
                     termination_guarantee: 0u8
                 },
-                |s4_03|::CallbackMachineContract {
+                |callable_binder|::CallbackMachineContract {
                     has_entry: false,
                     has_conformance_bounds: false,
                     runtime_parameter_count: 0u64,
@@ -79,8 +79,8 @@ public machine validate_stage_envelope(
                 0u8,
                 false
             );
-            _ = |s4_04|::evaluate_exact_const_binary_u64(0u8, 0u64, 0u64, 0u64);
-            _ = |s4_05|::select_interrupt_registrar_target(|s4_05|::InterruptRegistrarSelectionInput {
+            _ = |constant_substitution|::evaluate_exact_const_binary_u64(0u8, 0u64, 0u64, 0u64);
+            _ = |interrupts_and_math|::select_interrupt_registrar_target(|interrupts_and_math|::InterruptRegistrarSelectionInput {
                 requirement_target: 0u32,
                 has_closed_target: false,
                 closed_target: 0u32,
@@ -90,7 +90,7 @@ public machine validate_stage_envelope(
                 prepared_target: 0u32,
                 caller_is_open: false
             });
-            _ = |s4_06|::needs_domain_schema_preparation(|s4_06|::DomainDefinitionSummary {
+            _ = |domain_applications|::needs_domain_schema_preparation(|domain_applications|::DomainDefinitionSummary {
                 symbol: 0u64,
                 type_parameter_count: 0u64,
                 has_predicate: false,
@@ -99,16 +99,16 @@ public machine validate_stage_envelope(
                 is_demanded: false,
                 has_direct_index_telescope: false
             });
-            _ = |s4_07|::plan_dispatch_lifetime_merge(0u64, 0u64);
-            mutable m_8_0: [|s4_08|::ContractSlotRow; 1] = [|s4_08|::ContractSlotRow { occupied: false, record_id: 0u64, row_start: 0u64, row_count: 0u64 }];
-            _ = |s4_08|::contract_table_insert(@mutable m_8_0[..], 0u64, 0u64, 0u64, 0u64, 0u64);
-            _ = |s4_09|::symbol_key_equals(
-                |s4_09|::SymbolKey { arena_index: 0u64, generation: 0u64 },
-                |s4_09|::SymbolKey { arena_index: 0u64, generation: 0u64 }
+            _ = |family_dispatch|::plan_dispatch_lifetime_merge(0u64, 0u64);
+            let family_types: [|finite_families|::TypeRefEntry; 0] = [];
+            _ = |finite_families|::callable_contract_of(@family_types[..], 0u32);
+            _ = |mathematical_definitions|::symbol_key_equals(
+                |mathematical_definitions|::SymbolKey { arena_index: 0u64, generation: 0u64 },
+                |mathematical_definitions|::SymbolKey { arena_index: 0u64, generation: 0u64 }
             );
-            _ = |s4_10|::domain_decl_empty();
-            _ = |s4_11|::prepared_pair_set_new();
-            _ = |s4_12|::is_integer_family_site(|s4_12|::TypeReferenceRow {
+            _ = |preparation_passes|::domain_decl_empty();
+            _ = |provider_methods|::prepared_pair_set_new();
+            _ = |integer_families|::is_integer_family_site(|integer_families|::TypeReferenceRow {
                 kind: 0u8,
                 base_symbol: 0u64,
                 argument_count: 0u64,
@@ -116,34 +116,34 @@ public machine validate_stage_envelope(
                 lifetime_count: 0u64,
                 integer_family_sign: 0u8
             });
-            _ = |s4_13|::classify_statement_replacement_strategy(0u64, false, false);
-            _ = |s4_14|::should_probe_implementation_parameter_owner(false, 0u8);
-            _ = |s4_16|::mix_u32(0u64, 0u32);
-            _ = |s4_17|::should_scan_declared_type_equations(0u64, false);
-            let e_18_0: [|s4_18|::TypeReferenceRow; 0] = [];
-            let e_18_2: [|s4_18|::ConstRootSubtreeRow; 0] = [];
-            let e_18_3: [|s4_18|::SubtreeCallRow; 0] = [];
-            let e_18_4: [|s4_18|::TypeOccurrenceRow; 0] = [];
-            mutable m_18_6: [bool; 0] = [];
-            mutable m_18_7: [bool; 0] = [];
-            mutable m_18_8: [bool; 0] = [];
-            mutable m_18_9: [|s4_18|::TypeExpressionCallSite; 0] = [];
-            _ = |s4_18|::collect_type_expression_call_sites(
-                @e_18_0[..],
+            _ = |reflection_targets|::classify_statement_replacement_strategy(0u64, false, false);
+            _ = |requirement_applications|::should_probe_implementation_parameter_owner(false, 0u8);
+            _ = |specialization_index|::mix_u32(0u64, 0u32);
+            _ = |template_validation|::should_scan_declared_type_equations(0u64, false);
+            let type_references: [|type_expression_sites|::TypeReferenceRow; 0] = [];
+            let root_subtrees: [|type_expression_sites|::ConstRootSubtreeRow; 0] = [];
+            let subtree_calls: [|type_expression_sites|::SubtreeCallRow; 0] = [];
+            let occurrences: [|type_expression_sites|::TypeOccurrenceRow; 0] = [];
+            mutable checked_roots: [bool; 0] = [];
+            mutable candidate_roots: [bool; 0] = [];
+            mutable seen_calls: [bool; 0] = [];
+            mutable sites: [|type_expression_sites|::TypeExpressionCallSite; 0] = [];
+            _ = |type_expression_sites|::collect_type_expression_call_sites(
+                @type_references[..],
                 0u64,
-                @e_18_2[..],
-                @e_18_3[..],
-                @e_18_4[..],
+                @root_subtrees[..],
+                @subtree_calls[..],
+                @occurrences[..],
                 0u64,
-                @mutable m_18_6[..],
-                @mutable m_18_7[..],
-                @mutable m_18_8[..],
-                @mutable m_18_9[..]
+                @mutable checked_roots[..],
+                @mutable candidate_roots[..],
+                @mutable seen_calls[..],
+                @mutable sites[..]
             );
             StageEnvelopeResult {
                 status: STAGE_OK,
                 gate_active: true,
-                checked_subpackages: 19u64
+                checked_subpackages: 18u64
             }
         }
     }
@@ -151,6 +151,6 @@ public machine validate_stage_envelope(
 
 public machine stage04_typed_trees_to_prepared_typed_trees_ready(
 ) -> bool {
-    let res: StageEnvelopeResult = validate_stage_envelope(1u64, 0u64);
-    res.status == STAGE_OK && res.gate_active && res.checked_subpackages == 19u64
+    let envelope: StageEnvelopeResult = validate_stage_envelope(1u64, 0u64);
+    envelope.status == STAGE_OK && envelope.gate_active && envelope.checked_subpackages == 18u64
 }

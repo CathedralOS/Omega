@@ -106,7 +106,7 @@ public machine reconcile_interpretations(
     public_interp: OptU64,
     private_outcome: DeriveOutcome
 ) -> OptU64 {
-    match private_outcome.status == DERIVE_CONFLICT {
+    match private_outcome.status != DERIVE_INCOMPLETE && private_outcome.status != DERIVE_OK {
         true -> OptU64 { some: false, value: 0u64 },
         _ ->
             match public_interp.some && private_outcome.status == DERIVE_OK {
@@ -585,8 +585,7 @@ machine copy_kv_loop(
             dst.rows[i] = src[i];
             copy_kv_loop(src, n, i + 1u64, dst)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -625,8 +624,7 @@ machine sort_kv_loop(
             dst.rows[pos] = item;
             sort_kv_loop(dst, s + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -650,8 +648,7 @@ machine compact_kv_loop(
                         true -> {
                             dst.rows[write_i - 1u64] = cur;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     compact_kv_loop(dst, read_i + 1u64, write_i, n, last_wins)
                 },

@@ -476,7 +476,7 @@ public machine manifest_bind_target(
     let slot: |target_prof|::EntrySlotInfo = |target_prof|::profile_required_root_slot(profile, slot_name);
     let index: u64 = manifest.authored_binding_count;
     transition {
-        profile == |target_prof|::PROFILE_NONE || !|target_prof|::profile_has_native_realization(profile) -> {
+        !|target_prof|::profile_is_valid(profile) -> {
             manifest.has_invalid_bound_target = true;
             false
         },
@@ -1756,7 +1756,9 @@ public machine select_stage(
         !stage_outcome.has_build_root && roots.free_main_machine_count == 0 && !request.check_only -> PLAN_ERR_MISSING_MAIN,
         !stage_outcome.has_build_root && roots.free_main_machine_count > 1 -> PLAN_ERR_MULTIPLE_MAIN,
         chosen_profile == |target_prof|::PROFILE_NONE -> PLAN_ERR_INVALID_TARGET,
-        !|target_prof|::profile_has_native_realization(chosen_profile) || (bind_main && !default_slot.exists) -> PLAN_ERR_TARGET_NOT_REALIZABLE,
+        // The selected backend checks emission support. Alpha has a program
+        // entry and produces a tape, so native image support is irrelevant here.
+        bind_main && !default_slot.exists -> PLAN_ERR_TARGET_NOT_REALIZABLE,
         _ -> PLAN_OK
     };
     transition status != PLAN_OK {

@@ -102,8 +102,7 @@ machine zero_bytes_loop(
             buffer[byte_index] = 0u8;
             zero_bytes_loop(buffer, end_offset, byte_index + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -152,5 +151,254 @@ public machine evaluate_wasm_atomic_wait(
                         sleep_nanoseconds: timeout_nanoseconds as u64
                     }
             }
+    }
+}
+
+// Linux sysfs CPU topology adapter constants and synthetic FD table
+// mirroring `host_imports/topology.rs` (#16468).
+public const LINUX_O_RDONLY_CLOEXEC: i64 = 524288i64;
+public const LINUX_TOPOLOGY_PATH_BYTES: u64 = 80u64;
+public const LINUX_TOPOLOGY_READ_BYTES: u64 = 4096u64;
+public const FIRST_LINUX_TOPOLOGY_FD: i32 = 1073807360i32;
+
+public data LinuxTopologySlot [copy] {
+    is_open: bool;
+    byte_length: u64;
+    byte_offset: u64;
+}
+
+public data LinuxTopologyOpenResult [copy] {
+    succeeded: bool;
+    file_descriptor: i32;
+}
+
+public data LinuxTopologyReadResult [copy] {
+    is_valid: bool;
+    start_offset: u64;
+    bytes_read: u64;
+}
+
+machine bytes_match_at_loop(
+    haystack: @[u8],
+    hay_pos: u64,
+    needle: @[u8],
+    needle_pos: u64
+) -> bool
+    requires hay_pos <= haystack.length
+    requires needle_pos <= needle.length
+    terminates by needle.length - needle_pos
+{
+    match needle_pos >= needle.length {
+        true -> true,
+        false ->
+            match hay_pos < haystack.length {
+                false -> false,
+                true ->
+                    match haystack[hay_pos] == needle[needle_pos] {
+                        true -> bytes_match_at_loop(haystack, hay_pos + 1u64, needle, needle_pos + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        false -> false,
+        true -> bytes_match_at_loop(left, 0u64, right, 0u64)
+    }
+}
+
+machine all_ascii_digits_range_loop(
+    bytes: @[u8],
+    cursor: u64,
+    end_pos: u64
+) -> bool
+    requires end_pos <= bytes.length
+    requires cursor <= end_pos
+    terminates by end_pos - cursor
+{
+    match cursor >= end_pos {
+        true -> true,
+        false -> {
+            let b: u8 = bytes[cursor];
+            match b >= 48u8 && b <= 57u8 {
+                true -> all_ascii_digits_range_loop(bytes, cursor + 1u64, end_pos),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `topology.rs::is_allowed_linux_cpu_topology_path` (#16468):
+// admits only `/sys/devices/system/cpu/online` and
+// `/sys/devices/system/cpu/cpu<1..=5 ASCII digits>/topology/thread_siblings_list`.
+public machine is_allowed_linux_cpu_topology_path(
+    path: @[u8]
+) -> bool {
+    match bytes_eq(path, "/sys/devices/system/cpu/online") {
+        true -> true,
+        false -> {
+            let prefix: @[u8] = "/sys/devices/system/cpu/cpu";
+            let suffix: @[u8] = "/topology/thread_siblings_list";
+            // prefix = 27 bytes, suffix = 30 bytes -> digits occupy [27 .. path.length - 30]
+            match path.length < 58u64 || path.length > 62u64 {
+                true -> false,
+                false -> {
+                    let suffix_start: u64 = path.length - 30u64;
+                    bytes_match_at_loop(path, 0u64, prefix, 0u64) && bytes_match_at_loop(path, suffix_start, suffix, 0u64) && all_ascii_digits_range_loop(
+                        path,
+                        27u64,
+                        suffix_start
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine find_closed_topology_slot_loop(
+    slots: @[LinuxTopologySlot],
+    cursor: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count <= slots.length
+    requires cursor <= slot_count
+    ensures result <= slot_count
+    terminates by slot_count - cursor
+{
+    match cursor >= slot_count {
+        true -> slot_count,
+        false ->
+            match !slots[cursor].is_open {
+                true -> cursor,
+                false -> find_closed_topology_slot_loop(slots, cursor + 1u64, slot_count)
+            }
+    }
+}
+
+// Mirrors `LinuxTopologyFiles::open` + `O_RDONLY | O_CLOEXEC` and allowlist gate (#16468).
+public machine linux_topology_open_slot(
+    slots: @mutable [LinuxTopologySlot],
+    slot_count: u64,
+    flags: i64,
+    path: @[u8],
+    payload_length: u64
+) -> LinuxTopologyOpenResult {
+    match slot_count > slots.length || slot_count > 1048576u64 || flags != LINUX_O_RDONLY_CLOEXEC || !is_allowed_linux_cpu_topology_path(path) {
+        true -> LinuxTopologyOpenResult { succeeded: false, file_descriptor: -1i32 },
+        false -> {
+            let found_index: u64 = find_closed_topology_slot_loop(@slots[..], 0u64, slot_count);
+            match found_index < slot_count {
+                false -> LinuxTopologyOpenResult { succeeded: false, file_descriptor: -1i32 },
+                true -> {
+                    slots[found_index] = LinuxTopologySlot {
+                        is_open: true,
+                        byte_length: payload_length,
+                        byte_offset: 0u64
+                    };
+                    LinuxTopologyOpenResult {
+                        succeeded: true,
+                        file_descriptor: FIRST_LINUX_TOPOLOGY_FD + (found_index as i32)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TopologyOperation::LinuxTopologyRead` (#16468): caps reads at
+// `LINUX_TOPOLOGY_READ_BYTES` (4096) and advances the synthetic FD cursor.
+public machine linux_topology_read_slot(
+    slots: @mutable [LinuxTopologySlot],
+    slot_count: u64,
+    file_descriptor: i32,
+    requested_bytes: u64
+) -> LinuxTopologyReadResult {
+    match slot_count > slots.length || file_descriptor < FIRST_LINUX_TOPOLOGY_FD {
+        true -> LinuxTopologyReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
+        false -> {
+            let slot_index: u64 = (file_descriptor - FIRST_LINUX_TOPOLOGY_FD) as u64;
+            match slot_index < slot_count {
+                false -> LinuxTopologyReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
+                true -> {
+                    let current: LinuxTopologySlot = slots[slot_index];
+                    match !current.is_open {
+                        true -> LinuxTopologyReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
+                        false ->
+                            match current.byte_offset >= current.byte_length {
+                                true -> LinuxTopologyReadResult {
+                                        is_valid: true,
+                                        start_offset: current.byte_length,
+                                        bytes_read: 0u64
+                                    },
+                                false -> {
+                                    let capped_request: u64 = match requested_bytes <= LINUX_TOPOLOGY_READ_BYTES {
+                                        true -> requested_bytes,
+                                        false -> LINUX_TOPOLOGY_READ_BYTES
+                                    };
+                                    let remaining: u64 = current.byte_length - current.byte_offset;
+                                    let read_count: u64 = match capped_request < remaining {
+                                        true -> capped_request,
+                                        false -> remaining
+                                    };
+                                    slots[slot_index] = LinuxTopologySlot {
+                                        is_open: true,
+                                        byte_length: current.byte_length,
+                                        byte_offset: current.byte_offset + read_count
+                                    };
+                                    LinuxTopologyReadResult {
+                                        is_valid: true,
+                                        start_offset: current.byte_offset,
+                                        bytes_read: read_count
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TopologyOperation::LinuxTopologyClose` (#16468): returns 0 on open slot close, -1 otherwise.
+public machine linux_topology_close_slot(
+    slots: @mutable [LinuxTopologySlot],
+    slot_count: u64,
+    file_descriptor: i32
+) -> i32 {
+    match slot_count > slots.length || file_descriptor < FIRST_LINUX_TOPOLOGY_FD {
+        true -> -1i32,
+        false -> {
+            let slot_index: u64 = (file_descriptor - FIRST_LINUX_TOPOLOGY_FD) as u64;
+            match slot_index < slot_count {
+                false -> -1i32,
+                true -> {
+                    let current: LinuxTopologySlot = slots[slot_index];
+                    match !current.is_open {
+                        true -> -1i32,
+                        false -> {
+                            slots[slot_index] = LinuxTopologySlot { is_open: false, byte_length: 0u64, byte_offset: 0u64 };
+                            0i32
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TopologyOperation::WindowsGetLogicalProcessorInfo` capacity clamping (#16468).
+public machine compute_windows_logical_processor_info_capacity(
+    requested_length: u32,
+    buffer_layout_bytes: u64
+) -> u64 {
+    let requested_u64: u64 = requested_length as u64;
+    match requested_u64 <= buffer_layout_bytes {
+        true -> requested_u64,
+        false -> buffer_layout_bytes
     }
 }

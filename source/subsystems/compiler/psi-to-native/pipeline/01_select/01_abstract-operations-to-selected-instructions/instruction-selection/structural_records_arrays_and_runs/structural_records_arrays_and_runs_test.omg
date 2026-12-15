@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -148,31 +147,67 @@ public machine test_wrapper_forwarding_and_outgoing_stack_span()
     assert_true(win64_indirect.valid && win64_indirect.stack_base == 32u64 && win64_indirect.byte_size == 48u64 && win64_indirect.alignment == 16u64);
 
     match |rr|::select_outgoing_stack_chunk_kind(128u64, 64u64, 16u64, true, true, true) {
-        |rr|::StackChunkCopyKind::BulkCopyBytes -> {
-        },
+        |rr|::StackChunkCopyKind::BulkCopyBytes -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rr|::select_outgoing_stack_chunk_kind(64u64, 64u64, 16u64, true, true, true) {
-        |rr|::StackChunkCopyKind::Vector256Chunks -> {
-        },
+        |rr|::StackChunkCopyKind::Vector256Chunks -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rr|::select_outgoing_stack_chunk_kind(24u64, 64u64, 16u64, true, true, true) {
-        |rr|::StackChunkCopyKind::Vector128Chunks -> {
-        },
+        |rr|::StackChunkCopyKind::Vector128Chunks -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rr|::select_outgoing_stack_chunk_kind(8u64, 64u64, 16u64, true, true, true) {
-        |rr|::StackChunkCopyKind::ScalarWordChunks -> {
-        },
+        |rr|::StackChunkCopyKind::ScalarWordChunks -> {},
         _ -> {
             crash Trap;
         }
     };
+}
+
+public machine test_structural_runs_fail_closed_soundness()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    // 1. Unsorted or inverted ranges fail closed in merge_sorted_covered_ranges without mutating out.
+    let sentinel: |rr|::ByteRange = |rr|::ByteRange { start: 77u64, end: 88u64 };
+    mutable out: [|rr|::ByteRange; 2] = [sentinel, sentinel];
+    let unsorted: [|rr|::ByteRange; 2] = [
+        |rr|::ByteRange { start: 8u64, end: 16u64 },
+        |rr|::ByteRange { start: 0u64, end: 8u64 }
+    ];
+    assert_true(|rr|::merge_sorted_covered_ranges(@unsorted[..], 16u64, @mutable out[..]) == 0u64);
+    assert_true(out[0u64].start == 77u64);
+
+    let inverted: [|rr|::ByteRange; 1] = [|rr|::ByteRange { start: 12u64, end: 4u64 }];
+    assert_true(|rr|::merge_sorted_covered_ranges(@inverted[..], 16u64, @mutable out[..]) == 0u64);
+    assert_true(out[0u64].start == 77u64);
+
+    // 2. Unsorted/overlapping merged ranges fail closed in count_uncovered_zero_chunks by zeroing all chunks.
+    // 16 bytes -> 2 eight-byte natural chunks when merged is ignored.
+    assert_true(|rr|::count_uncovered_zero_chunks(16u64, @unsorted[..], 2u64) == 2u64);
+    let overlapping: [|rr|::ByteRange; 2] = [
+        |rr|::ByteRange { start: 0u64, end: 12u64 },
+        |rr|::ByteRange { start: 8u64, end: 16u64 }
+    ];
+    assert_true(|rr|::count_uncovered_zero_chunks(16u64, @overlapping[..], 2u64) == 2u64);
+
+    // 3. Non-power-of-two elem_align fails closed in compute_init_byte_run_count.
+    assert_true(|rr|::compute_init_byte_run_count(1u64, 64u64, true, 16u64, 3u64) == 0u64);
+    assert_true(|rr|::compute_init_byte_run_count(0u64, 64u64, true, 16u64, 6u64) == 0u64);
+
+    // 4. Outgoing stack span rejects indirect u32 overflow and non-power-of-two / zero alignments.
+    let ok_locs: [|rr|::StackLocationSpec; 1] = [|rr|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 8u64 }];
+    assert_true(!|rr|::compute_outgoing_stack_span(@ok_locs[..], true, 4294967290u64, 16u64, 8u64, false).valid);
+    let bad_align_locs: [|rr|::StackLocationSpec; 1] = [|rr|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 0u64 }];
+    assert_true(!|rr|::compute_outgoing_stack_span(@bad_align_locs[..], false, 0u64, 8u64, 8u64, false).valid);
+    let non_pow2_locs: [|rr|::StackLocationSpec; 1] = [|rr|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 6u64 }];
+    assert_true(!|rr|::compute_outgoing_stack_span(@non_pow2_locs[..], false, 0u64, 8u64, 8u64, false).valid);
 }

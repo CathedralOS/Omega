@@ -237,6 +237,12 @@ public machine test_closed_contract_custody_and_labels(
     require_true(|ds|::require_declaration_selection(pkg2, pkg1, true, @bufs.scope_a) == |ds|::SEL_ERR_NO_DIRECT_DEPENDENCY);
     require_true(|ds|::require_declaration_selection(missing, core, false, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
 
+    // Unknown custody tags fail closed instead of returning AUTH_REQ_NONE / SEL_OK.
+    let unknown_custody: |ds|::DeclarationCustody = |ds|::custody_kind(99u8);
+    require_true(|ds|::require_declaration_selection(unknown_custody, core, true, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+    require_true(|ds|::require_declaration_selection(pkg1, unknown_custody, true, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+    require_true(|ds|::require_declaration_selection(unknown_custody, unknown_custody, true, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+
     // Package label formatting.
     let pa: |prov|::PackageKeyIdentity = fill_pkg(171u8); // 0xab
     let name: [u8; 5] = "alpha";

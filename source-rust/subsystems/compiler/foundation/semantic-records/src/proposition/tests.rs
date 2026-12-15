@@ -762,6 +762,36 @@ fn exact_sub_rejects_differences_outside_the_declared_carrier() {
 }
 
 #[test]
+fn exact_wide_products_preserve_cross_limb_carries_and_signed_endpoints() {
+    use bignum::BigInt;
+
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 256).unwrap();
+    let factor = ScalarTerm::integer_literal(unsigned, BigInt::from_u128(u128::MAX)).unwrap();
+    let square = ScalarTerm::exact_integer_multiply(unsigned, factor.clone(), factor).unwrap();
+    let one = BigInt::from_u64(1);
+    let expected = one.shl_bits(256).sub(&one.shl_bits(129)).add(&one);
+    assert_eq!(square.integer_big(), Some((unsigned, expected)));
+    let two = ScalarTerm::integer(unsigned, IntegerValue::Unsigned(2)).unwrap();
+    let overflow = ScalarTerm::exact_integer_multiply(unsigned, two, square).unwrap();
+    assert_eq!(overflow.integer_big(), None);
+
+    let signed = IntegerType::new(IntegerSign::Signed, 201).unwrap();
+    let magnitude = one.shl_bits(100);
+    let positive = ScalarTerm::integer_literal(signed, magnitude.clone()).unwrap();
+    let negative = ScalarTerm::integer_literal(signed, magnitude.negate()).unwrap();
+    let minimum = ScalarTerm::exact_integer_multiply(signed, negative.clone(), positive).unwrap();
+    assert_eq!(
+        minimum.integer_big(),
+        Some((signed, one.shl_bits(200).negate()))
+    );
+    let opposite = ScalarTerm::exact_integer_multiply(signed, negative.clone(), negative).unwrap();
+    assert_eq!(opposite.integer_big(), None);
+    let zero = ScalarTerm::integer(signed, IntegerValue::Signed(0)).unwrap();
+    let invalid = ScalarTerm::exact_integer_multiply(signed, opposite, zero).unwrap();
+    assert_eq!(invalid.integer_big(), None);
+}
+
+#[test]
 fn exact_mul_rejects_products_outside_the_declared_carrier() {
     let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     assert_eq!(
@@ -800,6 +830,40 @@ fn exact_mul_rejects_products_outside_the_declared_carrier() {
         term.integer_value(),
         Some((u8_type, IntegerValue::Unsigned(255)))
     );
+}
+
+#[test]
+fn exact_wide_division_truncates_and_rejects_undefined_quotients() {
+    use bignum::BigInt;
+
+    let signed = IntegerType::new(IntegerSign::Signed, 256).unwrap();
+    let one = BigInt::from_u64(1);
+    let whole = one.shl_bits(132).add(&one.shl_bits(64));
+    let divisor = one.shl_bits(69).add(&one);
+    let residual = one.shl_bits(64).add(&BigInt::from_u64(7));
+    let numerator = whole.mul(&divisor).add(&residual).negate();
+    let dividend = ScalarTerm::integer_literal(signed, numerator).unwrap();
+    for (factor, expected) in [(divisor.clone(), whole.negate()), (divisor.negate(), whole)] {
+        let operand = ScalarTerm::integer_literal(signed, factor).unwrap();
+        let quotient =
+            ScalarTerm::exact_integer_divide(signed, dividend.clone(), operand.clone()).unwrap();
+        let remainder =
+            ScalarTerm::exact_integer_remainder(signed, dividend.clone(), operand).unwrap();
+        assert_eq!(quotient.integer_big(), Some((signed, expected)));
+        assert_eq!(remainder.integer_big(), Some((signed, residual.negate())));
+    }
+
+    let narrow = IntegerType::new(IntegerSign::Signed, 201).unwrap();
+    let minimum = ScalarTerm::integer_literal(narrow, one.shl_bits(200).negate()).unwrap();
+    for value in [-1, 0] {
+        let operand = ScalarTerm::integer(narrow, IntegerValue::Signed(value)).unwrap();
+        let quotient =
+            ScalarTerm::exact_integer_divide(narrow, minimum.clone(), operand.clone()).unwrap();
+        let remainder =
+            ScalarTerm::exact_integer_remainder(narrow, minimum.clone(), operand).unwrap();
+        assert_eq!(quotient.integer_big(), None);
+        assert_eq!(remainder.integer_big(), None);
+    }
 }
 
 #[test]
@@ -844,6 +908,214 @@ fn exact_rem_is_truncating_and_rejects_undefined_quotients() {
         i8_type.exact_rem(IntegerValue::Signed(-128), IntegerValue::Signed(-1)),
         None
     );
+}
+
+#[test]
+fn wide_shifts_check_exact_results_and_reduce_the_full_count() {
+    use bignum::BigInt;
+
+    let signed = IntegerType::new(IntegerSign::Signed, 130).unwrap();
+    let one = BigInt::from_u64(1);
+    let minimum = one.shl_bits(129).negate();
+    let literal = |value| ScalarTerm::integer_literal(signed, value).unwrap();
+    let small = |value| literal(BigInt::from_i64(value));
+    let exact =
+        ScalarTerm::exact_integer_shift_left(signed, signed, small(-1), small(129)).unwrap();
+    let overflow =
+        ScalarTerm::exact_integer_shift_left(signed, signed, small(1), small(129)).unwrap();
+    let wrapped =
+        ScalarTerm::wrapping_integer_shift_left(signed, signed, small(1), small(-1)).unwrap();
+    let cleared =
+        ScalarTerm::wrapping_integer_shift_left(signed, signed, literal(minimum.clone()), small(1))
+            .unwrap();
+    let rounded = ScalarTerm::exact_integer_shift_right(
+        signed,
+        signed,
+        literal(minimum.add(&one)),
+        small(65),
+    )
+    .unwrap();
+    let aligned =
+        ScalarTerm::exact_integer_shift_right(signed, signed, exact.clone(), small(65)).unwrap();
+    let extended =
+        ScalarTerm::wrapping_integer_shift_right(signed, signed, wrapped.clone(), small(-1))
+            .unwrap();
+    let invalid =
+        ScalarTerm::exact_integer_shift_right(signed, signed, literal(minimum.clone()), small(-1))
+            .unwrap();
+    assert_eq!(exact.integer_big(), Some((signed, minimum.clone())));
+    assert_eq!(overflow.integer_big(), None);
+    assert_eq!(wrapped.integer_big(), Some((signed, minimum)));
+    assert_eq!(cleared.integer_big(), small(0).integer_big());
+    assert_eq!(
+        rounded.integer_big(),
+        Some((signed, one.shl_bits(64).negate()))
+    );
+    assert_eq!(aligned.integer_big(), rounded.integer_big());
+    assert_eq!(extended.integer_big(), small(-1).integer_big());
+    assert_eq!(invalid.integer_big(), None);
+
+    let close_to_power = literal(BigInt::from_u128(u128::MAX).negate());
+    let carried =
+        ScalarTerm::exact_integer_shift_right(signed, signed, close_to_power, small(64)).unwrap();
+    assert_eq!(carried.integer_big(), rounded.integer_big());
+
+    let narrow = IntegerType::new(IntegerSign::Unsigned, 13).unwrap();
+    let value = |bits| ScalarTerm::integer(narrow, IntegerValue::Unsigned(bits)).unwrap();
+    let positive = one.shl_bits(128);
+    let negative = positive.negate();
+    let left = ScalarTerm::wrapping_integer_shift_left(
+        narrow,
+        signed,
+        value(1),
+        literal(positive.clone()),
+    )
+    .unwrap();
+    let right =
+        ScalarTerm::wrapping_integer_shift_right(narrow, signed, left.clone(), literal(negative))
+            .unwrap();
+    let invalid =
+        ScalarTerm::exact_integer_shift_right(narrow, signed, value(512), literal(positive))
+            .unwrap();
+    assert_eq!(left.integer_big(), value(512).integer_big());
+    assert_eq!(right.integer_big(), value(32).integer_big());
+    assert_eq!(invalid.integer_big(), None);
+
+    let wide = IntegerType::new(IntegerSign::Unsigned, 130).unwrap();
+    let pair = ScalarTerm::integer(wide, IntegerValue::Unsigned(0x8000_0000_0000_0001)).unwrap();
+    let shifted =
+        ScalarTerm::exact_integer_shift_left(wide, signed, pair.clone(), small(65)).unwrap();
+    let restored =
+        ScalarTerm::exact_integer_shift_right(wide, signed, shifted.clone(), small(65)).unwrap();
+    assert_eq!(
+        shifted.integer_big(),
+        Some((wide, one.shl_bits(128).add(&one.shl_bits(65))))
+    );
+    assert_eq!(restored.integer_big(), pair.integer_big());
+}
+
+#[test]
+fn wide_bitwise_terms_use_only_the_carrier_bits() {
+    use bignum::BigInt;
+
+    let signed = IntegerType::new(IntegerSign::Signed, 130).unwrap();
+    let one = BigInt::from_u64(1);
+    let minimum = one.shl_bits(129).negate();
+    let maximum = minimum.negate().sub(&one);
+    let literal = |value: &BigInt| ScalarTerm::integer_literal(signed, value.clone()).unwrap();
+    let inverted = ScalarTerm::integer_bitwise_not(signed, literal(&minimum)).unwrap();
+    let all_bits =
+        ScalarTerm::integer_bitwise_xor(signed, inverted.clone(), literal(&minimum)).unwrap();
+    let isolated =
+        ScalarTerm::integer_bitwise_and(signed, all_bits.clone(), literal(&minimum)).unwrap();
+    let incremented =
+        ScalarTerm::integer_bitwise_or(signed, literal(&minimum), literal(&one)).unwrap();
+    let restored = ScalarTerm::integer_bitwise_not(signed, literal(&maximum)).unwrap();
+    assert_eq!(inverted.integer_big(), Some((signed, maximum.clone())));
+    assert_eq!(all_bits.integer_big(), Some((signed, one.negate())));
+    assert_eq!(isolated.integer_big(), Some((signed, minimum.clone())));
+    assert_eq!(incremented.integer_big(), Some((signed, maximum.negate())));
+    assert_eq!(restored.integer_big(), Some((signed, minimum)));
+
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 97).unwrap();
+    let literal = |value| ScalarTerm::integer_literal(unsigned, value).unwrap();
+    let zero = literal(BigInt::from_u64(0));
+    let low = literal(BigInt::from_u64(u64::MAX));
+    let maximum = one.shl_bits(97).sub(&one);
+    let high = maximum.sub(&BigInt::from_u64(u64::MAX));
+    let inverted = ScalarTerm::integer_bitwise_not(unsigned, zero.clone()).unwrap();
+    let upper = ScalarTerm::integer_bitwise_xor(unsigned, inverted.clone(), low.clone()).unwrap();
+    let joined = ScalarTerm::integer_bitwise_or(unsigned, upper.clone(), low.clone()).unwrap();
+    let disjoint =
+        ScalarTerm::integer_bitwise_and(unsigned, literal(high.clone()), low.clone()).unwrap();
+    assert_eq!(inverted.integer_big(), Some((unsigned, maximum.clone())));
+    assert_eq!(upper.integer_big(), Some((unsigned, high)));
+    assert_eq!(joined.integer_big(), Some((unsigned, maximum.clone())));
+    assert_eq!(disjoint.integer_big(), zero.integer_big());
+    let overflow = ScalarTerm::exact_integer_add(unsigned, literal(maximum), low).unwrap();
+    let masked = ScalarTerm::integer_bitwise_and(unsigned, overflow, zero).unwrap();
+    assert_eq!(masked.integer_big(), None);
+}
+
+#[test]
+fn wide_arithmetic_policies_respect_carrier_bounds() {
+    use bignum::BigInt;
+
+    type Operation =
+        fn(IntegerType, ScalarTerm, ScalarTerm) -> Result<ScalarTerm, PropositionError>;
+    let signed = IntegerType::new(IntegerSign::Signed, 129).unwrap();
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+    let one = BigInt::from_u64(1);
+    let minus_one = one.negate();
+    let zero = BigInt::from_u64(0);
+    let minimum = one.shl_bits(128).negate();
+    let maximum = BigInt::from_u128(u128::MAX);
+    let successor = maximum.negate();
+    let add: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_add,
+        ScalarTerm::saturating_integer_add,
+    ];
+    let subtract: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_subtract,
+        ScalarTerm::saturating_integer_subtract,
+    ];
+    let multiply: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_multiply,
+        ScalarTerm::saturating_integer_multiply,
+    ];
+    for (carrier, [wrap, saturate], left, right, wrapped, saturated) in [
+        (signed, add, &maximum, &one, &minimum, &maximum),
+        (signed, subtract, &minimum, &one, &maximum, &minimum),
+        (signed, multiply, &minimum, &minus_one, &minimum, &maximum),
+        (signed, multiply, &maximum, &maximum, &one, &maximum),
+        (signed, multiply, &minimum, &maximum, &minimum, &minimum),
+        (signed, add, &minimum, &one, &successor, &successor),
+        (unsigned, add, &maximum, &one, &zero, &maximum),
+        (unsigned, subtract, &zero, &one, &maximum, &zero),
+        (unsigned, multiply, &maximum, &maximum, &one, &maximum),
+    ] {
+        for (operation, expected) in [(wrap, wrapped), (saturate, saturated)] {
+            let left = ScalarTerm::integer_literal(carrier, left.clone()).unwrap();
+            let right = ScalarTerm::integer_literal(carrier, right.clone()).unwrap();
+            let result = operation(carrier, left, right).unwrap();
+            assert_eq!(result.integer_big(), Some((carrier, expected.clone())));
+        }
+    }
+
+    let literal = |value| ScalarTerm::integer_literal(unsigned, value).unwrap();
+    let overflow = ScalarTerm::exact_integer_add(unsigned, literal(maximum), literal(one)).unwrap();
+    let invalid = ScalarTerm::wrapping_integer_multiply(unsigned, overflow, literal(zero)).unwrap();
+    assert_eq!(invalid.integer_big(), None);
+}
+
+#[test]
+fn wide_division_policies_distinguish_the_signed_endpoints() {
+    use bignum::BigInt;
+
+    type Operation =
+        fn(IntegerType, ScalarTerm, ScalarTerm) -> Result<ScalarTerm, PropositionError>;
+    let signed = IntegerType::new(IntegerSign::Signed, 129).unwrap();
+    let minimum = BigInt::from_u64(1).shl_bits(128).negate();
+    let dividend = ScalarTerm::integer_literal(signed, minimum.clone()).unwrap();
+    let minus_one = ScalarTerm::integer(signed, IntegerValue::Signed(-1)).unwrap();
+    let zero = ScalarTerm::integer(signed, IntegerValue::Signed(0)).unwrap();
+    for (operation, expected) in [
+        (ScalarTerm::wrapping_integer_divide as Operation, minimum),
+        (
+            ScalarTerm::saturating_integer_divide,
+            BigInt::from_u128(u128::MAX),
+        ),
+        (ScalarTerm::wrapping_integer_remainder, BigInt::from_u64(0)),
+        (
+            ScalarTerm::saturating_integer_remainder,
+            BigInt::from_u64(0),
+        ),
+    ] {
+        let defined = operation(signed, dividend.clone(), minus_one.clone()).unwrap();
+        assert_eq!(defined.integer_big(), Some((signed, expected)));
+        let undefined = operation(signed, dividend.clone(), zero.clone()).unwrap();
+        assert_eq!(undefined.integer_big(), None);
+    }
 }
 
 #[test]
@@ -1194,6 +1466,136 @@ fn saturating_multiply_clamps_at_declared_signed_and_unsigned_bounds() {
         i128_type.saturating_mul(IntegerValue::Signed(i128::MIN), IntegerValue::Signed(-1),),
         Some(IntegerValue::Signed(i128::MAX))
     );
+}
+
+#[test]
+fn wide_integer_conversions_preserve_the_mathematical_value() {
+    use bignum::BigInt;
+
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 256).unwrap();
+    let signed = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let unbounded = IntegerType::unbounded(IntegerSign::Signed);
+    let narrow = IntegerType::new(IntegerSign::Signed, 201).unwrap();
+    let power = BigInt::from_u64(1).shl_bits(200);
+    let source = ScalarTerm::integer_literal(unsigned, power.clone()).unwrap();
+    let widened = ScalarTerm::integer_widen(unsigned, signed, source).unwrap();
+    assert_eq!(widened.integer_big(), Some((signed, power.clone())));
+    let lifted = ScalarTerm::integer_widen(signed, unbounded, widened).unwrap();
+    let restored = ScalarTerm::integer_exact_cast(unbounded, unsigned, lifted.clone()).unwrap();
+    assert_eq!(restored.integer_big(), Some((unsigned, power.clone())));
+    let overflow = ScalarTerm::integer_exact_cast(unbounded, narrow, lifted).unwrap();
+    assert_eq!(overflow.integer_big(), None);
+    let negative = ScalarTerm::integer_literal(unbounded, power.negate()).unwrap();
+    let minimum = ScalarTerm::integer_exact_cast(unbounded, narrow, negative).unwrap();
+    assert_eq!(minimum.integer_big(), Some((narrow, power.negate())));
+    let underflow = ScalarTerm::integer_exact_cast(narrow, unsigned, minimum).unwrap();
+    assert_eq!(underflow.integer_big(), None);
+
+    let word = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let wider = IntegerType::new(IntegerSign::Signed, 65).unwrap();
+    let maximum = IntegerValue::Unsigned(u128::from(u64::MAX));
+    let compact = ScalarTerm::integer(word, maximum).unwrap();
+    let promoted = ScalarTerm::integer_widen(word, wider, compact).unwrap();
+    assert_eq!(
+        promoted.integer_value(),
+        Some((wider, IntegerValue::Signed(i128::from(u64::MAX))))
+    );
+    let round_trip = ScalarTerm::integer_exact_cast(wider, word, promoted).unwrap();
+    assert_eq!(round_trip.integer_value(), Some((word, maximum)));
+}
+
+#[test]
+fn wide_integer_comparisons_keep_the_mathematical_order() {
+    use bignum::BigInt;
+
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 256).unwrap();
+    let signed = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let one = BigInt::from_u64(1);
+    let wide = one.shl_bits(200);
+    let positive = ScalarTerm::integer_literal(unsigned, wide.clone()).unwrap();
+    let same = ScalarTerm::integer_literal(signed, wide.clone()).unwrap();
+    let larger = ScalarTerm::integer_literal(unsigned, wide.add(&one)).unwrap();
+    let negative = ScalarTerm::integer_literal(signed, wide.negate()).unwrap();
+    let smaller = ScalarTerm::integer_literal(signed, wide.add(&one).negate()).unwrap();
+    let compact = ScalarTerm::integer(unsigned, IntegerValue::Unsigned(u128::MAX)).unwrap();
+    let sum = ScalarTerm::exact_integer_add(
+        unsigned,
+        positive.clone(),
+        ScalarTerm::integer(unsigned, IntegerValue::Unsigned(1)).unwrap(),
+    )
+    .unwrap();
+    for (comparison, expected) in [
+        (
+            ScalarTerm::integer_equal(unsigned, positive.clone(), same.clone()),
+            true,
+        ),
+        (
+            ScalarTerm::integer_equal(unsigned, sum, larger.clone()),
+            true,
+        ),
+        (ScalarTerm::integer_less_than(signed, same, larger), true),
+        (
+            ScalarTerm::integer_less_or_equal(unsigned, positive.clone(), compact.clone()),
+            false,
+        ),
+        (
+            ScalarTerm::integer_less_than(unsigned, compact, positive),
+            true,
+        ),
+        (
+            ScalarTerm::integer_less_than(signed, smaller, negative),
+            true,
+        ),
+    ] {
+        let mut term = comparison.unwrap();
+        assert_eq!(term.boolean_value(), Some(expected));
+        for _ in 0..64 {
+            term = ScalarTerm::BooleanNot {
+                operand: Box::new(term),
+            };
+        }
+        assert_eq!(term.boolean_value(), Some(expected));
+    }
+}
+
+#[test]
+fn wide_comparisons_require_closed_admitted_operands() {
+    use bignum::BigInt;
+
+    let signed = IntegerType::unbounded(IntegerSign::Signed);
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+    let magnitude = BigInt::from_u128(u128::MAX);
+    let wide = ScalarTerm::integer_literal(signed, magnitude.clone()).unwrap();
+    let compact = ScalarTerm::integer_literal(unsigned, magnitude).unwrap();
+    assert_eq!(
+        ScalarTerm::integer_equal(signed, wide.clone(), compact)
+            .unwrap()
+            .boolean_value(),
+        Some(true)
+    );
+    for right in [
+        ScalarTerm::value(ValueId::FIRST, ScalarType::Integer(unsigned)),
+        ScalarTerm::integer(
+            IntegerType::address(128).unwrap(),
+            IntegerValue::Unsigned(1),
+        )
+        .unwrap(),
+        ScalarTerm::Integer {
+            scalar_type: unsigned,
+            value: IntegerValue::Signed(1),
+        },
+        ScalarTerm::WideInteger {
+            scalar_type: unsigned,
+            value: Box::new(BigInt::from_u64(1).shl_bits(128)),
+        },
+    ] {
+        let comparison = ScalarTerm::IntegerLessOrEqual {
+            scalar_type: signed,
+            left: Box::new(wide.clone()),
+            right: Box::new(right),
+        };
+        assert_eq!(comparison.boolean_value(), None);
+    }
 }
 
 #[test]
@@ -1705,6 +2107,56 @@ fn logical_hash_keeps_the_derived_ordered_field_protocol() {
             actual.0, derived.0,
             "tag, length-prefix hook and ordered field writes match derive without a hardcoded nonportable hash"
         );
+    }
+}
+
+#[test]
+fn retained_float_bits_evaluate_inside_integer_expressions() {
+    use crate::{IeeeFloatFormat, IeeeFloatValue};
+
+    // Structural substitution can close an existing projection without
+    // passing the rebuilt term through the folding constructor.
+    for (literal, expected) in [
+        (IeeeFloatValue::Binary32(0x8000_0000), 0x8000_0000),
+        (
+            IeeeFloatValue::Binary64(0xfff0_0000_0000_0042),
+            0xfff0_0000_0000_0042,
+        ),
+    ] {
+        let format = literal.format();
+        let scalar_type = format.bits_type();
+        let mut bits = ScalarTerm::IeeeFloatBits {
+            format,
+            operand: Box::new(ScalarTerm::IeeeFloatLiteral(literal)),
+        };
+        let value = IntegerValue::Unsigned(expected);
+        assert_eq!(bits.integer_value(), Some((scalar_type, value)));
+        // An even number of complements reaches the iterative evaluator
+        // and leaves the expected bits unchanged.
+        for _ in 0..64 {
+            bits = ScalarTerm::IntegerBitwiseNot {
+                scalar_type,
+                operand: Box::new(bits),
+            };
+        }
+        let comparison = ScalarTerm::IntegerEqual {
+            scalar_type,
+            left: Box::new(bits),
+            right: Box::new(ScalarTerm::integer(scalar_type, value).unwrap()),
+        };
+        assert_eq!(comparison.boolean_value(), Some(true));
+    }
+
+    let format = IeeeFloatFormat::Binary32;
+    for operand in [
+        ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0)),
+        ScalarTerm::value(ValueId::FIRST, ScalarType::IeeeFloat(format)),
+    ] {
+        let projection = ScalarTerm::IeeeFloatBits {
+            format,
+            operand: Box::new(operand),
+        };
+        assert_eq!(projection.integer_value(), None);
     }
 }
 

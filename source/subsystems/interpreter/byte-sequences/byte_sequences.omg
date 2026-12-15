@@ -71,13 +71,19 @@ public machine view_matches_descriptor_home(
     }
 }
 
+public machine view_window_is_valid(
+    view: ByteSequenceViewMeta
+) -> bool {
+    view.window_start <= view.window_end && view.window_end <= view.backing_len
+}
+
 // Mirrors `ByteSequenceView::storage_address_coordinate`.
 public machine view_storage_address_coordinate(
     view: ByteSequenceViewMeta,
     index: u64
 ) -> AddressCoordinateResult {
     let len: u64 = view_len(view);
-    transition (index >= len || view.has_original_array || !view.has_namespace) {
+    transition (!view_window_is_valid(view) || index >= len || view.has_original_array || !view.has_namespace) {
         true -> AddressCoordinateResult { valid: false, namespace_id: 0u64, byte_index: 0u64 },
         false -> {
             transition (view.window_start > |st|::U64_MAX_VALUE - index) {
@@ -99,7 +105,7 @@ public machine view_subslice(
     end: u64
 ) -> SubsliceResult {
     let len: u64 = view_len(view);
-    transition (start > end || end > len) {
+    transition (!view_window_is_valid(view) || start > end || end > len) {
         true -> SubsliceResult { status: |st|::BS_ERR_BOUNDS, view: view },
         false -> {
             let ws: u64 = view.window_start;
@@ -178,7 +184,7 @@ public machine view_replace_byte(
     value: u8
 ) -> ReplaceByteResult {
     let len: u64 = view_len(view);
-    transition (byte_index >= len) {
+    transition (!view_window_is_valid(view) || byte_index >= len) {
         true -> ReplaceByteResult {
                 status: |st|::BS_ERR_BOUNDS,
                 copied_on_write: false,
@@ -186,90 +192,100 @@ public machine view_replace_byte(
                 ledger: ledger
             },
         false -> {
-            transition (view.window_start > |st|::U64_MAX_VALUE - byte_index) {
+            transition (view.ref_count == 0u64) {
                 true -> ReplaceByteResult {
-                        status: |st|::BS_ERR_BOUNDS,
+                        status: |st|::BS_ERR_MALFORMED,
                         copied_on_write: false,
                         view: view,
                         ledger: ledger
                     },
                 false -> {
-                    let storage_index: u64 = view.window_start + byte_index;
-                    transition (view.ref_count == 1u64) {
-                        true -> {
-                            transition (storage_index >= backing_buf.length) {
-                                true -> ReplaceByteResult {
-                                        status: |st|::BS_ERR_BOUNDS,
-                                        copied_on_write: false,
-                                        view: view,
-                                        ledger: ledger
-                                    },
-                                false -> {
-                                    backing_buf[storage_index] = value;
-                                    let updated: ByteSequenceViewMeta = ByteSequenceViewMeta {
-                                        backing_id: view.backing_id,
-                                        has_namespace: view.has_namespace,
-                                        exposure_namespace: view.exposure_namespace,
-                                        backing_len: view.backing_len,
-                                        window_start: view.window_start,
-                                        window_end: view.window_end,
-                                        ref_count: 1u64,
-                                        has_descriptor_home: view.has_descriptor_home,
-                                        home_identity: view.home_identity,
-                                        home_type: view.home_type,
-                                        has_original_array: false,
-                                        array_offset: 0u64,
-                                        array_len: 0u64
-                                    };
-                                    ReplaceByteResult {
-                                        status: |st|::BS_OK,
-                                        copied_on_write: false,
-                                        view: updated,
-                                        ledger: ledger
-                                    }
-                                }
-                            }
-                        },
+                    transition (view.window_start > |st|::U64_MAX_VALUE - byte_index) {
+                        true -> ReplaceByteResult {
+                                status: |st|::BS_ERR_BOUNDS,
+                                copied_on_write: false,
+                                view: view,
+                                ledger: ledger
+                            },
                         false -> {
-                            transition (len > cow_buf.length || view.window_end > backing_buf.length) {
-                                true -> ReplaceByteResult {
-                                        status: |st|::BS_ERR_CAPACITY,
-                                        copied_on_write: false,
-                                        view: view,
-                                        ledger: ledger
-                                    },
-                                false -> {
-                                    let grown: |st|::BudgetOpResult = |st|::budget_grow(ledger, len);
-                                    transition (grown.status != |st|::BS_OK) {
+                            let storage_index: u64 = view.window_start + byte_index;
+                            transition (view.ref_count == 1u64) {
+                                true -> {
+                                    transition (storage_index >= backing_buf.length) {
                                         true -> ReplaceByteResult {
-                                                status: grown.status,
+                                                status: |st|::BS_ERR_BOUNDS,
                                                 copied_on_write: false,
                                                 view: view,
                                                 ledger: ledger
                                             },
                                         false -> {
-                                            |st|::copy_bytes_loop(backing_buf, view.window_start, cow_buf, 0u64, len, 0u64);
-                                            cow_buf[byte_index] = value;
-                                            let detached: ByteSequenceViewMeta = ByteSequenceViewMeta {
-                                                backing_id: fresh_backing_id,
+                                            backing_buf[storage_index] = value;
+                                            let updated: ByteSequenceViewMeta = ByteSequenceViewMeta {
+                                                backing_id: view.backing_id,
                                                 has_namespace: view.has_namespace,
-                                                exposure_namespace: fresh_backing_id,
-                                                backing_len: len,
-                                                window_start: 0u64,
-                                                window_end: len,
+                                                exposure_namespace: view.exposure_namespace,
+                                                backing_len: view.backing_len,
+                                                window_start: view.window_start,
+                                                window_end: view.window_end,
                                                 ref_count: 1u64,
-                                                has_descriptor_home: false,
-                                                home_identity: 0u64,
-                                                home_type: 0u64,
+                                                has_descriptor_home: view.has_descriptor_home,
+                                                home_identity: view.home_identity,
+                                                home_type: view.home_type,
                                                 has_original_array: false,
                                                 array_offset: 0u64,
                                                 array_len: 0u64
                                             };
                                             ReplaceByteResult {
                                                 status: |st|::BS_OK,
-                                                copied_on_write: true,
-                                                view: detached,
-                                                ledger: grown.ledger
+                                                copied_on_write: false,
+                                                view: updated,
+                                                ledger: ledger
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (len > cow_buf.length || view.window_end > backing_buf.length) {
+                                        true -> ReplaceByteResult {
+                                                status: |st|::BS_ERR_CAPACITY,
+                                                copied_on_write: false,
+                                                view: view,
+                                                ledger: ledger
+                                            },
+                                        false -> {
+                                            let grown: |st|::BudgetOpResult = |st|::budget_grow(ledger, len);
+                                            transition (grown.status != |st|::BS_OK) {
+                                                true -> ReplaceByteResult {
+                                                        status: grown.status,
+                                                        copied_on_write: false,
+                                                        view: view,
+                                                        ledger: ledger
+                                                    },
+                                                false -> {
+                                                    |st|::copy_bytes_loop(backing_buf, view.window_start, cow_buf, 0u64, len, 0u64);
+                                                    cow_buf[byte_index] = value;
+                                                    let detached: ByteSequenceViewMeta = ByteSequenceViewMeta {
+                                                        backing_id: fresh_backing_id,
+                                                        has_namespace: view.has_namespace,
+                                                        exposure_namespace: fresh_backing_id,
+                                                        backing_len: len,
+                                                        window_start: 0u64,
+                                                        window_end: len,
+                                                        ref_count: 1u64,
+                                                        has_descriptor_home: false,
+                                                        home_identity: 0u64,
+                                                        home_type: 0u64,
+                                                        has_original_array: false,
+                                                        array_offset: 0u64,
+                                                        array_len: 0u64
+                                                    };
+                                                    ReplaceByteResult {
+                                                        status: |st|::BS_OK,
+                                                        copied_on_write: true,
+                                                        view: detached,
+                                                        ledger: grown.ledger
+                                                    }
+                                                }
                                             }
                                         }
                                     }

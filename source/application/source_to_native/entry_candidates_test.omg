@@ -1,3 +1,13 @@
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {compiler_source_to_psi}/source-syntax/entry_plan.omg as plans;
+use {compiler_source_to_psi}/source-syntax/entry_realization.omg as realized;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/machine_declarations.omg as declarations;
+use entry_surface.omg as service;
+use entry_methods.omg as methods;
+use entry_policy.omg as receiver;
+use entry_identity.omg as identity;
+use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
 use entry_candidates.omg as installed;
@@ -6,18 +16,23 @@ use {build_inputs_package_selection_and_generated}/installed_contracts.omg as em
 use {compiler_source_to_psi}/source-syntax/entry_calling.omg as calling;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+use {build_inputs_build_execution_inputs}/installed_core.omg as core;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
 use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use {wire}/blake3.omg;
+use {wire}/codec_bytes.omg as bytes;
 
 public data Storage {
     bytes: [u8; 204800];
     sources: |seed|::EntryContractSeeds;
     workspace: |frontend|::Workspace;
     calling_page: |syntax|::ParsedText;
+    shapes: |plans|::Shapes;
+    storage_page: |storage_parent|::Page;
+    names: |identity|::Names;
 }
 
 public trait EntryCandidateTests {
@@ -54,7 +69,166 @@ machine require_true(
     }
 }
 
-public machine physical_and_cli_slots(
+public machine physical_slot_and_storage_parent(
+    storage: @mutable Storage
+)
+    satisfies EntryCandidateTests::run
+    crashes? Trap
+{
+    let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
+    mutable surface: |projection|::LocalSurface;
+    require_true(|installed|::project_installed_entry(
+        primary,
+        @storage.sources,
+        @storage.bytes[..],
+        6,
+        @mutable storage.workspace,
+        @mutable surface,
+        @mutable storage.calling_page,
+        @mutable storage.shapes,
+        @mutable storage.storage_page,
+        @mutable storage.names
+    ) in |vocabulary|::Binding::Bound);
+    require_true(surface.import_count == 0 && storage.storage_page.source_id == 40 && storage.storage_page.generation == 6);
+    x64_policy(@storage.names.calling);
+    verify_x64(storage);
+    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
+    // The shapes page has its own call numbers. It cannot supply the
+    // provider declaration or lend its generation to a stale call.
+    mutable wrong: |plans|::Plan = storage.names.plan;
+    let root: u64 = wrong.realization_index;
+    match root < wrong.root_syms.length {
+        true -> {
+            wrong.root_syms[root] = wrong.helper;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let source_start: u64 = storage.sources.files[0].source.offset;
+    let size: u64 = storage.sources.files[0].source.length;
+    match source_start <= storage.bytes.length && size <= storage.bytes.length - source_start {
+        true -> {
+            let source: @[u8] = @storage.bytes[source_start..source_start + size];
+            require_true(!|plans|::prepare_policy(
+                source,
+                storage.names.source_id,
+                6,
+                wrong,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+            require_true(!|plans|::prepare_policy(
+                source,
+                storage.names.source_id,
+                7,
+                storage.names.plan,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+            require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.plan.helper, storage.names.source_id));
+            require_true(|plans|::prepare_policy(
+                source,
+                storage.names.source_id,
+                6,
+                storage.names.plan,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
+    check_surface(@storage.names.service, 4648, "b550ee80395cc44e6a61e7be8b7e52776ea4f7a61de9cb7ee8b0dc2be292e408");
+    require_true(storage.names.methods.count == 2);
+    method(
+        @storage.names.methods.items[0],
+        "targets::linux_x86_64::LinuxX86_64PhysicalEntry",
+        "4beaf99a6299257bcf77b86d91fffc953619b04d9fd57a78081e4e8f6a99c4e8",
+        "d535beb699e056a57a2ba532386a949201f56f555428547c65ba3133e24ed0f5"
+    );
+    method(
+        @storage.names.methods.items[1],
+        "ProgramStorageEntry",
+        "7251bfde9145a59cda67765383177089b955aba0d577b03b3ac41b0e1022a84e",
+        "f7ae185feaa5d3b1b899ea781d858bf88f19ed81b1dbcb35a65be65dbf4a1f2f"
+    );
+    check_names(
+        @storage.names,
+        37,
+        6,
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64Application))",
+        "toolchain-contract::targets::linux_x86_64::LinuxX86_64Application",
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64Application\\)\\)),arguments(),lifetimes())"
+    );
+    check_storage(@storage.storage_page);
+
+    let source: @[u8] = |embedded|::installed_source(|selection|::CONTRACT_LINUX_X86_64 as u64);
+    let parent: |projection|::ImportedParent = storage.storage_page.parent;
+    let missing: u64 = storage.workspace.page.roots.import_count;
+    require_true(missing == 3 && |storage_parent|::storage_import(source, @storage.workspace.page.roots, parent, 7) == missing);
+    // The parser must reject an actual duplicate use before a qualifier
+    // can select either occurrence on the entry page.
+    mutable duplicate: [u8; 16384];
+    let added: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, "use {omega}/language/core/memory/extent.omg as storage;\n");
+    let complete: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], added.next_pos, source);
+    match added.ok && complete.ok && complete.next_pos <= duplicate.length {
+        true ->
+            require_true(|syntax|::parse_page(@duplicate[..complete.next_pos], 37, 7, true, @mutable storage.workspace.page) in |syntax|::ParseResult::Parse),
+        false -> {
+            crash Trap;
+        }
+    };
+    // Even the same imported spelling must not accept a different core file.
+    let extent: @[u8] = |core|::source(5);
+    require_true(!|storage_parent|::project_parent(
+        |targets|::entry_slot_semantic_arrival_requirement(primary),
+        "memory/layout.omg",
+        extent,
+        40,
+        6,
+        parent,
+        2,
+        @mutable storage.storage_page
+    ));
+    // Keep the admitted signature and selected parent intact, but replace
+    // the first field type with an undeclared name on the real core page.
+    let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, extent);
+    match copied.ok && copied.next_pos >= 14 && copied.next_pos <= duplicate.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14));
+            require_true(!|storage_parent|::project_parent(
+                |targets|::entry_slot_semantic_arrival_requirement(primary),
+                "memory/extent.omg",
+                @duplicate[..copied.next_pos],
+                40,
+                6,
+                parent,
+                2,
+                @mutable storage.storage_page
+            ));
+            require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
+        }
+    };
+    require_true(!|storage_parent|::project_parent("ProgramStorageEntry::other", "memory/extent.omg", extent, 40, 6, parent, 2, @mutable storage.storage_page));
+    require_true(storage.storage_page.generation == 0);
+    let last: |driver|::EntryContractSourceFile = storage.sources.files[2];
+    storage.sources.files[2].source_id = 40;
+    refused(storage, @mutable surface, primary);
+    storage.sources.files[2] = last;
+}
+
+// Project the second slot in a fresh test budget. Select both roots on
+// this workspace to keep the generation and root-index checks together.
+public machine cli_slot_and_selected_roots(
     storage: @mutable Storage
 )
     satisfies EntryCandidateTests::run
@@ -62,11 +236,49 @@ public machine physical_and_cli_slots(
 {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64);
+    mutable surface: |projection|::LocalSurface;
     let first: u64 = selected(storage, primary, 7);
     let second: u64 = selected(storage, alternate, 8);
     require_true(first == 7 && second == 8);
     mutable profile: |driver|::SourceTargetProfile;
     require_true(|seed|::project_installed_contract(@storage.sources, primary.owner, @mutable profile));
+    require_true(|installed|::project_installed_entry(
+        alternate,
+        @storage.sources,
+        @storage.bytes[..],
+        8,
+        @mutable storage.workspace,
+        @mutable surface,
+        @mutable storage.calling_page,
+        @mutable storage.shapes,
+        @mutable storage.storage_page,
+        @mutable storage.names
+    ) in |vocabulary|::Binding::Bound);
+    x64_policy(@storage.names.calling);
+    verify_x64(storage);
+    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
+    check_surface(@storage.names.service, 4369, "f2e0f82760b1191af306372c96949c6903ecfb133ec624b5f76e78a2667e65c4");
+    require_true(storage.names.methods.count == 2);
+    method(
+        @storage.names.methods.items[0],
+        "targets::linux_x86_64::LinuxX86_64PhysicalEntry",
+        "4beaf99a6299257bcf77b86d91fffc953619b04d9fd57a78081e4e8f6a99c4e8",
+        "d535beb699e056a57a2ba532386a949201f56f555428547c65ba3133e24ed0f5"
+    );
+    method(
+        @storage.names.methods.items[1],
+        "targets::linux_x86_64::LinuxX86_64CliEntry",
+        "b359b0405ec25e77d6104ed9aa83dd2a28357a123655574be2a0439bb533667c",
+        "5da8fe8155b668145b0cbfe89568442fb0d1e4457b18d6574739768532514237"
+    );
+    check_names(
+        @storage.names,
+        37,
+        8,
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64CliApplication))",
+        "toolchain-contract::targets::linux_x86_64::LinuxX86_64CliApplication",
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64CliApplication\\)\\)),arguments(),lifetimes())"
+    );
     let wrong: |frontend|::Selection = |frontend|::select_owned_entry(
         profile,
         "targets::linux_arm64::LinuxX86_64Application",
@@ -149,11 +361,55 @@ public machine typed_parent_requirements(
         2,
         @mutable storage.workspace,
         @mutable surface,
-        @mutable storage.calling_page
+        @mutable storage.calling_page,
+        @mutable storage.shapes,
+        @mutable storage.storage_page,
+        @mutable storage.names
+    );
+    arm_policy(@storage.names.calling);
+    verify_arm(storage);
+    check_plan(storage, @surface.types, "linux_arm64_entry_plan");
+    // This sibling follows the plan in the same file. The physical
+    // helper needs its signature before typing the stack argument.
+    let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
+    let key: u32 = |symbols|::lookup_name_id(@table.names, "linux_arm64_entry_stack_word");
+    let word: u64 = |symbols|::lookup_lexical(table, |symbols|::ROOT_SYMBOL, key, |symbols|::NS_VALUE) as u64;
+    match word > 0 && word <= surface.types.sym_types.length {
+        true -> {
+            let signature: u32 = surface.types.sym_types[word - 1];
+            let placement: u32 = |typed|::type_data_c(@surface.types.pool, signature);
+            require_true(placement != |typed|::TYPE_NONE && parameter(@surface.types.pool, signature, placement) == |typed|::TYPE_U64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    check_surface(@storage.names.service, 4620, "dbe5acf768261c24af3c702a11a819dc0f2a0933c06afada57e0ac7ac14428a4");
+    require_true(storage.names.methods.count == 2);
+    method(
+        @storage.names.methods.items[0],
+        "targets::linux_arm64::LinuxArm64PhysicalEntry",
+        "b42750de18bfdf3393ef539365083d61f736c3fbab8160e3236af9fb1c307c22",
+        "ebebdfe3e8ebc7b520ca6e1ad6eb337b0dd99b43e6cfc50d38b118a99af18d02"
+    );
+    method(
+        @storage.names.methods.items[1],
+        "ProgramStorageEntry",
+        "7251bfde9145a59cda67765383177089b955aba0d577b03b3ac41b0e1022a84e",
+        "f7ae185feaa5d3b1b899ea781d858bf88f19ed81b1dbcb35a65be65dbf4a1f2f"
+    );
+    check_names(
+        @storage.names,
+        81,
+        2,
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64Application))",
+        "toolchain-contract::targets::linux_arm64::LinuxArm64Application",
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64Application\\)\\)),arguments(),lifetimes())"
     );
     let prior: |projection|::ImportedParent = check_binding(physical_binding, 2);
-    // The separate storage declaration still needs its own source.
-    require_true(surface.scope_count == 2 && surface.import_count == 1 && surface.imports[0].ordinal == 0);
+    require_true(surface.scope_count == 2 && surface.import_count == 0);
+    require_true(storage.storage_page.generation == 2 && storage.storage_page.source_id == 84 && storage.storage_page.parent.ordinal == 0);
+    check_storage(@storage.storage_page);
     check_policy(surface.policy, 2);
     require_true(surface.requirement_count == 1);
     require_true(parameter(@surface.types.pool, surface.requirements[0].machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
@@ -165,10 +421,39 @@ public machine typed_parent_requirements(
         3,
         @mutable storage.workspace,
         @mutable surface,
-        @mutable storage.calling_page
+        @mutable storage.calling_page,
+        @mutable storage.shapes,
+        @mutable storage.storage_page,
+        @mutable storage.names
+    );
+    arm_policy(@storage.names.calling);
+    verify_arm(storage);
+    check_plan(storage, @surface.types, "linux_arm64_entry_plan");
+    check_surface(@storage.names.service, 4333, "1103c26b782cb1039c25c148048ccc9254f49c48174e8d2aaea29a8658ab06e4");
+    require_true(storage.names.methods.count == 2);
+    method(
+        @storage.names.methods.items[0],
+        "targets::linux_arm64::LinuxArm64PhysicalEntry",
+        "b42750de18bfdf3393ef539365083d61f736c3fbab8160e3236af9fb1c307c22",
+        "ebebdfe3e8ebc7b520ca6e1ad6eb337b0dd99b43e6cfc50d38b118a99af18d02"
+    );
+    method(
+        @storage.names.methods.items[1],
+        "targets::linux_arm64::LinuxArm64CliEntry",
+        "30ee38eeb4f41c8eae301c9ad4e1b8ea1e45692befb9acfb089b1cbe1bc0e78a",
+        "5da8fe8155b668145b0cbfe89568442fb0d1e4457b18d6574739768532514237"
+    );
+    check_names(
+        @storage.names,
+        81,
+        3,
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64CliApplication))",
+        "toolchain-contract::targets::linux_arm64::LinuxArm64CliApplication",
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64CliApplication\\)\\)),arguments(),lifetimes())"
     );
     let current: |projection|::ImportedParent = check_binding(cli_binding, 3);
     require_true(surface.scope_count == 3 && surface.import_count == 0);
+    require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
     check_policy(surface.policy, 3);
     require_true(surface.requirement_count == 2);
     let physical: |projection|::Requirement = surface.requirements[0];
@@ -180,6 +465,49 @@ public machine typed_parent_requirements(
     let inner: u32 = shared_slice_element(@surface.types.pool, outer);
     require_true(shared_slice_element(@surface.types.pool, inner) == |typed|::TYPE_U8);
 
+    let previous: u64 = storage.workspace.page.roots.count;
+    let stale: |realized|::Realization = |realized|::lower(
+        |embedded|::installed_source(|selection|::CONTRACT_LINUX_ARM64 as u64),
+        storage.names.source_id,
+        2,
+        cli_binding,
+        @mutable storage.workspace
+    );
+    require_true(stale.machine == 0 && storage.workspace.page.roots.count == previous);
+
+    // Neither a truncated destination nor an unprojected set of
+    // contract clauses can yield a usable normalized surface.
+    mutable output: [u8; 8192];
+    let width: u64 = storage.names.application.length;
+    match width <= storage.names.application.bytes.length {
+        true -> {
+            let path: @[u8] = |targets|::entry_slot_boundary_schema(cli);
+            let app: @[u8] = @storage.names.application.bytes[..width];
+            require_true(|service|::encode(path, app, @storage.names.calling, @storage.names.methods, @mutable output[..4332]) == 0);
+            storage.names.methods.items[1].closed = false;
+            require_true(|service|::encode(path, app, @storage.names.calling, @storage.names.methods, @mutable output[..]) == 0)
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // The authored CLI parameter must agree with the Stage 03 type.
+    surface.requirements[1].machine_type = physical.machine_type;
+    |methods|::collect(
+        |embedded|::installed_source(|selection|::CONTRACT_LINUX_ARM64 as u64),
+        |targets|::entry_slot_boundary_schema(cli),
+        3,
+        @storage.workspace.page.roots,
+        @storage.workspace.symbols,
+        @surface,
+        "",
+        @storage.storage_page,
+        @mutable storage.names.methods
+    );
+    require_true(storage.names.methods.count == 0);
+    surface.requirements[1] = arguments;
+
     // The independent satisfies clause does not select a policy.
     // Two identical named declarations must also refuse.
     let source: @[u8] = |embedded|::installed_source(|selection|::CONTRACT_LINUX_ARM64 as u64);
@@ -190,6 +518,22 @@ public machine typed_parent_requirements(
     storage.workspace.page.roots.items[5] = provider;
     storage.workspace.page.roots.items[6] = provider;
     require_true(|calling|::select(source, @storage.workspace.page.roots, current.reference, current.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
+    let shapes: |driver|::EntryContractSourceFile = storage.sources.files[2];
+    storage.sources.files[2].is_selected = false;
+    refused(storage, @mutable surface, cli);
+    storage.sources.files[2] = shapes;
+    let helper: u64 = shapes.source.offset;
+    match helper < storage.bytes.length {
+        true -> {
+            let prior_byte: u8 = storage.bytes[helper];
+            storage.bytes[helper] = prior_byte ^ 1u8;
+            refused(storage, @mutable surface, cli);
+            storage.bytes[helper] = prior_byte;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     let calling_file: |driver|::EntryContractSourceFile = storage.sources.files[1];
     storage.sources.files[1].is_selected = false;
     refused(storage, @mutable surface, cli);
@@ -230,8 +574,20 @@ machine refused(
         4,
         @mutable storage.workspace,
         surface,
-        @mutable storage.calling_page
+        @mutable storage.calling_page,
+        @mutable storage.shapes,
+        @mutable storage.storage_page,
+        @mutable storage.names
     ) in |vocabulary|::Binding::Refused);
+    require_true(|receiver|::text(@storage.names.calling.argument).length == 0 && |receiver|::text(@storage.names.calling.application).length == 0);
+    require_true(storage.names.methods.count == 0);
+    require_true(storage.names.service.length == 0);
+    require_true(storage.names.plan.helper == 0);
+    require_true(storage.names.realization.machine == 0 && storage.names.policy_machine.length == 0 && storage.names.policy_entry.length == 0);
+    require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
+    require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
+    require_true(storage.shapes.types.generation == 0 && storage.shapes.types.module_scope == 0 && storage.shapes.types.source_id == 0);
+    require_true(storage.shapes.binding.generation == 0 && storage.shapes.binding.module_scope == 0 && storage.shapes.parsed.roots.count == 0);
     require_true(surface.policy in |calling|::Policy::Absent);
     require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
 }
@@ -300,6 +656,475 @@ machine check_binding(
         },
         _ -> {
             crash Trap;
+        }
+    }
+}
+
+machine corrupt_address(
+    source: @mutable [u8],
+    end: u64
+) -> bool
+    requires end <= source.length
+    terminates by source.length - end
+{
+    transition {
+        end < 14 -> false,
+        |targets|::bytes_eq(@source[end - 14..end], "base: address;") -> {
+            source[end - 8] = 90u8;
+            true
+        },
+        end < source.length -> corrupt_address(source, end + 1),
+        _ -> false
+    }
+}
+
+machine check_storage(
+    page: @|storage_parent|::Page
+)
+    crashes? Trap
+{
+    require_true(page.import_index == 2 && page.parent.ordinal == 0);
+    require_true(page.surface.scope_count == 1 && page.surface.requirement_count == 1);
+    require_true(page.surface.types.metrics.domain_checks == 2);
+    let index: u64 = page.surface.requirements[0].signature_index;
+    match index < page.parsed.roots.signatures.items.length && index < page.parsed.roots.signatures.used as u64 {
+        true -> {
+            require_true(page.parsed.roots.signatures.items[index].span.source_id == page.source_id as u64);
+            require_true(page.parsed.roots.signatures.items[index].parameters.count == 2);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let signature: u32 = page.surface.requirements[0].machine_type;
+    require_true(|typed|::type_kind(@page.surface.types.pool, signature) == |typed|::TY_KIND_MACHINE);
+    require_true(|typed|::type_data_b(@page.surface.types.pool, signature) == 2 && |typed|::type_data_c(@page.surface.types.pool, signature) == |typed|::TYPE_UNIT);
+    let first: u64 = |typed|::type_data_a(@page.surface.types.pool, signature) as u64;
+    match first + 1 < page.surface.types.pool.args.length && first + 1 < page.surface.types.pool.args_count as u64 {
+        true -> {
+            let extent: u32 = page.surface.types.pool.args[first];
+            require_true(|typed|::type_kind(@page.surface.types.pool, extent) == |typed|::TY_KIND_DATA && extent == page.surface.types.pool.args[first + 1]);
+            let owner: u32 = |typed|::type_data_a(@page.surface.types.pool, extent);
+            let base: u64 = |symbols|::find_child_by_name_and_kind(
+                @page.symbols,
+                owner,
+                |symbols|::lookup_name_id(@page.symbols.names, "base"),
+                |symbols|::KIND_FIELD
+            ) as u64;
+            let length: u64 = |symbols|::find_child_by_name_and_kind(
+                @page.symbols,
+                owner,
+                |symbols|::lookup_name_id(@page.symbols.names, "length"),
+                |symbols|::KIND_FIELD
+            ) as u64;
+            require_true(base > 0 && base <= page.surface.types.sym_types.length && page.surface.types.sym_types[base - 1] == |typed|::TYPE_ADDRESS);
+            require_true(length > 0 && length <= page.surface.types.sym_types.length && page.surface.types.sym_types[length - 1] == |typed|::TYPE_U64);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Framed identity text extracted from Rust --emit-psi for the four
+// installed program and CLI applications, without numeric interner IDs.
+machine check_names(
+    names: @|identity|::Names,
+    source_id: u64,
+    generation: u32,
+    exact: @[u8],
+    declaration: @[u8],
+    application: @[u8]
+)
+    crashes? Trap
+{
+    require_true(names.source_id == source_id && names.generation == generation);
+    require_true(same(@names.exact, exact));
+    require_true(same(@names.declaration, declaration));
+    require_true(same(@names.application, application))
+}
+
+machine same(
+    name: @|identity|::Text,
+    expected: @[u8]
+) -> bool {
+    transition name.length <= name.bytes.length {
+        true -> |targets|::bytes_eq(@name.bytes[..name.length], expected),
+        false -> false
+    }
+}
+
+// BLAKE3 of the complete Rust receiver argument and application text.
+// The CLI and physical applications share this parent in each target.
+machine arm_policy(
+    value: @|receiver|::Receiver
+)
+    crashes? Trap
+{
+    digest_matches(@value.argument, 1360, "b65bd5fbebf498af9612ae8430f82a2f1ab4a62b5cb094d84a6fa3b80ef49a3f");
+    digest_matches(@value.application, 1459, "f1a3a6dca1d3625e9e5921f1528b0ae7171c1bc0183d6f10cf4729bf8d57a096")
+}
+
+machine x64_policy(
+    value: @|receiver|::Receiver
+)
+    crashes? Trap
+{
+    digest_matches(@value.argument, 1364, "1a0dad7ea73e0d5c7dba168894d336c818eea52080fcf816f587f00bbe18f480");
+    digest_matches(@value.application, 1463, "98641a95d385c580fc6b80953b37dd0dd61bc164d9870accda6530aaa0892873")
+}
+
+machine digest_matches(
+    value: @|receiver|::Text,
+    length: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    let payload: @[u8] = |receiver|::text(value);
+    require_true(payload.length == length);
+    let hash: |blake3|::Hash = |blake3|::hash(payload);
+    let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@hash);
+    require_true(|targets|::bytes_eq(@hex.bytes[..], expected))
+}
+
+// Each pair comes from a Rust --emit-psi service method. Hash the
+// complete callable text separately from the stored declaration digest.
+machine method(
+    value: @|methods|::Method,
+    owner: @[u8],
+    requirement: @[u8],
+    declaration: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|targets|::bytes_eq(|receiver|::text(@value.owner), owner));
+    require_true(|targets|::bytes_eq(|receiver|::text(@value.name), "enter"));
+    let hash: |blake3|::Hash = |blake3|::hash(|receiver|::text(@value.requirement));
+    let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@hash);
+    require_true(|targets|::bytes_eq(@hex.bytes[..], requirement));
+    let declared: |blake3|::Hash = |blake3|::Hash { bytes: value.declared_type_signature };
+    let signature: |blake3|::HexDigest = |blake3|::hash_to_hex(@declared);
+    require_true(|targets|::bytes_eq(@signature.bytes[..], declaration))
+}
+
+// Exact Rust --emit-psi bytes after the module-level schema keys, from
+// the local trait name through the last method's progress premises.
+machine check_surface(
+    value: @|service|::Surface,
+    size: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    match size == value.length && size <= value.bytes.length {
+        true -> {
+            let hash: |blake3|::Hash = |blake3|::hash(@value.bytes[..size]);
+            let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@hash);
+            require_true(|targets|::bytes_eq(@hex.bytes[..], expected))
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_x64(
+    storage: @Storage
+)
+    crashes? Trap
+{
+    require_true(same(
+        @storage.names.policy_machine,
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64CallingPolicy::plan))"
+    ));
+    require_true(same(
+        @storage.names.policy_entry,
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64CallingPolicy::plan::plan))"
+    ));
+    check_realization(storage)
+}
+
+machine verify_arm(
+    storage: @Storage
+)
+    crashes? Trap
+{
+    require_true(same(
+        @storage.names.policy_machine,
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64CallingPolicy::plan))"
+    ));
+    require_true(same(
+        @storage.names.policy_entry,
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64CallingPolicy::plan::plan))"
+    ));
+    check_realization(storage)
+}
+
+// The installed inline body is a real declaration on the selected page.
+// Its syntax and symbol retain the same body as the conformance member.
+machine check_realization(
+    storage: @Storage
+)
+    crashes? Trap
+{
+    let row: |realized|::Realization = storage.names.realization;
+    let symbol: u64 = row.
+    machine as u64;
+    let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
+    let roots: @|parser|::ParsedRootItems = @storage.workspace.page.roots;
+    let root: u64 = row.root_index;
+    require_true(row.provider != 0 && row.generation == storage.names.generation);
+    require_true(row.entry.source_span.source_id == storage.names.source_id && row.entry.source_gen == row.generation);
+    transition symbol > 0 && symbol <= table.symbol_count as u64 && symbol <= table.symbol_kind.length && symbol <= table.symbol_decl_index.length
+            && root < roots.count && root < roots.items.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(table.symbol_kind[symbol - 1] == |symbols|::KIND_MACHINE && table.symbol_decl_index[symbol - 1] as u64 == root);
+            let item: |parser|::Root = roots.items[root];
+            let original: |declarations|::ConformanceMember = roots.conformances.items[0];
+            let source_row: |declarations|::Machine = match original {
+                |declarations|::ConformanceMember::Machine { declaration,.. } -> declaration,
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match item {
+                |parser|::Root::Machine { declaration } -> {
+                    require_true(!declaration.bodyless && declaration.statements.count != 0 && declaration.statements.count == source_row.statements.count);
+                    require_true(declaration.statements.start.arena_index == source_row.statements.start.arena_index && declaration.statements.start.generation == row.generation);
+                    require_true(declaration.parameters.start.arena_index == source_row.parameters.start.arena_index)
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+// Resolving the provider's own calls must leave the nested helper call
+// and its result available on the imported page.
+machine retained_call(
+    page: @|plans|::Shapes,
+    target: u32,
+    index: u64
+) -> bool
+    requires index <= page.parsed.roots.tables.expressions.count
+    terminates by page.parsed.roots.tables.expressions.count - index
+{
+    transition {
+        index >= page.parsed.roots.tables.expressions.count || index >= page.parsed.roots.tables.expressions.nodes.length || index >= page.types.expr_types.length ->
+            false,
+        _ -> {
+            let item: |exprs|::ExpressionNode = page.parsed.roots.tables.expressions.nodes[index];
+            let head: u64 = match item {
+                |exprs|::ExpressionNode::Call { value } -> value.callee.arena_index as u64,
+                _ -> 0u64
+            };
+            transition head > 0 && head <= page.binding.expr_syms.length && page.binding.expr_syms[head - 1] == target && page.types.expr_types[index] == |typed|::TYPE_BOOL {
+                true -> true,
+                false -> retained_call(page, target, index + 1)
+            }
+        }
+    }
+}
+
+// The call target in the actual Rust artifact is the target helper,
+// distinct from the policy's qualified realization. Both Boundary types
+// belong to the selected imported module, not the entry page.
+machine check_plan(
+    storage: @Storage,
+    typed: @|typed|::TypedSyntaxSideTable,
+    helper: @[u8]
+)
+    crashes? Trap
+{
+    let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
+    let scope: u32 = storage.names.plan.scope;
+    let target: u32 = storage.names.plan.helper;
+    require_true(|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, storage.names.source_id));
+    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.realization.machine, storage.names.source_id));
+    let machine_type: u32 = storage.names.plan.machine_type;
+    let result: u32 = |typed|::type_data_c(@typed.pool, machine_type);
+    let argument: u32 = parameter(@typed.pool, machine_type, result);
+    require_true(|symbols|::is_ok(table) && |typed|::is_ok(typed));
+    let shape_scope: u32 = storage.shapes.binding.module_scope;
+    require_true(storage.shapes.binding.generation > storage.names.generation && storage.shapes.binding.source_id == storage.sources.files[2].source_id);
+    require_true(shape_scope > |symbols|::ROOT_SYMBOL && shape_scope != scope);
+    require_true(table.file_aliases[1].importer == table.file_aliases[0].importer && table.file_aliases[1].scope == shape_scope);
+    require_true(table.file_aliases[2].importer == storage.shapes.binding.source_id && table.file_aliases[2].scope == scope);
+    require_true(|symbols|::name_equals(@table.names, table.file_aliases[1].name, "shapes"));
+    require_true(|symbols|::name_equals(@table.names, table.file_aliases[2].name, "abi"));
+    require_true(table.file_alias_count == 3 && scope > |symbols|::ROOT_SYMBOL && table.file_aliases[0].scope == scope);
+    let name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_integer_shape");
+    let integer_shape: u32 = |symbols|::lookup_lexical(table, shape_scope, name, |symbols|::NS_VALUE);
+    require_true(named(table, integer_shape as u64, shape_scope, "hosted_entry_integer_shape"));
+    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, integer_shape, storage.names.source_id));
+    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, storage.shapes.binding.source_id));
+    let nested: u32 = |symbols|::lookup_lexical(table, integer_shape, |symbols|::lookup_name_id(@table.names, "integer"), |symbols|::NS_VALUE);
+    require_true(named(table, nested as u64, integer_shape, "integer"));
+    require_true(storage.shapes.types.source_id == storage.shapes.binding.source_id && storage.shapes.types.generation == storage.shapes.binding.generation);
+    require_true(storage.shapes.types.module_scope == shape_scope);
+    match integer_shape > 0 && integer_shape as u64 <= table.symbol_decl_index.length {
+        true -> {
+            let root: u64 = table.symbol_decl_index[(integer_shape - 1) as u64] as u64;
+            match root < storage.shapes.parsed.roots.count && root < storage.shapes.binding.root_syms.length {
+                true -> require_true(storage.shapes.binding.root_syms[root] == integer_shape),
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(retained_call(@storage.shapes, nested, 0));
+    // Both machines receive the same borrowed shape and byte count.
+    // Their signature symbols survive restoration of the provider page.
+    match nested > 0 && nested as u64 <= typed.sym_types.length && integer_shape > 0 && integer_shape as u64 <= typed.sym_types.length {
+        true -> {
+            let inner: u32 = typed.sym_types[(nested - 1) as u64];
+            let outer: u32 = typed.sym_types[(integer_shape - 1) as u64];
+            require_true(|typed|::type_kind(@typed.pool, inner) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@typed.pool, inner) == 2);
+            require_true(|typed|::type_data_c(@typed.pool, inner) == |typed|::TYPE_BOOL);
+            require_true(outer == inner);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    // This shape helper takes two registers and returns a placement.
+    // All three types come from the original calling module.
+    let extent_name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_register_extent_value");
+    let extent: u64 = |symbols|::lookup_lexical(table, shape_scope, extent_name, |symbols|::NS_VALUE) as u64;
+    match extent > 0 && extent <= typed.sym_types.length {
+        true -> {
+            let signature: u32 = typed.sym_types[extent - 1];
+            require_true(|typed|::type_kind(@typed.pool, signature) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@typed.pool, signature) == 2);
+            let placement: u32 = |typed|::type_data_c(@typed.pool, signature);
+            let value_name: u32 = |symbols|::lookup_name_id(@table.names, "value");
+            let value_id: u64 = |symbols|::lookup_lexical(table, extent as u32, value_name, |symbols|::NS_VALUE) as u64;
+            match value_id > 0 && value_id <= typed.sym_types.length {
+                true -> require_true(typed.sym_types[value_id - 1] == placement),
+                false -> {
+                    crash Trap;
+                }
+            };
+            require_true(named(table, |typed|::type_data_a(@typed.pool, placement) as u64, scope, "ValuePlacement"));
+            let start: u64 = |typed|::type_data_a(@typed.pool, signature) as u64;
+            match start < typed.pool.args.length && start + 1 < typed.pool.args.length && start + 1 < typed.pool.args_count as u64 {
+                true -> {
+                    let register: u32 = typed.pool.args[start];
+                    require_true(register == typed.pool.args[start + 1]);
+                    require_true(named(table, |typed|::type_data_a(@typed.pool, register) as u64, scope, "MachineRegister"));
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(target != storage.names.realization.machine && storage.names.plan.call.generation == storage.names.generation);
+    let row: u64 = storage.names.plan.realization_index;
+    match row < storage.names.plan.root_syms.length {
+        true -> require_true(storage.names.plan.root_syms[row] == storage.names.realization.machine),
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(named(table, target as u64, |symbols|::ROOT_SYMBOL, helper));
+    // The helper and its nested single machine own different signature
+    // parameters. Re-resolving the outer header would bind it twice.
+    let single: u32 = |symbols|::lookup_lexical(table, target, |symbols|::lookup_name_id(@table.names, "single"), |symbols|::NS_VALUE);
+    require_true(named(table, single as u64, target, "single"));
+    // The local is typed only when the selected helper's nested body
+    // is checked. Both Linux targets construct the imported entry plan.
+    let cli: u32 = |symbols|::lookup_lexical(table, target, |symbols|::lookup_name_id(@table.names, "build_cli"), |symbols|::NS_VALUE);
+    require_true(named(table, cli as u64, target, "build_cli"));
+    let output: u64 = |symbols|::lookup_lexical(table, cli, |symbols|::lookup_name_id(@table.names, "output"), |symbols|::NS_VALUE) as u64;
+    match output > 0 && output <= typed.sym_types.length {
+        true -> {
+            let local: u32 = typed.sym_types[output - 1];
+            require_true(named(table, |typed|::type_data_a(@typed.pool, local) as u64, scope, "BoundaryEntryPlan"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let signature: u32 = |symbols|::lookup_name_id(@table.names, "signature");
+    let outer_param: u32 = |symbols|::lookup_lexical(table, target, signature, |symbols|::NS_VALUE);
+    let inner_param: u32 = |symbols|::lookup_lexical(table, single, signature, |symbols|::NS_VALUE);
+    require_true(outer_param != inner_param && named(table, outer_param as u64, target, "signature") && named(table, inner_param as u64, single, "signature"));
+    require_true(argument == parameter(@typed.pool, storage.names.plan.helper_type, result));
+    let nested_id: u64 = single as u64;
+    match nested_id > 0 && nested_id <= typed.sym_types.length {
+        true -> require_true(argument == parameter(@typed.pool, typed.sym_types[nested_id - 1], result)),
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(|typed|::type_kind(@typed.pool, argument) == |typed|::TY_KIND_DATA);
+    // BoundaryPlanResult<'reason> has one elided lifetime and no type arguments.
+    require_true(|typed|::type_kind(@typed.pool, result) == |typed|::TY_KIND_GENERIC_INSTANCE && |typed|::type_data_c(@typed.pool, result) == 0);
+    let data_id: u64 = |typed|::type_data_a(@typed.pool, result) as u64;
+    require_true(named(table, data_id, scope, "BoundaryPlanResult"));
+    match data_id > 0 && data_id <= table.data_lifetime_count.length {
+        true -> require_true(table.data_lifetime_count[data_id - 1] == 1),
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(named(table, |typed|::type_data_a(@typed.pool, argument) as u64, scope, "BoundarySignature"));
+    // The forwarding call and the imported record use different syntax
+    // pages. Both must retain their types after returning to the provider.
+    let rejection: u32 = |symbols|::find_child_by_name_and_kind(
+        table,
+        scope,
+        |symbols|::lookup_name_id(@table.names, "CallingPolicyRejection"),
+        |symbols|::KIND_DATA
+    );
+    let field: u64 = |symbols|::find_child_by_name_and_kind(table, rejection, |symbols|::lookup_name_id(@table.names, "reason"), |symbols|::KIND_FIELD) as u64;
+    match rejection != 0 && field > 0 && field <= typed.sym_types.length {
+        true -> {
+            let reason: u32 = typed.sym_types[field - 1];
+            require_true(|typed|::type_kind(@typed.pool, reason) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(@typed.pool, reason) == |typed|::REF_ACCESS_SHARED);
+            require_true(|typed|::type_kind(@typed.pool, |typed|::type_data_a(@typed.pool, reason)) == |typed|::TY_KIND_SLICE);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let accepted: u32 = |symbols|::find_child_by_name_and_kind(
+        table,
+        data_id as u32,
+        |symbols|::lookup_name_id(@table.names, "Accepted"),
+        |symbols|::KIND_VARIANT
+    );
+    require_true(|typed|::is_variant(typed, accepted));
+    let id: u64 = storage.names.plan.call.arena_index as u64;
+    transition id > 0 && id <= typed.expr_types.length {
+        true -> require_true(typed.expr_types[id - 1] == result),
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine named(
+        table: @|symbols|::ResolvedSyntaxSideTable,
+        id: u64,
+        owner: u32,
+        expected: @[u8]
+    ) -> bool {
+        transition id > 0 && id <= table.symbol_count as u64 && id <= table.symbol_parent.length && id <= table.symbol_name.length {
+            true -> table.symbol_parent[id - 1] == owner && |symbols|::name_equals(@table.names, table.symbol_name[id - 1], expected),
+            false -> false
         }
     }
 }

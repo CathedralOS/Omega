@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 use domain_applications.omg as da;
 
 public data Trap {}
@@ -87,8 +88,12 @@ public machine test_collect_domain_schema_candidates_and_classification()
         }
     ];
     mutable output_symbols: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let kept_count: u64 = |da|::collect_domain_schema_candidates(@definitions[0u64..6u64], @mutable output_symbols[0u64..4u64]);
-    assert_true(kept_count == 2u64);
+    let kept_count_1: |output|::OutputCounts = |da|::collect_domain_schema_candidates(@definitions[0u64..6u64], @mutable output_symbols[0u64..1u64]);
+    assert_true(kept_count_1.written_count == 1u64 && kept_count_1.required_count == 2u64 && !kept_count_1.count_overflow);
+    let kept_count_2: |output|::OutputCounts = |da|::collect_domain_schema_candidates(@definitions[0u64..6u64], @mutable output_symbols[0u64..2u64]);
+    assert_true(kept_count_2.written_count == 2u64 && kept_count_2.required_count == 2u64 && !kept_count_2.count_overflow);
+    let kept_count_3: |output|::OutputCounts = |da|::collect_domain_schema_candidates(@definitions[0u64..6u64], @mutable output_symbols[0u64..3u64]);
+    assert_true(kept_count_3.written_count == 2u64 && kept_count_3.required_count == 2u64 && !kept_count_3.count_overflow);
     assert_true(output_symbols[0u64] == 5u64);
     assert_true(output_symbols[1u64] == 6u64);
 

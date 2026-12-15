@@ -962,8 +962,9 @@ impl DescriptorDataflow<'_> {
             return None;
         }
         // A shared array with an open extent supplies its elements at the call.
-        // An exact index into an exclusive input also identifies the caller's
-        // element. Preserve the selector in both cases.
+        // A mutable open array of copy parameters uses the same caller
+        // coordinates. An unknown selector merges incoming and stored loans.
+        // For other exclusive inputs only an exact selector travels.
         let prefix = query.observation();
         let supplied_by_caller = query.steps.len() > prefix.path.len()
             && match self.parameter(machine, query.root) {
@@ -975,8 +976,10 @@ impl DescriptorDataflow<'_> {
                         matches!(declaration.shape, StructuralTypeShape::FixedArray { length, .. }
                                 if length.literal().is_none())
                     }),
-                Some((_, terminal_psi::exclusive_borrow_pair_pattern!(), _)) => {
+                Some((_, access @ terminal_psi::exclusive_borrow_pair_pattern!(), root_type)) => {
                     query.is_symbolic_location()
+                        || (access == StructuralAccess::MutableBorrow
+                            && self.type_index.symbolic_copy_array(root_type, &prefix.path))
                 }
                 _ => false,
             };

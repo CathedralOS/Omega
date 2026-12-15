@@ -4,23 +4,30 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {source_declarations}/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 
-// The 25 installed Build pages and compiler declarations share one pool.
-// The function roster adds 126 names (2,336 bytes) before source indexing.
-// Keep the former 1,536 slots and 20 KiB available in addition to those names.
-public const MAX_NAME_BYTES: u64 = 24576u64;
+// A module interns the installed Build declarations, imports and authored
+// spellings together. Keep the 38 KiB budget for bytes and slot metadata.
+// Both offsets and lengths fit in u16 because they index only this pool.
 public const MAX_NAMES: u64 = 1792u64;
+public const MAX_NAME_BYTES: u64 = 38u64 * 1024u64 - 4u64 * MAX_NAMES;
 public const MAX_SYMBOLS: u64 = 4096u64;
 public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
+public const MAX_LOCAL_SYMS: u64 = |flow|::STATEMENT_CAPACITY;
 public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
 public const MAX_WALK_DEPTH: u64 = 64u64;
 
 public const SYMBOL_NONE: u32 = 0u32;
+public const CHECKED_TERMINATES: u8 = |contracts|::TERM_TERMINATES;
 public const ROOT_SYMBOL: u32 = 1u32;
 
 // Symbol kind tags matching `lexical_lookup::KIND_*` (0..8) plus Stage 02 extensions.
@@ -103,11 +110,12 @@ public const REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH: u8 = 15u8;
 public const REFUSAL_INVALID_DOMAIN_ACCESS_POLICY: u8 = 16u8;
 public const REFUSAL_INVALID_ROOT_BINDING: u8 = 17u8;
 public const REFUSAL_INVALID_COMPUTED_MEASURE: u8 = 18u8;
+public const REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION: u8 = 19u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
-    starts: [u32; MAX_NAMES];
-    lengths: [u32; MAX_NAMES];
+    starts: [u16; MAX_NAMES];
+    lengths: [u16; MAX_NAMES];
     count: u32;
     byte_len: u32;
 }
@@ -125,6 +133,7 @@ public data MembershipDomain [copy] {
     owner_name: u32;
     leaf_name: u32;
     generic: bool;
+    byte_slice: bool;
 }
 
 public data FileAlias [copy] {
@@ -132,6 +141,19 @@ public data FileAlias [copy] {
     name: u32;
     scope: u32;
     same_instance: bool;
+}
+
+public data MachineBody [copy] {
+    case Complete;
+    case Deferred;
+    case Requested;
+}
+
+public machine body_deferred(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && !(resolved.machine_bodies[(symbol - 1) as u64] in MachineBody::Complete)
 }
 
 // Only ordinary free machines from the same file can share this group.
@@ -151,6 +173,14 @@ public data RankingViewSelection [copy] {
     case CanonicalDefault(view_id: u32);
 }
 
+// Imported declarations own their own syntax pages. Retain the binder
+// shape here so an application never reads the caller's generic page.
+public data GenericBinders [copy] {
+    plain_types: bool;
+    bounded: bool;
+    lifetimes: u32;
+}
+
 public data ResolvedSyntaxSideTable {
     // Selected file imports are private to their importer. Each imported
     // file has its own scope, even if two files export the same type name.
@@ -162,6 +192,7 @@ public data ResolvedSyntaxSideTable {
     // prelude modules inherit these symbols, never entry-local definitions.
     entry_end: u32;
     shared_end: u32;
+    build_plan: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_module: u32;
@@ -172,16 +203,33 @@ public data ResolvedSyntaxSideTable {
     symbol_parent: [u32; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
     module_is_foundation: [bool; MAX_SYMBOLS];
+    // Only the two authenticated ISA catalog tags are present. Zero denotes no ISA.
+    module_isa_file: [u8; MAX_SYMBOLS];
+    build_prelude_data: [bool; MAX_SYMBOLS];
     module_in_build_scope: [bool; MAX_SYMBOLS];
     first_fixed_core: u32;
     symbol_is_public: [bool; MAX_SYMBOLS];
+    symbol_is_boundary_trait: [bool; MAX_SYMBOLS];
+    generic_binders: [GenericBinders; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
     // Authored machine name spans, indexed by symbol rather than interned text.
     machine_name_spans: [|rel|::SyntaxSourceSpan; MAX_SYMBOLS];
     // Attached data is distinct from the physical module containing the machine.
+    // Installed signatures participate in lookup. This does not authorize
+    // a primitive implementation or supply a body for an ordinary call.
+    installed_machine_header: [bool; MAX_SYMBOLS];
+    // Declaration identity from an authenticated bundled page, indexed by symbol.
+    core_vocabulary: [|vocabulary|::CoreVocabularyResult; MAX_SYMBOLS];
     machine_attached_data: [u32; MAX_SYMBOLS];
+    machine_bodies: [MachineBody; MAX_SYMBOLS];
+    demand_imported_bodies: bool;
+    outstanding_bodies: u64;
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
+    // Preparation needs only the tag. Premises belong to the checked body.
+    checked_termination_kind: [u8; MAX_SYMBOLS];
     ranking_views: [RankingViewSelection; MAX_SYMBOLS];
+    // Indexed by the supplying declaration, independently of callers' selections.
+    natural_ranking_view: [u32; MAX_SYMBOLS];
     // Authored domains only. Constraint seeds are not membership targets.
     domain_count: u64;
     domains: [MembershipDomain; MAX_SYMBOLS];
@@ -191,14 +239,46 @@ public data ResolvedSyntaxSideTable {
     type_parameters: [|rel|::PageHandleSpan; MAX_SYMBOLS];
     // Lifetime binders are separate from type and constant parameters.
     data_lifetime_count: [u32; MAX_SYMBOLS];
+    // Direct shared slice fields whose references all name the sole
+    // lifetime of this data symbol. Zero gives no storage evidence.
+    stored_view_owner: [u32; MAX_SYMBOLS];
+    // The caller can be on another page. Retain each named type's
+    // property and each type binder's requirement under its own symbol.
+    multiplicity: [u8; MAX_SYMBOLS];
     static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_syms: [u32; MAX_TYPE_SYMS];
+    // Local declarations belong to the active statement page. Their
+    // symbols live in the shared module, like the uses in expr_syms.
+    local_syms: [u32; MAX_LOCAL_SYMS];
+    // A result reference belongs to the enclosing callable, never to a local.
+    result_owner: [u32; MAX_EXPR_SYMS];
     expr_syms: [u32; MAX_EXPR_SYMS];
     // Overload visibility and designated operands follow this page.
     call_routes: [CallRoute; MAX_EXPR_SYMS];
     // A single subject expression can serve several membership facts.
+    // The first fact of a resolved scalar guarantee names its owning machine.
+    scalar_guarantee_owner: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     refusal: ResolveRefusal;
+}
+
+public machine symbol_vocabulary(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> |vocabulary|::CoreVocabularyResult {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id >(resolved.symbol_count as u64) || id > resolved.core_vocabulary.length -> |vocabulary|::CoreVocabularyResult { found: false, .. },
+        _ -> resolved.core_vocabulary[id - 1]
+    }
+}
+
+public machine scalar_guarantee(
+    resolved: @ResolvedSyntaxSideTable,
+    facts: |rel|::PageHandleSpan
+) -> bool {
+    let first: u64 = facts.start.arena_index as u64;
+    first > 0 && first <= resolved.scalar_guarantee_owner.length && resolved.scalar_guarantee_owner[first - 1] != 0
 }
 
 public machine is_ok(
@@ -242,6 +322,22 @@ machine clear_syms(
             clear_syms(table, index + 1u64)
         },
         false -> {}
+    }
+}
+
+// typed_trees_methods.rs::file_declaration_path_with_source. Keep the
+// canonical module spelling independent of aliases and capture order.
+public machine isa_module_prefix(
+    resolved: @ResolvedSyntaxSideTable,
+    module_symbol: u32
+) -> @[u8] {
+    let slot: u64 = (module_symbol as u64) -| 1;
+    transition {
+        module_symbol <= ROOT_SYMBOL || module_symbol > resolved.symbol_count || slot >= MAX_SYMBOLS -> "",
+        resolved.symbol_kind[slot] != KIND_MODULE || resolved.symbol_name[slot] != 0 || resolved.symbol_parent[slot] != SYMBOL_NONE -> "",
+        resolved.module_isa_file[slot] == |core_files|::BF_CORE_X86_64 -> "x86_64::",
+        resolved.module_isa_file[slot] == |core_files|::BF_CORE_AARCH64 -> "aarch64::",
+        _ -> ""
     }
 }
 
@@ -359,8 +455,8 @@ public machine intern_name(
                 false -> 0u32,
                 true -> {
                     copy_slice_into_pool(@mutable pool.bytes, base, text, 0u64);
-                    pool.starts[slot] = base as u32;
-                    pool.lengths[slot] = text.length as u32;
+                    pool.starts[slot] = base as u16;
+                    pool.lengths[slot] = text.length as u16;
                     pool.count = (slot + 1u64) as u32;
                     pool.byte_len = (base + text.length) as u32;
                     (slot + 1u64) as u32
@@ -657,36 +753,13 @@ public machine find_child_by_decl_and_kind(
     }
 }
 
-public machine find_symbol_by_decl_and_kind(
+public machine local_symbol(
     resolved: @ResolvedSyntaxSideTable,
-    decl_index: u32,
-    kind: u8
+    statement: u64
 ) -> u32 {
-    let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= MAX_SYMBOLS {
-        true -> scan(resolved, decl_index, kind, 0u64, limit),
+    transition statement < resolved.local_syms.length {
+        true -> resolved.local_syms[statement],
         false -> SYMBOL_NONE
-    }
-
-    machine scan(
-        resolved: @ResolvedSyntaxSideTable,
-        decl_index: u32,
-        kind: u8,
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= MAX_SYMBOLS
-        terminates by limit - slot
-    {
-        transition slot < limit {
-            true -> {
-                transition resolved.symbol_decl_index[slot] == decl_index && resolved.symbol_kind[slot] == kind {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(resolved, decl_index, kind, slot + 1u64, limit)
-                }
-            },
-            false -> SYMBOL_NONE
-        }
     }
 }
 
@@ -711,14 +784,39 @@ public machine insert_symbol_raw(
             resolved.symbol_parent[slot] = parent_symbol;
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
+            resolved.symbol_is_boundary_trait[slot] = false;
+            resolved.generic_binders[slot] = GenericBinders { .. };
             resolved.module_is_foundation[slot] = false;
+            resolved.module_isa_file[slot] = 0;
+            resolved.build_prelude_data[slot] = false;
             resolved.module_in_build_scope[slot] = false;
             resolved.symbol_decl_index[slot] = decl_index;
+            match kind == KIND_LOCAL {
+                true -> {
+                    let statement: u64 = decl_index as u64;
+                    match statement < resolved.local_syms.length {
+                        true -> {
+                            resolved.local_syms[statement] = (slot + 1u64) as u32;
+                        },
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0)
+                    };
+                },
+                false -> {}
+            };
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
+            resolved.stored_view_owner[slot] = SYMBOL_NONE;
+            resolved.installed_machine_header[slot] = false;
+            resolved.core_vocabulary[slot] = |vocabulary|::CoreVocabularyResult { found: false, .. };
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
+            resolved.machine_bodies[slot] = MachineBody::Complete;
             resolved.machine_overloads[slot] = MachineOverload { .. };
+            // The published interface and ranking witness stay on the
+            // declaration. A new machine has no checked summary yet.
+            resolved.checked_termination_kind[slot] = |contracts|::TERM_NO_GUARANTEE;
             resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
+            resolved.natural_ranking_view[slot] = 0;
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
+            resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
             resolved.alias_target_name[slot] = 0u32;
             resolved.symbol_count = (slot + 1u64) as u32;
             (slot + 1u64) as u32
@@ -777,9 +875,12 @@ public machine init_side_table(
     resolved.first_fixed_core = SYMBOL_NONE;
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
+    resolved.demand_imported_bodies = false;
+    resolved.outstanding_bodies = 0;
     resolved.has_file_selection = false;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
+    resolved.build_plan = SYMBOL_NONE;
     resolved.selection_protocol = SYMBOL_NONE;
     resolved.selection_receiver = SYMBOL_NONE;
     resolved.selection_module = SYMBOL_NONE;
@@ -797,9 +898,12 @@ public machine init_side_table(
     };
     clear_syms(@mutable resolved.static_syms[..], 0u64);
     clear_syms(@mutable resolved.type_syms[..], 0u64);
+    clear_syms(@mutable resolved.local_syms[..], 0u64);
+    clear_syms(@mutable resolved.result_owner[..], 0u64);
     clear_syms(@mutable resolved.expr_syms[..], 0u64);
     mutable routes: [CallRoute; MAX_EXPR_SYMS];
     resolved.call_routes = routes;
+    clear_syms(@mutable resolved.scalar_guarantee_owner[..], 0u64);
     clear_syms(@mutable resolved.fact_syms[..], 0u64);
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
@@ -811,4 +915,16 @@ public machine init_side_table(
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Wrapping");
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Saturating");
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Trapping");
+}
+
+public machine without_checked_termination(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= (resolved.symbol_count as u64) && id <= MAX_SYMBOLS {
+        true ->
+            (resolved.symbol_kind[id - 1] == KIND_MACHINE || resolved.symbol_kind[id - 1] == KIND_STATE) && resolved.checked_termination_kind[id - 1] == |contracts|::TERM_NO_GUARANTEE,
+        false -> false
+    }
 }

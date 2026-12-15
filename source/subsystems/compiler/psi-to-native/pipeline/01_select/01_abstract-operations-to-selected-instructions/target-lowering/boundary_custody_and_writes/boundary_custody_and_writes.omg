@@ -110,9 +110,12 @@ public data BuiltinBoundaryCallSpec [copy] {
 public machine validate_builtin_boundary_call(
     spec: @BuiltinBoundaryCallSpec
 ) -> u8 {
-    // Result-kind envelope check: only DirectPortReadU8 returns Scalar,
-    // all others must return Unit.
-    let envelope_ok: bool = (spec.realization == REAL_DIRECT_PORT_READ_U8 && spec.result_kind == RES_SCALAR) || spec.result_kind == RES_UNIT;
+    // Result-kind envelope check: DirectPortReadU8 must return Scalar;
+    // all other supported realizations must return Unit.
+    let envelope_ok: bool = match spec.realization == REAL_DIRECT_PORT_READ_U8 {
+        true -> spec.result_kind == RES_SCALAR,
+        false -> spec.result_kind == RES_UNIT
+    };
     match !envelope_ok || spec.result_kind != spec.decl_result_kind {
         true -> ERR_REALIZATION_MISMATCH,
         _ ->
@@ -172,31 +175,30 @@ public data AccessorAccessSpec [copy] {
 }
 
 machine receipts_valid_loop(
-    indices: @[u64; 16],
-    count: u64,
+    indices: @[u64],
     writes: bool,
     idx: u64
 ) -> bool
-    requires count <= MAX_RECEIPTS
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= indices.length
+    terminates by indices.length - idx
 {
-    match idx == count {
-        true -> true,
-        _ ->
+    transition idx < indices.length {
+        false -> true,
+        true ->
             match !writes || indices[idx] != 1u64 {
                 true -> false,
-                _ -> receipts_valid_loop(indices, count, writes, idx + 1u64)
+                _ -> receipts_valid_loop(indices, writes, idx + 1u64)
             }
     }
 }
 
-public machine validate_accessor_access(
-    spec: @AccessorAccessSpec
-) -> u8
-    requires spec.receipt_count <= MAX_RECEIPTS
-{
-    match (spec.has_suspension_crossing || spec.arg_access != spec.demand_access || spec.source_type != spec.demand_accessor_type) {
+public machine validate_accessor_access_with_receipts(
+    spec: @AccessorAccessSpec,
+    receipts: @[u64]
+) -> u8 {
+    let tags_valid: bool = spec.operation <= ACC_SWAP && spec.arg_access <= ACCESS_WRITE_ONLY_BORROW && spec.demand_access <= ACCESS_WRITE_ONLY_BORROW
+        && spec.result_kind <= RES_STRUCTURAL;
+    match (!tags_valid || spec.has_suspension_crossing || spec.arg_access != spec.demand_access || spec.source_type != spec.demand_accessor_type) {
         true -> ERR_ACCESSOR_INVALID,
         _ -> {
             let writes: bool = spec.operation == ACC_WRITE || spec.operation == ACC_SWAP;
@@ -206,7 +208,7 @@ public machine validate_accessor_access(
                     let arg_ok: bool = (writes && spec.scalar_arg_count == 1u64 && spec.scalar_arg_type == spec.demand_value_type) || (!writes
                         && spec.scalar_arg_count == 0u64);
                     let res_ok: bool = (yields && spec.result_kind == RES_SCALAR && spec.result_type == spec.demand_value_type) || (!yields && spec.result_kind == RES_UNIT);
-                    match spec.replacement_count == 0u64 && spec.receipt_count == 0u64 && arg_ok && res_ok {
+                    match spec.replacement_count == 0u64 && receipts.length == 0u64 && arg_ok && res_ok {
                         true -> ERR_OK,
                         _ -> ERR_ACCESSOR_INVALID
                     }
@@ -217,8 +219,7 @@ public machine validate_accessor_access(
                     let res_ok: bool = (yields && spec.result_kind == RES_STRUCTURAL && spec.result_type == spec.demand_value_type) || (!yields
                         && spec.result_kind == RES_UNIT);
                     match (spec.scalar_arg_count == 0u64 && spec.uses_stable_observation && receipts_valid_loop(
-                            @spec.receipt_arg_indices,
-                            spec.receipt_count,
+                            receipts,
                             writes,
                             0u64
                         ) && rep_ok && res_ok) {
@@ -231,20 +232,28 @@ public machine validate_accessor_access(
     }
 }
 
+public machine validate_accessor_access(
+    spec: @AccessorAccessSpec
+) -> u8
+    requires spec.receipt_count <= MAX_RECEIPTS
+{
+    validate_accessor_access_with_receipts(spec, @spec.receipt_arg_indices[0u64..spec.receipt_count])
+}
+
 // Rewrites the last matching `view_field` segment on an origin path to `schema_field`
 // (mirrors `transfer_descriptor_origins` in `accessor_scalar_access.rs`).
 machine rewrite_last_field_loop(
-    segments: @mutable [u64; 16],
+    segments: @mutable [u64],
     view_field: u64,
     schema_field: u64,
     remaining: u64
 ) -> u8
-    requires remaining <= MAX_PATH
+    requires remaining <= segments.length
     terminates by remaining
 {
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> ERR_ORIGIN_FIELD_NOT_FOUND,
-        _ -> {
+        false -> {
             let pos: u64 = remaining - 1u64;
             match segments[pos] == view_field {
                 true -> {
@@ -258,13 +267,11 @@ machine rewrite_last_field_loop(
 }
 
 public machine rewrite_origin_view_to_schema_field(
-    segments: @mutable [u64; 16],
-    len: u64,
+    segments: @mutable [u64],
     view_field: u64,
     schema_field: u64
-) -> u8
-    requires len <= MAX_PATH
-{
+) -> u8 {
+    let len: u64 = segments.length;
     rewrite_last_field_loop(segments, view_field, schema_field, len)
 }
 
@@ -333,7 +340,8 @@ public data RunCustodySpec [copy] {
 public machine validate_run_custody_op(
     spec: @RunCustodySpec
 ) -> u8 {
-    match (!spec.execution_matches || spec.result_type != spec.contract_result_type || spec.result_mult != spec.contract_result_mult) {
+    let mult_valid: bool = spec.result_mult <= MULT_UNRESTRICTED && spec.contract_result_mult <= MULT_UNRESTRICTED;
+    match (!mult_valid || !spec.execution_matches || spec.result_type != spec.contract_result_type || spec.result_mult != spec.contract_result_mult) {
         true -> ERR_RUN_CUSTODY_INVALID,
         _ ->
             match spec.op_kind {
@@ -348,7 +356,8 @@ public machine validate_run_custody_op(
                         _ -> ERR_RUN_CUSTODY_INVALID
                     },
                 3u8 ->
-                    match spec.struct_arg_count == 1u64 && spec.scalar_arg_count == 0u64 && spec.first_access == spec.expected_access {
+                    match (spec.first_access <= ACCESS_WRITE_ONLY_BORROW && spec.expected_access <= ACCESS_WRITE_ONLY_BORROW && spec.struct_arg_count == 1u64
+                            && spec.scalar_arg_count == 0u64 && spec.first_access == spec.expected_access) {
                         true -> ERR_OK,
                         _ -> ERR_RUN_CUSTODY_INVALID
                     },
@@ -376,24 +385,35 @@ public data PathRow [copy] {
     len: u64;
 }
 
-machine paths_overlap_loop(
-    a: @PathRow,
-    b: @PathRow,
+machine paths_overlap_slices_loop(
+    a: @[u64],
+    b: @[u64],
     remaining: u64
 ) -> bool
-    requires remaining <= MAX_PATH
+    requires remaining <= a.length && remaining <= b.length
     terminates by remaining
 {
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             let pos: u64 = remaining - 1u64;
-            match a.segments[pos] != b.segments[pos] {
+            match a[pos] != b[pos] {
                 true -> false,
-                _ -> paths_overlap_loop(a, b, pos)
+                _ -> paths_overlap_slices_loop(a, b, pos)
             }
         }
     }
+}
+
+public machine paths_may_overlap_slices(
+    a: @[u64],
+    b: @[u64]
+) -> bool {
+    let min_len: u64 = match a.length <= b.length {
+        true -> a.length,
+        _ -> b.length
+    };
+    paths_overlap_slices_loop(a, b, min_len)
 }
 
 machine paths_may_overlap(
@@ -403,32 +423,26 @@ machine paths_may_overlap(
     requires a.len <= MAX_PATH
     requires b.len <= MAX_PATH
 {
-    let min_len: u64 = match a.len <= b.len {
-        true -> a.len,
-        _ -> b.len
-    };
-    paths_overlap_loop(a, b, min_len)
+    paths_may_overlap_slices(@a.segments[0u64..a.len], @b.segments[0u64..b.len])
 }
 
 machine projected_disjoint_loop(
-    projected: @[PathRow; 16],
-    count: u64,
+    projected: @[PathRow],
     written: @PathRow,
     idx: u64
 ) -> bool
-    requires count <= MAX_QUALIFICATIONS
-    requires idx <= count
+    requires idx <= projected.length
     requires written.len <= MAX_PATH
-    terminates by count - idx
+    terminates by projected.length - idx
 {
-    match idx == count {
-        true -> true,
-        _ ->
+    transition idx < projected.length {
+        false -> true,
+        true ->
             match projected[idx].len <= MAX_PATH {
                 true ->
                     match paths_may_overlap(@projected[idx], written) {
                         true -> false,
-                        _ -> projected_disjoint_loop(projected, count, written, idx + 1u64)
+                        _ -> projected_disjoint_loop(projected, written, idx + 1u64)
                     },
                 _ -> false
             }
@@ -436,15 +450,13 @@ machine projected_disjoint_loop(
 }
 
 // Mirrors `writable_byte_field` membership check with fast-fail on non-empty
-// `whole_count` and zero-work fast-pass on empty `projected_count`.
+// `whole_count` and zero-work fast-pass on empty `projected`.
 public machine check_byte_field_membership_disjoint(
     require_disjoint: bool,
     whole_count: u64,
-    projected: @[PathRow; 16],
-    projected_count: u64,
+    projected: @[PathRow],
     written: @PathRow
 ) -> u8
-    requires projected_count <= MAX_QUALIFICATIONS
     requires written.len <= MAX_PATH
 {
     match !require_disjoint {
@@ -453,10 +465,10 @@ public machine check_byte_field_membership_disjoint(
             match whole_count > 0u64 {
                 true -> ERR_MEMBERSHIP_OVERLAP,
                 _ ->
-                    match projected_count == 0u64 {
+                    match projected.length == 0u64 {
                         true -> ERR_OK,
                         _ ->
-                            match projected_disjoint_loop(projected, projected_count, written, 0u64) {
+                            match projected_disjoint_loop(projected, written, 0u64) {
                                 true -> ERR_OK,
                                 _ -> ERR_MEMBERSHIP_OVERLAP
                             }

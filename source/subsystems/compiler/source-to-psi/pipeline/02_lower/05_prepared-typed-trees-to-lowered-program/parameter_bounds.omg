@@ -1,6 +1,9 @@
-// Normalize conjunctions of scalar comparisons in a machine's requires clauses.
+// Normalize conjunctions of scalar comparisons in requires clauses.
 // A fact outside this fragment stays an obligation at each call. In particular,
 // neither branch of a disjunction is an assumption about the parameter.
+use data_bounds.omg;
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/bit_ranges.omg as bits;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/machine_declarations.omg as machines;
@@ -11,6 +14,11 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 
+public data Target [copy] {
+    case Machine(machine_index: u64, postcondition: bool);
+    case Record(symbol: u32, subject: u32);
+}
+
 public machine lower(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -18,57 +26,260 @@ public machine lower(
     prepared: @|pside|::PreparedSyntaxSideTable,
     page: @|machines|::ClausePage,
     facts: |rel|::PageHandleSpan,
-    owner: u64,
+    owner: Target,
     program: @mutable |ir|::LoweredProgram
 ) {
+    let valid: bool = match owner {
+        Target::Machine { machine_index,.. } -> machine_index < (program.machine_count as u64) && machine_index < program.machines.length,
+        Target::Record { symbol, subject } -> symbol != 0 && subject != 0 && subject <= resolved.symbol_count && symbol <= resolved.symbol_count
+    };
     let first: u64 = facts.start.arena_index as u64;
     let count: u64 = facts.count as u64;
+    let supported: bool = match owner {
+        Target::Machine { machine_index, postcondition } ->
+            !postcondition || (machine_index < program.machines.length && first > 0 && first <= resolved.scalar_guarantee_owner.length && resolved.scalar_guarantee_owner[first - 1] != 0
+                && resolved.scalar_guarantee_owner[first - 1] == program.machines[machine_index].sym_id),
+        _ -> true
+    };
     transition {
-        first == 0 || count == 0 || facts.start.generation != tables.text.sources[0].generation || owner >= (program.machine_count as u64) || owner >= program.machines.length || (page.fact_count as u64) > page.facts.length || first - 1 + count >(page.fact_count as u64) ->
+        !valid || first == 0 || count == 0 || facts.start.generation != tables.text.sources[0].generation || (page.fact_count as u64) > page.facts.length || first - 1 + count >(page.fact_count as u64) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !supported -> retain_residual(program, owner),
         _ -> visit(tables, resolved, typed, prepared, page, first - 1, count, owner, program)
     }
+}
 
-    machine visit(
+machine visit(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    page: @|machines|::ClausePage,
+    slot: u64,
+    left: u64,
+    owner: Target,
+    program: @mutable |ir|::LoweredProgram
+)
+    terminates by left
+{
+    transition {
+        left == 0 || !|ir|::is_ok(program) -> {},
+        slot >= page.facts.length || slot >= typed.fact_values.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let fact: |machines|::ProofFact = page.facts[slot];
+            let complete: bool = match fact {
+                |machines|::ProofFact::Expression { value } -> {
+                    let term: |rel|::PageHandle = typed.fact_values[slot];
+                    match term.arena_index == value.arena_index && term.generation == value.generation {
+                        true -> {
+                            read_term(tables, resolved, typed, prepared, owner, term, program)
+                        },
+                        false -> {
+                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+                            false
+                        }
+                    }
+                },
+                _ -> false
+            };
+            match !complete {
+                true -> retain_residual(program, owner),
+                false -> {}
+            };
+            visit(tables, resolved, typed, prepared, page, slot + 1, left - 1, owner, program)
+        }
+    }
+}
+
+machine retain_residual(
+    program: @mutable |ir|::LoweredProgram,
+    owner: Target
+) {
+    transition owner {
+        Target::Machine { machine_index, postcondition } -> {
+            transition machine_index < program.residual_requires.length && machine_index < program.residual_ensures.length && machine_index < (program.machine_count as u64) {
+                true -> {
+                    transition postcondition {
+                        true -> {
+                            program.residual_ensures[machine_index] = true;
+                        },
+                        false -> {
+                            program.residual_requires[machine_index] = true;
+                        }
+                    }
+                },
+                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+            }
+        },
+        Target::Record { symbol,.. } -> {
+            let residual: |ir|::FieldBound = |ir|::FieldBound { owner: symbol, .. };
+            |data_bounds|::retain(program, residual);
+        }
+    }
+}
+
+machine read_term(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: Target,
+    term: |rel|::PageHandle,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let id: u64 = term.arena_index as u64;
+    transition {
+        id == 0 || id > typed.expr_types.length -> {
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+            false
+        },
+        |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) != |tside|::TY_KIND_MATHEMATICAL_SORT ->
+            constrain(tables, resolved, typed, prepared, owner, term.generation, term.arena_index, program),
+        _ -> {
+            transition owner {
+                Target::Machine { machine_index, postcondition } -> {
+                    transition !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length {
+                        true -> {
+                            let target: |ir|::LoweredMachine = program.machines[machine_index];
+                            retain_identity(tables, resolved, typed, target, machine_index, term.generation, id - 1, program)
+                        },
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// A fixed Identity yields a proposition. Preserve the
+// two callee locals for substitution at every call. Other proof terms remain
+// residual, including ordinary functions with the same spelling.
+machine retain_identity(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+    let first: u64 = resolved.first_fixed_core as u64;
+    let symbol: u64 = first +| identity.ordinal;
+    let universe: u64 = first + (|builtin|::CORE_TYPE as u64);
+    transition {
+        generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.call_targets.length ->
+            false,
+        first == 0 || !identity.found || !mathematical_declaration(resolved, symbol) || !mathematical_declaration(resolved, universe) -> false,
+        (typed.call_targets[slot] as u64) != symbol || typed.call_targets[slot] != resolved.expr_syms[slot] -> false,
+        _ -> {
+            let sort: u32 = typed.expr_types[slot];
+            transition {
+                |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || (|tside|::type_data_a(@typed.pool, sort) as u64) != universe || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
+                    false,
+                _ ->
+                    match tables.expressions.nodes[slot] {
+                        |exprs|::ExpressionNode::Call { value } -> retain_pair(tables, resolved, typed, target, owner, generation, symbol, value, program),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine mathematical_declaration(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u64
+) -> bool {
+    transition symbol == 0 {
+        true -> false,
+        false -> {
+            let slot: u64 = symbol - 1;
+            transition slot < resolved.symbol_kind.length && slot < (resolved.symbol_count as u64) {
+                true -> resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION,
+                false -> false
+            }
+        }
+    }
+}
+
+machine retain_pair(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    symbol: u64,
+    call: |exprs|::TableCallExpression,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let head: u64 = call.callee.arena_index as u64;
+    let argument: u64 = call.machine_arguments.start.arena_index as u64;
+    let first: u64 = call.arguments.start.arena_index as u64;
+    transition {
+        !call.target_is_static || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> false,
+        call.callee.generation != generation || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > resolved.expr_syms.length ->
+            false,
+        (resolved.expr_syms[head - 1] as u64) != symbol || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) -> false,
+        call.machine_arguments.count != 1 || call.arguments.count != 2 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+            false,
+        argument == 0 || argument >(tables.expressions.static_count as u64) || argument > typed.static_types.length || call.machine_arguments.start.generation != generation ->
+            false,
+        first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length || call.arguments.start.generation != generation ->
+            false,
+        _ -> {
+            let carrier: u32 = typed.static_types[argument - 1];
+            let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+            let left: u32 = parameter(tables, resolved, typed, target, carrier, generation, tables.expressions.expression_handles[first - 1], program);
+            let right: u32 = parameter(tables, resolved, typed, target, carrier, generation, tables.expressions.expression_handles[first], program);
+            let next: u64 = program.identity_count;
+            transition {
+                |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
+                    false,
+                left == |ir|::LOCAL_NONE || right == |ir|::LOCAL_NONE -> false,
+                next >= program.identities.length -> {
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, target.sym_id);
+                    false
+                },
+                _ -> {
+                    program.identities[next] = |ir|::ParameterIdentity { owner: owner, left: left, right: right, carrier: carrier };
+                    program.identity_count = next + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine parameter(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        page: @|machines|::ClausePage,
-        slot: u64,
-        left: u64,
-        owner: u64,
-        program: @mutable |ir|::LoweredProgram
-    )
-        terminates by left
-    {
+        target: |ir|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        handle: |rel|::PageHandle,
+        program: @|ir|::LoweredProgram
+    ) -> u32 {
+        let index: u64 = handle.arena_index as u64;
         transition {
-            left == 0 || !|ir|::is_ok(program) -> {},
-            slot >= page.facts.length || slot >= typed.fact_values.length || owner >= program.machines.length || owner >= program.residual_requires.length ->
-                |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || typed.expr_types[index - 1] != carrier ->
+                |ir|::LOCAL_NONE,
             _ -> {
-                let target: |ir|::LoweredMachine = program.machines[owner];
-                let fact: |machines|::ProofFact = page.facts[slot];
-                let complete: bool = match fact {
-                    |machines|::ProofFact::Expression { value } -> {
-                        let term: |rel|::PageHandle = typed.fact_values[slot];
-                        match term.arena_index == value.arena_index && term.generation == value.generation {
-                            true -> constrain(tables, resolved, typed, prepared, target, term.generation, term.arena_index, program),
-                            false -> {
-                                |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
-                                false
-                            }
-                        }
-                    },
+                let plain: bool = match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Name { members, application,.. } ->
+                        members.count == 1 && application.member.arena_index == 0 && !|exprs|::has_application(application),
                     _ -> false
                 };
-                match !complete {
-                    true -> {
-                        program.residual_requires[owner] = true;
-                    },
-                    false -> {}
-                };
-                visit(tables, resolved, typed, prepared, page, slot + 1, left - 1, owner, program)
+                let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[index - 1]);
+                let id: u64 = local as u64;
+                transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
+                        && program.locals[id - 1].type_id == carrier {
+                    true -> local,
+                    false -> |ir|::LOCAL_NONE
+                }
             }
         }
     }
@@ -79,7 +290,7 @@ machine constrain(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    target: Target,
     generation: u32,
     index: u32,
     program: @mutable |ir|::LoweredProgram
@@ -87,7 +298,7 @@ machine constrain(
     let id: u64 = index as u64;
     transition id == 0 || id > |exprs|::EXPRESSION_CAPACITY {
         true -> {
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
             false
         },
         false -> {
@@ -105,7 +316,7 @@ machine walk(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    target: Target,
     generation: u32,
     id: u64,
     pending: @mutable [bool; |exprs|::EXPRESSION_CAPACITY],
@@ -129,7 +340,7 @@ machine collect(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    target: Target,
     generation: u32,
     id: u64,
     pending: @mutable [bool; |exprs|::EXPRESSION_CAPACITY],
@@ -137,7 +348,7 @@ machine collect(
 ) -> bool {
     transition {
         id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > prepared.expr_const.length || id > typed.expr_types.length || generation != tables.text.sources[0].generation -> {
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
             false
         },
         typed.expr_types[id - 1] != |tside|::TYPE_BOOL -> false,
@@ -150,7 +361,7 @@ machine collect(
                     let b: u64 = expression.right.arena_index as u64;
                     transition {
                         expression.left.generation != generation || expression.right.generation != generation || a == 0 || b == 0 || a >= id || b >= id || a > pending.length || b > pending.length -> {
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
+                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
                             false
                         },
                         expression.negation -> false,
@@ -188,7 +399,7 @@ machine compare(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
-    target: |ir|::LoweredMachine,
+    target: Target,
     operator: |exprs|::BinaryOperator,
     variable: u64,
     constant: u64,
@@ -196,61 +407,134 @@ machine compare(
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
     transition {
-        variable >= resolved.expr_syms.length || variable >= tables.expressions.nodes.length || constant >= prepared.expr_const.length -> false,
-        !(tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name) || prepared.expr_const[constant].kind != |pside|::CONST_UINT -> false,
+        variable >= resolved.expr_syms.length || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length || constant >= prepared.expr_const.length ->
+            false,
+        prepared.expr_const[constant].kind != |pside|::CONST_UINT -> false,
         _ -> {
-            let symbol: u32 = resolved.expr_syms[variable];
-            let id: u64 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, symbol) as u64;
+            let endpoint: u64 = prepared.expr_const[constant].u64_val;
+            let equal: bool = operator in |exprs|::BinaryOperator::Equal;
+            let less: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
+            let greater: bool = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
+            let strict: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
+            let lower: bool = equal || greater != reversed;
+            let upper: bool = equal || less != reversed;
+            transition !(less || greater || equal) {
+                true -> false,
+                false -> {
+                    transition target {
+                        Target::Record { symbol, subject } -> {
+                            mutable bound: |ir|::FieldBound = |ir|::FieldBound {
+                                owner: symbol,
+                                lower: lower,
+                                upper: upper,
+                                strict: strict,
+                                endpoint: endpoint,
+                                ..
+                            };
+                            transition |data_bounds|::projection(tables, resolved, typed, prepared, variable, subject, @mutable bound) {
+                                true -> {
+                                    |data_bounds|::retain(program, bound);
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        Target::Machine { machine_index, postcondition } -> {
+                            transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name {
+                                true -> {
+                                    let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                                    narrow(resolved, typed, machine_row, machine_index, postcondition, variable, lower, upper, strict, endpoint, program)
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine narrow(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    owner: u64,
+    returned: bool,
+    variable: u64,
+    lower: bool,
+    upper: bool,
+    strict: bool,
+    endpoint: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool
+    requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length
+{
+    let symbol: u32 = resolved.expr_syms[variable];
+    let id: u64 = match returned {
+        true -> 0,
+        false -> |ir|::find_local_by_sym(program, target.param_start, target.param_count, symbol) as u64
+    };
+    transition {
+        returned && (owner >= program.result_ranges.length || resolved.result_owner[variable] == 0 || resolved.result_owner[variable] != target.sym_id) -> false,
+        !returned && (id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
+        _ -> {
+            let parameter: |ir|::LoweredLocal = match !returned && id > 0 && id <= program.locals.length {
+                true -> program.locals[id - 1],
+                false -> |ir|::LoweredLocal { .. }
+            };
+            let ty: u32 = match returned {
+                true -> target.return_type,
+                false -> parameter.type_id
+            };
+            let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
             transition {
-                id == 0 || id > program.locals.length || id >(program.local_count as u64) -> false,
+                (!returned && !parameter.is_param) || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, ty) == 1 || width == 0 || width > 64 ->
+                    false,
                 _ -> {
-                    let parameter: |ir|::LoweredLocal = program.locals[id - 1];
-                    let ty: u32 = parameter.type_id;
-                    let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
-                    let endpoint: u64 = prepared.expr_const[constant].u64_val;
-                    let equal: bool = operator in |exprs|::BinaryOperator::Equal;
-                    let less: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
-                    let greater: bool = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
-                    let strict: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
-                    transition {
-                        !parameter.is_param || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, ty) == 1 || width == 0 || width > 64 || !(less || greater || equal) ->
-                            false,
-                        _ -> {
-                            let carrier_max: u64 = |bits|::bit_width_mask_u64(width);
-                            let prior: |ir|::EntryRange = parameter.entry_range;
-                            let low: u64 = match prior {
-                                |ir|::EntryRange::Unsigned { minimum,.. } -> minimum,
-                                _ -> 0
+                    let carrier_max: u64 = |bits|::bit_width_mask_u64(width);
+                    let prior: |ir|::EntryRange = match returned && owner < program.result_ranges.length {
+                        true -> program.result_ranges[owner],
+                        false -> parameter.entry_range
+                    };
+                    let low: u64 = match prior {
+                        |ir|::EntryRange::Unsigned { minimum,.. } -> minimum,
+                        _ -> 0
+                    };
+                    let high: u64 = match prior {
+                        |ir|::EntryRange::Unsigned { maximum,.. } -> maximum,
+                        _ -> carrier_max
+                    };
+                    transition strict && ((lower && endpoint == 18446744073709551615u64) || (upper && endpoint == 0)) {
+                        true -> false,
+                        false -> {
+                            let minimum: u64 = match lower && (endpoint > low || (strict && endpoint == low)) {
+                                true ->
+                                    match strict {
+                                        true -> endpoint +% 1,
+                                        false -> endpoint
+                                    },
+                                false -> low
                             };
-                            let high: u64 = match prior {
-                                |ir|::EntryRange::Unsigned { maximum,.. } -> maximum,
-                                _ -> carrier_max
+                            let limit: u64 = match upper && (endpoint < high || (strict && endpoint == high)) {
+                                true ->
+                                    match strict {
+                                        true -> endpoint -% 1,
+                                        false -> endpoint
+                                    },
+                                false -> high
                             };
-                            let lower: bool = equal || greater != reversed;
-                            let upper: bool = equal || less != reversed;
-                            transition strict && ((lower && endpoint == 18446744073709551615u64) || (upper && endpoint == 0)) {
-                                true -> false,
-                                false -> {
-                                    let minimum: u64 = match lower && (endpoint > low || (strict && endpoint == low)) {
-                                        true ->
-                                            match strict {
-                                                true -> endpoint +% 1,
-                                                false -> endpoint
-                                            },
-                                        false -> low
-                                    };
-                                    let limit: u64 = match upper && (endpoint < high || (strict && endpoint == high)) {
-                                        true ->
-                                            match strict {
-                                                true -> endpoint -% 1,
-                                                false -> endpoint
-                                            },
-                                        false -> high
-                                    };
-                                    transition minimum <= limit {
-                                        false -> false,
+                            transition minimum <= limit {
+                                false -> false,
+                                true -> {
+                                    let range: |ir|::EntryRange = |ir|::EntryRange::Unsigned { minimum: minimum, maximum: limit };
+                                    transition returned {
                                         true -> {
-                                            program.locals[id - 1].entry_range = |ir|::EntryRange::Unsigned { minimum: minimum, maximum: limit };
+                                            program.result_ranges[owner] = range;
+                                            true
+                                        },
+                                        false -> {
+                                            program.locals[id - 1].entry_range = range;
                                             true
                                         }
                                     }

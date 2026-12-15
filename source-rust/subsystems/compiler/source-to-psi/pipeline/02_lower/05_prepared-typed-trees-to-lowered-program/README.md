@@ -40,7 +40,10 @@ A named mathematical function can return a value of the carrier its author
 declared. Stage 05 adds its parameter types, result type and body to the
 mathematical signature. The kernel checks the definition even if no caller
 uses it. Applying the first arguments of a function leaves a term of the
-remaining function type. The reader preserves nested maxima and successors in
+remaining function type. For ordinary parameters of a transparent definition,
+proof clauses and erased machine bodies use the same remaining callable
+signature and retain the supplied arguments for kernel application. This
+creates no runtime closure. The reader preserves nested maxima and successors in
 universe sorts. When multiple arguments instantiate the same level, the kernel
 checks each against the level inferred from the first. An `Identity` observing a value of an inductive
 or bound carrier uses these same kernel terms even when the observation

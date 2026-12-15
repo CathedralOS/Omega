@@ -12,8 +12,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -114,4 +113,17 @@ public machine test_base_partition_and_file_cohesive_batch()
 
     |resolve_mod|::expand_file_cohesive_batch(initial_batch[0u64..0u64], all_pending[0u64..3u64], @mutable expanded);
     require_true(expanded.order_count == 0u64);
+}
+
+public machine test_declaration_base_release_and_projection_retention_policy()
+    satisfies CompilerDriverResolveAndTypeTests::run
+    crashes? Trap
+{
+    require_true(|resolve_mod|::should_release_declaration_bases(|resolve_mod|::BODY_DEMAND_PRODUCT_DEMAND));
+    require_true(!|resolve_mod|::should_release_declaration_bases(|resolve_mod|::BODY_DEMAND_DEFAULT));
+    require_true(!|resolve_mod|::should_release_declaration_bases(|resolve_mod|::BODY_DEMAND_DECLARATION_ENTRY_FILES));
+
+    require_true(|resolve_mod|::should_retain_prechecked_projection(true, true));
+    require_true(|resolve_mod|::should_retain_prechecked_projection(false, false));
+    require_true(!|resolve_mod|::should_retain_prechecked_projection(false, true));
 }

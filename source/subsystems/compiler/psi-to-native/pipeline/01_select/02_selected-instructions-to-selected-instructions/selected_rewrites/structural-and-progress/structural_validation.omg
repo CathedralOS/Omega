@@ -1,0 +1,870 @@
+// 1:1 port of structural_rewrites/structural_rewrites.rs validation & postconditions.
+
+public const REF_OK: u8 = 0u8;
+public const REF_ERR_IDS_NOT_POSITIONS: u8 = 1u8;
+public const REF_ERR_MISSING_ENTRY: u8 = 2u8;
+public const REF_ERR_DUPLICATE_INST_ID: u8 = 3u8;
+public const REF_ERR_MISSING_REG: u8 = 4u8;
+public const REF_ERR_MISSING_SUCCESSOR: u8 = 5u8;
+public const REF_ERR_BAD_ORIGIN: u8 = 6u8;
+public const REF_ERR_MISSING_CALL_OR_MEM: u8 = 7u8;
+
+public const ORIGIN_NONE: u8 = 0u8;
+public const ORIGIN_INST: u8 = 1u8;
+public const ORIGIN_SPILL_ADDR: u8 = 2u8;
+public const ORIGIN_BLOCK_PARAM: u8 = 3u8;
+
+public data InstRefInfo [copy] {
+    id: u32;
+    operands_start: u32;
+    operands_len: u32;
+}
+
+public data VregOriginInfo [copy] {
+    kind: u8;
+    instruction_id: u32;
+    block_id: u32;
+    spilled_vreg: u32;
+}
+
+machine check_operands_in_range(
+    operand_vregs: @[u32],
+    idx: u64,
+    end: u64,
+    reg_count: u64
+) -> bool
+    requires idx <= end
+    requires end <= operand_vregs.length
+    terminates by end - idx
+{
+    transition idx >= end {
+        true -> true,
+        _ -> {
+            transition (operand_vregs[idx] as u64) >= reg_count {
+                true -> false,
+                _ -> check_operands_in_range(operand_vregs, idx + 1u64, end, reg_count)
+            }
+        }
+    }
+}
+
+machine mark_instructions_loop(
+    insts: @[InstRefInfo],
+    operand_vregs: @[u32],
+    reg_count: u64,
+    idx: u64,
+    defined: @mutable [bool]
+) -> u8
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition idx >= insts.length {
+        true -> REF_OK,
+        _ -> {
+            let inst: InstRefInfo = insts[idx];
+            let id_idx: u64 = inst.id as u64;
+            transition id_idx >= defined.length {
+                true -> REF_ERR_DUPLICATE_INST_ID,
+                _ -> {
+                    transition defined[id_idx] {
+                        true -> REF_ERR_DUPLICATE_INST_ID,
+                        _ -> {
+                            defined[id_idx] = true;
+                            let start: u64 = inst.operands_start as u64;
+                            let end: u64 = start + (inst.operands_len as u64);
+                            transition start > operand_vregs.length || end > operand_vregs.length {
+                                true -> REF_ERR_MISSING_REG,
+                                _ -> {
+                                    transition !check_operands_in_range(operand_vregs, start, end, reg_count) {
+                                        true -> REF_ERR_MISSING_REG,
+                                        _ -> mark_instructions_loop(insts, operand_vregs, reg_count, idx + 1u64, defined)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_u32_lt(
+    values: @[u32],
+    idx: u64,
+    limit: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition idx >= values.length {
+        true -> true,
+        _ -> {
+            transition (values[idx] as u64) >= limit {
+                true -> false,
+                _ -> all_u32_lt(values, idx + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine id_defined(
+    defined: @[bool],
+    inst_id: u32
+) -> bool {
+    let idx: u64 = inst_id as u64;
+    transition idx >= defined.length {
+        true -> false,
+        _ -> defined[idx]
+    }
+}
+
+machine all_inst_ids_defined(
+    ids: @[u32],
+    idx: u64,
+    defined: @[bool]
+) -> bool
+    requires idx <= ids.length
+    terminates by ids.length - idx
+{
+    transition idx >= ids.length {
+        true -> true,
+        _ -> {
+            transition !id_defined(defined, ids[idx]) {
+                true -> false,
+                _ -> all_inst_ids_defined(ids, idx + 1u64, defined)
+            }
+        }
+    }
+}
+
+machine check_origins_loop(
+    origins: @[VregOriginInfo],
+    idx: u64,
+    block_count: u64,
+    reg_count: u64,
+    defined: @[bool]
+) -> bool
+    requires idx <= origins.length
+    terminates by origins.length - idx
+{
+    transition idx >= origins.length {
+        true -> true,
+        _ -> {
+            let o: VregOriginInfo = origins[idx];
+            let ok: bool = origin_resolves(o, block_count, reg_count, defined);
+            transition !ok {
+                true -> false,
+                _ -> check_origins_loop(origins, idx + 1u64, block_count, reg_count, defined)
+            }
+        }
+    }
+}
+
+machine origin_resolves(
+    o: VregOriginInfo,
+    block_count: u64,
+    reg_count: u64,
+    defined: @[bool]
+) -> bool {
+    transition o.kind {
+        0u8 -> true,
+        1u8 -> id_defined(defined, o.instruction_id),
+        2u8 -> {
+            id_defined(defined, o.instruction_id) && (o.spilled_vreg as u64) < reg_count
+        },
+        3u8 -> {
+            (o.block_id as u64) < block_count
+        },
+        _ -> false
+    }
+}
+
+machine clear_bool_prefix(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        _ -> {
+            buf[idx] = false;
+            clear_bool_prefix(buf, count, idx + 1u64)
+        }
+    }
+}
+
+public machine references_resolve(
+    ids_are_positions: bool,
+    block_count: u64,
+    entry_block: u32,
+    insts: @[InstRefInfo],
+    operand_vregs: @[u32],
+    successor_blocks: @[u32],
+    origins: @[VregOriginInfo],
+    call_and_mem_inst_ids: @[u32],
+    defined: @mutable [bool]
+) -> u8 {
+    transition !ids_are_positions {
+        true -> REF_ERR_IDS_NOT_POSITIONS,
+        _ -> {
+            transition (entry_block as u64) >= block_count {
+                true -> REF_ERR_MISSING_ENTRY,
+                _ -> {
+                    let defined_len: u64 = defined.length;
+                    clear_bool_prefix(defined, defined_len, 0u64);
+                    let reg_count: u64 = origins.length;
+                    let mark_rc: u8 = mark_instructions_loop(insts, operand_vregs, reg_count, 0u64, defined);
+                    transition mark_rc != REF_OK {
+                        true -> mark_rc,
+                        _ -> {
+                            transition !all_u32_lt(successor_blocks, 0u64, block_count) {
+                                true -> REF_ERR_MISSING_SUCCESSOR,
+                                _ -> {
+                                    transition !check_origins_loop(origins, 0u64, block_count, reg_count, defined) {
+                                        true -> REF_ERR_BAD_ORIGIN,
+                                        _ -> {
+                                            transition !all_inst_ids_defined(call_and_mem_inst_ids, 0u64, defined) {
+                                                true -> REF_ERR_MISSING_CALL_OR_MEM,
+                                                _ -> REF_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Call-graph reachability for AcyclicCallInlining postcondition.
+data ExpandResult [copy] {
+    ok: bool;
+    p_len: u64;
+}
+
+machine expand_callees_loop(
+    targets: @[u32],
+    t_idx: u64,
+    t_end: u64,
+    reached: @mutable [bool],
+    expanded: @mutable [bool],
+    pending: @mutable [u32],
+    p_len: u64
+) -> ExpandResult
+    requires t_idx <= t_end
+    requires t_end <= targets.length
+    requires p_len <= pending.length
+    ensures result.p_len >= p_len && result.p_len <= pending.length
+    terminates by t_end - t_idx
+{
+    transition t_idx >= t_end {
+        true -> ExpandResult { ok: true, p_len: p_len },
+        _ -> {
+            let callee: u64 = targets[t_idx] as u64;
+            transition callee >= reached.length || callee >= expanded.length {
+                true -> ExpandResult { ok: false, p_len: p_len },
+                _ -> {
+                    reached[callee] = true;
+                    transition expanded[callee] {
+                        true -> expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len),
+                        _ -> {
+                            transition p_len >= pending.length {
+                                true -> ExpandResult { ok: false, p_len: p_len },
+                                _ -> {
+                                    expanded[callee] = true;
+                                    pending[p_len] = callee as u32;
+                                    expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine call_graph_dfs(
+    target_starts: @[u32],
+    target_lens: @[u32],
+    targets: @[u32],
+    reached: @mutable [bool],
+    expanded: @mutable [bool],
+    pending: @mutable [u32],
+    p_len: u64,
+    rem_unvisited: u64
+) -> bool
+    requires p_len <= pending.length && pending.length <= 1048576u64 && rem_unvisited <= 1048576u64
+    terminates by 2u64 * rem_unvisited + p_len
+{
+    transition p_len == 0u64 {
+        true -> true,
+        _ -> {
+            let next_len: u64 = p_len - 1u64;
+            let caller: u64 = pending[next_len] as u64;
+            transition caller >= target_starts.length || caller >= target_lens.length {
+                true -> false,
+                _ -> {
+                    let s: u64 = target_starts[caller] as u64;
+                    let e: u64 = s + (target_lens[caller] as u64);
+                    transition s > targets.length || e > targets.length {
+                        true -> false,
+                        _ -> {
+                            let exp: ExpandResult = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
+                            transition !exp.ok {
+                                true -> false,
+                                _ -> {
+                                    let pushed: u64 = exp.p_len;
+                                    let added: u64 = pushed - next_len;
+                                    transition added <= rem_unvisited {
+                                        false -> false,
+                                        true -> {
+                                            let next_rem: u64 = rem_unvisited - added;
+                                            transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + p_len {
+                                                true -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed, next_rem),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_after_calls_reached(
+    after_calls: @[u32],
+    idx: u64,
+    reached: @[bool]
+) -> bool
+    requires idx <= after_calls.length
+    terminates by after_calls.length - idx
+{
+    transition idx >= after_calls.length {
+        true -> true,
+        _ -> {
+            let c: u64 = after_calls[idx] as u64;
+            transition c >= reached.length || !reached[c] {
+                true -> false,
+                _ -> all_after_calls_reached(after_calls, idx + 1u64, reached)
+            }
+        }
+    }
+}
+
+machine direct_targets_match_in_bounds(
+    targets: @[u32],
+    start_offset: u64,
+    after_calls: @[u32],
+    call_index: u64,
+    reach_limit: u64
+) -> bool
+    requires call_index <= after_calls.length
+    requires start_offset <= targets.length
+    requires after_calls.length <= targets.length - start_offset
+    terminates by after_calls.length - call_index
+{
+    transition call_index >= after_calls.length {
+        true -> true,
+        _ -> {
+            let expected_target: u32 = targets[start_offset + call_index];
+            let actual_target: u32 = after_calls[call_index];
+            transition expected_target != actual_target || (actual_target as u64) >= reach_limit {
+                true -> false,
+                _ -> direct_targets_match_in_bounds(targets, start_offset, after_calls, call_index + 1u64, reach_limit)
+            }
+        }
+    }
+}
+
+machine reach_bound(
+    reached_len: u64,
+    expanded_len: u64
+) -> u64 {
+    transition reached_len < expanded_len {
+        true -> reached_len,
+        _ -> expanded_len
+    }
+}
+
+public machine calls_stay_within_reach(
+    target_starts: @[u32],
+    target_lens: @[u32],
+    targets: @[u32],
+    start_fn: u32,
+    after_calls: @[u32],
+    reached: @mutable [bool],
+    expanded: @mutable [bool],
+    pending: @mutable [u32]
+) -> bool {
+    // Zero-work fast path when `after` makes no calls (mirrors backported Rust fast path).
+    transition after_calls.length == 0u64 {
+        true -> true,
+        _ -> {
+            let start_index: u64 = start_fn as u64;
+            let exp_cap: u64 = expanded.length;
+            transition start_index >= exp_cap || start_index >= target_starts.length || start_index >= target_lens.length || pending.length == 0u64
+                    || exp_cap > 1048576u64 || pending.length > 1048576u64 {
+                true -> false,
+                _ -> {
+                    let start_offset: u64 = target_starts[start_index] as u64;
+                    let start_len: u64 = target_lens[start_index] as u64;
+                    // Fast reject when `start_fn` made no calls in the input graph.
+                    transition start_len == 0u64 {
+                        true -> false,
+                        _ -> {
+                            let reach_limit: u64 = reach_bound(reached.length, exp_cap);
+                            // Fast accept when `after_calls` matches `start_fn`'s direct targets verbatim.
+                            transition start_len == after_calls.length && start_offset <= targets.length && start_len <= targets.length - start_offset
+                                    && direct_targets_match_in_bounds(targets, start_offset, after_calls, 0u64, reach_limit) {
+                                true -> true,
+                                _ -> {
+                                    let reached_len: u64 = reached.length;
+                                    clear_bool_prefix(reached, reached_len, 0u64);
+                                    clear_bool_prefix(expanded, exp_cap, 0u64);
+                                    expanded[start_index] = true;
+                                    pending[0u64] = start_fn;
+                                    let ok: bool = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64, exp_cap - 1u64);
+                                    transition !ok {
+                                        true -> false,
+                                        _ -> all_after_calls_reached(after_calls, 0u64, reached)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fast-path lockstep + multiset fallback check for PackedVectorPromotion postcondition.
+machine slices_equal_u32(
+    a: @[u32],
+    b: @[u32],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx >= a.length {
+        true -> true,
+        _ -> {
+            transition a[idx] != b[idx] {
+                true -> false,
+                _ -> slices_equal_u32(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine mark_first_unmatched(
+    after_calls: @[u32],
+    needle: u32,
+    idx: u64,
+    used: @mutable [bool]
+) -> bool
+    requires after_calls.length <= used.length
+    requires idx <= after_calls.length
+    terminates by after_calls.length - idx
+{
+    transition idx >= after_calls.length {
+        true -> false,
+        _ -> {
+            transition !used[idx] && after_calls[idx] == needle {
+                true -> {
+                    used[idx] = true;
+                    true
+                },
+                _ -> mark_first_unmatched(after_calls, needle, idx + 1u64, used)
+            }
+        }
+    }
+}
+
+machine multiset_match_loop(
+    before_calls: @[u32],
+    after_calls: @[u32],
+    idx: u64,
+    used: @mutable [bool]
+) -> bool
+    requires after_calls.length <= used.length
+    requires idx <= before_calls.length
+    terminates by before_calls.length - idx
+{
+    transition idx >= before_calls.length {
+        true -> true,
+        _ -> {
+            transition !mark_first_unmatched(after_calls, before_calls[idx], 0u64, used) {
+                true -> false,
+                _ -> multiset_match_loop(before_calls, after_calls, idx + 1u64, used)
+            }
+        }
+    }
+}
+
+public machine calls_and_entry_unchanged(
+    before_entry: u32,
+    after_entry: u32,
+    before_calls: @[u32],
+    after_calls: @[u32],
+    used: @mutable [bool]
+) -> bool {
+    transition before_entry != after_entry || before_calls.length != after_calls.length {
+        true -> false,
+        _ -> {
+            transition slices_equal_u32(before_calls, after_calls, 0u64) {
+                true -> true,
+                _ -> {
+                    transition after_calls.length > used.length {
+                        true -> false,
+                        _ -> {
+                            clear_bool_prefix(used, after_calls.length, 0u64);
+                            multiset_match_loop(before_calls, after_calls, 0u64, used)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_u32_prefix(
+    source_values: @[u32],
+    dest_values: @mutable [u32],
+    count: u64,
+    slot_index: u64
+)
+    requires count <= source_values.length && count <= dest_values.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> {},
+        true -> {
+            dest_values[slot_index] = source_values[slot_index];
+            copy_u32_prefix(source_values, dest_values, count, slot_index + 1u64)
+        }
+    }
+}
+
+machine sort_u32_prefix(
+    values: @mutable [u32],
+    count: u64
+)
+    requires count <= values.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false -> outer_pass(values, count, 1u64)
+    }
+
+    machine outer_pass(
+        values: @mutable [u32],
+        count: u64,
+        item_index: u64
+    )
+        requires count <= values.length && item_index >= 1u64 && item_index <= count
+        terminates by count - item_index
+    {
+        transition item_index < count {
+            false -> {},
+            true -> {
+                let key_value: u32 = values[item_index];
+                insert_sorted(values, item_index, key_value);
+                outer_pass(values, count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine insert_sorted(
+        values: @mutable [u32],
+        slot_index: u64,
+        key_value: u32
+    )
+        requires slot_index < values.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            false -> {
+                values[0u64] = key_value;
+            },
+            true -> {
+                let prev_value: u32 = values[slot_index - 1u64];
+                match prev_value > key_value {
+                    true -> {
+                        values[slot_index] = prev_value;
+                        insert_sorted(values, slot_index - 1u64, key_value)
+                    },
+                    false -> {
+                        values[slot_index] = key_value;
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_equal_u32(
+    left_values: @[u32],
+    right_values: @[u32],
+    count: u64,
+    slot_index: u64
+) -> bool
+    requires count <= left_values.length && count <= right_values.length && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> true,
+        true ->
+            match left_values[slot_index] != right_values[slot_index] {
+                true -> false,
+                false -> prefix_equal_u32(left_values, right_values, count, slot_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of the sorted-multiset `calls_and_entry_unchanged` check in
+// `structural_rewrites/checks.rs`: lockstep fast path first, then sort copies and compare.
+public machine calls_and_entry_unchanged_sorted(
+    before_entry: u32,
+    after_entry: u32,
+    before_calls: @[u32],
+    after_calls: @[u32],
+    before_scratch: @mutable [u32],
+    after_scratch: @mutable [u32]
+) -> bool {
+    transition before_entry != after_entry || before_calls.length != after_calls.length {
+        true -> false,
+        false -> {
+            transition slices_equal_u32(before_calls, after_calls, 0u64) {
+                true -> true,
+                false -> {
+                    let call_count: u64 = before_calls.length;
+                    transition call_count <= before_scratch.length && call_count <= after_scratch.length {
+                        false -> false,
+                        true -> {
+                            copy_u32_prefix(before_calls, before_scratch, call_count, 0u64);
+                            copy_u32_prefix(after_calls, after_scratch, call_count, 0u64);
+                            sort_u32_prefix(before_scratch, call_count);
+                            sort_u32_prefix(after_scratch, call_count);
+                            prefix_equal_u32(before_scratch, after_scratch, call_count, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `optimize_selected_instructions.rs::rewritten_plan` (#18103) and
+// `structural_rewrites/checks.rs` retained-range validation (#18089).
+// Register-indexed value ranges belong to a machine's contents, not its
+// allocation address: retain a machine's ranges across a rewrite iff the
+// immediately preceding plan carried ranges for it and its content digest is
+// unchanged (checking the same index first, then binary-searching shifted
+// positions after inlining removes bodies).
+
+public data SelectedFunctionBodyIdentity [copy] {
+    machine_id: u32;
+    body_digest: u64;
+}
+
+public data RetainedRangeFilterResult [copy] {
+    ok: bool;
+    retained_count: u64;
+}
+
+data BodyLookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine bodies_strictly_ascending_loop(
+    bodies: @[SelectedFunctionBodyIdentity],
+    index: u64
+) -> bool
+    requires index >= 1u64 && index <= bodies.length
+    terminates by bodies.length - index
+{
+    transition index < bodies.length {
+        false -> true,
+        true ->
+            match bodies[index - 1u64].machine_id < bodies[index].machine_id {
+                true -> bodies_strictly_ascending_loop(bodies, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bodies_strictly_ascending(
+    bodies: @[SelectedFunctionBodyIdentity]
+) -> bool {
+    transition bodies.length <= 1u64 {
+        true -> true,
+        false -> bodies_strictly_ascending_loop(bodies, 1u64)
+    }
+}
+
+machine machines_strictly_ascending_loop(
+    machines: @[u32],
+    index: u64
+) -> bool
+    requires index >= 1u64 && index <= machines.length
+    terminates by machines.length - index
+{
+    transition index < machines.length {
+        false -> true,
+        true ->
+            match machines[index - 1u64] < machines[index] {
+                true -> machines_strictly_ascending_loop(machines, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine machines_strictly_ascending(
+    machines: @[u32]
+) -> bool {
+    transition machines.length <= 1u64 {
+        true -> true,
+        false -> machines_strictly_ascending_loop(machines, 1u64)
+    }
+}
+
+machine bsearch_body_by_machine(
+    bodies: @[SelectedFunctionBodyIdentity],
+    target_machine: u32,
+    low: u64,
+    span: u64
+) -> BodyLookup
+    requires low <= bodies.length
+    requires span <= bodies.length - low
+    ensures !result.found || result.position < bodies.length
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> BodyLookup { found: false, position: 0u64 },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_minus_one && half < bodies.length - low {
+                false -> BodyLookup { found: false, position: 0u64 },
+                true -> {
+                    let mid: u64 = low + half;
+                    let mid_machine: u32 = bodies[mid].machine_id;
+                    match mid_machine == target_machine {
+                        true -> BodyLookup { found: true, position: mid },
+                        false ->
+                            match mid_machine < target_machine {
+                                true -> bsearch_body_by_machine(bodies, target_machine, mid + 1u64, span_minus_one - half),
+                                false -> bsearch_body_by_machine(bodies, target_machine, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_after_body(
+    after_bodies: @[SelectedFunctionBodyIdentity],
+    preferred_position: u64,
+    target_machine: u32
+) -> BodyLookup
+    ensures !result.found || result.position < after_bodies.length
+{
+    transition preferred_position < after_bodies.length {
+        true ->
+            match after_bodies[preferred_position].machine_id == target_machine {
+                true -> BodyLookup { found: true, position: preferred_position },
+                false -> bsearch_body_by_machine(after_bodies, target_machine, 0u64, after_bodies.length)
+            },
+        false -> bsearch_body_by_machine(after_bodies, target_machine, 0u64, after_bodies.length)
+    }
+}
+
+machine filter_retained_ranges_loop(
+    before_bodies: @[SelectedFunctionBodyIdentity],
+    after_bodies: @[SelectedFunctionBodyIdentity],
+    input_range_machines: @[u32],
+    range_index: u64,
+    out_retained: @mutable [u32],
+    written: u64
+) -> RetainedRangeFilterResult
+    requires range_index <= input_range_machines.length
+    requires written <= out_retained.length
+    ensures result.retained_count <= out_retained.length
+    terminates by input_range_machines.length - range_index
+{
+    transition range_index < input_range_machines.length {
+        false -> RetainedRangeFilterResult { ok: true, retained_count: written },
+        true -> {
+            let machine_id: u32 = input_range_machines[range_index];
+            let before_lk: BodyLookup = bsearch_body_by_machine(before_bodies, machine_id, 0u64, before_bodies.length);
+            let keep: bool = match before_lk.found {
+                false -> false,
+                true -> {
+                    let after_lk: BodyLookup = find_after_body(after_bodies, before_lk.position, machine_id);
+                    match after_lk.found {
+                        false -> false,
+                        true -> before_bodies[before_lk.position].body_digest == after_bodies[after_lk.position].body_digest
+                    }
+                }
+            };
+            match keep {
+                false -> filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, range_index + 1u64, out_retained, written),
+                true -> {
+                    transition written < out_retained.length {
+                        false -> RetainedRangeFilterResult { ok: false, retained_count: written },
+                        true -> {
+                            out_retained[written] = machine_id;
+                            filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, range_index + 1u64, out_retained, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine filter_retained_selected_value_ranges(
+    before_bodies: @[SelectedFunctionBodyIdentity],
+    after_bodies: @[SelectedFunctionBodyIdentity],
+    input_range_machines: @[u32],
+    out_retained: @mutable [u32]
+) -> RetainedRangeFilterResult
+    ensures result.retained_count <= out_retained.length
+{
+    let sorted_ok: bool = bodies_strictly_ascending(before_bodies) && bodies_strictly_ascending(after_bodies) && machines_strictly_ascending(input_range_machines);
+    match sorted_ok {
+        false -> RetainedRangeFilterResult { ok: false, retained_count: 0u64 },
+        true -> filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, 0u64, out_retained, 0u64)
+    }
+}
+
+public machine validate_retained_selected_value_ranges(
+    before_bodies: @[SelectedFunctionBodyIdentity],
+    after_bodies: @[SelectedFunctionBodyIdentity],
+    input_range_machines: @[u32],
+    output_range_machines: @[u32],
+    expected_scratch: @mutable [u32]
+) -> bool {
+    let expected: RetainedRangeFilterResult = filter_retained_selected_value_ranges(before_bodies, after_bodies, input_range_machines, expected_scratch);
+    transition expected.ok && expected.retained_count == output_range_machines.length {
+        false -> false,
+        true -> prefix_equal_u32(output_range_machines, expected_scratch, expected.retained_count, 0u64)
+    }
+}

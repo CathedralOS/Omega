@@ -56,6 +56,18 @@ public data TransitionTargetNode [copy] {
     case Value(expression: |rel|::PageHandle);
 }
 
+// A named successor keeps the call expression, including its arguments.
+// Its result completes the current machine just like any other value.
+public machine target_expression(
+    target: TransitionTargetNode
+) -> |rel|::PageHandle {
+    transition target {
+        TransitionTargetNode::Terminal -> |rel|::PageHandle { .. },
+        TransitionTargetNode::Named { expression } -> expression,
+        TransitionTargetNode::Value { expression } -> expression
+    }
+}
+
 public data TransitionExit [copy] {
     case Ordinary;
     case Crash(cause: u32);
@@ -173,6 +185,67 @@ public data StatementTable {
     selectors: [TableProofOutputSelector; 128];
     selector_count: u32;
     generated_names: |ids|::IdentifierTextArena;
+}
+
+// A block ending in an unconditional crash has no normal result. Empty
+// blocks and blocks with a tail expression still have an ordinary exit.
+public machine ends_in_crash(
+    table: @StatementTable,
+    block: |values|::TableBlockExpression
+) -> bool {
+    unconditional_crash(table, final_statement(table, block))
+}
+
+// A terminal dispatch has no expression tail. Its arms receive the
+// machine result individually, even inside another transition arm.
+public machine ends_in_dispatch(
+    table: @StatementTable,
+    block: |values|::TableBlockExpression
+) -> bool {
+    let id: u64 = final_statement(table, block).arena_index as u64;
+    id > 0 && id <= table.count as u64 && id <= table.statements.length && table.statements[id - 1] in StatementNode::Dispatch
+}
+
+public machine final_statement(
+    table: @StatementTable,
+    block: |values|::TableBlockExpression
+) -> |rel|::PageHandle {
+    let none: |rel|::PageHandle = |rel|::PageHandle { .. };
+    let first: u64 = block.statements.start.arena_index as u64;
+    let count: u64 = block.statements.count as u64;
+    transition {
+        block.tail.arena_index != 0 || first == 0 || count == 0 -> none,
+        _ -> {
+            let last: u64 = (first - 1) + (count - 1);
+            transition last < table.block_statements.length && last < table.block_count as u64 {
+                false -> none,
+                true -> table.block_statements[last]
+            }
+        }
+    }
+}
+
+machine unconditional_crash(
+    table: @StatementTable,
+    handle: |rel|::PageHandle
+) -> bool {
+    let id: u64 = handle.arena_index as u64;
+    transition id > 0 && id <= table.count as u64 {
+        false -> false,
+        true -> {
+            let slot: u64 = id - 1;
+            transition slot < table.statements.length {
+                false -> false,
+                true -> {
+                    let statement: StatementNode = table.statements[slot];
+                    match statement {
+                        StatementNode::Transition { value } -> value.guard in TransitionGuardNode::Always && value.exit in TransitionExit::Crash,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Proof outputs share one statement page. A full page leaves the previous

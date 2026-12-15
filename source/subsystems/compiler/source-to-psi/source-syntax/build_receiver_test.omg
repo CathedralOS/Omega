@@ -1,0 +1,221 @@
+use source-syntax/type_source_batch.omg as typing;
+use source_to_psi_envelope.omg as frontend;
+use source-syntax/prepare_source_batch.omg as prepare;
+use source-syntax/lower_source_batch.omg as lower;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use source-syntax/source_syntax.omg as syntax;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve;
+use source-syntax/build_receiver.omg as receiver;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {stage07_build_custody}/receiver.omg as admission;
+
+public trait BuildReceiverTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_build_receiver_needs_the_installed_declaration()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine build(b: @mutable BuildPlan) {}";
+    verify(source, true, |admission|::RECEIVER_OK);
+    verify("machine build(b: @mutable Config) {} data Config = BuildPlan;", true, |admission|::RECEIVER_OK);
+    verify(source, false, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
+    verify("machine build(b: @mutable Other) {}", true, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
+}
+
+public machine test_build_receiver_distinguishes_the_loan_from_plan_storage()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    verify("machine build<'a>(b: @'a mutable BuildPlan) {}", true, |admission|::RECEIVER_OK);
+    verify("machine build(b: Borrow) {} data Borrow = @mutable BuildPlan;", true, |admission|::RECEIVER_OK);
+    verify("machine build<'a>(b: @mutable BuildPlan<'a>) {}", true, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
+}
+
+public machine test_build_receiver_needs_one_executable_mutable_borrow()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    verify("machine build(b: @BuildPlan) {}", true, |admission|::RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW);
+    verify("machine build() {}", true, |admission|::RECEIVER_ERR_WRONG_PARAM_COUNT);
+    verify("machine build(b: @mutable BuildPlan, extra: u64) {}", true, |admission|::RECEIVER_ERR_WRONG_PARAM_COUNT);
+}
+
+public machine test_selected_build_publishes_the_installed_borrow_before_main()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    exercise("machine build(builder: @mutable BuildPlan) {} machine main() {}", true, |admission|::RECEIVER_OK, true);
+}
+
+machine verify(
+    source: @[u8],
+    installed: bool,
+    expected: u64
+)
+    crashes? Trap
+{
+    exercise(source, installed, expected, false)
+}
+
+machine exercise(
+    source: @[u8],
+    installed: bool,
+    expected: u64,
+    publish: bool
+)
+    crashes? Trap
+{
+    // Keep the signature-only cases small. Publication follows shared views
+    // through the installed plan, a product case and an interpreter selection.
+    let bytes: @[u8] = match publish {
+        false -> "<build-prelude>public data BuildPlan<'storage> { name: @'storage [u8]; } public data Other {}",
+        true ->
+            "<build-prelude>public data BuildPlan<'storage> { arguments: @'storage[@'storage[u8]]; product: BuildProduct<'storage>; identifier: @'storage[u8]; elf_interpreter: ElfInterpreterSelection<'storage>; } public data BuildProduct<'storage> { case Unselected; case Package(name: @'storage[u8]); case Application(name: @'storage[u8]); } public data ElfInterpreterSelection<'storage> { linux_arm64: @'storage[u8]; linux_x86_64: @'storage[u8]; }"
+    };
+    mutable work: |frontend|::Stage06Workspace;
+    mutable pages: [|batch|::ParsedSource; 1];
+    let entry: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(0),
+        source: |custody|::TextSpan { start: 0, len: source.length },
+        ..
+    };
+    pages[0].file = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(1),
+        source: |custody|::TextSpan { start: 15, len: bytes.length - 15 },
+        path: |custody|::TextSpan { start: 0, len: 15 },
+        origin: match installed {
+            true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            false -> |custody|::SOURCE_ORIGIN_USER
+        },
+        resolution_stratum: |custody|::STRATUM_BASE,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        ..
+    };
+    check(|syntax|::parse_text(source, @mutable work.parsed) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_page(@bytes[15..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+    let selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
+    let imports: [|sources|::SourceImportBinding; 0] = [];
+    mutable first: |resolve|::ResolvedPage;
+    mutable bindings: [|resolve|::ResolvedPage; 1];
+    check(|resolve|::resolve_imported_with_entry(
+        source,
+        entry,
+        @work.parsed.roots,
+        bytes,
+        @pages[..],
+        selection,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable work.resolved
+    ) in |resolve|::ModuleResult::Complete);
+    mutable output: [|typing|::TypedPage; 2];
+    check(|typing|::type_with_entry(
+        source,
+        @work.parsed.roots,
+        @first,
+        bytes,
+        @pages[..],
+        @bindings[..],
+        @mutable work.resolved,
+        @mutable work.typed,
+        @mutable output[..]
+    ) in |typing|::ModuleResult::Complete);
+    let selected: u32 = first.root_syms[0];
+    let result: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, @first, @work.resolved, @work.typed, selected);
+    transition result {
+        |receiver|::Admission::Admitted { build_symbol } -> {
+            check(expected == |admission|::RECEIVER_OK);
+            check(build_symbol != 0 && build_symbol == (bindings[0].root_syms[0] as u64));
+            match publish {
+                true -> {
+                    mutable facts: [|prepare|::PreparedPage; 2];
+                    check(|prepare|::prepare_with_entry(
+                        @work.parsed.roots,
+                        @first,
+                        @pages[..],
+                        @bindings[..],
+                        @output[..],
+                        @mutable work.resolved,
+                        @mutable work.typed,
+                        @mutable work.prepared,
+                        @mutable facts[..]
+                    ) in |prepare|::ModuleResult::Complete);
+                    check(|lower|::lower_with_entry(
+                        source,
+                        @work.parsed,
+                        @first,
+                        bytes,
+                        @pages[..],
+                        @bindings[..],
+                        @output[..],
+                        @facts[..],
+                        @mutable work.resolved,
+                        @mutable work.typed,
+                        @mutable work.prepared,
+                        @mutable work.lowered
+                    ) in |lower|::ModuleResult::Complete);
+                    check(|frontend|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+                    let spec: u32 = |prep|::find_monomorphic_spec(@work.prepared.specs, selected);
+                    let id: u32 = |ir|::find_machine_by_spec(@work.lowered, spec);
+                    let plan: u32 = bindings[0].root_syms[0];
+                    mutable publication: |frontend|::ApplicationPublicationWorkspace;
+                    mutable buffer: [u8; 16384];
+                    let outcome: |frontend|::BuildPublication = |frontend|::publish_checked_build(
+                        id,
+                        selected,
+                        plan,
+                        1,
+                        @work,
+                        @mutable publication,
+                        @mutable buffer[..]
+                    );
+                    match outcome {
+                        |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written,.. } -> {
+                            check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
+                            check(written > 0 && written <= buffer.length);
+                            check(publication.publication.input.structural_case_count == 3);
+                            check(publication.publication.input.structural_field_count == 8);
+                        },
+                        |frontend|::BuildPublication::Refused { .. } -> {
+                            crash Trap;
+                        }
+                    };
+                    check(|frontend|::publish_checked_build(id, first.root_syms[1], plan, 1, @work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::Refused);
+                },
+                false -> {}
+            };
+            first.root_syms[0] = 0;
+            let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, @first, @work.resolved, @work.typed, selected);
+            transition changed {
+                |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        |receiver|::Admission::Refused { status } -> check(expected != |admission|::RECEIVER_OK && status == expected)
+    }
+}

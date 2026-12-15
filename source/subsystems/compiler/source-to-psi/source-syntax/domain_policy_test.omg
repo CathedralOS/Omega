@@ -7,6 +7,7 @@ use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
 use source-syntax/type_source_batch.omg as type_batch;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/expressions/values.omg;
 
 public trait DomainPolicyTests {
     machine run()
@@ -84,6 +85,190 @@ machine imported(
             crash Trap;
         }
     };
+}
+
+public machine test_cleanup_uses_the_selected_file()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    imported(
+        "use other.omg as other; data Lease dropped by |other|::release {} machine release() {}public data Marker {} public machine release() {}",
+        86,
+        true,
+        false
+    );
+}
+
+machine root_declaration(
+    resolved: @|side|::ResolvedSyntaxSideTable,
+    spelling: @[u8],
+    kind: u8
+) -> u32 {
+    let name: u32 = |side|::lookup_name_id(@resolved.names, spelling);
+    |side|::find_child_by_name_and_kind(resolved, |side|::ROOT_SYMBOL, name, kind)
+}
+
+public machine test_cleanup_selects_the_machine_for_data_and_domains()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Lease dropped by release { mark: u32; } data Guard { mark: u32; } domain Guard::Held dropped by unlock; machine release(lease: Lease) {} machine unlock(guard: Guard) {}";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    check(resolved.static_syms[0] != 0 && resolved.static_syms[0] == root_declaration(@resolved, "release", |side|::KIND_MACHINE));
+    check(resolved.static_syms[1] != 0 && resolved.static_syms[1] == root_declaration(@resolved, "unlock", |side|::KIND_MACHINE));
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let lease: u32 = root_declaration(@resolved, "Lease", |side|::KIND_DATA);
+    let guard: u32 = root_declaration(@resolved, "Guard", |side|::KIND_DATA);
+    let held: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 2, |side|::KIND_DOMAIN);
+    check(lease > 0 && (lease as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(guard > 0 && (guard as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(held > 0 && (held as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    let data_cleanup: |types|::CleanupSelection = typed.cleanup_selections[(lease - 1) as u64];
+    let domain_cleanup: |types|::CleanupSelection = typed.cleanup_selections[(held - 1) as u64];
+    check(data_cleanup.application.arena_index == 1 && data_cleanup.subject == typed.sym_types[(lease - 1) as u64]);
+    check(domain_cleanup.application.arena_index == 2 && domain_cleanup.subject == typed.sym_types[(guard - 1) as u64]);
+    check(typed.cleanup_selections[(guard - 1) as u64].application.arena_index == 0);
+    |types|::init_typed_side_table(@mutable typed);
+    check(typed.cleanup_selections[(lease - 1) as u64].application.arena_index == 0);
+    check(typed.cleanup_selections[(held - 1) as u64].subject == |types|::TYPE_NONE);
+}
+
+public machine test_cleanup_subject_uses_declaration_order_independent_of_machine_arguments()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Lease<Resource, Owner> dropped by release<Owner, Resource> { value: Resource; owner: Owner; } machine release<Owner, Resource>(lease: Lease<Resource, Owner>) {}";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let lease: u32 = root_declaration(@resolved, "Lease", |side|::KIND_DATA);
+    check(lease > 0 && (lease as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    let cleanup: |types|::CleanupSelection = typed.cleanup_selections[(lease - 1) as u64];
+    check(cleanup.application.arena_index == 3 && cleanup.application.generation == page.roots.tables.text.sources[0].generation);
+    check(resolved.static_syms[2] == root_declaration(@resolved, "release", |side|::KIND_MACHINE));
+    check(|types|::type_kind(@typed.pool, cleanup.subject) == |types|::TY_KIND_GENERIC_INSTANCE);
+    check(|types|::type_data_a(@typed.pool, cleanup.subject) == lease && |types|::type_data_c(@typed.pool, cleanup.subject) == 2);
+    let start: u64 = |types|::type_data_b(@typed.pool, cleanup.subject) as u64;
+    check(start < typed.pool.args.length && start + 1 < typed.pool.args.length);
+    check(resolved.static_syms[0] != 0 && resolved.static_syms[1] != 0 && resolved.static_syms[0] != resolved.static_syms[1]);
+    check(|types|::type_data_a(@typed.pool, typed.pool.args[start]) == resolved.static_syms[1]);
+    check(|types|::type_data_a(@typed.pool, typed.pool.args[start + 1]) == resolved.static_syms[0]);
+}
+
+public machine test_cleanup_binds_explicit_lifetimes_in_authored_order()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Lease<'storage, 'view> dropped by release<'view, 'storage> { mark: u32; } machine release<'first, 'second>(lease: Lease<'second, 'first>) {}";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let lease: u32 = root_declaration(@resolved, "Lease", |side|::KIND_DATA);
+    check(lease > 0 && (lease as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    let cleanup: |types|::CleanupSelection = typed.cleanup_selections[(lease - 1) as u64];
+    check(cleanup.application.arena_index == 1 && page.roots.tables.expressions.lifetime_count == 2);
+    match page.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::Name { application,.. } -> {
+            check(application.lifetime_arguments.start.arena_index == 1 && application.lifetime_arguments.count == 2);
+            check(application.lifetime_arguments.start.generation == cleanup.application.generation);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(page.roots.tables.expressions.lifetimes[0].source_span.span.start == 48);
+    check(page.roots.tables.expressions.lifetimes[1].source_span.span.start == 55);
+    // The arity still matches, but the second row is no longer published.
+    page.roots.tables.expressions.lifetime_count = 1;
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+    check(typed.cleanup_selections[(lease - 1) as u64].application.arena_index == 0);
+
+    // Restoring the row count cannot make a stale lifetime handle valid.
+    page.roots.tables.expressions.lifetime_count = 2;
+    match page.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::Name { path, application } -> {
+            mutable stale: |values|::StaticSymbolApplication = application;
+            stale.lifetime_arguments.start.generation = 0;
+            page.roots.tables.expressions.static_arguments[0] = |values|::StaticMachineArgument::Name { path: path, application: stale };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+    check(typed.cleanup_selections[(lease - 1) as u64].application.arena_index == 0);
+}
+
+public machine test_cleanup_lifetime_arguments_must_match_the_selected_machine()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Guard<'storage> dropped by release<'storage> { mark: u32; } machine release(guard: Guard) {}";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
+    check(typed.refusal.expected_type == 0 && typed.refusal.found_type == 1);
+}
+
+public machine test_cleanup_application_retains_the_data_parameter()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Lease<Element> dropped by release<Element> { mark: Element; } machine release<Element>(lease: Lease<Element>) {}";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    let name: u32 = |side|::lookup_name_id(@resolved.names, "Element");
+    let owner: u32 = root_declaration(@resolved, "Lease", |side|::KIND_DATA);
+    let parameter: u32 = |side|::find_child_by_name_and_kind(@resolved, owner, name, |side|::KIND_GENERIC_PARAM);
+    check(parameter != 0 && resolved.static_syms[0] == parameter);
+    check(resolved.static_syms[1] != 0 && resolved.static_syms[1] == root_declaration(@resolved, "release", |side|::KIND_MACHINE));
+}
+
+public machine test_cleanup_does_not_guess_a_machine()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    unresolved("data Lease dropped by Missing::Policy::release { mark: u32; } machine release(lease: Lease) {}");
+    unresolved("data Lease dropped by release { mark: u32; } machine release(lease: Lease) {} machine release(mark: u32) {}")
+
+    machine unresolved(
+        bytes: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable page: |syntax|::ParsedText;
+        mutable resolved: |side|::ResolvedSyntaxSideTable;
+        check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+        check(|side|::is_ok(@resolved));
+        check(resolved.static_syms[0] == |side|::SYMBOL_NONE);
+    }
 }
 
 machine local_policy(

@@ -123,33 +123,38 @@ public machine plan_element_view_write(
         store_offset: 0u64,
         store_bytes: 0u64
     };
-    match has_scalar_result || !index_is_u64 || !value_has_scalar_shape || elem_align == 0u64 || elem_align > 65536u64 || elem_bytes == 0u64 || elem_bytes > 1073741824u64
-            || leaf_bytes == 0u64 || leaf_bytes > 8u64 {
+    let width_ok: bool = leaf_bytes == 1u64 || leaf_bytes == 2u64 || leaf_bytes == 4u64 || leaf_bytes == 8u64;
+    match has_scalar_result || !index_is_u64 || !value_has_scalar_shape || elem_align == 0u64 || elem_align > 65535u64 || elem_bytes == 0u64 || elem_bytes > 4294967295u64
+            || !width_ok || leaf_offset > elem_bytes || leaf_bytes > elem_bytes - leaf_offset {
         true -> invalid,
-        false -> {
-            let stride: u64 = ((elem_bytes + (elem_align - 1u64)) / elem_align) * elem_align;
-            let use_active: bool = path_is_empty && has_active_view;
-            let ptr_mode: u64 = match use_active {
-                true -> VIEW_PTR_ACTIVE,
-                false ->
-                    match path_is_empty {
-                        true -> VIEW_PTR_DIRECT_BACKING,
-                        false -> VIEW_PTR_PROJECTED_BACKING
+        false ->
+            match elem_bytes > 4294967295u64 - (elem_align - 1u64) {
+                true -> invalid,
+                false -> {
+                    let stride: u64 = ((elem_bytes + (elem_align - 1u64)) / elem_align) * elem_align;
+                    let use_active: bool = path_is_empty && has_active_view;
+                    let ptr_mode: u64 = match use_active {
+                        true -> VIEW_PTR_ACTIVE,
+                        false ->
+                            match path_is_empty {
+                                true -> VIEW_PTR_DIRECT_BACKING,
+                                false -> VIEW_PTR_PROJECTED_BACKING
+                            }
+                    };
+                    let addr_mode: u64 = match use_active {
+                        true -> VIEW_ADDR_BYTE_VIEW_INDEX,
+                        false -> VIEW_ADDR_SCALED_STRIDE
+                    };
+                    ElementViewWritePlan {
+                        valid: true,
+                        stride: stride,
+                        pointer_mode: ptr_mode,
+                        address_mode: addr_mode,
+                        store_offset: leaf_offset,
+                        store_bytes: leaf_bytes
                     }
-            };
-            let addr_mode: u64 = match use_active {
-                true -> VIEW_ADDR_BYTE_VIEW_INDEX,
-                false -> VIEW_ADDR_SCALED_STRIDE
-            };
-            ElementViewWritePlan {
-                valid: true,
-                stride: stride,
-                pointer_mode: ptr_mode,
-                address_mode: addr_mode,
-                store_offset: leaf_offset,
-                store_bytes: leaf_bytes
+                }
             }
-        }
     }
 }
 

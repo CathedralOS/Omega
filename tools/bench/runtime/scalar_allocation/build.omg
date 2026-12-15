@@ -33,7 +33,7 @@ machine build(
     _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path {
-            location: "../../../../source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame-protocol"
+            location: "../../../../source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol"
         })
     );
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);

@@ -137,36 +137,46 @@ public machine check_cut_boundary(
     span: |fpi|::LegalitySpanRow,
     cand_pool: @[u16]
 ) -> CutBoundaryResult {
-    let found: CutBoundaryResult = find_cut_interval_loop(fixed, fixed_len, 0u64, span.block, span.start, 0u64, 0u64);
-    transition (found.status != SPLIT_OK || found.interval_idx >= fixed.length) {
-        true -> found,
+    transition (fixed_len > fixed.length) {
+        true -> CutBoundaryResult {
+                status: SPLIT_ERR_CAPACITY,
+                interval_idx: 0u64,
+                dest_view: 0u16
+            },
         false -> {
-            let row: |fpi|::FixedPrecoloredInterval = fixed[found.interval_idx];
-            transition (row.site_tag != |fpi|::SITE_OPERAND) {
-                true -> CutBoundaryResult {
-                        status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
-                        interval_idx: 0u64,
-                        dest_view: 0u16
-                    },
+            let found: CutBoundaryResult = find_cut_interval_loop(fixed, fixed_len, 0u64, span.block, span.start, 0u64, 0u64);
+            transition (found.status != SPLIT_OK || found.interval_idx >= fixed.length) {
+                true -> found,
                 false -> {
-                    transition (row.access != |fpi|::ACCESS_USE) {
+                    let row: |fpi|::FixedPrecoloredInterval = fixed[found.interval_idx];
+                    transition (row.site_tag != |fpi|::SITE_OPERAND) {
                         true -> CutBoundaryResult {
-                                status: SPLIT_ERR_UNSUPPORTED_TRANSITION_ACCESS,
-                                interval_idx: found.interval_idx,
-                                dest_view: row.view
+                                status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                                interval_idx: 0u64,
+                                dest_view: 0u16
                             },
                         false -> {
-                            transition (span.cands_len == 1u64 && span.cands_start < cand_pool.length && cand_pool[span.cands_start] == row.view) {
-                                true -> CutBoundaryResult {
-                                        status: SPLIT_OK,
+                            transition (row.access != |fpi|::ACCESS_USE) {
+                                true ->
+                                    CutBoundaryResult {
+                                        status: SPLIT_ERR_UNSUPPORTED_TRANSITION_ACCESS,
                                         interval_idx: found.interval_idx,
                                         dest_view: row.view
                                     },
-                                false -> CutBoundaryResult {
-                                        status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
-                                        interval_idx: 0u64,
-                                        dest_view: 0u16
+                                false -> {
+                                    transition (span.cands_len == 1u64 && span.cands_start < cand_pool.length && cand_pool[span.cands_start] == row.view) {
+                                        true -> CutBoundaryResult {
+                                                status: SPLIT_OK,
+                                                interval_idx: found.interval_idx,
+                                                dest_view: row.view
+                                            },
+                                        false -> CutBoundaryResult {
+                                                status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                                                interval_idx: 0u64,
+                                                dest_view: 0u16
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -213,7 +223,10 @@ public machine require_unique_transition(
     target: |fpi|::FixedPrecoloredInterval,
     dest_view: u16
 ) -> bool {
-    count_matching_transitions_loop(transitions, t_len, 0u64, source_views, src_start, src_len, target, dest_view, 0u64) == 1u64
+    transition (t_len > transitions.length || src_start > source_views.length || src_len > source_views.length - src_start) {
+        true -> false,
+        false -> count_matching_transitions_loop(transitions, t_len, 0u64, source_views, src_start, src_len, target, dest_view, 0u64) == 1u64
+    }
 }
 
 public machine has_nonempty_intersection(
@@ -328,7 +341,7 @@ public machine partition_fragment_spans(
     out_segments: @mutable [SourceSegment],
     out_pool: @mutable [u16]
 ) -> PartitionResult {
-    transition (span_len == 0u64 || span_start >= spans.length) {
+    transition (source_start >= source_end || span_len == 0u64 || span_start >= spans.length || span_len > spans.length - span_start) {
         true -> PartitionResult {
                 status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
                 segment_count: 0u64,
@@ -336,30 +349,62 @@ public machine partition_fragment_spans(
                 error_point: source_start
             },
         false -> {
-            let first: |fpi|::LegalitySpanRow = spans[span_start];
-            let shared_len: u64 = copy_u16_slice_loop(cand_pool, first.cands_start, first.cands_len, 0u64, shared_scratch, 0u64);
-            partition_spans_loop(
-                block,
-                source_start,
-                source_end,
-                spans,
-                span_start,
-                span_len,
-                0u64,
-                cand_pool,
-                fixed,
-                fixed_len,
-                shared_scratch,
-                shared_len,
-                source_start,
-                OPEN_SOURCE_RANGE_START_V1,
-                0u16,
-                0u32,
-                out_segments,
-                0u64,
-                out_pool,
-                0u64
-            )
+            transition (fixed_len > fixed.length) {
+                true -> PartitionResult {
+                        status: SPLIT_ERR_CAPACITY,
+                        segment_count: 0u64,
+                        pool_len: 0u64,
+                        error_point: source_start
+                    },
+                false -> {
+                    let first: |fpi|::LegalitySpanRow = spans[span_start];
+                    transition (first.block != block || first.start != source_start || first.start >= first.end || first.end > source_end || first.cands_len == 0u64
+                            || first.cands_start > cand_pool.length || first.cands_len > cand_pool.length - first.cands_start) {
+                        true -> PartitionResult {
+                                status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
+                                segment_count: 0u64,
+                                pool_len: 0u64,
+                                error_point: source_start
+                            },
+                        false -> {
+                            transition (first.cands_len > shared_scratch.length) {
+                                true -> PartitionResult {
+                                        status: SPLIT_ERR_CAPACITY,
+                                        segment_count: 0u64,
+                                        pool_len: 0u64,
+                                        error_point: source_start
+                                    },
+                                false -> {
+                                    let shared_len: u64 = copy_u16_slice_loop(cand_pool, first.cands_start, first.cands_len, 0u64, shared_scratch, 0u64);
+                                    partition_spans_loop(
+                                        block,
+                                        source_start,
+                                        source_end,
+                                        spans,
+                                        span_start,
+                                        span_len,
+                                        1u64,
+                                        first.end,
+                                        cand_pool,
+                                        fixed,
+                                        fixed_len,
+                                        shared_scratch,
+                                        shared_len,
+                                        source_start,
+                                        OPEN_SOURCE_RANGE_START_V1,
+                                        0u16,
+                                        0u32,
+                                        out_segments,
+                                        0u64,
+                                        out_pool,
+                                        0u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -372,6 +417,7 @@ machine partition_spans_loop(
     span_start: u64,
     span_len: u64,
     offset: u64,
+    prev_end: u32,
     cand_pool: @[u16],
     fixed: @[|fpi|::FixedPrecoloredInterval],
     fixed_len: u64,
@@ -391,12 +437,12 @@ machine partition_spans_loop(
 {
     transition (offset >= span_len || span_start > spans.length || offset >= spans.length - span_start) {
         true -> {
-            transition (seg_start >= source_end || shared_len == 0u64) {
+            transition (prev_end != source_end || seg_start >= source_end || shared_len == 0u64) {
                 true -> PartitionResult {
                         status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
                         segment_count: seg_count,
                         pool_len: pool_len,
-                        error_point: seg_start
+                        error_point: prev_end
                     },
                 false -> {
                     transition (seg_count >= out_segments.length || pool_len > out_pool.length || shared_len > out_pool.length - pool_len) {
@@ -432,30 +478,14 @@ machine partition_spans_loop(
         },
         false -> {
             let pt: |fpi|::LegalitySpanRow = spans[span_start + offset];
-            transition (pt.start == source_start) {
-                true ->
-                    partition_spans_loop(
-                        block,
-                        source_start,
-                        source_end,
-                        spans,
-                        span_start,
-                        span_len,
-                        offset + 1u64,
-                        cand_pool,
-                        fixed,
-                        fixed_len,
-                        shared_scratch,
-                        shared_len,
-                        seg_start,
-                        opening,
-                        dest_view,
-                        next_id,
-                        out_segments,
-                        seg_count,
-                        out_pool,
-                        pool_len
-                    ),
+            transition (pt.block != block || pt.start != prev_end || pt.start >= pt.end || pt.end > source_end || pt.cands_len == 0u64 || pt.cands_start > cand_pool.length
+                    || pt.cands_len > cand_pool.length - pt.cands_start) {
+                true -> PartitionResult {
+                        status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
+                        segment_count: seg_count,
+                        pool_len: pool_len,
+                        error_point: pt.start
+                    },
                 false -> {
                     transition (has_nonempty_intersection(shared_scratch, 0u64, shared_len, 0u64, cand_pool, pt.cands_start, pt.cands_len)) {
                         true -> {
@@ -478,6 +508,7 @@ machine partition_spans_loop(
                                         span_start,
                                         span_len,
                                         offset + 1u64,
+                                        pt.end,
                                         cand_pool,
                                         fixed,
                                         fixed_len,
@@ -521,7 +552,7 @@ machine partition_spans_loop(
                                             },
                                         false -> {
                                             transition (seg_count >= out_segments.length || pool_len > out_pool.length || shared_len > out_pool.length - pool_len
-                                                    || next_id == 4294967295u32) {
+                                                    || pt.cands_len > shared_scratch.length || next_id == 4294967295u32) {
                                                 true ->
                                                     PartitionResult {
                                                         status: SPLIT_ERR_CAPACITY,
@@ -558,6 +589,7 @@ machine partition_spans_loop(
                                                         span_start,
                                                         span_len,
                                                         offset + 1u64,
+                                                        pt.end,
                                                         cand_pool,
                                                         fixed,
                                                         fixed_len,

@@ -1,0 +1,890 @@
+// Resolve and type the selected inline forwarding call against its helper.
+// After the shared module imports are bound, finish the target helper body
+// and nested declarations using the parameters from that first demand.
+use source-syntax/source_syntax.omg as syntax;
+use source-syntax/resolve_source_batch.omg as bindings;
+use source-syntax/type_source_batch.omg as pages;
+use source-syntax/prepare_source_batch.omg as preparation;
+use source-syntax/lower_source_batch.omg as lowering;
+use {syntax_trees_text}/identifiers.omg as ids;
+use source-syntax/entry_realization.omg as realized;
+use source-syntax/entry_candidates.omg as candidates;
+use source-syntax/entry_calling.omg as calling;
+use source-syntax/entry_vocabulary.omg as vocabulary;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/relocation.omg as rel;
+use {psi_tokens}/keywords.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg as types;
+use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+
+public data Plan [copy] {
+    scope: u32;
+    helper: u32;
+    realization_index: u64;
+    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+    call: |rel|::PageHandle;
+    machine_type: u32;
+    helper_type: u32;
+}
+
+public machine check(
+    input: @[u8],
+    file: |driver|::EntryContractSourceFile,
+    imported: |driver|::EntryContractSourceFile,
+    vocabulary: @|parser|::ParsedRootItems,
+    binding: |vocabulary|::Binding,
+    row: |realized|::Realization,
+    workspace: @mutable |candidates|::Workspace,
+    types: @mutable |typed|::TypedSyntaxSideTable
+) -> Plan {
+    let missing: Plan = Plan { .. };
+    let a: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    let b: u64 = imported.source.offset;
+    let width: u64 = imported.source.length;
+    transition {
+        row.machine == 0 || row.generation == 0 || !file.is_selected || !imported.is_selected || file.source_id == imported.source_id -> missing,
+        a > input.length || size > input.length - a || b > input.length || width > input.length - b || file.package_root_id != imported.package_root_id ->
+            missing,
+        _ ->
+            match binding {
+                |vocabulary|::Binding::Bound { source_id, generation, provider, policy_index,.. } ->
+                    match source_id == imported.source_id && generation == row.generation {
+                        false -> missing,
+                        true ->
+                            match provider {
+                                |calling|::Policy::Named { import_index, conformance_index,.. } ->
+                                    bind(
+                                        @input[a..a + size],
+                                        file.source_id,
+                                        @input[b..b + width],
+                                        vocabulary,
+                                        policy_index,
+                                        import_index,
+                                        conformance_index,
+                                        row,
+                                        @workspace.page.roots,
+                                        @mutable workspace.symbols,
+                                        types
+                                    ),
+                                _ -> missing
+                            }
+                    },
+                _ -> missing
+            }
+    }
+}
+
+// The calling file and the alias have already passed installed contract
+// selection. Keep the imported declarations in their own module scope.
+machine bind(
+    source: @[u8],
+    source_id: u64,
+    imported: @[u8],
+    page: @|parser|::ParsedRootItems,
+    policy_index: u64,
+    import_index: u64,
+    conformance_index: u64,
+    row: |realized|::Realization,
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> Plan {
+    let missing: Plan = Plan { .. };
+    let first: u64 = table.symbol_count as u64;
+    transition {
+        table.file_alias_count != 0 || !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> missing,
+        import_index >= roots.import_count || import_index >= roots.imports.length || conformance_index >= roots.count || conformance_index >= roots.items.length ->
+            missing,
+        _ -> {
+            let alias: @[u8] = |calling|::text(source, roots.imports[import_index].alias);
+            let name: u32 = |symbols|::intern_name(@mutable table.names, alias);
+            let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+            let owner: u32 = table.active_module;
+            table.active_module = scope;
+            let indexed: bool = index_imports(imported, page, policy_index, table, 0);
+            table.active_module = owner;
+            transition {
+                name == 0 || scope <= |symbols|::ROOT_SYMBOL || !indexed -> missing,
+                _ -> {
+                    table.file_aliases[0] = |symbols|::FileAlias {
+                        importer: source_id,
+                        name: name,
+                        scope: scope,
+                        same_instance: true
+                    };
+                    table.file_alias_count = 1;
+                    table.has_file_selection = true;
+                    |types|::extend_typed_side_table(table, typed, first);
+                    let ready: bool = type_fields(imported, page, scope, table, typed);
+                    let next: u64 = table.symbol_count as u64;
+                    let item: |parser|::Root = roots.items[conformance_index];
+                    match item {
+                        |parser|::Root::Conformance { declaration } ->
+                            |resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, row.provider, table),
+                        _ -> {}
+                    };
+                    mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
+                    transition ready && |symbols|::is_ok(table) && row.root_index < root_syms.length && index_helpers(
+                            source,
+                            roots,
+                            row.root_index,
+                            @mutable root_syms[..],
+                            table,
+                            0
+                        ) {
+                        false -> missing,
+                        true -> {
+                            root_syms[row.root_index] = row.
+                            machine;
+                            forwarding_body(source, roots, row, root_syms, next, scope, table, typed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_imports(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    policy: u64,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    index: u64
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> |symbols|::is_ok(table),
+        index >= roots.items.length || !|symbols|::is_ok(table) -> false,
+        _ -> {
+            let root: |parser|::Root = roots.items[index];
+            match root {
+                |parser|::Root::Domain { declaration } -> {
+                    _ = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, table);
+                },
+                |parser|::Root::Trait { declaration } ->
+                    match index == policy {
+                        true -> {
+                            _ = |resolve|::index_trait_declaration(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.members[..],
+                                declaration,
+                                index as u32,
+                                table
+                            );
+                        },
+                        false -> {}
+                    },
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            _ = |resolve|::index_data_definition(source, @roots.tables, definition, index as u32, table);
+                        },
+                        _ -> {}
+                    },
+                _ -> {}
+            };
+            index_imports(source, roots, policy, table, index + 1)
+        }
+    }
+}
+
+// The calling module and provider reuse arena slots. Keep declaration
+// types in the shared symbol table and restore the provider's occurrence
+// bindings on every exit, including a refused field.
+machine type_fields(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    scope: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> bool {
+    let provider: |bindings|::ResolvedPage = |pages|::current_binding(table);
+    let imported: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: scope, .. };
+    mutable saved: |pages|::TypedPage;
+    let blank: |pages|::TypedPage = |pages|::TypedPage { .. };
+    |pages|::save_page(typed, @mutable saved);
+    |pages|::load_binding(@imported, table);
+    |pages|::load_page(@blank, typed);
+    let ready: bool = fields(source, roots, scope, table, typed, 0);
+    |pages|::load_page(@saved, typed);
+    |pages|::load_binding(@provider, table);
+    ready
+
+    machine fields(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        scope: u32,
+        table: @mutable |symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed|::TypedSyntaxSideTable,
+        index: u64
+    ) -> bool
+        requires index <= roots.count
+        terminates by roots.count - index
+    {
+        transition {
+            !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
+            index == roots.count -> true,
+            index >= roots.items.length -> false,
+            _ -> {
+                let root: |parser|::Root = roots.items[index];
+                match root {
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } -> {
+                                let key: u32 = |symbols|::lookup_name_id(@table.names, |calling|::text(source, definition.name));
+                                let id: u32 = |symbols|::lookup_lexical(table, scope, key, |symbols|::NS_TYPE);
+                                match id == |symbols|::SYMBOL_NONE {
+                                    true -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                                    false -> {
+                                        |resolve|::resolve_data_types(
+                                            source,
+                                            @roots.tables,
+                                            @roots.signatures,
+                                            @roots.parameters,
+                                            @roots.clauses,
+                                            definition,
+                                            id,
+                                            table
+                                        );
+                                        |types|::type_data_definition(@roots.tables, table, definition, id, typed);
+                                    }
+                                };
+                            },
+                            _ -> {}
+                        },
+                    _ -> {}
+                };
+                fields(source, roots, scope, table, typed, index + 1)
+            }
+        }
+    }
+}
+
+machine index_helpers(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    realization: u64,
+    root_syms: @mutable [u32],
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    index: u64
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> |symbols|::is_ok(table),
+        index >= roots.items.length || index >= root_syms.length || !|symbols|::is_ok(table) -> false,
+        _ -> {
+            let item: |parser|::Root = roots.items[index];
+            let owner: u32 = table.active_module;
+            match item {
+                |parser|::Root::Machine { declaration } ->
+                    match index != realization && declaration.path.count == 1 {
+                        true -> {
+                            let id: u32 = |resolve|::index_machine_declaration(
+                                source,
+                                @roots.tables,
+                                @roots.members[..],
+                                owner,
+                                declaration,
+                                index as u32,
+                                false,
+                                table
+                            );
+                            root_syms[index] = id;
+                        },
+                        false -> {}
+                    },
+                _ -> {}
+            };
+            index_helpers(source, roots, realization, root_syms, table, index + 1)
+        }
+    }
+}
+
+// Every installed named policy is a one-call forwarding machine.
+// Follow the resolved call, never a name inferred from the target.
+machine forwarding_body(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    row: |realized|::Realization,
+    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY],
+    first: u64,
+    scope: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> Plan {
+    let missing: Plan = Plan { .. };
+    let declaration: |machines|::Machine = machine_at(roots, row.root_index);
+    let call: |rel|::PageHandle = single_call(roots, declaration);
+    let pos: u64 = call.arena_index as u64;
+    transition {
+        call.generation != row.generation || pos == 0 || pos > table.expr_syms.length || pos > typed.expr_types.length -> missing,
+        _ -> {
+            |resolve|::resolve_machine_body(
+                source,
+                @roots.tables,
+                @roots.signatures,
+                @roots.parameters,
+                @roots.clauses,
+                @roots.members[..],
+                declaration,
+                row.machine,
+                table
+            );
+            let target: u32 = callee(roots, table, call);
+            let id: u64 = target as u64;
+            transition {
+                !|symbols|::is_ok(table) || target == row.machine || id == 0 || id > table.symbol_count as u64 || id > table.symbol_kind.length || id > table.symbol_decl_index.length ->
+                    missing,
+                table.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> missing,
+                _ -> {
+                    let helper: |machines|::Machine = machine_at(roots, table.symbol_decl_index[id - 1] as u64);
+                    transition helper.path.count == 1 && !helper.bodyless && helper.path.start.generation == row.generation {
+                        false -> missing,
+                        true -> {
+                            |types|::extend_typed_side_table(table, typed, first);
+                            transition visit_helpers(source, roots, row.root_index, HelperPass::Headers, table, typed, 0) {
+                                false -> missing,
+                                true -> {
+                                    |types|::type_machine_signature(@roots.tables, table, @roots.parameters, declaration, row.machine, typed);
+                                    |typing|::type_machine_body(
+                                        source,
+                                        @roots.tables,
+                                        table,
+                                        @roots.parameters,
+                                        @roots.clauses,
+                                        declaration,
+                                        row.machine,
+                                        typed
+                                    );
+                                    let ty: u32 = |types|::get_sym_type(typed, row.machine);
+                                    let other: u32 = |types|::get_sym_type(typed, target);
+                                    let result: u32 = typed.expr_types[pos - 1];
+                                    transition |typed|::is_ok(typed) && result != |typed|::TYPE_NONE && |typed|::type_data_c(@typed.pool, ty) == result
+                                            && |typed|::type_data_c(@typed.pool, other) == result {
+                                        true ->
+                                            Plan {
+                                                scope: scope,
+                                                helper: target,
+                                                realization_index: row.root_index,
+                                                root_syms: root_syms,
+                                                call: call,
+                                                machine_type: ty,
+                                                helper_type: other
+                                            },
+                                        false -> missing
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine machine_at(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> |machines|::Machine {
+    transition index < roots.count && index < roots.items.length {
+        true -> {
+            let item: |parser|::Root = roots.items[index];
+            match item {
+                |parser|::Root::Machine { declaration } -> declaration,
+                _ -> |machines|::Machine { .. }
+            }
+        },
+        false -> |machines|::Machine { .. }
+    }
+}
+
+machine single_call(
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machines|::Machine
+) -> |rel|::PageHandle {
+    let first: u64 = declaration.statements.start.arena_index as u64;
+    let missing: |rel|::PageHandle = |rel|::PageHandle { .. };
+    let statements: @|flow|::StatementTable = @roots.tables.statements;
+    transition declaration.statements.count == 1 && first > 0 && first <= statements.handle_count as u64 && first <= statements.handles.length {
+        false -> missing,
+        true -> {
+            let slot: u64 = statements.handles[first - 1].arena_index as u64;
+            transition slot > 0 && slot <= statements.count as u64 && slot <= statements.statements.length {
+                false -> missing,
+                true -> {
+                    let item: |flow|::StatementNode = statements.statements[slot - 1];
+                    match item {
+                        // A bare result becomes a transition to a value. A
+                        // semicolon-terminated call cannot supply the result.
+                        |flow|::StatementNode::Transition { value } -> {
+                            let id: u64 = value.target.arena_index as u64;
+                            transition value.target.generation == declaration.statements.start.generation && id > 0 && id <= statements.target_count as u64
+                                    && id <= statements.targets.length {
+                                false -> missing,
+                                true -> {
+                                    let target: |flow|::TransitionTargetNode = statements.targets[id - 1];
+                                    match target {
+                                        |flow|::TransitionTargetNode::Value { expression } -> expression,
+                                        _ -> missing
+                                    }
+                                }
+                            }
+                        },
+                        _ -> missing
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine callee(
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    call: |rel|::PageHandle
+) -> u32 {
+    let index: u64 = call.arena_index as u64;
+    transition index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= table.expr_syms.length {
+        false -> 0,
+        true -> {
+            let item: |values|::ExpressionNode = roots.tables.expressions.nodes[index - 1];
+            let selected: u32 = table.expr_syms[index - 1];
+            transition item {
+                |values|::ExpressionNode::Call { value } -> {
+                    let name: u64 = value.callee.arena_index as u64;
+                    transition {
+                        selected != 0 -> selected,
+                        name > 0 && name <= table.expr_syms.length -> table.expr_syms[name - 1],
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        }
+    }
+}
+
+// Keep the selected helper page alive with its module. Nested declarations
+// use indices in this page, independent of the entry and calling pages.
+public data Shapes {
+    policy: PolicyBody;
+    binding: |bindings|::ResolvedPage;
+    types: |pages|::TypedPage;
+    parsed: |syntax|::ParsedText;
+}
+
+// The lowered provider still calls a module-local specialization. Its
+// helper closure and ABI storage have to be supplied before publication.
+public data PolicyBody {
+    source_id: u64;
+    generation: u32;
+    lowered: |lowering|::Forwarder;
+}
+
+machine clear_policy(
+    body: @mutable PolicyBody
+) {
+    body.source_id = 0;
+    body.generation = 0;
+    |lowering|::clear_forwarder(@mutable body.lowered);
+}
+
+public machine clear_shapes(
+    page: @mutable Shapes
+) {
+    clear_policy(@mutable page.policy);
+    page.binding = |bindings|::ResolvedPage { .. };
+    page.types = |pages|::TypedPage { .. };
+    |parser|::clear(@mutable page.parsed.roots);
+}
+
+public machine bind_shapes(
+    input: @[u8],
+    entry: |driver|::EntryContractSourceFile,
+    shapes: |driver|::EntryContractSourceFile,
+    generation: u32,
+    plan: Plan,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    workspace: @mutable |candidates|::Workspace,
+    page: @mutable Shapes
+) -> bool
+    crashes? Trap
+{
+    let start: u64 = shapes.source.offset;
+    let len: u64 = shapes.source.length;
+    let pos: u64 = entry.source.offset;
+    let size: u64 = entry.source.length;
+    let scope: u32 = plan.scope;
+    let first: u64 = workspace.symbols.symbol_count as u64;
+    transition {
+        !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
+            false,
+        start > input.length || len > input.length - start || pos > input.length || size > input.length - pos -> false,
+        generation == 0 || generation == 4294967295 || plan.call.generation != generation || scope <= |symbols|::ROOT_SYMBOL || workspace.symbols.file_alias_count != 1 ->
+            false,
+        workspace.symbols.file_aliases[0].scope != scope || workspace.symbols.file_aliases[0].importer != entry.source_id -> false,
+        _ -> {
+            let source: @[u8] = @input[start..start + len];
+            let id: u32 = shapes.source_id as u32;
+            // prepare_with_entry visits additional sources in increasing
+            // generation order. The provider owns the first page.
+            let next: u32 = generation + 1;
+            transition |syntax|::parse_page(source, id, next, true, @mutable page.parsed) in |syntax|::ParseResult::Complete {
+                false -> false,
+                true -> {
+                    let entry_source: @[u8] = @input[pos..pos + size];
+                    let shape_name: @[u8] = |calling|::text(
+                        entry_source,
+                        module_alias(entry_source, @workspace.page.roots, "entry_shapes", 0, |ids|::Identifier { .. })
+                    );
+                    let calling_name: @[u8] = |calling|::text(source, module_alias(source, @page.parsed.roots, "calling", 0, |ids|::Identifier { .. }));
+                    transition shape_name.length > 0 && calling_name.length > 0 {
+                        false -> false,
+                        true -> {
+                            let indexed: bool = bind_imports(
+                                entry.source_id,
+                                source,
+                                shape_name,
+                                calling_name,
+                                id,
+                                next,
+                                scope,
+                                @mutable workspace.symbols,
+                                page
+                            );
+                            transition indexed {
+                                false -> false,
+                                true -> {
+                                    |types|::extend_typed_side_table(@workspace.symbols, typed, first);
+                                    let ready: bool = type_shapes(source, page, @mutable workspace.symbols, typed);
+                                    ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
+                                        && prepare_policy(entry_source, entry.source_id, generation, plan, typed, workspace, page)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The provider and the shared helpers can use the same occurrence indices.
+// Capture the helper occurrences under their own source identity before
+// returning to the provider. Only the symbol and type pools are shared.
+machine type_shapes(
+    source: @[u8],
+    page: @mutable Shapes,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> bool {
+    let provider: |bindings|::ResolvedPage = |pages|::current_binding(table);
+    mutable saved: |pages|::TypedPage;
+    |pages|::save_page(typed, @mutable saved);
+    |pages|::load_binding(@page.binding, table);
+    |pages|::load_page(@page.types, typed);
+    let count: u64 = page.parsed.roots.count;
+    let ready: bool = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
+        source,
+        @page.parsed.roots,
+        count,
+        HelperPass::Bodies,
+        table,
+        typed,
+        0
+    );
+    match ready {
+        true -> {
+            |bindings|::save_binding(table, @mutable page.binding);
+            page.types.source_id = page.binding.source_id;
+            page.types.generation = page.binding.generation;
+            page.types.module_scope = page.binding.module_scope;
+            |pages|::save_page(typed, @mutable page.types);
+        },
+        false -> {}
+    };
+    |pages|::load_page(@saved, typed);
+    |pages|::load_binding(@provider, table);
+    ready
+}
+
+machine bind_imports(
+    importer: u64,
+    source: @[u8],
+    shapes_alias: @[u8],
+    calling_alias: @[u8],
+    id: u32,
+    generation: u32,
+    calling_scope: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    page: @mutable Shapes
+) -> bool {
+    let name: u32 = |symbols|::intern_name(@mutable table.names, shapes_alias);
+    let abi: u32 = |symbols|::intern_name(@mutable table.names, calling_alias);
+    transition {
+        name == 0 || abi == 0 || table.file_aliases[0].name == name -> false,
+        _ -> {
+            let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+            let owner: u32 = table.active_module;
+            table.active_module = scope;
+            let indexed: bool = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable page.binding.root_syms[..], table, 0);
+            table.active_module = owner;
+            transition scope > |symbols|::ROOT_SYMBOL && indexed {
+                false -> false,
+                true -> {
+                    table.file_aliases[1] = |symbols|::FileAlias {
+                        importer: importer,
+                        name: name,
+                        scope: scope,
+                        same_instance: true
+                    };
+                    table.file_aliases[2] = |symbols|::FileAlias {
+                        importer: id as u64,
+                        name: abi,
+                        scope: calling_scope,
+                        same_instance: true
+                    };
+                    table.file_alias_count = 3;
+                    page.binding.module_scope = scope;
+                    page.binding.generation = generation;
+                    page.binding.source_id = id as u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine module_alias(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    stem: @[u8],
+    index: u64,
+    found: |ids|::Identifier
+) -> |ids|::Identifier
+    requires index <= roots.import_count
+    terminates by roots.import_count - index
+{
+    transition {
+        index == roots.import_count -> found,
+        index >= roots.imports.length -> |ids|::Identifier { .. },
+        _ -> {
+            let part: u64 = roots.imports[index].components.start.arena_index as u64;
+            transition {
+                roots.imports[index].root.kind != |ids|::IDENT_KIND_MISSING || roots.imports[index].components.count != 1 || part == 0 || part > roots.members.length ->
+                    module_alias(source, roots, stem, index + 1, found),
+                !|keywords|::lexeme_equals(|calling|::text(source, roots.members[part - 1]), stem) -> module_alias(source, roots, stem, index + 1, found),
+                found.kind != |ids|::IDENT_KIND_MISSING -> |ids|::Identifier { .. },
+                _ -> module_alias(source, roots, stem, index + 1, roots.imports[index].alias)
+            }
+        }
+    }
+}
+
+data HelperPass [copy] {
+    case Headers;
+    case Bodies;
+}
+
+// Install all headers before resolving bodies, including forward calls.
+// Skip the realization that has already been resolved as a body.
+machine visit_helpers(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    realization: u64,
+    phase: HelperPass,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    index: u64
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
+        index == roots.count -> true,
+        index >= roots.items.length -> false,
+        _ -> {
+            let root: |parser|::Root = roots.items[index];
+            match root {
+                |parser|::Root::Machine { declaration } ->
+                    match index != realization && declaration.path.count == 1 {
+                        true -> {
+                            let id: u32 = |symbols|::find_child_by_decl_and_kind(table, table.active_module, index as u32, |symbols|::KIND_MACHINE);
+                            match {
+                                id == |symbols|::SYMBOL_NONE -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                                _ -> {
+                                    let first: u64 = table.symbol_count as u64;
+                                    match phase {
+                                        HelperPass::Headers -> {
+                                            |resolve|::resolve_machine_header(
+                                                source,
+                                                @roots.tables,
+                                                @roots.signatures,
+                                                @roots.parameters,
+                                                @roots.clauses,
+                                                declaration,
+                                                id,
+                                                table
+                                            );
+                                            |types|::extend_typed_side_table(table, typed, first);
+                                            |types|::type_machine_header(@roots.tables, table, @roots.parameters, declaration, id, typed);
+                                        },
+                                        HelperPass::Bodies -> {
+                                            |resolve|::resolve_body_after_header(
+                                                source,
+                                                @roots.tables,
+                                                @roots.signatures,
+                                                @roots.parameters,
+                                                @roots.clauses,
+                                                @roots.members[..],
+                                                declaration,
+                                                id,
+                                                table
+                                            );
+                                            match |symbols|::is_ok(table) {
+                                                true -> {
+                                                    |types|::extend_typed_side_table(table, typed, first);
+                                                    |types|::type_nested_signatures(@roots.tables, table, @roots.parameters, declaration, id, typed);
+                                                    |typing|::type_machine_body(
+                                                        source,
+                                                        @roots.tables,
+                                                        table,
+                                                        @roots.parameters,
+                                                        @roots.clauses,
+                                                        declaration,
+                                                        id,
+                                                        typed
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        false -> {}
+                    },
+                _ -> {}
+            };
+            visit_helpers(source, roots, realization, phase, table, typed, index + 1)
+        }
+    }
+}
+
+machine resolve_provider_helper(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    plan: Plan,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> bool {
+    let id: u64 = plan.helper as u64;
+    transition {
+        id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length -> false,
+        _ -> {
+            let helper: |machines|::Machine = machine_at(roots, table.symbol_decl_index[id - 1] as u64);
+            helper.path.start.generation == plan.call.generation && !helper.bodyless && plan.realization_index < roots.count && visit_helpers(
+                source,
+                roots,
+                plan.realization_index,
+                HelperPass::Bodies,
+                table,
+                typed,
+                0
+            )
+        }
+    }
+}
+
+// The provider and the imported helper page can reuse a call index. Only a
+// closed specialization on the provider page may satisfy the plan slot.
+public machine prepare_policy(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    plan: Plan,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    workspace: @mutable |candidates|::Workspace,
+    helpers: @mutable Shapes
+) -> bool {
+    clear_policy(@mutable helpers.policy);
+    let root: u64 = plan.realization_index;
+    let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
+    let site: |rel|::PageHandle = single_call(@workspace.page.roots, declaration);
+    transition {
+        site.generation != generation || site.arena_index != plan.call.arena_index -> false,
+        plan.call.generation != generation || generation == 0 -> false,
+        workspace.symbols.file_alias_count != 3 || workspace.symbols.file_aliases[0].importer != source_id || workspace.symbols.file_aliases[1].importer != source_id || workspace.symbols.file_aliases[2].importer != helpers.binding.source_id ->
+            false,
+        workspace.symbols.file_aliases[1].scope != helpers.binding.module_scope || workspace.symbols.file_aliases[2].scope != plan.scope -> false,
+        root >= plan.root_syms.length || root >= workspace.page.roots.count || plan.helper == 0 -> false,
+        _ -> {
+            mutable entry: |bindings|::ResolvedPage = |pages|::current_binding(@workspace.symbols);
+            entry.source_id = source_id;
+            entry.generation = generation;
+            entry.root_syms = plan.root_syms;
+            mutable provider: |pages|::TypedPage;
+            provider.source_id = source_id;
+            provider.generation = generation;
+            provider.module_scope = entry.module_scope;
+            |pages|::save_page(typed, @mutable provider);
+            let ready: bool = |preparation|::prepare_forwarding_call(
+                @workspace.page.roots,
+                @entry,
+                @provider,
+                @helpers.parsed.roots,
+                @helpers.binding,
+                @helpers.types,
+                @mutable workspace.symbols,
+                typed,
+                plan.root_syms[root],
+                plan.helper,
+                site,
+                @mutable helpers.policy.lowered.facts
+            );
+            transition ready && |lowering|::lower_forwarder(source, @workspace.page, @entry, root, @workspace.symbols, typed, @mutable helpers.policy.lowered) {
+                false -> false,
+                true -> {
+                    helpers.policy.source_id = source_id;
+                    helpers.policy.generation = generation;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// read/invocations/calling.rs retains the implementation of the selected
+// policy, independently of the application entry. Follow the lowered
+// return value to its callee in this provider's own specialization table.
+public machine forwards_to(
+    body: @PolicyBody,
+    owner: |realized|::Realization,
+    helper: u32,
+    source_id: u64
+) -> bool {
+    body.source_id == source_id && body.generation != 0 && body.generation == owner.generation && |lowering|::returns_call_to(
+        @body.lowered,
+        owner.machine,
+        helper
+    )
+}

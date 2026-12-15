@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Invoke the Omega compiler constructor on its actual closed source set.
+"""Capture the hosted Omega compiler and optionally run the Epsilon bootstrap compiler.
 
 This adapter orders exact files and explicit package edges. It performs no
 Omega parsing, import rewriting, interpretation or code generation. Build
@@ -32,6 +32,7 @@ CLI_PACKAGES = (
     ('build_entry', 'source/application/build_entry', 0),
     ('omega_source', 'source/subsystems/source', 0),
     ('compiler_foundation', 'source/subsystems/compiler/foundation', 0),
+    ('compiler_checked_output', 'source/subsystems/compiler/foundation/checked-output', 0),
     ('compiler_build', 'source/subsystems/compiler/build', 0),
     ('compiler_build_manifest_planner', 'source/subsystems/compiler/build/manifest-planner', 0),
     ('psi_target_layouts', 'source/subsystems/compiler/psi/execution-inputs/target-layouts', 0),
@@ -694,7 +695,6 @@ CLI_PACKAGES = (
     ('stage04_defaults_interrupts_and_math', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/defaults_interrupts_and_math', 0),
     ('stage04_domain_applications', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/domain_applications', 0),
     ('stage04_finite_families_core', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/finite-families', 0),
-    ('stage04_finite_families', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/finite_families', 0),
     ('stage04_mathematical_definitions', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/mathematical_definitions', 0),
     ('stage04_preparation_passes', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes', 0),
     ('stage04_provider_methods', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/provider_methods', 0),
@@ -946,84 +946,84 @@ CLI_PACKAGES = (
     ('interpreter_structural_storage', 'source/subsystems/interpreter/structural-storage', 0),
     ('interpreter_terminators', 'source/subsystems/interpreter/terminators', 0),
     ('interpreter_vm_and_processor', 'source/subsystems/interpreter/vm-and-processor', 0),
-    ('pm_build_source_acquisition', 'source/subsystems/package-manager/build-source-acquisition', 0),
-    ('package_manager_bundled_artifact_store_and_storage', 'source/subsystems/package-manager/bundled-artifact-store-and-storage', 0),
-    ('package_manager_cache_custody_and_snapshot_address', 'source/subsystems/package-manager/cache-custody-and-snapshot-address', 0),
-    ('package_manager_cache_custody_locks_and_platform', 'source/subsystems/package-manager/cache-custody-locks-and-platform', 0),
-    ('pm_candidate_errors_and_timings', 'source/subsystems/package-manager/candidate-errors-and-timings', 0),
-    ('pm_candidate_review_and_roster', 'source/subsystems/package-manager/candidate-review-and-roster', 0),
-    ('package_manager_captured_tree_and_snapshot', 'source/subsystems/package-manager/captured-tree-and-snapshot', 0),
-    ('pm_catalog_and_accepted', 'source/subsystems/package-manager/catalog-and-accepted', 0),
-    ('package_manager_compiler_input_and_build_resolution', 'source/subsystems/package-manager/compiler-input-and-build-resolution', 0),
-    ('pm_dependency_declarations_projection', 'source/subsystems/package-manager/dependency-declarations-projection', 0),
-    ('pm_dependency_graph_closure', 'source/subsystems/package-manager/dependency-graph-closure', 0),
+    ('pm_build_source_acquisition', 'source/subsystems/package-manager/dependencies/build-source-acquisition', 0),
+    ('package_manager_bundled_artifact_store_and_storage', 'source/subsystems/package-manager/source-acquisition/bundled-artifact-store-and-storage', 0),
+    ('package_manager_cache_custody_and_snapshot_address', 'source/subsystems/package-manager/source-acquisition/cache-custody-and-snapshot-address', 0),
+    ('package_manager_cache_custody_locks_and_platform', 'source/subsystems/package-manager/source-acquisition/cache-custody-locks-and-platform', 0),
+    ('pm_candidate_errors_and_timings', 'source/subsystems/package-manager/review/candidate-errors-and-timings', 0),
+    ('pm_candidate_review_and_roster', 'source/subsystems/package-manager/review/candidate-review-and-roster', 0),
+    ('package_manager_captured_tree_and_snapshot', 'source/subsystems/package-manager/source-acquisition/captured-tree-and-snapshot', 0),
+    ('pm_catalog_and_accepted', 'source/subsystems/package-manager/dependencies/catalog-and-accepted', 0),
+    ('package_manager_compiler_input_and_build_resolution', 'source/subsystems/package-manager/dependencies/compiler-input-and-build-resolution', 0),
+    ('pm_dependency_declarations_projection', 'source/subsystems/package-manager/dependencies/declarations-projection', 0),
+    ('pm_dependency_graph_closure', 'source/subsystems/package-manager/dependencies/graph-closure', 0),
     ('package_manager_facade', 'source/subsystems/package-manager/facade', 0),
-    ('package_manager_git_batch_protocol', 'source/subsystems/package-manager/git-batch-protocol', 0),
-    ('package_manager_git_cache_lifecycle_and_custody', 'source/subsystems/package-manager/git-cache-lifecycle-and-custody', 0),
-    ('package_manager_git_commit_and_tree_auth', 'source/subsystems/package-manager/git-commit-and-tree-auth', 0),
-    ('package_manager_git_executable_and_budget', 'source/subsystems/package-manager/git-executable-and-budget', 0),
-    ('package_manager_git_execution_and_exact_revision', 'source/subsystems/package-manager/git-execution-and-exact-revision', 0),
-    ('package_manager_git_object_and_cache_identity', 'source/subsystems/package-manager/git-object-and-cache-identity', 0),
-    ('package_manager_git_objects_auth_and_tree', 'source/subsystems/package-manager/git-objects-auth-and-tree', 0),
-    ('package_manager_git_objects_projection_and_rows', 'source/subsystems/package-manager/git-objects-projection-and-rows', 0),
-    ('package_manager_git_request_and_command_policy', 'source/subsystems/package-manager/git-request-and-command-policy', 0),
-    ('package_manager_git_resolution_acquisition', 'source/subsystems/package-manager/git-resolution-acquisition', 0),
-    ('package_manager_git_resolution_issuance_and_pins', 'source/subsystems/package-manager/git-resolution-issuance-and-pins', 0),
-    ('package_manager_git_resolution_selection_and_exact_objects', 'source/subsystems/package-manager/git-resolution-selection-and-exact-objects', 0),
-    ('package_manager_git_snapshot_and_member_materialization', 'source/subsystems/package-manager/git-snapshot-and-member-materialization', 0),
-    ('package_manager_git_tree_objects', 'source/subsystems/package-manager/git-tree-objects', 0),
-    ('package_manager_git_workspace_session_and_declarations', 'source/subsystems/package-manager/git-workspace-session-and-declarations', 0),
-    ('package_manager_local_recovery_and_staging', 'source/subsystems/package-manager/local-recovery-and-staging', 0),
-    ('package_manager_local_snapshot_publication', 'source/subsystems/package-manager/local-snapshot-publication', 0),
-    ('package_manager_local_tree_capture_and_observation', 'source/subsystems/package-manager/local-tree-capture-and-observation', 0),
-    ('pm_lockfile_compilation_text', 'source/subsystems/package-manager/lockfile-compilation-text', 0),
-    ('pm_lockfile_decisions', 'source/subsystems/package-manager/lockfile-decisions', 0),
-    ('pm_lockfile_target_and_acceptance', 'source/subsystems/package-manager/lockfile-target-and-acceptance', 0),
-    ('pm_lockfile_text_and_framing', 'source/subsystems/package-manager/lockfile-text-and-framing', 0),
-    ('pm_policy_decisions_and_bindings', 'source/subsystems/package-manager/policy-decisions-and-bindings', 0),
-    ('pm_policy_report_summary', 'source/subsystems/package-manager/policy-report-summary', 0),
-    ('pm_project_orchestration_and_lock_target', 'source/subsystems/package-manager/project-orchestration-and-lock-target', 0),
-    ('pm_restricted_build_grants', 'source/subsystems/package-manager/restricted-build-grants', 0),
-    ('pm_review_compare_assembly', 'source/subsystems/package-manager/review-compare-assembly', 0),
-    ('pm_review_compare_paths', 'source/subsystems/package-manager/review-compare-paths', 0),
-    ('pm_review_document_and_report', 'source/subsystems/package-manager/review-document-and-report', 0),
-    ('review_evidence_calling_and_signatures', 'source/subsystems/package-manager/review-evidence-calling-and-signatures', 0),
-    ('pm_review_evidence_membership_and_acceptance', 'source/subsystems/package-manager/review-evidence-membership-and-acceptance', 0),
-    ('pm_review_evidence_recovery_framing', 'source/subsystems/package-manager/review-evidence-recovery-framing', 0),
-    ('pm_review_evidence_rows_and_text', 'source/subsystems/package-manager/review-evidence-rows-and-text', 0),
-    ('package_manager_review_fingerprints_and_rendering', 'source/subsystems/package-manager/review-fingerprints-and-rendering', 0),
+    ('package_manager_git_batch_protocol', 'source/subsystems/package-manager/source-acquisition/git-batch-protocol', 0),
+    ('package_manager_git_cache_lifecycle_and_custody', 'source/subsystems/package-manager/source-acquisition/git-cache-lifecycle-and-custody', 0),
+    ('package_manager_git_commit_and_tree_auth', 'source/subsystems/package-manager/source-acquisition/git-commit-and-tree-auth', 0),
+    ('package_manager_git_executable_and_budget', 'source/subsystems/package-manager/source-acquisition/git-executable-and-budget', 0),
+    ('package_manager_git_execution_and_exact_revision', 'source/subsystems/package-manager/source-acquisition/git-execution-and-exact-revision', 0),
+    ('package_manager_git_object_and_cache_identity', 'source/subsystems/package-manager/source-acquisition/git-object-and-cache-identity', 0),
+    ('package_manager_git_objects_auth_and_tree', 'source/subsystems/package-manager/source-acquisition/git-objects-auth-and-tree', 0),
+    ('package_manager_git_objects_projection_and_rows', 'source/subsystems/package-manager/source-acquisition/git-objects-projection-and-rows', 0),
+    ('package_manager_git_request_and_command_policy', 'source/subsystems/package-manager/source-acquisition/git-request-and-command-policy', 0),
+    ('package_manager_git_resolution_acquisition', 'source/subsystems/package-manager/source-acquisition/git-resolution-acquisition', 0),
+    ('package_manager_git_resolution_issuance_and_pins', 'source/subsystems/package-manager/source-acquisition/git-resolution-issuance-and-pins', 0),
+    ('package_manager_git_resolution_selection_and_exact_objects', 'source/subsystems/package-manager/source-acquisition/git-resolution-selection-and-exact-objects', 0),
+    ('package_manager_git_snapshot_and_member_materialization', 'source/subsystems/package-manager/source-acquisition/git-snapshot-and-member-materialization', 0),
+    ('package_manager_git_tree_objects', 'source/subsystems/package-manager/source-acquisition/git-tree-objects', 0),
+    ('package_manager_git_workspace_session_and_declarations', 'source/subsystems/package-manager/source-acquisition/git-workspace-session-and-declarations', 0),
+    ('package_manager_local_recovery_and_staging', 'source/subsystems/package-manager/source-acquisition/local-recovery-and-staging', 0),
+    ('package_manager_local_snapshot_publication', 'source/subsystems/package-manager/source-acquisition/local-snapshot-publication', 0),
+    ('package_manager_local_tree_capture_and_observation', 'source/subsystems/package-manager/source-acquisition/local-tree-capture-and-observation', 0),
+    ('pm_lockfile_compilation_text', 'source/subsystems/package-manager/lockfile/compilation-text', 0),
+    ('pm_lockfile_decisions', 'source/subsystems/package-manager/lockfile/decisions', 0),
+    ('pm_lockfile_target_and_acceptance', 'source/subsystems/package-manager/lockfile/target-and-acceptance', 0),
+    ('pm_lockfile_text_and_framing', 'source/subsystems/package-manager/lockfile/text-and-framing', 0),
+    ('pm_policy_decisions_and_bindings', 'source/subsystems/package-manager/review/policy-decisions-and-bindings', 0),
+    ('pm_policy_report_summary', 'source/subsystems/package-manager/review/policy-report-summary', 0),
+    ('pm_project_orchestration_and_lock_target', 'source/subsystems/package-manager/project/orchestration-and-lock-target', 0),
+    ('pm_restricted_build_grants', 'source/subsystems/package-manager/transaction/restricted-build-grants', 0),
+    ('pm_review_compare_assembly', 'source/subsystems/package-manager/review/compare-assembly', 0),
+    ('pm_review_compare_paths', 'source/subsystems/package-manager/review/compare-paths', 0),
+    ('pm_review_document_and_report', 'source/subsystems/package-manager/review/document-and-report', 0),
+    ('review_evidence_calling_and_signatures', 'source/subsystems/package-manager/review/evidence/calling-and-signatures', 0),
+    ('pm_review_evidence_membership_and_acceptance', 'source/subsystems/package-manager/review/evidence/membership-and-acceptance', 0),
+    ('pm_review_evidence_recovery_framing', 'source/subsystems/package-manager/review/evidence/recovery-framing', 0),
+    ('pm_review_evidence_rows_and_text', 'source/subsystems/package-manager/review/evidence/rows-and-text', 0),
+    ('package_manager_review_fingerprints_and_rendering', 'source/subsystems/package-manager/review/fingerprints-and-rendering', 0),
     ('package_manager_review_audit', 'source/subsystems/package-manager/review/audit', 0),
     ('package_manager_review_candidate', 'source/subsystems/package-manager/review/candidate', 0),
     ('review_evidence_baseline_and_external_checks', 'source/subsystems/package-manager/review/evidence/baseline-and-external-checks', 0),
-    ('review_evidence_baseline_and_domain_encoding', 'source/subsystems/package-manager/review/evidence/baseline_and_domain_encoding', 0),
-    ('baseline_inventory_and_data_validation', 'source/subsystems/package-manager/review/evidence/baseline_inventory_and_data_validation', 0),
+    ('review_evidence_baseline_and_domain_encoding', 'source/subsystems/package-manager/review/evidence/baseline-and-domain-encoding', 0),
+    ('baseline_inventory_and_data_validation', 'source/subsystems/package-manager/review/evidence/baseline-inventory-and-data-validation', 0),
     ('review_evidence', 'source/subsystems/package-manager/review/evidence', 0),
-    ('encoder_and_declarations', 'source/subsystems/package-manager/review/evidence/encoder_and_declarations', 0),
-    ('framing_and_permission_acceptance', 'source/subsystems/package-manager/review/evidence/framing_and_permission_acceptance', 0),
-    ('policy_rows_encoding', 'source/subsystems/package-manager/review/evidence/policy_rows_encoding', 0),
+    ('encoder_and_declarations', 'source/subsystems/package-manager/review/evidence/encoder-and-declarations', 0),
+    ('framing_and_permission_acceptance', 'source/subsystems/package-manager/review/evidence/framing-and-permission-acceptance', 0),
+    ('policy_rows_encoding', 'source/subsystems/package-manager/review/evidence/policy-rows-encoding', 0),
     ('review_evidence_provider_and_calling_checks', 'source/subsystems/package-manager/review/evidence/provider-and-calling-checks', 0),
     ('review_evidence_public_and_signature_checks', 'source/subsystems/package-manager/review/evidence/public-and-signature-checks', 0),
-    ('recovery_clauses_and_external', 'source/subsystems/package-manager/review/evidence/recovery_clauses_and_external', 0),
-    ('review_evidence_recovery_terminal_and_physical_calling', 'source/subsystems/package-manager/review/evidence/recovery_terminal_and_physical_calling', 0),
+    ('recovery_clauses_and_external', 'source/subsystems/package-manager/review/evidence/recovery-clauses-and-external', 0),
+    ('review_evidence_recovery_terminal_and_physical_calling', 'source/subsystems/package-manager/review/evidence/recovery-terminal-and-physical-calling', 0),
     ('review_evidence_representation_and_terminal_checks', 'source/subsystems/package-manager/review/evidence/representation-and-terminal-checks', 0),
-    ('shapes_and_policy_validation', 'source/subsystems/package-manager/review/evidence/shapes_and_policy_validation', 0),
-    ('signature_and_declaration_validation', 'source/subsystems/package-manager/review/evidence/signature_and_declaration_validation', 0),
-    ('text_recovery_and_external_validation', 'source/subsystems/package-manager/review/evidence/text_recovery_and_external_validation', 0),
-    ('package_manager_snapshot_construction_and_modes', 'source/subsystems/package-manager/snapshot-construction-and-modes', 0),
-    ('package_manager_source_acquisition_identity', 'source/subsystems/package-manager/source-acquisition-identity', 0),
-    ('package_manager_source_capture_filesystem_and_accounting', 'source/subsystems/package-manager/source-capture-filesystem-and-accounting', 0),
-    ('pm_source_patch_audit', 'source/subsystems/package-manager/source-patch-audit', 0),
-    ('pm_staged_handoff_and_publication', 'source/subsystems/package-manager/staged-handoff-and-publication', 0),
-    ('pm_subject_encoding', 'source/subsystems/package-manager/subject-encoding', 0),
-    ('pm_subject_requests_and_construction', 'source/subsystems/package-manager/subject-requests-and-construction', 0),
-    ('package_manager_subject_text_framing', 'source/subsystems/package-manager/subject-text-framing', 0),
-    ('pm_subject_validation_and_pins', 'source/subsystems/package-manager/subject-validation-and-pins', 0),
-    ('pm_transaction_planning_and_proposal', 'source/subsystems/package-manager/transaction-planning-and-proposal', 0),
+    ('shapes_and_policy_validation', 'source/subsystems/package-manager/review/evidence/shapes-and-policy-validation', 0),
+    ('signature_and_declaration_validation', 'source/subsystems/package-manager/review/evidence/signature-and-declaration-validation', 0),
+    ('text_recovery_and_external_validation', 'source/subsystems/package-manager/review/evidence/text-recovery-and-external-validation', 0),
+    ('package_manager_snapshot_construction_and_modes', 'source/subsystems/package-manager/source-acquisition/snapshot-construction-and-modes', 0),
+    ('package_manager_source_acquisition_identity', 'source/subsystems/package-manager/source-acquisition/identity', 0),
+    ('package_manager_source_capture_filesystem_and_accounting', 'source/subsystems/package-manager/source-acquisition/capture-filesystem-and-accounting', 0),
+    ('pm_source_patch_audit', 'source/subsystems/package-manager/review/source-patch-audit', 0),
+    ('pm_staged_handoff_and_publication', 'source/subsystems/package-manager/project/staged-handoff-and-publication', 0),
+    ('pm_subject_encoding', 'source/subsystems/package-manager/dependencies/subject-encoding', 0),
+    ('pm_subject_requests_and_construction', 'source/subsystems/package-manager/dependencies/subject-requests-and-construction', 0),
+    ('package_manager_subject_text_framing', 'source/subsystems/package-manager/dependencies/subject-text-framing', 0),
+    ('pm_subject_validation_and_pins', 'source/subsystems/package-manager/dependencies/subject-validation-and-pins', 0),
+    ('pm_transaction_planning_and_proposal', 'source/subsystems/package-manager/transaction/planning-and-proposal', 0),
     ('package_manager_transaction_primitives', 'source/subsystems/package-manager/transaction', 0),
-    ('package_manager_tree_filesystem_and_capture_selection', 'source/subsystems/package-manager/tree-filesystem-and-capture-selection', 0),
-    ('package_manager_tree_traversal_and_batch_request', 'source/subsystems/package-manager/tree-traversal-and-batch-request', 0),
-    ('package_manager_workspace_acquisition_and_transaction', 'source/subsystems/package-manager/workspace-acquisition-and-transaction', 0),
-    ('package_manager_workspace_path_and_acceptance', 'source/subsystems/package-manager/workspace-path-and-acceptance', 0),
+    ('package_manager_tree_filesystem_and_capture_selection', 'source/subsystems/package-manager/source-acquisition/tree-filesystem-and-capture-selection', 0),
+    ('package_manager_tree_traversal_and_batch_request', 'source/subsystems/package-manager/source-acquisition/tree-traversal-and-batch-request', 0),
+    ('package_manager_workspace_acquisition_and_transaction', 'source/subsystems/package-manager/dependencies/workspace-acquisition-and-transaction', 0),
+    ('package_manager_workspace_path_and_acceptance', 'source/subsystems/package-manager/dependencies/workspace-path-and-acceptance', 0),
     ('compiler_facade', 'source/subsystems/compiler/facade', 0),
     ('omega_arena', 'source/foundation/arena', 0),
     ('bounded_process', 'source/foundation/bounded-process', 0),
@@ -1040,7 +1040,7 @@ CLI_PACKAGES = (
     ('omega_package_manager', 'source/subsystems/package-manager', 0),
     ('omega_bignum', 'source/foundation/bignum', 0),
     ('wire', 'source/foundation/wire', 0),
-    ('allocate_ipra', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/ipra', 0),
+    ('allocate_ipra', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra', 0),
     ('backend_calling_conventions', 'source/subsystems/compiler/psi-to-native/targets/calling-conventions', 0),
     ('backend_image_emission', 'source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission', 0),
     ('backend_isa_aarch64', 'source/subsystems/compiler/psi-to-native/targets/isa-aarch64', 0),
@@ -1137,6 +1137,7 @@ CLI_PACKAGES = (
     ('native_driver_inputs_and_suppliers', 'source/subsystems/compiler/psi-to-native/driver/inputs_and_suppliers', 0),
     ('native_driver_installation_inputs', 'source/subsystems/compiler/psi-to-native/driver/installation_inputs', 0),
     ('native_driver_psi_to_native_facade', 'source/subsystems/compiler/psi-to-native/driver/psi-to-native-facade', 0),
+    ('compiler_psi_to_alpha', 'source/subsystems/compiler/psi-to-alpha', 0),
     ('canonical_native_pipeline', 'source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline', 0),
     ('allocate_native_pipeline', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline', 0),
     ('emit_native_pipeline', 'source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline', 0),
@@ -1147,21 +1148,21 @@ CLI_PACKAGES = (
     ('omega_record_storage', 'source/foundation/record-storage', 0),
     ('omega_source_text', 'source/foundation/source-text', 0),
     ('ordinary_layout_and_fallthrough', 'source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/ordinary-layout-and-fallthrough', 0),
-    ('package_manager_local_capture_policy_and_identity', 'source/subsystems/package-manager/local-capture-policy-and-identity', 0),
+    ('package_manager_local_capture_policy_and_identity', 'source/subsystems/package-manager/source-acquisition/local-capture-policy-and-identity', 0),
     ('package_manager_lockfile_primitives', 'source/subsystems/package-manager/lockfile', 0),
     ('package_manager_review_build_session', 'source/subsystems/package-manager/review/build_session', 0),
     ('package_manager_review_compare', 'source/subsystems/package-manager/review/compare', 0),
     ('package_manager_review_inspect', 'source/subsystems/package-manager/review/inspect', 0),
-    ('package_manager_source_acquisition_local', 'source/subsystems/package-manager/source-acquisition-local', 0),
-    ('package_manager_transaction_review_and_state', 'source/subsystems/package-manager/transaction-review-and-state', 0),
+    ('package_manager_source_acquisition_local', 'source/subsystems/package-manager/source-acquisition/local', 0),
+    ('package_manager_transaction_review_and_state', 'source/subsystems/package-manager/transaction/review-and-state', 0),
     ('package_review_decision', 'source/subsystems/package-manager/review/decision', 0),
     ('pgo_layout', 'source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/pgo-layout', 0),
-    ('pm_bundled_build_store', 'source/subsystems/package-manager/bundled-build-store', 0),
-    ('pm_dependency_declarations_edit', 'source/subsystems/package-manager/dependency-declarations-edit', 0),
-    ('pm_dependency_graph_reconcile', 'source/subsystems/package-manager/dependency-graph-reconcile', 0),
-    ('pm_project_services_and_command_state', 'source/subsystems/package-manager/project-services-and-command-state', 0),
-    ('pm_publication_transaction', 'source/subsystems/package-manager/publication-transaction', 0),
-    ('pm_reviewed_host_packages', 'source/subsystems/package-manager/reviewed-host-packages', 0),
+    ('pm_bundled_build_store', 'source/subsystems/package-manager/project/bundled-build-store', 0),
+    ('pm_dependency_declarations_edit', 'source/subsystems/package-manager/dependencies/declarations-edit', 0),
+    ('pm_dependency_graph_reconcile', 'source/subsystems/package-manager/dependencies/graph-reconcile', 0),
+    ('pm_project_services_and_command_state', 'source/subsystems/package-manager/project/services-and-command-state', 0),
+    ('pm_publication_transaction', 'source/subsystems/package-manager/lockfile/publication-transaction', 0),
+    ('pm_reviewed_host_packages', 'source/subsystems/package-manager/dependencies/reviewed-host-packages', 0),
     ('proof_admission_integer_bounds_and_open_terms', 'source/subsystems/compiler/psi/semantics/proofs/bounded/integer_bounds_and_open_terms', 0),
     ('psi_application_identity', 'source/subsystems/compiler/psi/identities/applications', 0),
     ('psi_artifact_codec', 'source/subsystems/compiler/psi/artifact/codec', 0),
@@ -1176,7 +1177,7 @@ CLI_PACKAGES = (
     ('psi_verify', 'source/subsystems/compiler/psi/verify', 0),
     ('psi_tokens', 'source/subsystems/compiler/source-to-psi/representations/tokens', 0),
     ('resolve_layout_and_views', 'source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/resolve_layout_and_views', 0),
-    ('selected_aegraph_dp_extract', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-dp-extract', 0),
+    ('selected_aegraph_dp_extract', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/aegraph-dp-extract', 0),
     ('admitted_native_inputs_to_abstract_operations', 'source/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations', 0),
     ('admit_abstract_lowering', 'source/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/abstract-lowering', 0),
     ('admit_callback_storage_and_signatures', 'source/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/callback-storage-and-signatures', 0),
@@ -1254,64 +1255,64 @@ CLI_PACKAGES = (
     ('wide_integer_storage_and_abi', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/wide_integer_storage_and_abi', 0),
     ('selected_instruction_operations', 'source/subsystems/compiler/psi-to-native/representations/selected-instructions/operations', 0),
     ('selected_instructions_to_selected_instructions', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions', 0),
-    ('address_mode_fold', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/address-mode-fold', 0),
-    ('block_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/block-promotion', 0),
-    ('block_state', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/block-state', 0),
-    ('call_inlining', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/call-inlining', 0),
-    ('cleanup', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/cleanup', 0),
-    ('cleanup_passes', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/cleanup-passes', 0),
-    ('dead_compare_admission', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/dead-compare-admission', 0),
-    ('encoded_scalar_specialization', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/encoded-scalar-specialization', 0),
-    ('external_coalescing', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/external-coalescing', 0),
-    ('flag_ccmp_addr_cse', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/flag-ccmp-addr-cse', 0),
-    ('if_convert', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/if-convert', 0),
-    ('licm', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/licm', 0),
-    ('licm_and_slot_analysis', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/licm-and-slot-analysis', 0),
-    ('load_forwarding_and_dead_compare', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/load-forwarding-and-dead-compare', 0),
-    ('packed_inst_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/packed-inst-promotion', 0),
-    ('pair_memory_and_cleanup', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/pair-memory-and-cleanup', 0),
-    ('pressure_order', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/pressure-order', 0),
-    ('scalar_float_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/scalar-float-promotion', 0),
-    ('scalar_immediates', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/scalar-immediates', 0),
-    ('selected_address_cse', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/address-cse', 0),
-    ('selected_address_fold_and_state', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/address-fold-and-state', 0),
-    ('selected_aegraph_bridge', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-bridge', 0),
-    ('selected_aegraph_egraph', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-egraph', 0),
-    ('selected_aegraph_rewrites', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-rewrites', 0),
-    ('selected_ccmp', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/ccmp', 0),
-    ('selected_constant_condition_rewrites', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/constant-condition-rewrites', 0),
-    ('selected_copy_and_extension_rewrites', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/copy-and-extension-rewrites', 0),
-    ('selected_flag_reuse', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/flag-reuse', 0),
-    ('selected_literal_fold_rewrites', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/literal-fold-rewrites', 0),
-    ('selected_pair_memory', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/pair-memory', 0),
-    ('selected_strength_reduce', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/strength-reduce', 0),
-    ('selected_structural_and_progress', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/structural-and-progress', 0),
-    ('slot_analysis', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/slot-analysis', 0),
-    ('strength_reduce_and_cleanup', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/strength-reduce-and-cleanup', 0),
-    ('vec256_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/vec256-promotion', 0),
-    ('vector_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/vector-promotion', 0),
+    ('address_mode_fold', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/address-mode-fold', 0),
+    ('block_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/block-promotion', 0),
+    ('block_state', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/block-state', 0),
+    ('call_inlining', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/call-inlining', 0),
+    ('cleanup', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/cleanup', 0),
+    ('cleanup_passes', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/cleanup-passes', 0),
+    ('dead_compare_admission', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/dead-compare-admission', 0),
+    ('encoded_scalar_specialization', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/encoded-scalar-specialization', 0),
+    ('external_coalescing', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/external-coalescing', 0),
+    ('flag_ccmp_addr_cse', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/flag-ccmp-addr-cse', 0),
+    ('if_convert', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/if-convert', 0),
+    ('licm', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/licm', 0),
+    ('licm_and_slot_analysis', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/licm-and-slot-analysis', 0),
+    ('load_forwarding_and_dead_compare', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/load-forwarding-and-dead-compare', 0),
+    ('packed_inst_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/packed-inst-promotion', 0),
+    ('pair_memory_and_cleanup', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/pair-memory-and-cleanup', 0),
+    ('pressure_order', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/pressure_order', 0),
+    ('scalar_float_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/scalar-float-promotion', 0),
+    ('scalar_immediates', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/scalar-immediates', 0),
+    ('selected_address_cse', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/address-cse', 0),
+    ('selected_address_fold_and_state', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/address-fold-and-state', 0),
+    ('selected_aegraph_bridge', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/aegraph-bridge', 0),
+    ('selected_aegraph_egraph', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/aegraph-egraph', 0),
+    ('selected_aegraph_rewrites', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/aegraph-rewrites', 0),
+    ('selected_ccmp', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/ccmp', 0),
+    ('selected_constant_condition_rewrites', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/constant-condition-rewrites', 0),
+    ('selected_copy_and_extension_rewrites', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/copy-and-extension-rewrites', 0),
+    ('selected_flag_reuse', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/flag-reuse', 0),
+    ('selected_literal_fold_rewrites', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/literal-fold-rewrites', 0),
+    ('selected_pair_memory', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/pair-memory', 0),
+    ('selected_strength_reduce', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/strength-reduce', 0),
+    ('selected_structural_and_progress', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/structural-and-progress', 0),
+    ('slot_analysis', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/slot-analysis', 0),
+    ('strength_reduce_and_cleanup', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/strength-reduce-and-cleanup', 0),
+    ('vec256_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vec256-promotion', 0),
+    ('vector_promotion', 'source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector-promotion', 0),
     ('bound_framed_machine_to_image', 'source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image', 0),
     ('selected_instructions_to_bound_framed_machine', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine', 0),
-    ('cold_call_split', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/cold-call-split', 0),
-    ('fixed_view_copy_recovery', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/fixed-view-copy-recovery', 0),
-    ('home_assignment', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/home-assignment', 0),
-    ('native03_call_plans', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/call-plans', 0),
-    ('native03_fixed_occurrences', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/fixed-occurrences', 0),
-    ('native03_origins_and_returns', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/origins-and-returns', 0),
+    ('cold_call_split', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/cold-call-split', 0),
+    ('fixed_view_copy_recovery', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/fixed-view-copy-recovery', 0),
+    ('home_assignment', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment', 0),
+    ('native03_call_plans', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans', 0),
+    ('native03_fixed_occurrences', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/fixed-occurrences', 0),
+    ('native03_origins_and_returns', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/origins-and-returns', 0),
     ('native_entry_planning', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning', 0),
-    ('native_stage03_frame_layout', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame-layout', 0),
-    ('native_stage03_frame_protocol', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame-protocol', 0),
-    ('post_allocation_manifest', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/post-allocation-manifest', 0),
-    ('post_allocation_opt', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/post-allocation-opt', 0),
-    ('preservation_compute', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/preservation-compute', 0),
-    ('runtime_spill_recovery', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/runtime-spill-recovery', 0),
-    ('runtime_spill_selection', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/runtime-spill-selection', 0),
-    ('runtime_spill_slots', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/runtime-spill-slots', 0),
-    ('runtime_spill_spans', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/runtime-spill-spans', 0),
-    ('runtime_spill_uses', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/runtime-spill-uses', 0),
-    ('stage03_pressure_rematerialization', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/pressure-rematerialization', 0),
-    ('stage03_runtime_rematerialization', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/runtime-rematerialization', 0),
-    ('stage03_runtime_split', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/runtime-split', 0),
+    ('native_stage03_frame_layout', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout', 0),
+    ('native_stage03_frame_protocol', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol', 0),
+    ('post_allocation_manifest', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/post-allocation-manifest', 0),
+    ('post_allocation_opt', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/post_allocation', 0),
+    ('preservation_compute', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/preservation-compute', 0),
+    ('runtime_spill_recovery', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-recovery', 0),
+    ('runtime_spill_selection', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-selection', 0),
+    ('runtime_spill_slots', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-slots', 0),
+    ('runtime_spill_spans', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-spans', 0),
+    ('runtime_spill_uses', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-uses', 0),
+    ('stage03_pressure_rematerialization', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/pressure-rematerialization', 0),
+    ('stage03_runtime_rematerialization', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-rematerialization', 0),
+    ('stage03_runtime_split', 'source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-split', 0),
     ('source_admission', 'source/subsystems/compiler/source-to-psi/representations/source-files/custody', 0),
     ('source_acquisition_selection', 'source/subsystems/package-manager/source-acquisition', 0),
     ('source_analysis', 'source/subsystems/source/analysis', 0),
@@ -1356,17 +1357,26 @@ CLI_DEPENDENCIES = {
         'psi_artifact_codec', 'psi_artifact_wire', 'psi_publication_records', 'source_admission', 'source_acquisition_selection',
         'source_analysis', 'system', 'wire', 'compiler_facade', 'omega_arena', 'bounded_process', 'bounded_process_capture_and_syscalls', 'platform_custody', 'omega_worker_host', 'cli_command_policies', 'compile_reporting_and_metrics', 'inspection_and_diagnostics', 'project_build_and_compile_flags', 'run_and_saved_program',
         'build_inputs_build_execution_inputs', 'symbol_table', 'typed_trees_type_system_indices',
-        'prepared_source',
+        'prepared_source', 'lowered_program_names', 'checked_program',
     ),
     'compiler_foundation': ('wire',),
+    'compiler_checked_output': (),
+    'compiler_psi_to_alpha': ('backend_target', 'psi_artifact_codec', 'psi_artifact_wire'),
     'application_source_to_native': (
+        'compiler_psi_to_alpha',
+        'syntax_trees_text', 'build_inputs_build_execution_inputs', 'build_inputs_import_resolution',
         'backend_target', 'canonical_native_pipeline', 'checked_program_to_psi', 'compiler_source_to_psi', 'native_driver_saved_psi_to_native',
+        'compiler_foundation', 'source_admission', 'psi_application_identity',
+        'syntax_trees_to_symbol_resolved_trees', 'psi_service_surface', 'symbol_table', 'psi_wire_service_schema_wire',
         'psi_artifact_codec',
         'build_inputs_package_selection_and_generated', 'compiler_driver_entry_targets_and_contracts',
         'psi_verify', 'wire',
         'checked_program', 'typed_trees_type_system_indices',
     ),
     'build_entry': (
+        'wire', 'omega_interpreter', 'build_evaluation_activation', 'psi_artifact_codec',
+        'psi_publication_records', 'psi_artifact_wire', 'psi_declaration_encoding',
+        'psi_wire_structural_field_wire', 'psi_wire_structural_type_wire',
         'backend_target', 'build_inputs_declarations_and_library', 'compiler_build_manifest_planner',
         'compiler_build_inputs_anonymous_owner', 'syntax_trees_text',
     ),
@@ -1383,7 +1393,10 @@ CLI_DEPENDENCIES = {
     ),
     'psi_target_layouts': (),
     'build_time_evaluation': ('psi_target_layouts',),
-    'build_evaluation_activation': (),
+    'build_evaluation_activation': (
+        'compiler_build_settings', 'psi_artifact_wire', 'psi_declaration_encoding',
+        'psi_wire_structural_field_wire', 'wire',
+    ),
     'build_evaluation_admission': (),
     'compiler_build_consent': ('backend_target', 'compiler_build_model', 'omega_record_storage', 'wire',),
     'build_filesystem_authority': ('wire',),
@@ -1395,6 +1408,7 @@ CLI_DEPENDENCIES = {
     'build_evaluation_host_results': (),
     'build_evaluation_result': ('omega_record_storage',),
     'build_inputs_build_execution_inputs': (
+        'bundled_declarations',
         'build_inputs', 'build_inputs_declarations_and_library', 'build_inputs_import_resolution',
         'compiler_foundation', 'omega_source_text', 'source_admission', 'symbol_table', 'syntax_trees_text',
         'typed_trees_type_system_indices',
@@ -1824,7 +1838,7 @@ CLI_DEPENDENCIES = {
     'compiler_compile_time_fixed_layouts_schema': (),
     'compiler_source_to_psi': ('compiler_compile_time_fixed_layouts_reflection', 'compiler_compile_time_fixed_layouts_schema',
         'compiler_compile_time_fixed_layouts_tagged', 'compiler_compile_time_fixed_layouts_validation',
-        'checked_program', 'lowered_program_names', 'published_target_program',
+        'checked_program', 'lowered_program_names', 'syntax_trees_display_and_root_bindings',
         'compiler_foundation', 'compiler_psi',
         'omega_bignum', 'omega_source', 'prepared_source', 'proof_admission_integer_bounds_and_open_terms',
         'psi_artifact_codec', 'psi_artifact_wire', 'psi_tokens', 'source_lexer_literals', 'source_parser_expressions', 'source_parser_token_input',
@@ -1832,7 +1846,7 @@ CLI_DEPENDENCIES = {
         'stage01_domain_propositions_and_namespaces', 'stage01_file_qualifiers', 'stage01_machines_and_math_bindings', 'stage01_parameters_and_properties',
         'stage01_statements_and_transitions', 'stage01_types_and_cast_entries',
         'stage04_const_value_substitution', 'stage05_typing_types',
-        'stage06_proof_arithmetic', 'source_to_psi_compile_time_invocations', 'source_to_psi_representations', 'source_to_psi_driver', 'stage00_bitmask_index', 'source_lexer_simd_masks', 'stage01_destructuring_and_local_data', 'stage01_nested_data_and_bodies', 'source_parser_patterns', 'stage01_signature_clauses_and_facts', 'stage01_unary_prefixes_and_constants', 'syntax_trees_to_symbol_resolved_trees', 'symbol_resolved_trees_to_typed_trees', 'typed_trees_to_prepared_typed_trees', 'prepared_typed_trees_to_lowered_program', 'lowered_program_to_checked_program', 'checked_program_to_psi', 'sync_model', 'syntax_trees_text', 'system', 'typed_trees_const_eval_and_canonical',
+        'stage06_proof_arithmetic', 'stage07_build_custody', 'source_to_psi_compile_time_invocations', 'source_to_psi_representations', 'source_to_psi_driver', 'stage00_bitmask_index', 'source_lexer_simd_masks', 'stage01_destructuring_and_local_data', 'stage01_nested_data_and_bodies', 'source_parser_patterns', 'stage01_signature_clauses_and_facts', 'stage01_unary_prefixes_and_constants', 'syntax_trees_to_symbol_resolved_trees', 'symbol_resolved_trees_to_typed_trees', 'typed_trees_to_prepared_typed_trees', 'prepared_typed_trees_to_lowered_program', 'lowered_program_to_checked_program', 'checked_program_to_psi', 'sync_model', 'syntax_trees_text', 'system', 'typed_trees_const_eval_and_canonical',
         'symbol_resolved_trees_source_inputs', 'symbol_table', 'typed_trees_type_system_indices',
         'compiler_driver_entry_targets_and_contracts', 'compiler_driver_parse_source_batch',
         'omega_source_text', 'source_admission', 'bundled_declarations', 'wire',
@@ -1840,7 +1854,7 @@ CLI_DEPENDENCIES = {
     ),
     'compiler_build_model': ('wire',),
     'source_to_psi_compile_time_invocations': ('compiler_compile_time_calls_arguments', 'compiler_compile_time_calls_execution', 'compiler_compile_time_calls_program', 'compiler_compile_time_calls_round_callers', 'compiler_compile_time_calls_schema_input', 'compiler_compile_time_calls_source_selection', 'compiler_compile_time_calls_typed_call', 'compiler_compile_time_candidates_and_scopes', 'compiler_compile_time_constants_arguments', 'compiler_compile_time_constants_initializers', 'compiler_compile_time_constants_providers', 'compiler_compile_time_constants_validation', 'compiler_compile_time_demand_order', 'compiler_compile_time_demanded_values', 'source_to_psi_demands_and_frontier', 'source_to_psi_domain_access_plans', 'compiler_compile_time_fixed_layouts_inventory', 'compiler_compile_time_fixed_layouts_placements', 'compiler_compile_time_fixed_layouts_recasts', 'compiler_compile_time_fixed_layouts_schema',),
-    'typed_trees': ('typed_trees_application_rows_and_callback_slots', 'typed_trees_applied_domain_applications', 'typed_trees_applied_trait_scopes', 'typed_trees_boundary_and_numeric_declarations', 'typed_trees_boundary_signatures_and_calling', 'typed_trees_byte_predicates_and_boundary_completions', 'typed_trees_call_targets_and_bodyless', 'typed_trees_call_targets_and_invocations', 'typed_trees_callable_and_captured_tables', 'typed_trees_callable_application_substitution', 'typed_trees_callable_copies', 'typed_trees_callable_copies_and_occurrences', 'typed_trees_callable_signature_shapes', 'typed_trees_callable_substitution_payloads', 'typed_trees_canonical_argument_values', 'typed_trees_closed_operands_and_scopes', 'typed_trees_commitments_and_static_env', 'typed_trees_composite_index_and_type_queries', 'typed_trees_const_args_and_data_apps', 'typed_trees_const_eval_and_canonical', 'typed_trees_constraint_and_callable_identities', 'typed_trees_contract_views_and_callbacks', 'typed_trees_contract_views_and_substitution', 'typed_trees_contracts_and_ranking', 'typed_trees_control_flow_and_queries', 'typed_trees_custody_supply_and_recipes', 'typed_trees_data_tables_and_param_queries', 'typed_trees_declaration_index', 'typed_trees_declaration_index_and_tables', 'typed_trees_declaration_reflection', 'typed_trees_declaration_selection_and_closure', 'typed_trees_declaration_tables_and_index', 'typed_trees_declaration_visibility', 'typed_trees_declared_bindings_and_numerics', 'typed_trees_domain_declarations', 'typed_trees_domain_scopes_and_machine_origins', 'typed_trees_domains_invocations_and_static_members', 'typed_trees_evidence_and_refinement_views', 'typed_trees_expression_display_and_equality', 'typed_trees_expression_queries_and_map_captures', 'typed_trees_expression_table_copies', 'typed_trees_finite_family_and_callback_slots', 'typed_trees_finite_family_and_signature_shapes', 'typed_trees_identity_and_dispatch_terms', 'typed_trees_intrinsic_requirements_and_supply', 'typed_trees_layout_storage_and_constructors', 'typed_trees_lifetime_and_storage_identity', 'typed_trees_memberships_custody_and_calling', 'typed_trees_namespaces_and_instances', 'typed_trees_native_locators_and_callable_values', 'typed_trees_native_locators_and_expression_spans', 'typed_trees_operator_calls_and_traits', 'typed_trees_operator_indexing_and_applications', 'typed_trees_operator_matching_and_indexing', 'typed_trees_operator_named_calls_and_signatures', 'typed_trees_operator_spellings', 'typed_trees_primitive_operators_and_visibility', 'typed_trees_product_application_formation', 'typed_trees_product_declaration_lookup', 'typed_trees_product_formation_members_aliases', 'typed_trees_product_operand_captures', 'typed_trees_product_operand_captures_and_selections', 'typed_trees_product_operand_lookup', 'typed_trees_projection_and_statement_buckets', 'typed_trees_projections_and_substitution', 'typed_trees_record_values_and_regions', 'typed_trees_record_values_and_selections', 'typed_trees_region_scopes_and_projection', 'typed_trees_requirement_binding_and_instances', 'typed_trees_requirement_instances_and_operands', 'typed_trees_retained_custody_and_census', 'typed_trees_runtime_callable_identity', 'typed_trees_scoped_occurrences_and_sidecars', 'typed_trees_selection_and_scoped_occurrences', 'typed_trees_selection_census_and_named_calls', 'typed_trees_service_boundary_signatures', 'typed_trees_service_catalog_index', 'typed_trees_service_memberships_and_projection', 'typed_trees_signature_substitution', 'typed_trees_specialization_regions', 'typed_trees_specialization_regions_and_callbacks', 'typed_trees_statement_payloads_and_instances', 'typed_trees_static_environment_capture', 'typed_trees_static_members_and_calls', 'typed_trees_static_operand_binding', 'typed_trees_storage_tables_and_rebinding', 'typed_trees_trait_and_machine_tables', 'typed_trees_trait_applications_and_refinements', 'typed_trees_trait_operators_and_callable_values', 'typed_trees_trait_operators_and_type_matching', 'typed_trees_trait_scopes_and_machine_selection', 'typed_trees_type_identity_methods', 'typed_trees_type_queries_and_access_views', 'typed_trees_type_system_indices', 'typed_trees_witness_sizing_and_predicates',),
+    'typed_trees': ('omega_source_text', 'symbol_table', 'typed_trees_application_rows_and_callback_slots', 'typed_trees_applied_domain_applications', 'typed_trees_applied_trait_scopes', 'typed_trees_boundary_and_numeric_declarations', 'typed_trees_boundary_signatures_and_calling', 'typed_trees_byte_predicates_and_boundary_completions', 'typed_trees_call_targets_and_bodyless', 'typed_trees_call_targets_and_invocations', 'typed_trees_callable_and_captured_tables', 'typed_trees_callable_application_substitution', 'typed_trees_callable_copies', 'typed_trees_callable_copies_and_occurrences', 'typed_trees_callable_signature_shapes', 'typed_trees_callable_substitution_payloads', 'typed_trees_canonical_argument_values', 'typed_trees_closed_operands_and_scopes', 'typed_trees_commitments_and_static_env', 'typed_trees_composite_index_and_type_queries', 'typed_trees_const_args_and_data_apps', 'typed_trees_const_eval_and_canonical', 'typed_trees_constraint_and_callable_identities', 'typed_trees_contract_views_and_callbacks', 'typed_trees_contract_views_and_substitution', 'typed_trees_contracts_and_ranking', 'typed_trees_control_flow_and_queries', 'typed_trees_custody_supply_and_recipes', 'typed_trees_data_tables_and_param_queries', 'typed_trees_declaration_index', 'typed_trees_declaration_index_and_tables', 'typed_trees_declaration_reflection', 'typed_trees_declaration_selection_and_closure', 'typed_trees_declaration_tables_and_index', 'typed_trees_declaration_visibility', 'typed_trees_declared_bindings_and_numerics', 'typed_trees_domain_declarations', 'typed_trees_domain_scopes_and_machine_origins', 'typed_trees_domains_invocations_and_static_members', 'typed_trees_evidence_and_refinement_views', 'typed_trees_expression_display_and_equality', 'typed_trees_expression_queries_and_map_captures', 'typed_trees_expression_table_copies', 'typed_trees_finite_family_and_callback_slots', 'typed_trees_finite_family_and_signature_shapes', 'typed_trees_identity_and_dispatch_terms', 'typed_trees_intrinsic_requirements_and_supply', 'typed_trees_layout_storage_and_constructors', 'typed_trees_lifetime_and_storage_identity', 'typed_trees_memberships_custody_and_calling', 'typed_trees_namespaces_and_instances', 'typed_trees_native_locators_and_callable_values', 'typed_trees_native_locators_and_expression_spans', 'typed_trees_operator_calls_and_traits', 'typed_trees_operator_indexing_and_applications', 'typed_trees_operator_matching_and_indexing', 'typed_trees_operator_named_calls_and_signatures', 'typed_trees_operator_spellings', 'typed_trees_primitive_operators_and_visibility', 'typed_trees_product_application_formation', 'typed_trees_product_declaration_lookup', 'typed_trees_product_formation_members_aliases', 'typed_trees_product_operand_captures', 'typed_trees_product_operand_captures_and_selections', 'typed_trees_product_operand_lookup', 'typed_trees_projection_and_statement_buckets', 'typed_trees_projections_and_substitution', 'typed_trees_record_values_and_regions', 'typed_trees_record_values_and_selections', 'typed_trees_region_scopes_and_projection', 'typed_trees_requirement_binding_and_instances', 'typed_trees_requirement_instances_and_operands', 'typed_trees_retained_custody_and_census', 'typed_trees_runtime_callable_identity', 'typed_trees_scoped_occurrences_and_sidecars', 'typed_trees_selection_and_scoped_occurrences', 'typed_trees_selection_census_and_named_calls', 'typed_trees_service_boundary_signatures', 'typed_trees_service_catalog_index', 'typed_trees_service_memberships_and_projection', 'typed_trees_signature_substitution', 'typed_trees_specialization_regions', 'typed_trees_specialization_regions_and_callbacks', 'typed_trees_statement_payloads_and_instances', 'typed_trees_static_environment_capture', 'typed_trees_static_members_and_calls', 'typed_trees_static_operand_binding', 'typed_trees_storage_tables_and_rebinding', 'typed_trees_trait_and_machine_tables', 'typed_trees_trait_applications_and_refinements', 'typed_trees_trait_operators_and_callable_values', 'typed_trees_trait_operators_and_type_matching', 'typed_trees_trait_scopes_and_machine_selection', 'typed_trees_type_identity_methods', 'typed_trees_type_queries_and_access_views', 'typed_trees_type_system_indices', 'typed_trees_witness_sizing_and_predicates',),
     'typed_trees_application_rows_and_callback_slots': (),
     'typed_trees_applied_domain_applications': (),
     'typed_trees_applied_trait_scopes': (),
@@ -1908,7 +1922,7 @@ CLI_DEPENDENCIES = {
     'typed_trees_record_values_and_regions': (),
     'typed_trees_record_values_and_selections': (),
     'typed_trees_region_scopes_and_projection': (),
-    'typed_trees_requirement_binding_and_instances': (),
+    'typed_trees_requirement_binding_and_instances': ('symbol_table',),
     'typed_trees_requirement_instances_and_operands': (),
     'typed_trees_retained_custody_and_census': (),
     'typed_trees_runtime_callable_identity': (),
@@ -1927,13 +1941,13 @@ CLI_DEPENDENCIES = {
     'typed_trees_static_operand_binding': (),
     'typed_trees_storage_tables_and_rebinding': (),
     'typed_trees_trait_and_machine_tables': (),
-    'typed_trees_trait_applications_and_refinements': (),
+    'typed_trees_trait_applications_and_refinements': ('symbol_table',),
     'typed_trees_trait_operators_and_callable_values': (),
     'typed_trees_trait_operators_and_type_matching': (),
     'typed_trees_trait_scopes_and_machine_selection': (),
     'typed_trees_type_identity_methods': (),
     'typed_trees_type_queries_and_access_views': (),
-    'typed_trees_type_system_indices': ('symbol_table', 'syntax_trees_text',),
+    'typed_trees_type_system_indices': ('compiler_foundation', 'symbol_table', 'syntax_trees_text',),
     'typed_trees_witness_sizing_and_predicates': (),
     'source_to_psi_representations': ('checked_program', 'source_completion_accounting', 'lowered_program_names', 'lowered_program_call_closure_and_providers', 'lowered_program_contracts_and_math', 'lowered_program_width_inventory', 'lowered_source_publication', 'prepared_source', 'provider_choice_inputs', 'published_source_invocation', 'published_target_program', 'source_provider_publication', 'retained_product_selections', 'bundled_declarations', 'symbol_resolved_trees_callable_values', 'symbol_resolved_trees_continuations_and_lookups', 'source_declarations', 'symbol_resolved_trees_display_and_names', 'symbol_resolved_trees_expression_table_copies', 'symbol_resolved_trees_lookup_and_source_queries', 'symbol_resolved_trees_modules_and_child_batches', 'symbol_resolved_trees_positions_and_selection_rebase', 'symbol_resolved_trees_source_inputs', 'symbol_resolved_trees_state_bodies_and_headers', 'symbol_resolved_trees_statements_and_selections', 'symbol_table', 'symbol_resolved_trees_symbol_copies', 'symbol_resolved_trees_type_system', 'syntax_trees_display_and_root_bindings', 'syntax_trees_paths_and_copying', 'typed_trees',),
     'compiler_compile_time_calls_arguments': (),
@@ -1982,10 +1996,10 @@ CLI_DEPENDENCIES = {
     'symbol_resolved_trees_source_inputs': ('compiler_foundation', 'omega_source_text', 'source_admission',),
     'symbol_resolved_trees_state_bodies_and_headers': (),
     'symbol_resolved_trees_statements_and_selections': (),
-    'symbol_table': ('compiler_foundation', 'syntax_trees_text'),
+    'symbol_table': ('compiler_foundation', 'syntax_trees_text', 'source_declarations'),
     'symbol_resolved_trees_symbol_copies': (),
     'symbol_resolved_trees_type_system': (),
-    'syntax_trees_display_and_root_bindings': (),
+    'syntax_trees_display_and_root_bindings': ('syntax_trees_text',),
     'syntax_trees_paths_and_copying': ('compiler_foundation', 'syntax_trees_text',),
     'source_to_psi_driver': ('compiler_driver_advisories', 'compiler_driver_authored_requests', 'compiler_driver_build_imports_and_source_activation', 'compiler_driver_compile_build', 'compiler_driver_compile_product', 'compiler_driver_core_store', 'compiler_driver_declaration_usage_and_native_exports', 'compiler_driver_entry_roots_and_product_roster', 'compiler_driver_entry_targets_and_contracts', 'compiler_driver_judge_lowered_source', 'compiler_driver_layout_scopes_and_unit_table', 'compiler_driver_native_binding_declarations', 'compiler_driver_native_export_data', 'compiler_driver_opaque_representations_and_root_grants', 'compiler_driver_parse_source_batch', 'compiler_driver_parsed_files', 'compiler_driver_policy_exclusions_and_retained_applications', 'compiler_driver_product_declarations', 'compiler_driver_provider_choices', 'compiler_driver_provider_declarations', 'compiler_driver_provider_requests_and_preparation', 'compiler_driver_provider_settlement', 'compiler_driver_registered_tests_and_package_handoff', 'compiler_driver_resolve_and_type', 'compiler_driver_rewrite_analysis', 'compiler_driver_root_bindings_and_authored_defaults', 'compiler_driver_stage_source_and_native_bindings',
         'compiler_foundation', 'omega_source_text', 'source_admission', 'symbol_table', 'wire',
@@ -2065,11 +2079,11 @@ CLI_DEPENDENCIES = {
     'stage02_top_level_declarations': (),
     'stage02_trait_defaults': (),
     'stage02_type_equations': (),
-    'stage02_type_reference_resolution': (),
+    'stage02_type_reference_resolution': ('symbol_table',),
     'symbol_resolved_trees_to_typed_trees': ('stage03_access_borrow_factory', 'stage03_applied_callable_signatures', 'stage03_constructor_applications', 'stage03_contracts_and_signatures', 'stage03_declarations_and_progress', 'domain_casts_and_queries', 'domain_constraints_and_aliases', 'exhaustiveness', 'stage03_items_and_atomics', 'stage03_local_types', 'stage03_lowered_expression_index', 'stage03_package_escapes', 'stage03_package_fields', 'stage03_package_openings', 'stage03_patterns', 'stage03_selections', 'stage03_type_reference_lowering', 'stage03_typing_queries', 'stage03_undeclared_type_names',
-        'compiler_foundation', 'symbol_table', 'syntax_trees_text', 'typed_trees_type_system_indices',),
-    'typed_trees_to_prepared_typed_trees': ('compiler_foundation', 'prepared_source', 'symbol_table', 'syntax_trees_text', 'typed_trees_type_system_indices',
-        'stage04_applied_conformances', 'stage04_applied_implementation_args', 'stage04_call_sites', 'stage04_callable_binder', 'stage04_const_value_substitution', 'stage04_defaults_interrupts_and_math', 'stage04_domain_applications', 'stage04_finite_families_core', 'stage04_finite_families', 'stage04_mathematical_definitions', 'stage04_preparation_passes', 'stage04_provider_methods', 'stage04_quotients_and_integer_families', 'stage04_reflection_targets', 'stage04_requirement_applications', 'stage04_specialization_applications', 'stage04_specialization_index', 'stage04_template_copy_validation', 'stage04_type_expression_sites',),
+        'compiler_foundation', 'source_declarations', 'symbol_table', 'syntax_trees_text', 'typed_trees_primitive_operators_and_visibility', 'typed_trees_static_operand_binding', 'typed_trees_type_system_indices',),
+    'typed_trees_to_prepared_typed_trees': ('compiler_foundation', 'omega_bignum', 'prepared_source', 'symbol_table', 'syntax_trees_text', 'typed_trees_type_system_indices',
+        'stage04_applied_conformances', 'stage04_applied_implementation_args', 'stage04_call_sites', 'stage04_callable_binder', 'stage04_const_value_substitution', 'stage04_defaults_interrupts_and_math', 'stage04_domain_applications', 'stage04_finite_families_core', 'stage04_mathematical_definitions', 'stage04_preparation_passes', 'stage04_provider_methods', 'stage04_quotients_and_integer_families', 'stage04_reflection_targets', 'stage04_requirement_applications', 'stage04_specialization_applications', 'stage04_specialization_index', 'stage04_template_copy_validation', 'stage04_type_expression_sites',),
     'stage03_access_borrow_factory': (),
     'stage03_applied_callable_signatures': (),
     'stage03_constructor_applications': (),
@@ -2089,24 +2103,26 @@ CLI_DEPENDENCIES = {
     'stage03_type_reference_lowering': (),
     'stage03_typing_queries': (),
     'stage03_undeclared_type_names': (),
-    'stage04_applied_conformances': (),
-    'stage04_applied_implementation_args': (),
-    'stage04_call_sites': (),
+    'stage04_applied_conformances': ('compiler_checked_output',),
+    'stage04_applied_implementation_args': ('compiler_checked_output',),
+    'stage04_call_sites': ('compiler_checked_output',),
     'stage04_callable_binder': (),
     'stage04_defaults_interrupts_and_math': (),
-    'stage04_domain_applications': (),
+    'stage04_domain_applications': ('compiler_checked_output',),
     'stage04_finite_families_core': (),
-    'stage04_finite_families': (),
     'stage04_mathematical_definitions': (),
-    'stage04_preparation_passes': (),
+    'stage04_preparation_passes': (
+        'compiler_checked_output',
+        'typed_trees_native_locators_and_expression_spans', 'typed_trees_selection_and_scoped_occurrences',
+    ),
     'stage04_provider_methods': (),
-    'stage04_quotients_and_integer_families': (),
+    'stage04_quotients_and_integer_families': ('compiler_checked_output',),
     'stage04_reflection_targets': (),
     'stage04_requirement_applications': (),
     'stage04_specialization_applications': (),
-    'stage04_specialization_index': (),
+    'stage04_specialization_index': ('compiler_checked_output',),
     'stage04_template_copy_validation': (),
-    'stage04_type_expression_sites': (),
+    'stage04_type_expression_sites': ('compiler_checked_output',),
     'prepared_typed_trees_to_lowered_program': ('compiler_foundation', 'lowered_program_names', 'prepared_source',
         'symbol_table', 'syntax_trees_text', 'typed_trees_type_system_indices',
         'stage05_access_views', 'stage05_array_storage', 'stage05_assembly_and_rejections', 'stage05_lowering_body', 'stage05_body_and_signatures', 'stage05_body_expressions', 'stage05_byte_observations_and_fixed_bytes', 'stage05_bytes_comparisons_and_identity_type', 'stage05_call_callback_bindings_and_clause_calls', 'stage05_call_primitives', 'stage05_call_rigid_and_signatures', 'stage05_call_statements_and_selection', 'stage05_callables', 'stage05_callables_and_abis', 'stage05_calling_and_operators', 'stage05_canonical_packages_and_views', 'stage05_clause_operands_and_logical_inputs', 'stage05_clause_terms_helpers_and_applied', 'stage05_clauses_stratum_and_content', 'stage05_compilation', 'stage05_lowering_components', 'stage05_components_rankings_and_finish', 'stage05_content_projections', 'stage05_contract_reading', 'stage05_lowering_core', 'stage05_declare', 'stage05_domain_predicates_and_numeric_contracts', 'stage05_elaboration', 'stage05_expression_binary_and_erased', 'stage05_family_proofs', 'stage05_float_and_reflection', 'stage05_frame_types_and_join_reads', 'stage05_inhabitation_places_and_observations', 'stage05_interrupts_quotients_and_math_callees', 'stage05_logical_clauses_and_declarations', 'stage05_lower_boundaries_and_suspension', 'stage05_lower_calls_and_places', 'stage05_lower_conditions_content_joins', 'stage05_lowering_control', 'stage05_lower_machine_order_and_ranking', 'stage05_machine_conformers', 'stage05_machine_contracts', 'stage05_machine_rows_and_witnesses', 'stage05_machine_shape_and_components', 'stage05_machine_signatures', 'stage05_mathematics_and_predicates', 'stage05_place_overlap_and_waves', 'stage05_projections_and_identity', 'stage05_publication', 'stage05_qualifications', 'stage05_rankings_and_theorems', 'stage05_references', 'stage05_requirement_applications_and_policy', 'stage05_resident_and_activation_primitives', 'stage05_result_lifetimes_and_views', 'stage05_selection_questions', 'stage05_signature_data_definitions', 'stage05_signature_expressions_and_place_records', 'stage05_signature_families_and_functions', 'stage05_signature_fuel_and_lifted', 'stage05_source_layouts', 'stage05_source_record_realization', 'stage05_source_records', 'stage05_statements_and_transitions', 'stage05_storage_patterns_and_record_params', 'stage05_storage_places_members_and_indices', 'stage05_storage_shapes_and_witness_stubs', 'stage05_storage_views_and_paths', 'stage05_sum_disposal_and_selections', 'stage05_supply_authority_and_boundaries', 'stage05_supply_packages_and_providers', 'stage05_supply_services', 'stage05_supply_subjects_and_families', 'stage05_typing_carriers', 'stage05_typing_conversions', 'stage05_typing_domains', 'stage05_typing_families', 'stage05_typing_generics', 'stage05_typing_laws', 'stage05_typing_quotients', 'stage05_typing_types', 'stage05_typing_values_and_order',),
@@ -2240,11 +2256,13 @@ CLI_DEPENDENCIES = {
     'stage06_storage_structure': (),
     'stage06_storage_views': ('compiler_foundation',),
     'stage06_verdict': (),
-    'stage06_verdict_checks': (),
+    'stage06_verdict_checks': ('compiler_checked_output',),
     'stage06_verdict_publication': (),
     'checked_program_to_psi': (
-        'checked_program', 'lowered_program_names', 'psi_artifact_codec', 'psi_artifact_wire',
-        'published_target_program', 'symbol_table', 'typed_trees_type_system_indices',
+        'checked_program', 'lowered_program_names', 'psi_artifact_codec', 'psi_artifact_wire', 'psi_wire_block_wire',
+        'compiler_foundation', 'psi_wire_structural_type_wire', 'psi_wire_structural_field_wire',
+        'psi_wire_storage_operations', 'psi_declaration_encoding', 'syntax_trees_text',
+        'symbol_table', 'typed_trees_type_system_indices',
         'stage07_accepted_production', 'stage07_build_bindings', 'stage07_build_companions',
         'stage07_build_custody', 'stage07_package_callables', 'stage07_package_review',
         'stage07_production_and_build', 'stage07_provider_supply',
@@ -2259,7 +2277,7 @@ CLI_DEPENDENCIES = {
     'stage07_package_callables': (),
     'stage07_package_review': (),
     'stage07_production_and_build': (),
-    'stage07_provider_supply': (),
+    'stage07_provider_supply': ('compiler_checked_output',),
     'stage07_publication_build_companions': (),
     'stage07_publication_package_review': (),
     'stage07_publication_provider_supply': (),
@@ -2371,7 +2389,7 @@ CLI_DEPENDENCIES = {
         'native_driver_component_settlement', 'native_driver_component_suppliers',
         'native_driver_dispatch_and_runtime', 'native_driver_handler_order', 'native_driver_image_and_callables',
         'native_driver_inputs_and_suppliers', 'native_driver_installation_inputs',
-        'native_driver_psi_to_native_facade', 'native_driver_saved_psi_to_native',
+        'native_driver_psi_to_native_facade', 'canonical_native_pipeline',
         'native_encoding_admission', 'native_image_elf',
         'psi_artifact_codec',
         'selected_aegraph_dp_extract', 'selected_instruction_operations',
@@ -2451,6 +2469,7 @@ CLI_DEPENDENCIES = {
     'package_manager_git_snapshot_and_member_materialization': (),
     'package_manager_git_tree_objects': (),
     'package_manager_git_workspace_session_and_declarations': (),
+    'package_manager_local_capture_policy_and_identity': ('wire',),
     'package_manager_local_recovery_and_staging': (),
     'package_manager_local_snapshot_publication': (),
     'package_manager_local_tree_capture_and_observation': (),
@@ -2503,7 +2522,7 @@ CLI_DEPENDENCIES = {
     'package_manager_workspace_acquisition_and_transaction': (),
     'package_manager_workspace_path_and_acceptance': (),
     'compiler_facade': (
-        'backend_target', 'build_inputs', 'compiler_build_manifest_planner', 'native_driver_saved_psi_to_native',
+        'backend_target', 'build_inputs', 'compiler_build_manifest_planner', 'canonical_native_pipeline',
         'psi_artifact_codec', 'psi_artifact_wire', 'psi_publication_records', 'wire',
     ),
     'omega_arena': ('wire',),
@@ -2649,9 +2668,10 @@ CLI_DEPENDENCIES = {
         'native_driver_installation_inputs',
     ),
     'canonical_native_pipeline': (
+        'aggregate_array_and_zeroed_inputs', 'local_slot_forwarding',
         'allocate_native_pipeline', 'backend_target', 'bound_framed_machine', 'emit_native_pipeline',
         'native_abstract_operations', 'native_front_half_pipeline', 'native_selected_instructions',
-        'native_stage03_frame_protocol', 'psi_artifact_codec', 'psi_artifact_wire',
+        'native_stage03_frame_protocol', 'psi_artifact_codec', 'psi_artifact_wire', 'psi_wire_block_wire',
     ),
     'allocate_native_pipeline': (
         'bound_framed_machine', 'native_selected_instructions', 'native_stage03_frame_layout',
@@ -2659,6 +2679,7 @@ CLI_DEPENDENCIES = {
         'home_assignment', 'selected_analyses_dataflow',
     ),
     'emit_native_pipeline': (
+        'backend_target_x86_64', 'encoding_and_layout_x86_peephole',
         'backend_isa_aarch64', 'backend_isa_x86_64', 'backend_target', 'bound_framed_machine', 'image_macho',
         'image_pe', 'native_image_elf', 'native_selected_instructions',
         'selected_instruction_operations',
@@ -2694,8 +2715,8 @@ CLI_DEPENDENCIES = {
     'psi_artifact_codec': ('psi_wire_block_wire', 'psi_wire_machine_wire', 'psi_wire_storage_operations', 'psi_wire_structural_field_wire', 'psi_wire_structural_place_wire', 'psi_wire_structural_type_wire', 'psi_wire_terminator_wire',
         'omega_record_storage', 'omega_source_text', 'psi_application_identity', 'compiler_foundation',
         'psi_artifact_wire', 'psi_callable_encoding', 'psi_declaration_encoding',
-        'psi_effect_contracts', 'psi_publication_records', 'wire',
-        'psi_wire_service_schema_wire',
+        'psi_effect_contracts', 'psi_publication_records', 'psi_semantics_proof_bearing_scalar', 'wire',
+        'psi_wire_service_schema_wire', 'psi_wire_value_foundations',
     ),
     'psi_artifact_wire': ('psi_wire_block_wire', 'psi_wire_call_operations', 'psi_wire_external_provider_wire', 'psi_wire_machine_wire', 'psi_wire_service_schema_wire', 'psi_wire_storage_operations', 'psi_wire_structural_field_wire', 'psi_wire_structural_place_wire', 'psi_wire_structural_result_wire', 'psi_wire_structural_type_foundations', 'psi_wire_structural_type_wire', 'psi_wire_terminator_wire',
         'control_graph', 'psi_callable_encoding', 'psi_declaration_encoding',
@@ -2825,9 +2846,12 @@ CLI_DEPENDENCIES = {
     'scalar_immediates': ('backend_target', 'wire',),
     'selected_address_cse': (),
     'selected_address_fold_and_state': (),
-    'selected_aegraph_bridge': ('compiler_foundation', 'wire',),
+    'selected_aegraph_bridge': (
+        'compiler_foundation', 'psi_interfaces_boundary_machines', 'psi_machine_operations',
+        'psi_machines_core', 'wire',
+    ),
     'selected_aegraph_dp_extract': ('compiler_foundation', 'wire',),
-    'selected_aegraph_egraph': (),
+    'selected_aegraph_egraph': ('compiler_checked_output',),
     'selected_aegraph_rewrites': (),
     'selected_ccmp': (),
     'selected_constant_condition_rewrites': (),
@@ -2908,7 +2932,7 @@ CLI_DEPENDENCIES = {
     'boolean_branch_fusion': (),
     'boolean_value_and_conversion': (),
     'byte_concat_and_owner_inputs': (),
-    'bytes_view_homes_and_extent': (),
+    'bytes_view_homes_and_extent': ('legalized_operations',),
     'call_abi_input_site_and_owned': (),
     'call_marshaling_and_dispatch': (),
     'control_flow_and_terminators': (),
@@ -2983,26 +3007,6 @@ CLI_DEPENDENCIES = {
     'text_placement_validation': (),
     'typed_trees_const_eval_and_canonical': (),
 }
-CONSTRUCTION_PACKAGES = (
-    ('omega_construction', 'source/application/construction', 0),
-    ('wire', 'source/foundation/wire', 0),
-    ('system', 'source/library/system', 2),
-    ('omega_language_core', 'source/library/core', 1),
-)
-CONSTRUCTION_DEPENDENCIES = 'tests/bootstrap/independent/construction.dependencies'
-
-
-def construction_aliases(snapshot, revision):
-    # Read the explicit adapter inputs from the same revision as the sources.
-    # Deployments before this list existed registered wire and system.
-    contents = deployment_origins.snapshot_file(snapshot, revision, CONSTRUCTION_DEPENDENCIES)
-    if contents is None:
-        return ('wire', 'system')
-    aliases = tuple(contents.decode('ascii').splitlines())
-    allowed = {name for name, _, _ in CONSTRUCTION_PACKAGES[1:-1]}
-    if len(set(aliases)) != len(aliases) or not set(aliases) <= allowed:
-        raise ValueError('unknown or duplicate construction dependency')
-    return aliases
 
 
 def hosted_graph(snapshot, revision):
@@ -3029,14 +3033,8 @@ def hosted_graph(snapshot, revision):
     return graph['CLI_PACKAGES'], graph['CLI_DEPENDENCIES']
 
 
-def package_graph(product_cli, *, snapshot=ROOT, revision=None):
-    if product_cli:
-        packages, dependencies = hosted_graph(snapshot, revision)
-    else:
-        aliases = construction_aliases(snapshot, revision)
-        packages = [row for row in CONSTRUCTION_PACKAGES
-                    if row[0] in ('omega_construction', 'omega_language_core', *aliases)]
-        dependencies = {'omega_construction': aliases}
+def package_graph(*, snapshot=ROOT, revision=None):
+    packages, dependencies = hosted_graph(snapshot, revision)
     ordinals = {name: i for i, (name, _, _) in enumerate(packages)}
     edges = [(ordinals[owner], ordinals[alias], alias)
              for owner, aliases in dependencies.items() for alias in aliases]
@@ -3146,11 +3144,11 @@ def committed_sources(snapshot, revision, package, imports=()):
             yield path, read(oid)
 
 
-def compiler_input(with_build_sources=False, *, product_cli=False, revision=None, snapshot=ROOT):
+def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT):
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
-    package_specs, dependency_edges = package_graph(product_cli, snapshot=snapshot, revision=revision)
-    imports = deployment_origins.hosted_imports(snapshot, revision) if product_cli else {}
+    package_specs, dependency_edges = package_graph(snapshot=snapshot, revision=revision)
+    imports = deployment_origins.hosted_imports(snapshot, revision)
     if not imports.keys() <= {root.encode('ascii') for _, root, _ in package_specs}:
         raise ValueError('explicit hosted import belongs to an absent package')
     entry = package_specs[0][1] + '/main.omg'
@@ -3163,7 +3161,7 @@ def compiler_input(with_build_sources=False, *, product_cli=False, revision=None
         files = (working_sources(snapshot, root, extra) if revision is None else
                  committed_sources(snapshot, revision, root, extra))
         build_inputs = {PurePosixPath('build.omg')}
-        if product_cli and package == 0:
+        if package == 0:
             # The outer Build selects this authored interpreted Build entry.
             build_inputs.add(PurePosixPath('product.omg'))
         if role == 1:
@@ -3263,37 +3261,22 @@ def construction_observation(observation, wire, manifest):
     return tape, outcome
 
 
-def stamp_constructor(tape, executable):
-    # The bootstrap helper verifies the seed for this host before stamping.
-    subprocess.run(['sh', '-eu', '-c', '''
-        OMEGA_REPO_ROOT=$1
-        . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-        . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
-        stamp_seed "$2" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$3"
-    ''', 'stamp-constructor', str(ROOT), str(tape), str(executable)], check=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, default=ROOT / 'build/omega-construction/input.bin')
     parser.add_argument('--with-build-sources', action='store_true',
                         help='include package-owned Build sources and entry selections in a closed-set v2 input')
-    parser.add_argument('--product-cli', action='store_true',
-                        help='capture the hosted CLI instead of the Alpha construction entry')
-    producers = parser.add_mutually_exclusive_group()
-    producers.add_argument('--compiler', type=Path, help='executable Omega constructor that writes raw tape')
-    producers.add_argument('--epsilon-compiler', type=Path,
-                           help='compiled Epsilon constructor that writes a framed guest outcome')
-    producers.add_argument('--compiler-tape', type=Path, help='Omega constructor tape to run on the Alpha seed')
+    parser.add_argument('--epsilon-compiler', type=Path,
+                        help='compiled Epsilon bootstrap compiler that writes a framed guest outcome')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/omega-construction/omega.tape')
     args = parser.parse_args()
-    producer = args.compiler or args.epsilon_compiler or args.compiler_tape
+    producer = args.epsilon_compiler
     if producer is not None:
         paths = [args.input, args.input.with_suffix('.json'), args.input.with_suffix('.result.json'),
                  producer, args.output]
         if len({path.resolve() for path in paths}) != len(paths):
             parser.error('the constructor, input, manifests and output need distinct paths')
-    wire, manifest = compiler_input(with_build_sources=args.with_build_sources, product_cli=args.product_cli)
+    wire, manifest = compiler_input(with_build_sources=args.with_build_sources)
     args.input.parent.mkdir(parents=True, exist_ok=True)
     args.input.write_bytes(wire)
     manifest_path = args.input.with_suffix('.json')
@@ -3306,25 +3289,14 @@ def main():
     compiler_sha = digest(compiler.read_bytes())
     args.output.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    with tempfile.TemporaryDirectory() as temp:
-        runner = compiler
-        if args.compiler_tape:
-            runner = Path(temp) / 'constructor'
-            stamp_constructor(compiler, runner)
-        runner_sha = digest(runner.read_bytes()) if args.compiler_tape else compiler_sha
-        result = subprocess.run([str(runner)], input=wire, capture_output=True, check=False)
-    if args.epsilon_compiler:
-        producer_kind = 'epsilon-executable'
-        tape, outcome = construction_observation(result.stdout, wire, manifest)
-    else:
-        producer_kind = 'alpha-tape' if args.compiler_tape else 'executable'
-        tape, outcome = result.stdout, {}
-    current, _ = compiler_input(with_build_sources=args.with_build_sources, product_cli=args.product_cli)
+    result = subprocess.run([str(compiler)], input=wire, capture_output=True, check=False)
+    tape, outcome = construction_observation(result.stdout, wire, manifest)
+    current, _ = compiler_input(with_build_sources=args.with_build_sources)
     unchanged = current == wire and digest(compiler.read_bytes()) == compiler_sha
     accepted = result.returncode == 0 and bool(tape) and unchanged
-    receipt = {'compiler': str(compiler), 'compiler_kind': producer_kind, 'compiler_sha256': compiler_sha,
+    receipt = {'compiler': str(compiler), 'compiler_kind': 'epsilon-executable', 'compiler_sha256': compiler_sha,
                'input_sha256': manifest['input_sha256'], 'elapsed_seconds': time.monotonic() - started,
-               'runner_sha256': runner_sha, 'exit': result.returncode, 'stdout_bytes': len(result.stdout),
+               'runner_sha256': compiler_sha, 'exit': result.returncode, 'stdout_bytes': len(result.stdout),
                'stdout_sha256': digest(result.stdout), 'stderr': result.stderr.decode(errors='replace'),
                'inputs_unchanged': unchanged, 'published': accepted, **outcome}
     if accepted:

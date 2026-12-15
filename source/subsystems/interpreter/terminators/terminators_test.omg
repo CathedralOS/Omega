@@ -400,3 +400,63 @@ machine test_cleanup_delta_homes_frontier_and_commit()
     delta_count = readd.new_delta_count;
     assert_true(|cd|::frontier_contains(@base_entries[..], 3u64, @delta[..], delta_count, 30u64));
 }
+
+machine test_process_exit_grant_admission_binding()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+{
+    let grant_ok: |td|::ExternalCompletionGrant = |td|::ExternalCompletionGrant {
+        active: true,
+        boundary_id: 77u64,
+        program_semantic_hash: 0xABCDEF1234567890u64,
+        has_process_domain: true,
+        process_domain_id: 42u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+    };
+    let grant_other_program: |td|::ExternalCompletionGrant = |td|::ExternalCompletionGrant {
+        active: true,
+        boundary_id: 88u64,
+        program_semantic_hash: 0x1111111111111111u64,
+        has_process_domain: true,
+        process_domain_id: 42u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+    };
+    let grant_other_domain: |td|::ExternalCompletionGrant = |td|::ExternalCompletionGrant {
+        active: true,
+        boundary_id: 99u64,
+        program_semantic_hash: 0xABCDEF1234567890u64,
+        has_process_domain: true,
+        process_domain_id: 999u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+    };
+    let grants: [|td|::ExternalCompletionGrant; 3] = [grant_ok, grant_other_program, grant_other_domain];
+
+    let demand_ok: |td|::ExternalCompletionDemand = |td|::ExternalCompletionDemand {
+        boundary_id: 77u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+    };
+    let demand_wrong_prog: |td|::ExternalCompletionDemand = |td|::ExternalCompletionDemand {
+        boundary_id: 88u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+    };
+    let demand_wrong_domain: |td|::ExternalCompletionDemand = |td|::ExternalCompletionDemand {
+        boundary_id: 99u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+    };
+    let demand_wrong_kind: |td|::ExternalCompletionDemand = |td|::ExternalCompletionDemand { boundary_id: 77u64, completion_kind: 2u8 };
+
+    // Exact program + live domain + public requirement + completion kind admits.
+    assert_true(|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_ok));
+    assert_true(|td|::process_exit_dispatch_ready(false, true, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
+
+    // Slot presence alone must never admit another program, another/absent domain, wrong kind, bound callee, or missing exit requirement.
+    assert_true(!|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_prog));
+    assert_true(!|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_domain));
+    assert_true(!|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, false, 42u64, demand_ok));
+    assert_true(!|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_kind));
+    assert_true(!|td|::process_exit_dispatch_ready(true, true, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
+    assert_true(!|td|::process_exit_dispatch_ready(false, false, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
+
+    let demands: [|td|::ExternalCompletionDemand; 3] = [demand_ok, demand_wrong_prog, demand_wrong_domain];
+    assert_true(|td|::count_unmet_external_demands(@demands[..], @grants[..], 0xABCDEF1234567890u64, true, 42u64) == 2u64);
+}

@@ -1,8 +1,11 @@
 //! Reconstruct maximal spans from the admission roster before considering
 //! costs. Never infer the population from the number of price observations.
 mod bindings;
+mod image;
 mod origins;
 mod outputs;
+mod paired;
+pub(super) use paired::InputPair;
 mod retained;
 mod sealed;
 mod visits;
@@ -249,6 +252,16 @@ fn instructions(sites: &str) -> impl Iterator<Item = (u8, impl Iterator<Item = u
 }
 
 impl Coverage {
+    pub(super) fn require_image(&mut self, path: std::path::PathBuf) {
+        self.require_sealed_invocations();
+        if self.calls.is_none() {
+            self.require_call_rosters();
+        }
+        if self.outputs.is_none() {
+            self.require_final_operands();
+        }
+        self.outputs.as_mut().unwrap().image = Some((path, Vec::new()));
+    }
     pub(super) fn require_retained_calls(&mut self) {
         self.require_sealed_invocations();
         self.require_call_rosters();
@@ -352,10 +365,18 @@ impl Coverage {
     // Keep the cost problem even for a rejected expression. The aggregate
     // verifier must report and fail every such verdict after the census.
     pub(super) fn audit<'line>(&mut self, line: &'line str) -> Option<Audit<'line>> {
-        if ["DAGEXEC", "DAGSEALED", "DAGREACH", "DAGINVOKE"]
+        if ["DAGEXEC", "DAGSEALED", "DAGREACH", "DAGINVOKE", "DAGBODY"]
             .iter()
             .any(|tag| line.starts_with(tag))
         {
+            if line.starts_with("DAGEXEC")
+                && self
+                    .outputs
+                    .as_ref()
+                    .is_some_and(|outputs| outputs.image.is_some())
+            {
+                assert!(line.ends_with("NativeTarget { architecture: X86_64, object_format: MachO, pointer_size: 8, pointer_alignment: 8 }"),"wrong image target");
+            }
             self.sealed.record(line);
             return None;
         }
@@ -465,6 +486,13 @@ impl Coverage {
                 }
                 Err(Failure::Invalid(reason)) => Err(format!("{span:?} {reason}: {observation}")),
             };
+            if indexed.is_some()
+                && region.starts_with("keep ")
+                && witness.ends_with("!=")
+                && matches!(verdict, Ok(Evidence::Scalar([1, 1, 0, 0])))
+            {
+                self.pending[index].record_kept_decrement(&span);
+            }
             if self.audit_entries && matches!(verdict, Ok(Evidence::Conditional)) {
                 let (_, visit) = self
                     .passes
@@ -553,10 +581,12 @@ impl Coverage {
                 .iter_mut()
                 .find(|plan| plan.serial == serial && plan.owner == serial)
                 .expect("missing argument owner");
+            let mut arguments = bindings::arguments::Arguments::parse(table);
+            if self.audit_entries && self.outputs.is_some() && TARGETS[plan.target] == "X86_64" {
+                arguments.bind_groups(serial, &self.source, &self.sealed);
+            }
             assert!(
-                plan.arguments
-                    .replace(bindings::arguments::Arguments::parse(table))
-                    .is_none(),
+                plan.arguments.replace(arguments).is_none(),
                 "duplicate argument census"
             );
         } else if let Some(row) = line.strip_prefix("DAGFUNC1 ") {
@@ -608,7 +638,8 @@ impl Coverage {
                     .as_ref()
                     .filter(|outputs| {
                         TARGETS[architecture] == "X86_64"
-                            && outputs.incoming.required(plan.owner, machine)
+                            && (outputs.incoming.required(plan.owner, machine)
+                                || operands.contains("Local(Inlined{"))
                     })
                     .map(|_| plan.owner)
             });
@@ -707,6 +738,13 @@ impl Coverage {
             let output = &pair[1];
             assert_eq!(input.serial, input.owner);
             if let Some(arguments) = &input.arguments {
+                arguments.check_groups(|machine| {
+                    self.functions
+                        .binary_search_by_key(&(output.serial, machine), |row| {
+                            (row.serial, row.machine)
+                        })
+                        .is_ok()
+                });
                 arguments.report(input.serial);
             } else {
                 assert!(
@@ -814,7 +852,6 @@ impl Coverage {
                 .borrows
                 .check(&self.source, &self.sealed, &outputs.incoming);
         }
-        std::mem::take(&mut self.sealed).finish();
         if self.audit_entries {
             eprintln!(
                 "DAG Psi entry ranges conditional={} supported={} unresolved={}",
@@ -831,8 +868,29 @@ impl Coverage {
             }
         }
         if let Some(origins) = self.origins.take() {
-            origins.finish(&self.plans, &self.functions, &self.passes);
+            origins.finish(
+                &self.plans,
+                &self.functions,
+                &self.passes,
+                &self.sealed,
+                &self.source,
+                self.outputs.as_mut(),
+            );
         }
+        if let Some((path, quotes)) = self
+            .outputs
+            .as_mut()
+            .and_then(|outputs| outputs.image.take())
+        {
+            assert_eq!(self.plans.len(), 2, "expected one compilation");
+            let module = &self.source.decode().0;
+            let literals = quotes
+                .iter()
+                .map(|quote| quote.literal(module))
+                .collect::<Vec<_>>();
+            image::check(&std::fs::read(path).unwrap(), &literals);
+        }
+        std::mem::take(&mut self.sealed).finish();
         let final_gaps = self
             .outputs
             .take()

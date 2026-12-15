@@ -33,6 +33,7 @@ impl SymbolTable {
             binding_source_index: _,
             module_path_index: _,
             module_scope_index: _,
+            namespace_indexes_current: _,
         } = self;
         if symbols.len() < base.symbols.len()
             || names.len() < base.names.len()
@@ -189,6 +190,7 @@ impl SymbolTable {
     ) -> HandleSpan<Symbol> {
         let appended = self.append_children_raw(parent, children);
         if parent == self.root && !appended.is_empty() {
+            self.namespace_indexes_current = false;
             self.record_root_children(appended);
         }
         appended
@@ -197,6 +199,11 @@ impl SymbolTable {
     #[inline]
     pub fn get(&self, symbol: SymbolHandle) -> &Symbol {
         self.symbols.get(symbol)
+    }
+
+    #[inline]
+    pub fn try_get(&self, symbol: SymbolHandle) -> Option<&Symbol> {
+        self.symbols.nodes().try_get(symbol)
     }
 
     /*
@@ -262,6 +269,7 @@ impl SymbolTable {
     }
 
     pub fn replace_sources(&mut self, sources: Arc<SourceMap>) {
+        self.namespace_indexes_current = false;
         self.sources = Some(sources);
     }
 
@@ -274,6 +282,11 @@ impl SymbolTable {
         sources: Option<Arc<SourceMap>>,
         additional_source_scoped_top_level_bindings: Vec<SourceScopedTopLevelBinding>,
     ) -> SymbolTableExtension {
+        self.namespace_indexes_current &= match (&self.sources, &sources) {
+            (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
+            (None, None) => true,
+            _ => false,
+        };
         self.sources = sources;
         // A resolution pass that re-supplies its loader roster after an
         // earlier pass already bound it must not add a second copy: two equal
@@ -352,6 +365,9 @@ impl SymbolTable {
                 "source activation changed retained source coordinates",
             ));
         }
+        // Retained source storage preserves the bytes used by indexed names.
+        // A first attachment has no previous storage to compare.
+        self.namespace_indexes_current &= self.sources.is_some();
         let mut inherited = vec![false; self.symbols.len() + 1];
         for (handle, _) in self.symbols.nodes().iter() {
             inherited[handle.arena_index() as usize] = self.symbol_source_is_selected(handle)
@@ -371,6 +387,7 @@ impl SymbolTable {
                         && !previous.source_is_selected(source)
                 })
         {
+            self.namespace_indexes_current = false;
             for (position, module) in Arc::make_mut(&mut self.source_module_index)
                 .iter_mut()
                 .enumerate()

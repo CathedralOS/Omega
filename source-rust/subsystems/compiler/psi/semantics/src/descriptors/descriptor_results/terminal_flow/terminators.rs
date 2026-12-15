@@ -700,15 +700,16 @@ impl FlowAdapter<'_> {
             ) {
                 *self.failure_detail =
                     Some("descriptor normal exit has no complete borrowed parameter slots");
-                let inventory = self.slot_kind.inventory_indexed(
+                let inventory = self.slot_kind.handback_inventory(
                     self.zeroed_cases.types(),
                     parameter.place,
                     parameter.structural_type,
+                    parameter.access,
                 )?;
                 step.inputs
                     .extend(inventory.slots.into_iter().map(|input| (Some(input), None)));
                 for contents in inventory.unknown_contents {
-                    if contents.kind != super::super::UnknownContentsKind::Value {
+                    if contents.kind == super::super::UnknownContentsKind::Referent {
                         return None;
                     }
                     let mut carrier = contents.location;

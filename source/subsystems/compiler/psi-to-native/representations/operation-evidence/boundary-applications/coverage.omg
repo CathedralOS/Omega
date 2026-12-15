@@ -290,15 +290,17 @@ public machine coverage_identity(
 }
 
 machine span_valid_pool(
-    span: |oa|::TextSpan
+    span: |oa|::TextSpan,
+    pool_len: u64
 ) -> bool {
     let s: u64 = span.start as u64;
     let l: u64 = span.len as u64;
-    s <= COV_MAX_POOL && l <= COV_MAX_POOL - s
+    pool_len <= COV_MAX_POOL && s <= pool_len && l <= pool_len - s
 }
 
 machine args_valid(
     demands: @TerminalBoundaryApplicationDemands,
+    pool_len: u64,
     base: u64,
     len: u64,
     i: u64
@@ -312,10 +314,10 @@ machine args_valid(
             let arg: BoundaryApplicationArgument = demands.args[base + i];
             let ok: bool = match arg.kind == ARG_TYPE {
                 true -> true,
-                _ -> arg.kind == ARG_CONST && span_valid_pool(arg.value_type) && span_valid_pool(arg.value_encoding)
+                _ -> arg.kind == ARG_CONST && span_valid_pool(arg.value_type, pool_len) && span_valid_pool(arg.value_encoding, pool_len)
             };
             match ok {
-                true -> args_valid(demands, base, len, i + 1u64),
+                true -> args_valid(demands, pool_len, base, len, i + 1u64),
                 _ -> false
             }
         }
@@ -330,28 +332,42 @@ machine coverage_rows_valid(
     requires i <= n && n <= COV_MAX_DEMANDS
     terminates by n - i
 {
-    transition i < n {
-        false -> true,
-        true -> {
-            let demand: TerminalBoundaryApplicationDemand = cov.demands.rows[i];
-            let r: |real|::BoundaryApplicationRealization = cov.realizations.rows[i].realization;
-            let demand_ok: bool = span_valid_pool(demand.overload) && match demand.application_kind == APP_EMPTY {
-                true -> true,
-                _ -> {
-                    let a_start: u64 = demand.args_start as u64;
-                    let a_len: u64 = demand.args_len as u64;
-                    demand.application_kind == APP_EXACT && a_start <= COV_MAX_ARGS && a_len <= COV_MAX_ARGS - a_start && args_valid(
-                        @cov.demands,
-                        a_start,
-                        a_len,
-                        0u64
-                    )
+    let pool_len: u64 = cov.demands.pool_len;
+    let arg_count: u64 = cov.demands.arg_count;
+    match pool_len <= COV_MAX_POOL && arg_count <= COV_MAX_ARGS {
+        false -> false,
+        true -> walk(cov, n, pool_len, arg_count, i)
+    }
+
+    machine walk(
+        cov: @TerminalBoundaryApplicationCoverage,
+        n: u64,
+        pool_len: u64,
+        arg_count: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= n && n <= COV_MAX_DEMANDS && pool_len <= COV_MAX_POOL && arg_count <= COV_MAX_ARGS
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> true,
+            true -> {
+                let demand: TerminalBoundaryApplicationDemand = cov.demands.rows[idx];
+                let op_ok: bool = demand.terminal_operation == cov.demands.ops[idx];
+                let demand_ok: bool = op_ok && span_valid_pool(demand.overload, pool_len) && match demand.application_kind == APP_EMPTY {
+                    true -> true,
+                    _ -> {
+                        let a_start: u64 = demand.args_start as u64;
+                        let a_len: u64 = demand.args_len as u64;
+                        demand.application_kind == APP_EXACT && a_start <= arg_count && a_len <= arg_count - a_start && a_start <= COV_MAX_ARGS
+                            && a_len <= COV_MAX_ARGS - a_start && args_valid(@cov.demands, pool_len, a_start, a_len, 0u64)
+                    }
+                };
+                let real_ok: bool = |real|::companion_is_valid(@cov.realizations.rows[idx]);
+                match demand_ok && real_ok {
+                    true -> walk(cov, n, pool_len, arg_count, idx + 1u64),
+                    _ -> false
                 }
-            };
-            let real_ok: bool = r.role <= 3u8 && (r.role != 2u8 || (r.intrinsic_len as u64) <= |real|::INTRINSIC_MAX_BYTES);
-            match demand_ok && real_ok {
-                true -> coverage_rows_valid(cov, n, i + 1u64),
-                _ -> false
             }
         }
     }

@@ -1,0 +1,429 @@
+// Functional tests for `pm_project_services_and_command_state`.
+
+use project_services_and_command_state.omg as ps;
+
+public data Bufs {
+    reqs: [|ps|::RequestEntry; 4];
+    completed: [|ps|::CompletedDependencyEntry; 4];
+    slots: [|ps|::StoredHandoffSlot; 2];
+    frame: [u64; 6];
+    trans_keys: [u64; 3];
+    aliases: [u64; 3];
+    profiles: [u64; 2];
+    requested: [u64; 3];
+    accepted: [u64; 3];
+    out_targets: [u64; 6];
+    rev_ids: [u64; 3];
+    rev_targets: [u64; 3];
+    alias_scratch: [u64; 4];
+    aliases4: [u64; 4];
+    large_frame: [u64; 10];
+    large_trans: [u64; 6];
+    seen_scratch: [u64; 12];
+    hashed_frame: [u64; 10];
+    hash_buckets: [u64; 32];
+}
+
+public trait ProjectServicesAndCommandStateTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_services_requests_handoffs_and_frames(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectServicesAndCommandStateTests::run
+    crashes? Trap
+{
+    // Ascending append fast path: (Product, 0), (Product, 1), (Build, 0)
+    let c1: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        0,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 0, settled_idx: 10 }
+    );
+    require_true(c1.ok);
+    let c2: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c1.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 11 }
+    );
+    require_true(c2.ok);
+    let c3: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c2.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_BUILD, ordinal: 0, settled_idx: 20 }
+    );
+    require_true(c3.ok && c3.count == 3);
+
+    // Out-of-order replacement of (Product, 1) -> settled_idx 99 and out-of-order insert of (Product, 2)
+    let c4: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c3.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 99 }
+    );
+    require_true(c4.ok && c4.count == 3);
+    let c5: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c4.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 2, settled_idx: 12 }
+    );
+    require_true(c5.ok && c5.count == 4);
+
+    // Negative twins: inserting a 5th distinct request into 4-slot buffer fails closed (both append and sorted insert), while overwriting succeeds.
+    let c_ov_append: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c5.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_BUILD, ordinal: 9, settled_idx: 50 }
+    );
+    require_true(!c_ov_append.ok && c_ov_append.count == 4);
+    let c_ov_shift: |ps|::UpsertCountResult = |ps|::upsert_prepared_request(
+        @mutable bufs.reqs[..],
+        c5.count,
+        |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 3, settled_idx: 51 }
+    );
+    require_true(!c_ov_shift.ok && c_ov_shift.count == 4);
+
+    let lk: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5.count, |ps|::PURPOSE_PRODUCT, 1);
+    require_true(lk.found && lk.value == 99);
+    let lk_ins: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5.count, |ps|::PURPOSE_PRODUCT, 2);
+    require_true(lk_ins.found && lk_ins.value == 12);
+    let miss: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5.count, |ps|::PURPOSE_BUILD, 5);
+    require_true(!miss.found);
+
+    // Completed dependency sorted index: ascending append, out-of-order insert, in-place overwrite
+    let d1: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
+        @mutable bufs.completed[..],
+        0,
+        |ps|::CompletedDependencyEntry {
+            package_id: 10,
+            purpose: |ps|::PURPOSE_PRODUCT,
+            target: 1,
+            completed_index: 0
+        }
+    );
+    require_true(d1.ok);
+    let d2: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
+        @mutable bufs.completed[..],
+        d1.count,
+        |ps|::CompletedDependencyEntry {
+            package_id: 20,
+            purpose: |ps|::PURPOSE_BUILD,
+            target: 1,
+            completed_index: 1
+        }
+    );
+    require_true(d2.ok);
+    let d3: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
+        @mutable bufs.completed[..],
+        d2.count,
+        |ps|::CompletedDependencyEntry {
+            package_id: 10,
+            purpose: |ps|::PURPOSE_BUILD,
+            target: 2,
+            completed_index: 2
+        }
+    );
+    require_true(d3.ok);
+    let d4: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
+        @mutable bufs.completed[..],
+        d3.count,
+        |ps|::CompletedDependencyEntry {
+            package_id: 10,
+            purpose: |ps|::PURPOSE_PRODUCT,
+            target: 1,
+            completed_index: 7
+        }
+    );
+    require_true(d4.ok && d4.count == 3);
+    // Negative twin: recording a new completed dependency into a full slice fails closed.
+    let d_ov: |ps|::UpsertCountResult = |ps|::record_completed_dependency(
+        @mutable bufs.completed[0..3],
+        3,
+        |ps|::CompletedDependencyEntry {
+            package_id: 99,
+            purpose: |ps|::PURPOSE_PRODUCT,
+            target: 1,
+            completed_index: 8
+        }
+    );
+    require_true(!d_ov.ok && d_ov.count == 3);
+    let hit_overwritten: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4.count, 10, |ps|::PURPOSE_PRODUCT, 1);
+    require_true(hit_overwritten.found && hit_overwritten.value == 7);
+    let hit_inserted: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4.count, 10, |ps|::PURPOSE_BUILD, 2);
+    require_true(hit_inserted.found && hit_inserted.value == 2);
+    let hit_tail: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4.count, 20, |ps|::PURPOSE_BUILD, 1);
+    require_true(hit_tail.found && hit_tail.value == 1);
+    let completed_miss: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4.count, 10, |ps|::PURPOSE_PRODUCT, 2);
+    require_true(!completed_miss.found);
+
+    // Stored handoff slot prefilter, digest matching, and bundled reopen decisions
+    bufs.slots[0] = |ps|::StoredHandoffSlot { purpose: |ps|::PURPOSE_PRODUCT, target: 1, digest: 111 };
+    bufs.slots[1] = |ps|::StoredHandoffSlot { purpose: |ps|::PURPOSE_BUILD, target: 1, digest: 222 };
+    require_true(|ps|::has_stored_handoff_slot(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 1));
+    require_true(!|ps|::has_stored_handoff_slot(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 2));
+
+    // Product-only bundled record requested for Build-scope activation triggers NeedsLiveBuild.
+    let product_only_reopen: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[0..1], |ps|::PURPOSE_BUILD, 1, 222, false, 4);
+    require_true(product_only_reopen.action == |ps|::HANDOFF_NEEDS_LIVE_BUILD && product_only_reopen.slot_or_settled_index == 4);
+
+    // Matching (purpose, target, digest) reuses the exact stored slot.
+    let build_hit: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[..], |ps|::PURPOSE_BUILD, 1, 222, false, 4);
+    require_true(build_hit.action == |ps|::HANDOFF_USE_STORED && build_hit.slot_or_settled_index == 1);
+
+    // Digest mismatch on non-live record requests reopen; on live record reuses already-computed inputs.
+    let mismatch_non_live: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[..], |ps|::PURPOSE_BUILD, 1, 999, false, 4);
+    require_true(mismatch_non_live.action == |ps|::HANDOFF_NEEDS_LIVE_BUILD && mismatch_non_live.slot_or_settled_index == 4);
+    let mismatch_live: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[..], |ps|::PURPOSE_BUILD, 1, 999, true, 4);
+    require_true(mismatch_live.action == |ps|::HANDOFF_BUILD_FROM_COMPUTED_INPUTS && mismatch_live.slot_or_settled_index == 4);
+
+    // Missing slot on live record builds fresh.
+    let fresh_live: |ps|::HandoffDecision = |ps|::decide_library_handoff_action(@bufs.slots[..], |ps|::PURPOSE_BUILD, 2, 222, true, 4);
+    require_true(fresh_live.action == |ps|::HANDOFF_BUILD_LIVE_FRESH && fresh_live.slot_or_settled_index == 4);
+
+    // Child dependency handoff: keep_supplier bypasses stored slot and demands a live Build.
+    let child_keep_non_live: |ps|::HandoffDecision = |ps|::decide_dependency_child_handoff_action(
+        @bufs.slots[..],
+        |ps|::PURPOSE_PRODUCT,
+        1,
+        111,
+        true,
+        false,
+        7
+    );
+    require_true(child_keep_non_live.action == |ps|::HANDOFF_NEEDS_LIVE_BUILD && child_keep_non_live.slot_or_settled_index == 7);
+    let child_keep_live: |ps|::HandoffDecision = |ps|::decide_dependency_child_handoff_action(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 1, 111, true, true, 7);
+    require_true(child_keep_live.action == |ps|::HANDOFF_BUILD_LIVE_FRESH && child_keep_live.slot_or_settled_index == 7);
+    let child_stored_hit: |ps|::HandoffDecision = |ps|::decide_dependency_child_handoff_action(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 1, 111, false, false, 7);
+    require_true(child_stored_hit.action == |ps|::HANDOFF_USE_STORED && child_stored_hit.slot_or_settled_index == 0);
+
+    bufs.profiles[0] = 1;
+    bufs.profiles[1] = 2;
+    require_true(|ps|::settled_needs_live_hydration(false, @bufs.profiles[..], @bufs.slots[..]));
+    require_true(!|ps|::settled_needs_live_hydration(false, @bufs.profiles[0..1], @bufs.slots[..]));
+    require_true(!|ps|::settled_needs_live_hydration(true, @bufs.profiles[..], @bufs.slots[..]));
+    require_true(|ps|::needs_all_settled_live(false, false, false, true));
+    require_true(!|ps|::needs_all_settled_live(false, false, false, false));
+    require_true(|ps|::can_run_rechecks_alongside(true, true, true, true));
+    require_true(!|ps|::can_run_rechecks_alongside(true, true, true, false));
+
+    // Bundled child frame deduplicating union
+    bufs.frame[0] = 100;
+    bufs.trans_keys[0] = 100;
+    bufs.trans_keys[1] = 200;
+    bufs.trans_keys[2] = 300;
+    let flen: u64 = |ps|::merge_bundled_child_frame(@mutable bufs.frame[..], 1, @bufs.trans_keys[..], 400);
+    require_true(flen == 4);
+    require_true(bufs.frame[0] == 100 && bufs.frame[1] == 200 && bufs.frame[2] == 300 && bufs.frame[3] == 400);
+
+    // Unique supplied library aliases: sorted fast path, unsorted unique fallback, and unsorted duplicate
+    bufs.aliases[0] = 1;
+    bufs.aliases[1] = 2;
+    bufs.aliases[2] = 3;
+    require_true(|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+    bufs.aliases[2] = 1;
+    require_true(!|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+    bufs.aliases[0] = 3;
+    bufs.aliases[1] = 1;
+    bufs.aliases[2] = 2;
+    require_true(|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+    bufs.aliases[2] = 3;
+    require_true(!|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+
+    // Flat sorted scratch alias validation: sorted, unsorted unique, adjacent dup, out-of-order dup
+    bufs.aliases4[0] = 10u64;
+    bufs.aliases4[1] = 20u64;
+    bufs.aliases4[2] = 30u64;
+    bufs.aliases4[3] = 40u64;
+    require_true(|ps|::check_unique_supplied_aliases_indexed(@bufs.aliases4[..], @mutable bufs.alias_scratch[..]));
+    bufs.aliases4[0] = 30u64;
+    bufs.aliases4[1] = 10u64;
+    bufs.aliases4[2] = 20u64;
+    bufs.aliases4[3] = 40u64;
+    require_true(|ps|::check_unique_supplied_aliases_indexed(@bufs.aliases4[..], @mutable bufs.alias_scratch[..]));
+    bufs.aliases4[3] = 10u64;
+    require_true(!|ps|::check_unique_supplied_aliases_indexed(@bufs.aliases4[..], @mutable bufs.alias_scratch[..]));
+    bufs.aliases4[0] = 10u64;
+    bufs.aliases4[1] = 30u64;
+    bufs.aliases4[2] = 10u64;
+    bufs.aliases4[3] = 40u64;
+    require_true(!|ps|::check_unique_supplied_aliases_indexed(@bufs.aliases4[..], @mutable bufs.alias_scratch[..]));
+
+    // Large-frame indexed deduplication preserves arrival order and drops duplicate transitive/self keys
+    bufs.large_frame[0] = 9u64;
+    bufs.large_frame[1] = 3u64;
+    bufs.large_frame[2] = 7u64;
+    bufs.large_frame[3] = 1u64;
+    bufs.large_frame[4] = 5u64;
+    bufs.large_trans[0] = 7u64;
+    bufs.large_trans[1] = 2u64;
+    bufs.large_trans[2] = 9u64;
+    bufs.large_trans[3] = 8u64;
+    bufs.large_trans[4] = 2u64;
+    bufs.large_trans[5] = 4u64;
+    let m1: u64 = |ps|::merge_bundled_child_frame_indexed(@mutable bufs.large_frame[..], 5u64, @bufs.large_trans[..], 6u64, @mutable bufs.seen_scratch[..]);
+    require_true(m1 == 9u64 && bufs.large_frame[0] == 9u64 && bufs.large_frame[1] == 3u64 && bufs.large_frame[2] == 7u64 && bufs.large_frame[3] == 1u64
+        && bufs.large_frame[4] == 5u64 && bufs.large_frame[5] == 2u64 && bufs.large_frame[6] == 8u64 && bufs.large_frame[7] == 4u64 && bufs.large_frame[8] == 6u64);
+    let m2: u64 = |ps|::merge_bundled_child_frame_indexed(@mutable bufs.large_frame[..], m1, @bufs.large_trans[0..1], 3u64, @mutable bufs.seen_scratch[..]);
+    require_true(m2 == 9u64);
+
+    // O(1) flat open-addressed hashed deduplication matches arrival order and handles collisions (keys mod 32 colliding at slot 1)
+    bufs.hashed_frame[0] = 9u64;
+    bufs.hashed_frame[1] = 3u64;
+    bufs.hashed_frame[2] = 7u64;
+    bufs.hashed_frame[3] = 1u64;
+    bufs.hashed_frame[4] = 33u64;
+    bufs.large_trans[0] = 7u64;
+    bufs.large_trans[1] = 65u64;
+    bufs.large_trans[2] = 9u64;
+    bufs.large_trans[3] = 33u64;
+    bufs.large_trans[4] = 65u64;
+    bufs.large_trans[5] = 4u64;
+    let h1: u64 = |ps|::merge_bundled_child_frame_hashed(@mutable bufs.hashed_frame[..], 5u64, @bufs.large_trans[..], 97u64, @mutable bufs.hash_buckets[..]);
+    require_true(h1 == 8u64 && bufs.hashed_frame[0] == 9u64 && bufs.hashed_frame[1] == 3u64 && bufs.hashed_frame[2] == 7u64 && bufs.hashed_frame[3] == 1u64
+        && bufs.hashed_frame[4] == 33u64 && bufs.hashed_frame[5] == 65u64 && bufs.hashed_frame[6] == 4u64 && bufs.hashed_frame[7] == 97u64);
+    let h2: u64 = |ps|::merge_bundled_child_frame_hashed(@mutable bufs.hashed_frame[..], h1, @bufs.large_trans[0..2], 33u64, @mutable bufs.hash_buckets[..]);
+    require_true(h2 == 8u64);
+}
+
+machine test_command_admission_targets_and_completion(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectServicesAndCommandStateTests::run
+    crashes? Trap
+{
+    // Command admission guards
+    require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_INSTALL, true, false, false, false, false) == |ps|::ADMIT_ERR_INPUTS_OVERRIDE);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_INSTALL, false, true, false, false, false) == |ps|::ADMIT_ERR_RESUME_TARGETS);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_INSTALL, false, false, true, true, false) == |ps|::ADMIT_RECOVERED_PUBLISHED);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_UPDATE, false, false, true, true, false) == |ps|::ADMIT_ERR_RECOVERED_WRONG_KIND);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_DISCARD_REVIEW, false, false, false, false, false) == |ps|::ADMIT_ERR_DISCARD_NO_REVIEW);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_INSTALL, false, false, false, false, true) == |ps|::ADMIT_ERR_PENDING_PROPOSAL_EXISTS);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_UPDATE, false, false, false, false, false) == |ps|::ADMIT_PROCEED);
+
+    // Target augmentation: requested [30, 10] + accepted [20, 10] -> sorted [10, 20, 30]
+    bufs.requested[0] = 30;
+    bufs.requested[1] = 10;
+    bufs.accepted[0] = 20;
+    bufs.accepted[1] = 10;
+    let r1: |ps|::AugmentResult = |ps|::augment_command_targets(@bufs.requested[0..2], 32, @bufs.accepted[0..2], false, 0, @mutable bufs.out_targets[..]);
+    require_true(r1.status == |ps|::AUGMENT_OK && r1.len == 3);
+    require_true(bufs.out_targets[0] == 10 && bufs.out_targets[1] == 20 && bufs.out_targets[2] == 30);
+
+    // Duplicate requested rejected
+    bufs.requested[0] = 10;
+    bufs.requested[1] = 10;
+    let r_dup: |ps|::AugmentResult = |ps|::augment_command_targets(@bufs.requested[0..2], 32, @bufs.accepted[0..0], true, 5, @mutable bufs.out_targets[..]);
+    require_true(r_dup.status == |ps|::AUGMENT_ERR_DUPLICATE);
+
+    // Empty requested + empty accepted falls back to host target
+    let r_host: |ps|::AugmentResult = |ps|::augment_command_targets(@bufs.requested[0..0], 32, @bufs.accepted[0..0], true, 55, @mutable bufs.out_targets[..]);
+    require_true(r_host.status == |ps|::AUGMENT_OK && r_host.len == 1 && bufs.out_targets[0] == 55);
+
+    // Completion verification
+    bufs.out_targets[0] = 10;
+    bufs.out_targets[1] = 20;
+    bufs.out_targets[2] = 30;
+    bufs.rev_ids[0] = 777;
+    bufs.rev_ids[1] = 777;
+    bufs.rev_ids[2] = 777;
+    bufs.rev_targets[0] = 10;
+    bufs.rev_targets[1] = 20;
+    bufs.rev_targets[2] = 30;
+    require_true(|ps|::validate_command_completion(@bufs.out_targets[0..3], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_OK);
+    bufs.rev_ids[1] = 888;
+    require_true(|ps|::validate_command_completion(@bufs.out_targets[0..3], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_IDENTITY_MISMATCH);
+    bufs.rev_ids[1] = 777;
+    bufs.rev_targets[2] = 99;
+    require_true(|ps|::validate_command_completion(@bufs.out_targets[0..3], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_TARGET_MISMATCH);
+    require_true(|ps|::validate_command_completion(@bufs.out_targets[0..2], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_COUNT_MISMATCH);
+}
+
+machine test_check_handoffs_cache_and_capture_batch_policy(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectServicesAndCommandStateTests::run
+    crashes? Trap
+{
+    // 1. Capture batch width clamping & disposable Product release policy (#17018).
+    require_true(|ps|::select_capture_batch_width(true, false, 8u64) == 1u64);
+    require_true(|ps|::select_capture_batch_width(false, true, 8u64) == 1u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 0u64) == 1u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 3u64) == 3u64);
+    require_true(|ps|::select_capture_batch_width(false, false, 16u64) == 4u64);
+
+    require_true(|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_PRODUCT, true, 100u64, 100u64));
+    require_true(!|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_PRODUCT, true, 100u64, 200u64));
+    require_true(!|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_BUILD, true, 100u64, 100u64));
+    require_true(!|ps|::should_keep_dependency_product_live(|ps|::PURPOSE_PRODUCT, false, 100u64, 100u64));
+
+    // Eligibility gate (`check_handoffs.rs::Handoffs::request`).
+    require_true(|ps|::is_eligible_check_handoff_child(true, true, true, true, true, true));
+    require_true(!|ps|::is_eligible_check_handoff_child(false, true, true, true, true, true));
+    require_true(!|ps|::is_eligible_check_handoff_child(true, false, true, true, true, true));
+    require_true(!|ps|::is_eligible_check_handoff_child(true, true, true, true, false, true));
+
+    // 2. Mirrors `check_handoffs.rs::pending_records_are_private_and_eviction_respects_both_limits`:
+    // Capacity: max_bytes = 32, max_entries = 4, max_record = 8 (scaled 1:1 with 32 MiB / 4096 / 8 MiB).
+    mutable entries: [|ps|::CheckHandoffEntry; 4];
+    mutable st: |ps|::CheckHandoffCacheState = |ps|::check_handoff_cache_new(32u64, 4u64, 8u64);
+
+    // Oversized record (> max_record = 8) is skipped.
+    require_true(!|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 99u64, 999u64, 9u64));
+    require_true(st.len == 0u64 && st.bytes == 0u64);
+
+    // Pending record is private until publish.
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 1u64, 101u64, 1u64));
+    let miss_pending: |ps|::LookupResult = |ps|::check_handoffs_lookup_published(@mutable st, @entries[..], 1u64);
+    require_true(!miss_pending.found && st.hits == 0u64);
+
+    |ps|::check_handoffs_publish(@mutable st);
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 2u64, 202u64, 1u64));
+    |ps|::check_handoffs_discard_pending(@mutable st, @entries[..]);
+    require_true(st.bytes == 1u64 && st.len == 1u64 && st.published == 1u64);
+    let hit1: |ps|::LookupResult = |ps|::check_handoffs_lookup_published(@mutable st, @entries[..], 1u64);
+    require_true(hit1.found && hit1.value == 101u64 && st.hits == 1u64);
+
+    // Staging max_entries (4) more records evicts the published entry and clamps entries to 4 with published == 0.
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 3u64, 301u64, 1u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 3u64, 302u64, 1u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 3u64, 303u64, 1u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 3u64, 304u64, 1u64));
+    require_true(st.len == 4u64 && st.published == 0u64 && st.bytes == 4u64);
+
+    // Staging 5 records of size max_record (8) enforces max_bytes = 32 (4 * 8 = 32), then discard_pending clears to 0.
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 401u64, 8u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 402u64, 8u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 403u64, 8u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 404u64, 8u64));
+    require_true(|ps|::check_handoffs_stage(@mutable st, @mutable entries[..], 4u64, 405u64, 8u64));
+    require_true(st.bytes == 32u64 && st.len == 4u64);
+    |ps|::check_handoffs_discard_pending(@mutable st, @entries[..]);
+    require_true(st.bytes == 0u64 && st.len == 0u64);
+
+    bufs.requested[0u64] = 1u64;
+    require_true(bufs.requested[0u64] == 1u64);
+}

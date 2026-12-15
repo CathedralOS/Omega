@@ -3,6 +3,8 @@
 
 use {wire}/codec_bytes.omg as cb;
 use selected_form_encoding.omg as sfe;
+use {backend_target_x86_64}/form_effects.omg as effects;
+use {backend_target_x86_64}/float_sizes.omg as sizes;
 
 // Scalar extend kinds.
 public const EXT_ZEXT_U8: u8 = 0u8;
@@ -413,6 +415,213 @@ public machine encode_extend_integer_word(
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
+}
+
+// selected_form_encoding/scalar_forms.rs::append_trapping. Both inputs
+// have already been extended from their own carriers. Validate the target
+// row and capacity before writing any bytes.
+public machine encode_trapping_binary(
+    primitive: u8,
+    signed: bool,
+    bits: u16,
+    lhs: u8,
+    rhs: u8,
+    dst: u8,
+    scratch: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    let carrier: u8 = match bits {
+        8 ->
+            match signed {
+                true -> |sizes|::INT_CARRIER_I8,
+                false -> |sizes|::INT_CARRIER_U8
+            },
+        16 ->
+            match signed {
+                true -> |sizes|::INT_CARRIER_I16,
+                false -> |sizes|::INT_CARRIER_U16
+            },
+        32 ->
+            match signed {
+                true -> |sizes|::INT_CARRIER_I32,
+                false -> |sizes|::INT_CARRIER_U32
+            },
+        _ ->
+            match signed {
+                true -> |sizes|::INT_CARRIER_I64,
+                false -> |sizes|::INT_CARRIER_U64
+            }
+    };
+    let shape: |effects|::TrappingShape = |effects|::trapping_shape_of(primitive, carrier, signed);
+    let regs: [u8; 4] = [lhs, rhs, dst, scratch];
+    let size: u64 = |effects|::trapping_shape_byte_count(shape) as u64;
+    let refused: |sfe|::AppendResult = |sfe|::AppendResult { ok: false, next_len: 0 };
+    transition {
+        primitive < |effects|::TRAP_OP_ADD || primitive > |effects|::TRAP_OP_SHIFT_RIGHT -> refused,
+        lhs >= 16 || rhs >= 16 || dst >= 16 || scratch >= 16 || dst == 4 || scratch == 4 -> refused,
+        !|effects|::trapping_shape_accepts_registers(shape, @regs[..]) || size > out.length || (shape.width as u16) != bits -> refused,
+        _ -> {
+            let end: |sfe|::AppendResult = match |effects|::trapping_shape_row(shape) {
+                |effects|::TRAP_ROW_BINARY -> append_trapping_arithmetic(out, shape, lhs, rhs, dst, scratch),
+                |effects|::TRAP_ROW_SHIFT -> append_trapping_shift(out, shape, lhs, rhs, dst, scratch),
+                |effects|::TRAP_ROW_FIXED_PAIR ->
+                    match shape.kind == |effects|::TRAP_SHAPE_DIVISION {
+                        true -> append_trapping_division(out, shape, rhs),
+                        false -> {
+                            let mul: |sfe|::AppendResult = p3(out, 0, |sfe|::rex64(0, 0, rhs), 247, |sfe|::modrm(3, 4, rhs));
+                            p4(out, mul.next_len, 113, 2, 15, 11)
+                        }
+                    },
+                _ -> refused
+            };
+            match end.ok && end.next_len == size {
+                true -> end,
+                false -> refused
+            }
+        }
+    }
+}
+
+machine append_trapping_division(
+    out: @mutable [u8],
+    shape: |effects|::TrappingShape,
+    divisor: u8
+) -> |sfe|::AppendResult
+    requires divisor < 16
+    ensures result.next_len <= out.length
+{
+    // TEST divisor,divisor / JNE +2 / UD2. Reject zero before DIV or IDIV.
+    let test: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 133, divisor, divisor);
+    let nonzero: |sfe|::AppendResult = p4(out, test.next_len, 117, 2, 15, 11);
+    let rex: u8 = |sfe|::rex64(0, 0, divisor);
+    let quotient: |sfe|::AppendResult = match shape.div_guard == |effects|::DIV_GUARD_NONE {
+        true -> {
+            let clear: |sfe|::AppendResult = |sfe|::append_rr64(out, nonzero.next_len, 49, 2, 2);
+            p3(out, clear.next_len, rex, 247, |sfe|::modrm(3, 6, divisor))
+        },
+        false -> {
+            // Skip the dividend check unless the divisor is -1. Both signed
+            // operators trap on MIN, including the zero-remainder case.
+            let cmp: |sfe|::AppendResult = p4(out, nonzero.next_len, rex, 131, |sfe|::modrm(3, 7, divisor), 255);
+            let skip: |sfe|::AppendResult = p2(out, cmp.next_len, 117, |effects|::div_guard_bytes(shape.div_guard) as u8);
+            let minimum: |sfe|::AppendResult = match shape.div_guard {
+                |effects|::DIV_GUARD_MIN8 -> p4(out, skip.next_len, 72, 131, 248, 128),
+                |effects|::DIV_GUARD_MIN32 -> {
+                    let prefix: |sfe|::AppendResult = p2(out, skip.next_len, 72, 61);
+                    let imm: u32 = match shape.width == 16 {
+                        true -> 4294934528u32,
+                        false -> 2147483648u32
+                    };
+                    p_u32(out, prefix.next_len, imm)
+                },
+                // CMP RAX,1 sets OF precisely for the 64-bit minimum.
+                _ -> p4(out, skip.next_len, 72, 131, 248, 1)
+            };
+            let cc: u8 = match shape.div_guard == |effects|::DIV_GUARD_DEC_OVERFLOW {
+                true -> 113,
+                false -> 117
+            };
+            let safe: |sfe|::AppendResult = p4(out, minimum.next_len, cc, 2, 15, 11);
+            append_idiv(out, safe.next_len, divisor)
+        }
+    };
+    match shape.remainder {
+        true -> |sfe|::append_rr64(out, quotient.next_len, 137, 2, 0),
+        false -> quotient
+    }
+}
+
+machine append_trapping_arithmetic(
+    out: @mutable [u8],
+    shape: |effects|::TrappingShape,
+    lhs: u8,
+    rhs: u8,
+    dst: u8,
+    scratch: u8
+) -> |sfe|::AppendResult
+    requires lhs < 16 && rhs < 16 && dst < 16 && scratch < 16
+    ensures result.next_len <= out.length
+{
+    let copied: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 137, lhs, dst);
+    let result_op: |sfe|::AppendResult = match shape.arith {
+        0 -> |sfe|::append_rr64(out, copied.next_len, 1, rhs, dst),
+        1 -> |sfe|::append_rr64(out, copied.next_len, 41, rhs, dst),
+        _ -> append_imul(out, copied.next_len, rhs, dst)
+    };
+    match shape.kind {
+        |effects|::TRAP_SHAPE_NARROW_RANGE -> append_range_check(out, result_op.next_len, shape, dst, scratch),
+        |effects|::TRAP_SHAPE_CARRY_FLAG -> p4(out, result_op.next_len, 115, 2, 15, 11),
+        _ -> p4(out, result_op.next_len, 113, 2, 15, 11)
+    }
+}
+
+machine append_trapping_shift(
+    out: @mutable [u8],
+    shape: |effects|::TrappingShape,
+    value: u8,
+    count: u8,
+    dst: u8,
+    scratch: u8
+) -> |sfe|::AppendResult
+    requires value < 16 && count < 16 && dst < 16 && scratch < 16
+    ensures result.next_len <= out.length
+{
+    // CMP count,width / JB +2 / UD2. The unsigned comparison also
+    // rejects negative counts after sign extension.
+    let cmp: |sfe|::AppendResult = p4(out, 0, |sfe|::rex64(0, 0, count), 131, |sfe|::modrm(3, 7, count), shape.width);
+    let guard: |sfe|::AppendResult = p4(out, cmp.next_len, 114, 2, 15, 11);
+    let copy: |sfe|::AppendResult = |sfe|::append_rr64(out, guard.next_len, 137, value, dst);
+    let reverse: u8 = match shape.signed {
+        true -> 7,
+        false -> 5
+    };
+    let digit: u8 = match shape.kind != |effects|::TRAP_SHAPE_SHR {
+        true -> 4,
+        false -> reverse
+    };
+    let shifted: |sfe|::AppendResult = p3(out, copy.next_len, |sfe|::rex64(0, 0, dst), 211, |sfe|::modrm(3, digit, dst));
+    match shape.kind {
+        |effects|::TRAP_SHAPE_SHR -> shifted,
+        |effects|::TRAP_SHAPE_SHL_ROUND_TRIP -> {
+            let keep: |sfe|::AppendResult = |sfe|::append_rr64(out, shifted.next_len, 137, dst, scratch);
+            let back: |sfe|::AppendResult = p3(out, keep.next_len, |sfe|::rex64(0, 0, scratch), 211, |sfe|::modrm(3, reverse, scratch));
+            let checked: |sfe|::AppendResult = |sfe|::append_rr64(out, back.next_len, 57, value, scratch);
+            p4(out, checked.next_len, 116, 2, 15, 11)
+        },
+        _ -> append_range_check(out, shifted.next_len, shape, dst, scratch)
+    }
+}
+
+machine append_range_check(
+    out: @mutable [u8],
+    pos: u64,
+    shape: |effects|::TrappingShape,
+    dst: u8,
+    scratch: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && dst < 16 && scratch < 16
+    ensures result.next_len <= out.length
+{
+    let checked: |sfe|::AppendResult = match shape.range_kind {
+        |effects|::RANGE_HIGH_BITS -> {
+            let keep: |sfe|::AppendResult = |sfe|::append_rr64(out, pos, 137, dst, scratch);
+            append_immediate_shift(out, keep.next_len, true, scratch, 5, shape.width)
+        },
+        |effects|::RANGE_SIGN_EXT -> {
+            let rex: u8 = |sfe|::rex64(scratch, 0, dst);
+            let operand: u8 = |sfe|::modrm(3, scratch, dst);
+            let ext: |sfe|::AppendResult = match shape.width {
+                8 -> p4(out, pos, rex, 15, 190, operand),
+                16 -> p4(out, pos, rex, 15, 191, operand),
+                _ -> p3(out, pos, rex, 99, operand)
+            };
+            |sfe|::append_rr64(out, ext.next_len, 57, dst, scratch)
+        },
+        _ -> |sfe|::AppendResult { ok: false, next_len: 0 }
+    };
+    p4(out, checked.next_len, 116, 2, 15, 11)
 }
 
 public machine encode_copy_i64(

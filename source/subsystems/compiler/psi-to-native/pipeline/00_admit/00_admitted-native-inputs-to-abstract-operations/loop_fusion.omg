@@ -378,6 +378,25 @@ public machine flat_set_insert(
     }
 }
 
+machine loop_memory_accesses_valid(
+    accesses: @[LoopMemoryAccess],
+    i: u64
+) -> bool
+    requires i <= accesses.length
+    terminates by accesses.length - i
+{
+    transition i < accesses.length {
+        true -> {
+            let acc: LoopMemoryAccess = accesses[i];
+            transition acc.access_kind <= ACCESS_WRITE && acc.index_kind <= INDEX_OTHER {
+                true -> loop_memory_accesses_valid(accesses, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
 // Mirrors `loop_fusion.rs` cross-loop RAW/WAR/WAW dependence legality:
 // Two loops sharing a canonical `root_place` with at least one write across the pair
 // may fuse ONLY if every access to that `root_place` in both loops uses `INDEX_IV`.
@@ -393,7 +412,12 @@ public machine check_loop_fusion_legality(
         _ -> {
             transition !l1.all_ops_allowed || !l2.all_ops_allowed {
                 true -> FUSE_ERR_DISALLOWED_OP,
-                _ -> check_pairs(l1_accesses, l2_accesses, 0u64)
+                _ -> {
+                    transition !loop_memory_accesses_valid(l1_accesses, 0u64) || !loop_memory_accesses_valid(l2_accesses, 0u64) {
+                        true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
+                        _ -> check_pairs(l1_accesses, l2_accesses, 0u64)
+                    }
+                }
             }
         }
     }
@@ -907,6 +931,25 @@ machine scan_b2_forwarding_loop(
     }
 }
 
+machine body_ops_valid(
+    ops: @[BodyOpForwardingRow; 16],
+    count: u64,
+    op_index: u64
+) -> bool
+    requires op_index <= count && count <= MAX_LOOP_OPS
+    terminates by count - op_index
+{
+    transition op_index < count {
+        true -> {
+            transition ops[op_index].op_kind <= BODY_OP_WRITE_OTHER {
+                true -> body_ops_valid(ops, count, op_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
 // Mirrors same-index SSA producer-consumer forwarding across fused B1 + B2,
 // invalidating forwarded entries after writes and rejecting non-skipped uses of `iv2_next`.
 public machine plan_body2_ssa_forwarding(
@@ -920,11 +963,19 @@ public machine plan_body2_ssa_forwarding(
     requires b2_count <= MAX_LOOP_OPS
 {
     mutable plan: SsaForwardingPlan;
-    plan.valid = true;
-    mutable live_entries: [LiveForwardEntry; 16];
-    let live_count: u64 = collect_b1_writes_loop(b1_ops, b1_count, 0u64, @mutable live_entries, 0u64);
-    scan_b2_forwarding_loop(b2_ops, b2_count, l2_iv_next, 0u64, @mutable live_entries, live_count, 0u64, 0u64, @mutable plan);
-    plan
+    transition !body_ops_valid(b1_ops, b1_count, 0u64) || !body_ops_valid(b2_ops, b2_count, 0u64) {
+        true -> {
+            plan.valid = false;
+            plan
+        },
+        _ -> {
+            plan.valid = true;
+            mutable live_entries: [LiveForwardEntry; 16];
+            let live_count: u64 = collect_b1_writes_loop(b1_ops, b1_count, 0u64, @mutable live_entries, 0u64);
+            scan_b2_forwarding_loop(b2_ops, b2_count, l2_iv_next, 0u64, @mutable live_entries, live_count, 0u64, 0u64, @mutable plan);
+            plan
+        }
+    }
 }
 
 public const LOOP_ACCESS_FLAG_WRITE: u64 = 1u64;
@@ -956,14 +1007,19 @@ public machine check_cross_loop_dependence_flat_map(
     loop2_accesses: @[LoopMemoryAccess],
     place_flags_scratch: @mutable [FlatMapRow]
 ) -> u8 {
-    let build_count: u64 = collect_loop1_flags(loop1_accesses, 0u64, place_flags_scratch, 0u64);
-    match build_count == 18446744073709551615u64 {
+    transition !loop_memory_accesses_valid(loop1_accesses, 0u64) || !loop_memory_accesses_valid(loop2_accesses, 0u64) {
         true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
-        false ->
-            match build_count <= place_flags_scratch.length {
-                false -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
-                true -> check_loop2_accesses(loop2_accesses, 0u64, @place_flags_scratch[0u64..build_count])
+        _ -> {
+            let build_count: u64 = collect_loop1_flags(loop1_accesses, 0u64, place_flags_scratch, 0u64);
+            match build_count == 18446744073709551615u64 {
+                true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
+                false ->
+                    match build_count <= place_flags_scratch.length {
+                        false -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
+                        true -> check_loop2_accesses(loop2_accesses, 0u64, @place_flags_scratch[0u64..build_count])
+                    }
             }
+        }
     }
 
     machine collect_loop1_flags(

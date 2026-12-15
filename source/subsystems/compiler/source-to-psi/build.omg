@@ -11,6 +11,8 @@ use source-syntax/parameter_bounds_test.omg;
 use source-syntax/root_bindings_test.omg;
 use source-syntax/type_source_batch_test.omg;
 use source-syntax/prepare_source_batch_test.omg;
+use source-syntax/build_receiver_test.omg;
+use source-syntax/lower_source_batch_test.omg;
 use source-syntax/foundation_import_test.omg;
 use source-syntax/imported_types_test.omg;
 use source-syntax/imported_calls_test.omg;
@@ -90,7 +92,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/prepared-source" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/checked-program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/published-target-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/const_eval_and_canonical" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/lexer-literals" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }));
@@ -105,6 +106,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees/display_and_root_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/assembly_and_signatures" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts" }));
@@ -150,6 +152,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi/build_custody" }));
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/bignum" }));
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 3] = [
@@ -194,9 +197,13 @@ machine build(
     _ = builder.tests.group::<|parameter_bounds_test|::ParameterBoundsTests::run>();
     _ = builder.tests.group::<|root_bindings_test|::RootBindingTests::run>();
     _ = builder.tests.group::<|type_source_batch_test|::TypeSourceBatchTests::run>();
+    _ = builder.tests.group::<|type_source_batch_test|::StoredApplicationTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::PrepareSourceBatchTests::run>();
+    _ = builder.tests.group::<|build_receiver_test|::BuildReceiverTests::run>();
+    _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
+    _ = builder.tests.group::<|imported_types_test|::InstalledIdentityTests::run>();
     _ = builder.tests.group::<|imported_calls_test|::ImportedCallsTests::run>();
     _ = builder.tests.group::<|module_namespaces_test|::ModuleNamespaceTests::run>();
     _ = builder.tests.group::<|build_selection_protocol_test|::BuildSelectionProtocolTests::run>();

@@ -4,6 +4,7 @@
 
 use leb128.omg as leb;
 use memory_layout.omg as mlay;
+use module_codec.omg as mc;
 
 public const WIT_KIND_BOOL: u8 = 0u8;
 public const WIT_KIND_S8: u8 = 1u8;
@@ -409,7 +410,11 @@ public machine write_wit_type_syntax(
             let text: [u8; 8] = [0x6Cu8, 0x69u8, 0x73u8, 0x74u8, 0x3Cu8, 0x75u8, 0x38u8, 0x3Eu8]; // "list<u8>"
             copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 8u64)
         },
-        _ -> copy_bytes_loop(out_bytes, cursor, record_name_bytes, 0u64, record_name_bytes.length)
+        14u8 -> copy_bytes_loop(out_bytes, cursor, record_name_bytes, 0u64, record_name_bytes.length),
+        _ -> |leb|::EncodeResult {
+                status: |mc|::CODEC_ERR_INVALID_ENCODING,
+                next_cursor: cursor
+            }
     }
 }
 

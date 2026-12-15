@@ -23,7 +23,8 @@ use commands/source_diagnostics.omg as diagnostics;
 public machine run_build(
     request: |compile|::ProjectBuildRequest,
     names: @|compile|::TargetNames,
-    inputs: @|capture|::Inventory
+    inputs: @|capture|::Inventory,
+    argument: @mutable [u8]
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
@@ -67,7 +68,7 @@ public machine run_build(
             unavailable();
             false
         },
-        _ -> blocks? open_project(request, targets, inputs)
+        _ -> blocks? open_project(request, targets, inputs, argument)
     }
 }
 
@@ -182,7 +183,8 @@ machine unavailable()
 machine open_project(
     request: |compile|::ProjectBuildRequest,
     targets: |compile|::RequestedTargets,
-    inputs: @|capture|::Inventory
+    inputs: @|capture|::Inventory,
+    argument: @mutable [u8]
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
@@ -190,8 +192,13 @@ machine open_project(
     crashes? Trap
     crashes? Abort
 {
-    mutable argument: [u8; 4096];
-    transition |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable argument[..]) {
+    let root: |argv|::ArgumentRead = match {
+        request.root_arg_index != 0 -> |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, argument),
+        request.mode in |compile|::ProjectBuildModeKind::Check && request.discovered_length > 0 ->
+            |argv|::ArgumentRead::Ok { length: request.discovered_length },
+        _ -> |argv|::ArgumentRead::End
+    };
+    transition root {
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= argument.length {
                 false -> {
@@ -323,7 +330,7 @@ machine prepare_targets(
                     };
                     let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
                     let ok: bool = match blocks? |inventory|::admit(inputs, result, @path[..]) {
-                        true -> blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request, @mutable slots[0]),
+                        true -> blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request, inputs, @mutable slots[0]),
                         false -> false
                     };
                     blocks? |output|::release(rows, 0);
@@ -345,6 +352,7 @@ machine compile_batch(
     entry: @[u8],
     path: @[u8],
     request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
     project: @mutable |build|::Project
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -360,9 +368,9 @@ machine compile_batch(
         },
         true -> {
             let loaded: bool = match result {
-                |staged|::Preparation::Ready { root_end as _, name_start as _, end } ->
-                    match end <= path.length {
-                        true -> blocks? |build|::load(@path[..end], entry, request.verbose, project),
+                |staged|::Preparation::Ready { root_end as _, name_start, end } ->
+                    match name_start <= end && end <= path.length {
+                        true -> blocks? |build|::load(inputs, @path[..name_start], @path[..end], entry, request.verbose, project),
                         false -> false
                     },
                 _ -> false

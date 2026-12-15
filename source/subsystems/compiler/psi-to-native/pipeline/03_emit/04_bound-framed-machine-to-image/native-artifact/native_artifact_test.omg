@@ -476,24 +476,7 @@ public machine test_native_artifact_stage04_pipeline(
         addend: 0i64,
         kind: |op_app|::RELOC_X86_64_REL32
     };
-    let originals: [u64; 16] = [
-        100u64,
-        200u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
+    let originals: [u64; 2] = [100u64, 200u64];
     let port_bytes: [u8; 4] = [0xb0u8, 0x41u8, 0xe6u8, 0x80u8];
     let plans: [|prov_replay|::SelectedPlanSummary; 1] = [|prov_replay|::SelectedPlanSummary { report_identity: 5u64, plan_digest: 777u64, req_start: 0u64, req_len: 1u64 }];
 
@@ -523,11 +506,10 @@ public machine test_native_artifact_stage04_pipeline(
         10u64,
         11u64,
         20u64,
-        0u64,
-        16u64,
+        3u64,
+        8u64,
         reloc,
-        @originals,
-        2u64,
+        @originals[..],
         @port_bytes[..],
         128u16,
         0x41u8,
@@ -573,11 +555,10 @@ public machine test_native_artifact_stage04_pipeline(
         10u64,
         11u64,
         20u64,
-        0u64,
-        16u64,
+        3u64,
+        8u64,
         reloc,
-        @originals,
-        2u64,
+        @originals[..],
         @port_bytes[..],
         128u16,
         0x41u8,

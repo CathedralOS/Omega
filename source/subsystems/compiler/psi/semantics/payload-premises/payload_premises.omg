@@ -185,6 +185,29 @@ machine shift_rows_right(
     }
 }
 
+machine rows_strictly_ordered(
+    rows: @[PremiseRow],
+    count: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_key: u64,
+    prev_rank: u64
+) -> bool
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false -> {
+            let row: PremiseRow = rows[idx];
+            match has_prev && (prev_key >= row.key || prev_rank >= row.rank) {
+                true -> false,
+                false -> rows_strictly_ordered(rows, count, idx + 1u64, true, row.key, row.rank)
+            }
+        }
+    }
+}
+
 // Mirrors PremiseTable::intern in premise_table.rs
 public machine intern_premise(
     rows: @mutable [PremiseRow],
@@ -193,7 +216,7 @@ public machine intern_premise(
     closed: bool,
     spacing: u64
 ) -> InternResult {
-    match count <= rows.length {
+    match count <= rows.length && spacing >= 2u64 && rows_strictly_ordered(@rows[..], count, 0u64, false, 0u64, 0u64) {
         false -> InternResult {
                 ok: false,
                 idx: 0u64,
@@ -223,30 +246,46 @@ public machine intern_premise(
                         true -> {
                             let first_try: RankOpt = compute_free_rank(@rows[..], count, pos, spacing);
                             let renumbered: bool = !first_try.some;
-                            let rank_opt: RankOpt = match first_try.some {
-                                true -> first_try,
-                                false -> {
-                                    _ = renumber_loop(rows, count, 0u64, spacing, 0u64);
-                                    compute_free_rank(@rows[..], count, pos, spacing)
-                                }
+                            let max_count: u64 = ALL_ONES / spacing;
+                            let can_renumber: bool = match pos == count {
+                                true -> count < max_count,
+                                false -> count <= max_count
                             };
-                            match !rank_opt.some {
+                            match !first_try.some && !can_renumber {
                                 true -> InternResult {
                                         ok: false,
                                         idx: pos,
                                         new_count: count,
                                         rank: 0u64,
-                                        renumbered: renumbered
+                                        renumbered: false
                                     },
                                 false -> {
-                                    _ = shift_rows_right(rows, pos, count);
-                                    rows[pos] = PremiseRow { key: key, rank: rank_opt.rank, closed: closed };
-                                    InternResult {
-                                        ok: true,
-                                        idx: pos,
-                                        new_count: count + 1u64,
-                                        rank: rank_opt.rank,
-                                        renumbered: renumbered
+                                    let rank_opt: RankOpt = match first_try.some {
+                                        true -> first_try,
+                                        false -> {
+                                            _ = renumber_loop(rows, count, 0u64, spacing, 0u64);
+                                            compute_free_rank(@rows[..], count, pos, spacing)
+                                        }
+                                    };
+                                    match !rank_opt.some {
+                                        true -> InternResult {
+                                                ok: false,
+                                                idx: pos,
+                                                new_count: count,
+                                                rank: 0u64,
+                                                renumbered: renumbered
+                                            },
+                                        false -> {
+                                            _ = shift_rows_right(rows, pos, count);
+                                            rows[pos] = PremiseRow { key: key, rank: rank_opt.rank, closed: closed };
+                                            InternResult {
+                                                ok: true,
+                                                idx: pos,
+                                                new_count: count + 1u64,
+                                                rank: rank_opt.rank,
+                                                renumbered: renumbered
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -281,7 +320,7 @@ public machine survives_payload_retirement(
     sorted_values: @[u64],
     definitions: @[u64]
 ) -> bool {
-    match !closed {
+    match !closed || !is_non_decreasing(sorted_values, 0u64, false, 0u64) {
         true -> false,
         false -> !mentions_any_loop(sorted_values, definitions, 0u64)
     }
@@ -304,6 +343,28 @@ machine is_non_decreasing(
             match has_prev && prev > cur {
                 true -> false,
                 false -> is_non_decreasing(items, idx + 1u64, true, cur)
+            }
+        }
+    }
+}
+
+machine is_non_decreasing_prefix(
+    items: @[u64],
+    len: u64,
+    idx: u64,
+    has_prev: bool,
+    prev: u64
+) -> bool
+    requires len <= items.length && idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> true,
+        false -> {
+            let cur: u64 = items[idx];
+            match has_prev && prev > cur {
+                true -> false,
+                false -> is_non_decreasing_prefix(items, len, idx + 1u64, true, cur)
             }
         }
     }
@@ -371,9 +432,53 @@ public machine contains_rebound_premises(
     retained: @[u64],
     rebound: @[u64]
 ) -> bool {
-    match is_non_decreasing(rebound, 0u64, false, 0u64) {
-        true -> contains_sorted_loop(retained, 0u64, rebound, 0u64),
-        false -> contains_unsorted_loop(retained, rebound, 0u64)
+    match !is_non_decreasing(retained, 0u64, false, 0u64) {
+        true -> false,
+        false ->
+            match is_non_decreasing(rebound, 0u64, false, 0u64) {
+                true -> contains_sorted_loop(retained, 0u64, rebound, 0u64),
+                false -> contains_unsorted_loop(retained, rebound, 0u64)
+            }
+    }
+}
+
+// Checks whether the sorted union of `left` and `right` fits within `rem_cap` slots.
+machine merged_fits_in_out(
+    left: @[u64],
+    l_idx: u64,
+    right: @[u64],
+    r_idx: u64,
+    rem_cap: u64
+) -> bool
+    requires l_idx <= left.length && r_idx <= right.length
+    terminates by rem_cap
+{
+    match l_idx == left.length && r_idx == right.length {
+        true -> true,
+        false ->
+            match rem_cap == 0u64 {
+                true -> false,
+                false ->
+                    match l_idx == left.length {
+                        true -> merged_fits_in_out(left, l_idx, right, r_idx + 1u64, rem_cap - 1u64),
+                        false ->
+                            match r_idx == right.length {
+                                true -> merged_fits_in_out(left, l_idx + 1u64, right, r_idx, rem_cap - 1u64),
+                                false -> {
+                                    let lv: u64 = left[l_idx];
+                                    let rv: u64 = right[r_idx];
+                                    match lv < rv {
+                                        true -> merged_fits_in_out(left, l_idx + 1u64, right, r_idx, rem_cap - 1u64),
+                                        false ->
+                                            match lv > rv {
+                                                true -> merged_fits_in_out(left, l_idx, right, r_idx + 1u64, rem_cap - 1u64),
+                                                false -> merged_fits_in_out(left, l_idx + 1u64, right, r_idx + 1u64, rem_cap - 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
     }
 }
 
@@ -438,12 +543,20 @@ public machine extend_canonical_premises(
     additional: @[u64],
     out: @mutable [u64]
 ) -> MergeResult {
-    match contains_sorted_loop(retained, 0u64, additional, 0u64) {
-        true -> MergeResult { changed: false, new_len: retained.length },
-        false -> {
-            let new_len: u64 = merge_sorted_loop(retained, 0u64, additional, 0u64, out, 0u64);
-            MergeResult { changed: true, new_len: new_len }
-        }
+    match !is_non_decreasing(retained, 0u64, false, 0u64) || !is_non_decreasing(additional, 0u64, false, 0u64) {
+        true -> MergeResult { changed: false, new_len: 0u64 },
+        false ->
+            match contains_sorted_loop(retained, 0u64, additional, 0u64) {
+                true -> MergeResult { changed: false, new_len: retained.length },
+                false ->
+                    match !merged_fits_in_out(retained, 0u64, additional, 0u64, out.length) {
+                        true -> MergeResult { changed: false, new_len: 0u64 },
+                        false -> {
+                            let new_len: u64 = merge_sorted_loop(retained, 0u64, additional, 0u64, out, 0u64);
+                            MergeResult { changed: true, new_len: new_len }
+                        }
+                    }
+            }
     }
 }
 
@@ -483,8 +596,8 @@ public machine retain_common_premises(
     ret_len: u64,
     incoming: @[u64]
 ) -> RetainResult {
-    match ret_len <= retained.length {
-        false -> RetainResult { changed: false, new_len: ret_len },
+    match ret_len <= retained.length && is_non_decreasing_prefix(@retained[..], ret_len, 0u64, false, 0u64) && is_non_decreasing(incoming, 0u64, false, 0u64) {
+        false -> RetainResult { changed: ret_len != 0u64, new_len: 0u64 },
         true -> {
             let new_len: u64 = retain_common_loop(retained, ret_len, 0u64, 0u64, incoming, 0u64);
             RetainResult { changed: new_len != ret_len, new_len: new_len }
@@ -537,8 +650,9 @@ public machine retain_captured_premises(
     local: @[u64],
     common: @[u64]
 ) -> u64 {
-    match inc_len <= incoming.length {
-        false -> inc_len,
+    match inc_len <= incoming.length && is_non_decreasing_prefix(@incoming[..], inc_len, 0u64, false, 0u64) && is_non_decreasing(local, 0u64, false, 0u64)
+            && is_non_decreasing(common, 0u64, false, 0u64) {
+        false -> 0u64,
         true -> retain_captured_loop(incoming, inc_len, 0u64, 0u64, local, 0u64, common, 0u64)
     }
 }

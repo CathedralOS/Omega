@@ -915,9 +915,11 @@ public machine test_quotients_and_replay_requirements(
     ];
     let owned_arg_ops: [|rreq|::ReplayOpSummary; 1] = [|rreq|::ReplayOpSummary { kind: |rreq|::OP_CALL_STRUCTURAL_UNIT_OR_SCALAR, has_invoke_owned_cleanup: false, has_owned_structural_arg: true }];
     let cleanup_ops: [|rreq|::ReplayOpSummary; 1] = [|rreq|::ReplayOpSummary { kind: |rreq|::OP_PURE_SCALAR, has_invoke_owned_cleanup: true, has_owned_structural_arg: false }];
+    let unknown_ops: [|rreq|::ReplayOpSummary; 1] = [|rreq|::ReplayOpSummary { kind: 99u8, has_invoke_owned_cleanup: false, has_owned_structural_arg: false }];
     require_ok(!|rreq|::requires_graph_storage_replay(@pure_ops[..]));
     require_ok(|rreq|::requires_graph_storage_replay(@owned_arg_ops[..]));
     require_ok(|rreq|::requires_graph_storage_replay(@cleanup_ops[..]));
+    require_ok(|rreq|::requires_graph_storage_replay(@unknown_ops[..]));
 }
 
 public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(

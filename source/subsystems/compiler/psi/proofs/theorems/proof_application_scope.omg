@@ -53,25 +53,33 @@ machine find_callable_decl_step(
     row_index: u64,
     len: u64,
     target_kind: u8,
-    target_id: u64
+    target_id: u64,
+    found_any: bool,
+    matched_declaration_id: u32
 ) -> ProofDeclarationLookup
     requires row_index <= len
     requires len <= callables.length
     terminates by len - row_index
 {
     transition row_index == len {
-        true -> ProofDeclarationLookup { found: false, declaration_id: 0u32 },
+        true -> ProofDeclarationLookup { found: found_any, declaration_id: matched_declaration_id },
         false -> {
             let row: ProofCallableAssociationRow = callables[row_index];
             transition row.present && row.target_kind == target_kind && row.target_id == target_id {
-                true -> ProofDeclarationLookup { found: true, declaration_id: row.declaration_id },
-                false -> find_callable_decl_step(callables, row_index + 1u64, len, target_kind, target_id)
+                true -> {
+                    transition found_any || row.declaration_id == 0u32 {
+                        true -> ProofDeclarationLookup { found: false, declaration_id: 0u32 },
+                        false -> find_callable_decl_step(callables, row_index + 1u64, len, target_kind, target_id, true, row.declaration_id)
+                    }
+                },
+                false -> find_callable_decl_step(callables, row_index + 1u64, len, target_kind, target_id, found_any, matched_declaration_id)
             }
         }
     }
 }
 
 // Mirrors `ProofApplicationScope::callable_declaration`.
+// Rejects unknown target kinds, zero target/declaration IDs, and duplicate matching rows.
 public machine scope_callable_declaration(
     callables: @[ProofCallableAssociationRow],
     len: u64,
@@ -80,7 +88,11 @@ public machine scope_callable_declaration(
 ) -> ProofDeclarationLookup
     requires len <= callables.length
 {
-    find_callable_decl_step(callables, 0u64, len, target_kind, target_id)
+    let valid_target: bool = (target_kind == CALLABLE_TARGET_MACHINE || target_kind == CALLABLE_TARGET_BOUNDARY) && target_id != 0u64;
+    transition !valid_target {
+        true -> ProofDeclarationLookup { found: false, declaration_id: 0u32 },
+        false -> find_callable_decl_step(callables, 0u64, len, target_kind, target_id, false, 0u32)
+    }
 }
 
 // Mirrors `ProofApplicationScope::declaration` (1-based `ProofDeclarationId` lookup).
@@ -91,19 +103,23 @@ public machine scope_declaration(
 ) -> ScopeDeclarationLookup
     requires len <= declarations.length
 {
+    let missing: ScopeDeclarationLookup = ScopeDeclarationLookup {
+        found: false,
+        decl: ProofScopeDeclarationRow { kind: SCOPE_DECL_MISSING, identity_or_machine: 0u64 }
+    };
     transition declaration_id == 0u32 {
-        true -> ScopeDeclarationLookup {
-                found: false,
-                decl: ProofScopeDeclarationRow { kind: SCOPE_DECL_MISSING, identity_or_machine: 0u64 }
-            },
+        true -> missing,
         false -> {
             let pos: u64 = (declaration_id - 1u32) as u64;
             transition pos < len {
-                false -> ScopeDeclarationLookup {
-                        found: false,
-                        decl: ProofScopeDeclarationRow { kind: SCOPE_DECL_MISSING, identity_or_machine: 0u64 }
-                    },
-                true -> ScopeDeclarationLookup { found: true, decl: declarations[pos] }
+                false -> missing,
+                true -> {
+                    let row: ProofScopeDeclarationRow = declarations[pos];
+                    transition row.kind < SCOPE_DECL_NOMINAL || row.kind > SCOPE_DECL_UNAVAILABLE {
+                        true -> missing,
+                        false -> ScopeDeclarationLookup { found: true, decl: row }
+                    }
+                }
             }
         }
     }

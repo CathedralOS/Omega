@@ -53,6 +53,18 @@ public machine test_lineage_frontier_and_producers()
     };
     assert_true(|fp|::validate_lineage_frontier(1u64, true, @steps[..], 2u64, 10u64) == 2u64);
 
+    // Zero or multi-bit producer_op_bit rejected
+    steps[1u64] = |fp|::LineageStepSpec {
+        producer_op_bit: 0u64,
+        inputs_mask: 4u64,
+        outputs_mask: 8u64,
+        inputs_canonical: true,
+        outputs_canonical: true
+    };
+    assert_true(|fp|::validate_lineage_frontier(1u64, true, @steps[..], 2u64, 10u64) == 2u64);
+    steps[1u64].producer_op_bit = 6u64;
+    assert_true(|fp|::validate_lineage_frontier(1u64, true, @steps[..], 2u64, 10u64) == 2u64);
+
     // Duplicate live descendant (re-emitting still-live bit 1) rejected
     steps[1u64] = |fp|::LineageStepSpec {
         producer_op_bit: 2u64,
@@ -110,16 +122,23 @@ public machine test_arrivals_and_nominal_retirement()
     let ok: |ar|::ArrivalResult = |ar|::validate_arrival_roots(@edges[..], 2u64, 42u64);
     assert_true(ok.status == 0u64 && ok.has_roots && ok.roots_mask == 5u64);
 
+    // Self-loop-only incoming edges fail closed with status=3 (NoPredecessor)
+    edges[0u64] = |ar|::IncomingArrival { source_claim: 42u64, is_owned: true, roots_mask: 5u64 };
+    let self_only: |ar|::ArrivalResult = |ar|::validate_arrival_roots(@edges[..], 2u64, 42u64);
+    assert_true(self_only.status == 3u64 && !self_only.has_roots);
+    edges[0u64] = |ar|::IncomingArrival { source_claim: 10u64, is_owned: true, roots_mask: 5u64 };
+
     // Conflicting predecessor roots rejected
     edges[1u64] = |ar|::IncomingArrival { source_claim: 11u64, is_owned: true, roots_mask: 9u64 };
     let conflict: |ar|::ArrivalResult = |ar|::validate_arrival_roots(@edges[..], 2u64, 42u64);
     assert_true(conflict.status == 2u64);
 
-    // Disposal & return retirement rules
+    // Disposal & return retirement rules (including unknown action_kind rejection)
     assert_true(|ar|::disposal_action_admitted(0u64, true, true, true));
     assert_true(!|ar|::disposal_action_admitted(1u64, true, false, false));
     assert_true(|ar|::disposal_action_admitted(2u64, true, false, false));
     assert_true(!|ar|::disposal_action_admitted(2u64, true, true, false));
+    assert_true(!|ar|::disposal_action_admitted(3u64, false, false, true));
     assert_true(|ar|::normal_return_retires_frontier(6u64, 1u64, 6u64));
     assert_true(!|ar|::normal_return_retires_frontier(6u64, 2u64, 6u64));
     assert_true(!|ar|::normal_return_retires_frontier(6u64, 0u64, 2u64));
@@ -141,6 +160,11 @@ public machine test_producer_index_and_sorted_frontier_retention()
     assert_true(hit_first.found && hit_first.entry_index == 0u64);
     let miss_between: |fp|::ProducerLookupResult = |fp|::find_producer_operation(@producer_entries[..], 4u64, 30u64);
     assert_true(!miss_between.found && miss_between.entry_index == 2u64);
+    let unsorted_producers: [|fp|::ProducerOperationEntry; 2] = [
+        |fp|::ProducerOperationEntry { operation_id: 40u64, block_id: 2u64, ordinal: 1u64 },
+        |fp|::ProducerOperationEntry { operation_id: 10u64, block_id: 1u64, ordinal: 0u64 }
+    ];
+    assert_true(!|fp|::find_producer_operation(@unsorted_producers[..], 2u64, 10u64).found);
 
     let empty_claim: |fp|::FrontierClaimEntry = |fp|::FrontierClaimEntry { claim_id: 0u64, place_id: 0u64, path_tag: 0u64 };
     mutable frontier: [|fp|::FrontierClaimEntry; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
@@ -162,6 +186,11 @@ public machine test_producer_index_and_sorted_frontier_retention()
     let o5: |fp|::RetainClaimOutcome = |fp|::retain_frontier_claim(@mutable frontier[..], o4.frontier_count, c20_conflict);
     assert_true(o5.status == |fp|::RETAIN_STATUS_AMBIGUOUS_STORAGE && o5.frontier_count == 3u64);
     assert_true(frontier[0u64].claim_id == 10u64 && frontier[1u64].claim_id == 20u64 && frontier[2u64].claim_id == 30u64);
+
+    // Unsorted frontier fails closed without mutating tail on incoming > tail.
+    mutable unsorted_frontier: [|fp|::FrontierClaimEntry; 3] = [c20, c10, empty_claim];
+    let o_unsorted: |fp|::RetainClaimOutcome = |fp|::retain_frontier_claim(@mutable unsorted_frontier[..], 2u64, c20_conflict);
+    assert_true(o_unsorted.status == |fp|::RETAIN_STATUS_AMBIGUOUS_STORAGE && o_unsorted.frontier_count == 2u64 && unsorted_frontier[2u64].claim_id == 0u64);
 }
 
 machine fill_traversal_tables_loop(

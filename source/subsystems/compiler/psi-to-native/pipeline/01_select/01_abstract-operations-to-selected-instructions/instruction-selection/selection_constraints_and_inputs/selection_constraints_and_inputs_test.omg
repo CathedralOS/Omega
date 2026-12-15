@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -76,8 +75,16 @@ public machine test_fixed_input_pinning_and_dedup()
             required: false
         }
     ];
-    let len1: u64 = |sci|::collect_function_fixed_inputs(7u64, |sci|::HW_ENTRY_NONE, 4u64, @params[..], @views[..], @mutable inputs[..], 0u64);
-    assert_true(len1 == 2u64);
+    let r1: |sci|::CollectFixedInputsResult = |sci|::collect_function_fixed_inputs(
+        7u64,
+        |sci|::HW_ENTRY_NONE,
+        4u64,
+        @params[..],
+        @views[..],
+        @mutable inputs[..],
+        0u64
+    );
+    assert_true(r1.ok && r1.out_len == 2u64);
     assert_true(inputs[0u64].fixed_view == 10u64 && inputs[1u64].fixed_view == 20u64);
 
     // Hardware Syscall entry with 3 params: pins param 0 -> X86Rcx (if required) and param 1 -> X86R11 (if required).
@@ -104,14 +111,47 @@ public machine test_fixed_input_pinning_and_dedup()
             required: true
         }
     ];
-    let len2: u64 = |sci|::collect_function_fixed_inputs(8u64, |sci|::HW_ENTRY_SYSCALL, 3u64, @sys_params[..], @views[..], @mutable inputs[..], len1);
-    assert_true(len2 == 4u64);
+    let r2: |sci|::CollectFixedInputsResult = |sci|::collect_function_fixed_inputs(
+        8u64,
+        |sci|::HW_ENTRY_SYSCALL,
+        3u64,
+        @sys_params[..],
+        @views[..],
+        @mutable inputs[..],
+        r1.out_len
+    );
+    assert_true(r2.ok && r2.out_len == 4u64);
     assert_true(inputs[2u64].register_id == |sci|::REG_X86_RCX && inputs[2u64].fixed_view == 30u64);
     assert_true(inputs[3u64].register_id == |sci|::REG_X86_R11 && inputs[3u64].fixed_view == 40u64);
 
-    // Unique fixed-input lookup succeeds on unique match, fails on duplicate.
-    let found: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], len2, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
+    // Fail-closed: capacity overflow and out-of-range starting length return ok == false.
+    mutable tiny: [|sci|::FixedInputConstraint; 1] = [z];
+    let ov: |sci|::CollectFixedInputsResult = |sci|::collect_function_fixed_inputs(
+        7u64,
+        |sci|::HW_ENTRY_NONE,
+        4u64,
+        @params[..],
+        @views[..],
+        @mutable tiny[..],
+        0u64
+    );
+    assert_true(!ov.ok);
+    let bad_start: |sci|::CollectFixedInputsResult = |sci|::collect_function_fixed_inputs(
+        7u64,
+        |sci|::HW_ENTRY_NONE,
+        4u64,
+        @params[..],
+        @views[..],
+        @mutable tiny[..],
+        2u64
+    );
+    assert_true(!bad_start.ok);
+
+    // Unique fixed-input lookup succeeds on unique match, fails on duplicate or out-of-bounds len.
+    let found: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], r2.out_len, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
     assert_true(found.found && found.fixed_view == 40u64);
+    let oob_lookup: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], 99u64, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
+    assert_true(!oob_lookup.found);
     inputs[4u64] = inputs[3u64];
     let dup: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], 5u64, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
     assert_true(!dup.found);
@@ -162,9 +202,12 @@ public machine test_constraint_rows_store_regs_and_receipt()
     assert_true(out_ops[0u64].vreg == 10u64 && out_ops[1u64].vreg == 11u64 && out_ops[1u64].early_clobber);
     assert_true(!|sci|::build_instruction_operands(@specs[..], @regs1[..], @mutable out_ops[..]));
 
-    // Store registers: 2-operand row allocates early-clobber scratch vreg.
+    // Store registers: 2-operand row allocates early-clobber scratch vreg up to u32::MAX - 1.
     let st_ok: |sci|::StoreRegResult = |sci|::build_store_registers(@regs1[..], @specs[..], 50u64);
     assert_true(st_ok.ok && st_ok.count == 2u64 && st_ok.reg0 == 10u64 && st_ok.reg1 == 50u64 && st_ok.next_vreg == 51u64);
+    let st_high: |sci|::StoreRegResult = |sci|::build_store_registers(@regs1[..], @specs[..], 1000000000u64);
+    assert_true(st_high.ok && st_high.reg1 == 1000000000u64 && st_high.next_vreg == 1000000001u64);
+    assert_true(!|sci|::build_store_registers(@regs1[..], @specs[..], 4294967295u64).ok);
 
     // Non-early-clobber scratch is rejected.
     let bad_specs: [|sci|::ConstraintOperandSpec; 2] = [

@@ -11,15 +11,11 @@ use selected_instructions::{
     SelectedMemoryAccessRole, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::{
-    ClosedScalarType, IntegerSign, MachineId, PlaceId, ScalarType, StructuralPlaceKind, ValueId,
+    ClosedScalarType, IntegerSign, PlaceId, ScalarType, StructuralPlaceKind, ValueId,
 };
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape, TerminalModule};
 
-fn length(instruction: &LegalizedScalarInstruction) -> Option<(PlaceId, ValueId)> {
-    observed_length(instruction, false)
-}
-
-fn observed_length(
+pub(super) fn observed_length(
     instruction: &LegalizedScalarInstruction,
     elements: bool,
 ) -> Option<(PlaceId, ValueId)> {
@@ -44,11 +40,8 @@ fn observed_length(
         _ => return None,
     };
     let result = instruction.result?;
-    let ClosedScalarType::Integer(word) = result.scalar_type else {
-        return None;
-    };
-    (word.sign() == IntegerSign::Unsigned
-        && word.bits() == 64
+    let word = semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64).ok()?;
+    (result.scalar_type == ClosedScalarType::Integer(word)
         && source.path.is_empty()
         && indices.is_empty()
         && source.access == StructuralAccess::SharedBorrow
@@ -56,7 +49,7 @@ fn observed_length(
     .then_some((source.place, result.value))
 }
 
-fn fixed_shape<'a>(
+pub(super) fn fixed_shape<'a>(
     module: &'a TerminalModule,
     contract: &LegalizedStructuralContract,
     place: PlaceId,
@@ -75,7 +68,8 @@ fn fixed_shape<'a>(
     let semantic = &parameter.semantic;
     let target = &parameter.target;
     let ty = module.structural_type(semantic.structural_type)?;
-    (semantic.position == position
+    (contract.structural_type(semantic.structural_type) == Some(ty)
+        && semantic.position == position
         && target.place == place
         && target.structural_type == semantic.structural_type
         && target.access == semantic.access
@@ -84,42 +78,6 @@ fn fixed_shape<'a>(
             || semantic.access == StructuralAccess::SharedBorrow)
         && terminal_semantics::view_descriptor_parameter(semantic, std::iter::once(ty)))
     .then_some(&ty.shape)
-}
-
-pub(super) fn collect(
-    module: &TerminalModule,
-    function: &LegalizedScalarFunction,
-    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
-) {
-    let (Some(contract), Some(entry)) = (
-        function.structural.as_ref(),
-        function.block(function.entry_block),
-    ) else {
-        return;
-    };
-    // Use only the first length in the entry block. It dominates all later
-    // observations. No relation is inferred between two arbitrary reads.
-    let mut first: Vec<_> = entry.instructions.iter().filter_map(length).collect();
-    first.sort_by_key(|&(place, _)| place);
-    first.dedup_by_key(|row| row.0);
-    first.retain(|&(place, _)| {
-        matches!(
-            fixed_shape(module, contract, place),
-            Some(StructuralTypeShape::ByteSequence(
-                ByteSequenceCarrier::BorrowedView { access: None }
-            ))
-        )
-    });
-    if first.is_empty() {
-        return;
-    }
-    for (place, value) in function.instructions().filter_map(length) {
-        if let Ok(at) = first.binary_search_by_key(&place, |row| row.0)
-            && first[at].1 != value
-        {
-            forwarded.push((function.machine, value, first[at].1));
-        }
-    }
 }
 
 /// Selection can move an invariant descriptor read to entry before any
@@ -259,34 +217,37 @@ mod tests {
         let place = PlaceId::new(1).unwrap();
         let value = ValueId::new(3).unwrap();
         let observe = |path, access, length_byte_offset, bits| {
-            length(&LegalizedScalarInstruction {
-                operation: OperationId::new(1).unwrap(),
-                result: Some(LegalizedValueDefinition {
-                    value,
-                    scalar_type: ClosedScalarType::Integer(
-                        ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
-                    ),
-                    definition_site: ValueDefinitionSite::Node {
-                        block: BlockId::new(1).unwrap(),
-                        node: 0,
+            observed_length(
+                &LegalizedScalarInstruction {
+                    operation: OperationId::new(1).unwrap(),
+                    result: Some(LegalizedValueDefinition {
+                        value,
+                        scalar_type: ClosedScalarType::Integer(
+                            ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
+                        ),
+                        definition_site: ValueDefinitionSite::Node {
+                            block: BlockId::new(1).unwrap(),
+                            node: 0,
+                        },
+                    }),
+                    kind: LegalizedScalarInstructionKind::ByteSequenceLength {
+                        source: StructuralArgument {
+                            place,
+                            path,
+                            access,
+                        },
+                        indices: Vec::new(),
+                        length_byte_offset,
                     },
-                }),
-                kind: LegalizedScalarInstructionKind::ByteSequenceLength {
-                    source: StructuralArgument {
-                        place,
-                        path,
-                        access,
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: 0,
+                        output: 0,
                     },
-                    indices: Vec::new(),
-                    length_byte_offset,
+                    ownership: Vec::new(),
                 },
-                work: Vec::new(),
-                effect: EffectLink {
-                    input: 0,
-                    output: 0,
-                },
-                ownership: Vec::new(),
-            })
+                false,
+            )
         };
         let shared = StructuralAccess::SharedBorrow;
         assert_eq!(observe(vec![], shared, 8, 64), Some((place, value)));

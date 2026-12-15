@@ -689,8 +689,10 @@ public machine encode_ldp_stp(
     rn: u32,
     offset: i64
 ) -> OptWord {
+    let class_ok: bool = class_kind == PREG_X || class_kind == PREG_D || class_kind == PREG_Q;
+    let regs_ok: bool = rt1 < 32u32 && rt2 < 32u32 && rn < 32u32 && (!is_load || rt1 != rt2);
     let stride: i64 = preg_stride(class_kind);
-    transition offset >= -2048i64 && offset <= 2048i64 && (offset % stride) == 0i64 {
+    transition class_ok && regs_ok && offset >= -2048i64 && offset <= 2048i64 && (offset % stride) == 0i64 {
         true -> {
             let scaled: i64 = offset / stride;
             transition scaled >= -64i64 && scaled <= 63i64 {
@@ -716,7 +718,9 @@ public machine encode_post_index_single(
     rn: u32,
     delta: i64
 ) -> OptWord {
-    transition delta >= -256i64 && delta <= 255i64 {
+    let class_ok: bool = class_kind <= SREG_Q;
+    let regs_ok: bool = rt < 32u32 && rn < 32u32 && !(sreg_is_gpr(class_kind) && rn != 31u32 && rt == rn);
+    transition class_ok && regs_ok && delta >= -256i64 && delta <= 255i64 {
         true -> {
             let imm9: u32 = match delta >= 0i64 {
                 true -> delta as u32,
@@ -740,8 +744,11 @@ public machine encode_post_index_pair(
     rn: u32,
     delta: i64
 ) -> OptWord {
+    let class_ok: bool = class_kind == PREG_X || class_kind == PREG_D || class_kind == PREG_Q;
+    let no_wb_alias: bool = !(class_kind == PREG_X && rn != 31u32 && (rt1 == rn || rt2 == rn));
+    let regs_ok: bool = rt1 < 32u32 && rt2 < 32u32 && rn < 32u32 && (!is_load || rt1 != rt2) && no_wb_alias;
     let stride: i64 = preg_stride(class_kind);
-    transition delta >= -2048i64 && delta <= 2048i64 && (delta % stride) == 0i64 {
+    transition class_ok && regs_ok && delta >= -2048i64 && delta <= 2048i64 && (delta % stride) == 0i64 {
         true -> {
             let scaled: i64 = delta / stride;
             transition scaled >= -64i64 && scaled <= 63i64 {
@@ -869,8 +876,8 @@ public machine decode_aarch64(
                     mem: nm,
                     is_barrier: false
                 },
-            // Logical immediate.
-            (w & 0x1f80_0000u32) == 0x1200_0000u32 -> {
+            // Logical immediate (`sf == 0 && N == 1` is unallocated).
+            (w & 0x1f80_0000u32) == 0x1200_0000u32 && (w & 0x8040_0000u32) != 0x0040_0000u32 -> {
                 let sets_flags: bool = ((w >> 29u32) & 3u32) == 3u32;
                 let wr: u64 = match sets_flags {
                     true -> gpr_or_zr(rd),
@@ -878,8 +885,8 @@ public machine decode_aarch64(
                 };
                 A64Decoded { reads: gpr_or_zr(rn), writes: wr, mem: nm, is_barrier: false }
             },
-            // Move wide immediate (`movz`/`movn`/`movk`).
-            (w & 0x1f80_0000u32) == 0x1280_0000u32 -> {
+            // Move wide immediate (`movz`/`movn`/`movk`; `sf == 0 && hw >= 2` is unallocated).
+            (w & 0x1f80_0000u32) == 0x1280_0000u32 && (w & 0x8040_0000u32) != 0x0040_0000u32 -> {
                 let opc: u32 = (w >> 29u32) & 3u32;
                 transition opc == 1u32 {
                     true -> bar,
@@ -1108,12 +1115,31 @@ public machine pair_loads_and_stores(
                                     _ -> {
                                         let nr: u64 = b_reads | dj.reads;
                                         let nw: u64 = b_writes | dj.writes;
-                                        transition dj.mem.kind != A64_MEM_NONE && mem_cnt < b_mems.length {
-                                            true -> {
-                                                b_mems[mem_cnt] = dj.mem;
-                                                inner(ws, i, j + 1u64, lim, op1, pclass, stride, base_mask, loc1, rt1_mask, nr, nw, b_mems, mem_cnt + 1u64)
-                                            },
-                                            _ -> inner(ws, i, j + 1u64, lim, op1, pclass, stride, base_mask, loc1, rt1_mask, nr, nw, b_mems, mem_cnt)
+                                        transition dj.mem.kind == A64_MEM_NONE {
+                                            true -> inner(ws, i, j + 1u64, lim, op1, pclass, stride, base_mask, loc1, rt1_mask, nr, nw, b_mems, mem_cnt),
+                                            _ ->
+                                                match mem_cnt < b_mems.length {
+                                                    true -> {
+                                                        b_mems[mem_cnt] = dj.mem;
+                                                        inner(
+                                                            ws,
+                                                            i,
+                                                            j + 1u64,
+                                                            lim,
+                                                            op1,
+                                                            pclass,
+                                                            stride,
+                                                            base_mask,
+                                                            loc1,
+                                                            rt1_mask,
+                                                            nr,
+                                                            nw,
+                                                            b_mems,
+                                                            mem_cnt + 1u64
+                                                        )
+                                                    },
+                                                    _ -> false
+                                                }
                                         }
                                     }
                                 }

@@ -1,9 +1,9 @@
 // Deferred refusal catalog and single-lookup violation selection for typed-trees, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/proofs/deferred_refusals.rs`.
 
-use machine_specializations.omg as ms;
-
-public const DR_MAX_ROWS: u64 = 64u64;
+use {omega_source_text}/source_text.omg;
+use {symbol_table}/storage.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved;
 
 // Closed `DeferredRequest` kinds (0..22).
 public const REQ_RECEIVER_CALL_SELECTION: u8 = 0u8;
@@ -31,19 +31,12 @@ public const REQ_INVALID_STATIC_APPLICATION: u8 = 21u8;
 public const REQ_UNDECLARED_TYPE_NAME: u8 = 22u8;
 public const REQ_KIND_COUNT: u8 = 23u8;
 
-public data DeferredRefusalRow [copy] {
-    declaration: |ms|::SymbolKey;
+public data DeferredRefusal [copy] {
+    declaration: |storage|::SymbolHandle;
     request: u8;
-    span_start: u64;
-    span_end: u64;
+    source_span: |source_text|::SourceSpan;
 }
 
-public data DeferredRefusalTable {
-    len: u64;
-    rows: [DeferredRefusalRow; 64];
-}
-
-// True for the 7 request kinds that are errors in every program of their form.
 public machine deferred_request_is_violation(
     request: u8
 ) -> bool {
@@ -51,181 +44,219 @@ public machine deferred_request_is_violation(
         || request == REQ_MACHINE_CALLED_ON_DATA || request == REQ_CALL_RESULT_DOMAIN_MISMATCH || request == REQ_INVALID_STATIC_APPLICATION
 }
 
-public machine dr_init(
-    tbl: @mutable DeferredRefusalTable
-) {
-    tbl.len = 0u64;
-}
-
-machine dr_row_lt(
-    a_decl: |ms|::SymbolKey,
-    a_req: u8,
-    b_decl: |ms|::SymbolKey,
-    b_req: u8
-) -> bool {
-    |ms|::symbol_key_lt(a_decl, b_decl) || (|ms|::symbol_key_eq(a_decl, b_decl) && a_req < b_req)
-}
-
-machine dr_row_eq(
-    a_decl: |ms|::SymbolKey,
-    a_req: u8,
-    b_decl: |ms|::SymbolKey,
-    b_req: u8
-) -> bool {
-    |ms|::symbol_key_eq(a_decl, b_decl) && a_req == b_req
-}
-
-machine dr_lower_bound_pair(
-    tbl: @DeferredRefusalTable,
-    lo: u64,
-    span: u64,
-    decl: |ms|::SymbolKey,
-    req: u8
-) -> u64
-    requires lo <= DR_MAX_ROWS
-    requires span <= DR_MAX_ROWS - lo
-    ensures result <= DR_MAX_ROWS
-    terminates by span
-{
-    transition span > 0u64 {
+// Machine states belong to their machine. A state declared by a trait
+// is a requirement and holds its own refusals.
+public machine refusal_declaration(
+    symbols: @[|storage|::SymbolNode],
+    generation: u32,
+    lexical_owner: |storage|::SymbolHandle
+) -> |storage|::SymbolHandle {
+    let owner_index: u64 = lexical_owner.arena_index as u64;
+    match owner_index > 0u64 && owner_index <= symbols.length && lexical_owner.generation == generation {
+        false ->
+            match owner_index == 0u64 {
+                true -> lexical_owner,
+                false -> |storage|::sym_handle_invalid()
+            },
         true -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < DR_MAX_ROWS - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    let row: DeferredRefusalRow = tbl.rows[mid];
-                    transition dr_row_lt(row.declaration, row.request, decl, req) {
-                        true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            transition next_lo <= DR_MAX_ROWS && rem <= DR_MAX_ROWS - next_lo {
-                                true -> dr_lower_bound_pair(tbl, next_lo, rem, decl, req),
-                                _ -> lo
-                            }
-                        },
-                        _ -> dr_lower_bound_pair(tbl, lo, half, decl, req)
-                    }
-                },
-                _ -> lo
+            let owner: |storage|::SymbolNode = symbols[owner_index - 1u64];
+            let parent_index: u64 = owner.parent.arena_index as u64;
+            match owner.kind == |resolved|::KIND_STATE && parent_index > 0u64 && parent_index <= symbols.length && owner.parent.generation == generation
+                    && symbols[parent_index - 1u64].kind == |resolved|::KIND_MACHINE {
+                true -> owner.parent,
+                false -> lexical_owner
             }
-        },
-        _ -> lo
-    }
-}
-
-machine dr_lower_bound_decl(
-    tbl: @DeferredRefusalTable,
-    lo: u64,
-    span: u64,
-    decl: |ms|::SymbolKey
-) -> u64
-    requires lo <= DR_MAX_ROWS
-    requires span <= DR_MAX_ROWS - lo
-    ensures result <= DR_MAX_ROWS
-    terminates by span
-{
-    transition span > 0u64 {
-        true -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < DR_MAX_ROWS - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    let row: DeferredRefusalRow = tbl.rows[mid];
-                    transition |ms|::symbol_key_lt(row.declaration, decl) {
-                        true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            transition next_lo <= DR_MAX_ROWS && rem <= DR_MAX_ROWS - next_lo {
-                                true -> dr_lower_bound_decl(tbl, next_lo, rem, decl),
-                                _ -> lo
-                            }
-                        },
-                        _ -> dr_lower_bound_decl(tbl, lo, half, decl)
-                    }
-                },
-                _ -> lo
-            }
-        },
-        _ -> lo
-    }
-}
-
-machine dr_shift_right(
-    tbl: @mutable DeferredRefusalTable,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < DR_MAX_ROWS
-    terminates by cur - pos
-{
-    transition cur > pos {
-        true -> {
-            tbl.rows[cur] = tbl.rows[cur - 1u64];
-            dr_shift_right(tbl, pos, cur - 1u64)
-        },
-        _ -> {
         }
     }
 }
 
-// Records a deferred refusal keeping rows sorted by `(declaration, request)` and retaining
-// the first row recorded for each `(declaration, request)` pair. Returns true on insert or dedup.
-public machine dr_record(
-    tbl: @mutable DeferredRefusalTable,
-    row: DeferredRefusalRow
+machine same_declaration(
+    left: |storage|::SymbolHandle,
+    right: |storage|::SymbolHandle
 ) -> bool {
-    transition row.request >= REQ_KIND_COUNT {
-        true -> false,
-        _ -> {
-            let len: u64 = tbl.len;
-            transition len <= DR_MAX_ROWS {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+machine precedes(
+    row: DeferredRefusal,
+    declaration: |storage|::SymbolHandle,
+    request: u8
+) -> bool {
+    row.declaration.arena_index < declaration.arena_index || (row.declaration.arena_index == declaration.arena_index && (row.declaration.generation < declaration.generation
+        || (row.declaration.generation == declaration.generation && row.request < request)))
+}
+
+// Only the order slice moves on insertion. Its entries are one-based
+// handles into the packed records, with zero reserved for no refusal.
+machine row_index(
+    handle: u64,
+    length: u64
+) -> u64 {
+    match handle > 0u64 && handle <= length {
+        false -> length,
+        true -> handle - 1u64
+    }
+}
+
+machine lower_bound(
+    rows: @[DeferredRefusal],
+    order: @[u64],
+    declaration: |storage|::SymbolHandle,
+    request: u8,
+    start: u64,
+    length: u64
+) -> u64
+    requires start <= order.length, length <= order.length - start
+    ensures result <= order.length
+    terminates by length
+{
+    let half: u64 = length / 2u64;
+    transition half < length && half < order.length - start {
+        false -> start,
+        true -> {
+            let middle: u64 = start + half;
+            match middle < order.length {
+                false -> order.length,
+                true -> {
+                    let index: u64 = row_index(order[middle], rows.length);
+                    let remaining: u64 = length - half;
+                    match remaining > 0u64 && index < rows.length && precedes(rows[index], declaration, request) {
+                        true -> lower_bound(rows, order, declaration, request, middle + 1u64, remaining - 1u64),
+                        false -> lower_bound(rows, order, declaration, request, start, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insertion_position(
+    rows: @[DeferredRefusal],
+    order: @[u64],
+    declaration: |storage|::SymbolHandle,
+    request: u8
+) -> u64
+    ensures result <= order.length
+{
+    match order.length > 0u64 {
+        false -> 0u64,
+        true -> {
+            let last: u64 = row_index(order[order.length - 1u64], rows.length);
+            match last < rows.length && precedes(rows[last], declaration, request) {
+                true -> order.length,
+                false -> lower_bound(rows, order, declaration, request, 0u64, order.length)
+            }
+        }
+    }
+}
+
+machine shift_right(
+    order: @mutable [u64],
+    position: u64,
+    current: u64
+)
+    requires position <= current, current < order.length
+    terminates by current - position
+{
+    transition current > position {
+        false -> {},
+        true -> {
+            order[current] = order[current - 1u64];
+            shift_right(order, position, current - 1u64)
+        }
+    }
+}
+
+// A duplicate still succeeds at capacity. It keeps the first source
+// location and leaves both slices unchanged.
+machine retain_refusal(
+    rows: @mutable [DeferredRefusal],
+    order: @mutable [u64],
+    count: @mutable u64,
+    refusal: DeferredRefusal
+) -> bool {
+    let length: u64 = $count;
+    match length <= rows.length && length <= order.length {
+        false -> false,
+        true -> {
+            let position: u64 = insertion_position(@rows[..length], @order[..length], refusal.declaration, refusal.request);
+            let duplicate: bool = match position < length {
                 false -> false,
                 true -> {
-                    // O(1) monotonic tail fast path.
-                    let at_tail: bool = match len == 0u64 {
-                        true -> true,
-                        _ -> {
-                            let last: DeferredRefusalRow = tbl.rows[len - 1u64];
-                            dr_row_lt(last.declaration, last.request, row.declaration, row.request)
-                        }
-                    };
-                    transition at_tail {
+                    let index: u64 = row_index(order[position], length);
+                    index < length && same_declaration(rows[index].declaration, refusal.declaration) && rows[index].request == refusal.request
+                }
+            };
+            match duplicate {
+                true -> true,
+                false ->
+                    match position <= length && length < rows.length && length < order.length {
+                        false -> false,
                         true -> {
-                            transition len < DR_MAX_ROWS {
-                                true -> {
-                                    tbl.rows[len] = row;
-                                    tbl.len = len + 1u64;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        },
-                        _ -> {
-                            let pos: u64 = dr_lower_bound_pair(tbl, 0u64, len, row.declaration, row.request);
-                            let existing: bool = match pos < len {
-                                true -> {
-                                    let cur: DeferredRefusalRow = tbl.rows[pos];
-                                    dr_row_eq(cur.declaration, cur.request, row.declaration, row.request)
-                                },
-                                _ -> false
-                            };
-                            transition existing {
-                                true -> true,
-                                _ -> {
-                                    transition len < DR_MAX_ROWS && pos <= len {
-                                        true -> {
-                                            dr_shift_right(tbl, pos, len);
-                                            tbl.rows[pos] = row;
-                                            tbl.len = len + 1u64;
-                                            true
-                                        },
-                                        _ -> false
-                                    }
+                            shift_right(order, position, length);
+                            rows[length] = refusal;
+                            order[position] = length + 1u64;
+                            $count = length + 1u64;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine record_deferred_refusal(
+    symbols: @[|storage|::SymbolNode],
+    generation: u32,
+    lexical_owner: |storage|::SymbolHandle,
+    request: u8,
+    source_span: |source_text|::SourceSpan,
+    rows: @mutable [DeferredRefusal],
+    order: @mutable [u64],
+    count: @mutable u64
+) -> bool {
+    match request < REQ_KIND_COUNT && (lexical_owner.arena_index == 0u32 || |storage|::live_symbol(lexical_owner, generation, symbols.length)) {
+        false -> false,
+        true -> {
+            let declaration: |storage|::SymbolHandle = refusal_declaration(symbols, generation, lexical_owner);
+            retain_refusal(rows, order, count, DeferredRefusal { declaration: declaration, request: request, source_span: source_span })
+        }
+    }
+}
+
+machine select_refusal(
+    rows: @[DeferredRefusal],
+    order: @[u64],
+    declaration: |storage|::SymbolHandle,
+    position: u64,
+    fallback: u64
+) -> u64
+    requires position <= order.length, fallback <= rows.length
+    ensures result <= rows.length
+    terminates by order.length - position
+{
+    transition position < order.length {
+        false -> fallback,
+        true -> {
+            let handle: u64 = order[position];
+            let index: u64 = row_index(handle, rows.length);
+            match index < rows.length && handle <= rows.length {
+                false -> 0u64,
+                true -> {
+                    let row: DeferredRefusal = rows[index];
+                    match same_declaration(row.declaration, declaration) {
+                        false -> fallback,
+                        true ->
+                            match deferred_request_is_violation(row.request) {
+                                true -> handle,
+                                false -> {
+                                    let first: u64 = match fallback == 0u64 {
+                                        true -> handle,
+                                        false -> fallback
+                                    };
+                                    select_refusal(rows, order, declaration, position + 1u64, first)
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -233,71 +264,21 @@ public machine dr_record(
     }
 }
 
-machine dr_scan_decl_for_violation(
-    tbl: @DeferredRefusalTable,
-    i: u64,
-    lim: u64,
-    decl: |ms|::SymbolKey,
-    fallback: DeferredRefusalRow,
-    out: @mutable DeferredRefusalRow
-)
-    requires i <= lim && lim <= DR_MAX_ROWS
-    terminates by lim - i
+// Only inspect the recorded prefix. Request zero is the first possible
+// key for this declaration. Prefer the first violation in request order.
+public machine deferred_refusal(
+    rows: @[DeferredRefusal],
+    order: @[u64],
+    count: u64,
+    declaration: |storage|::SymbolHandle
+) -> u64
+    ensures result <= rows.length
 {
-    transition i < lim {
+    match count <= rows.length && count <= order.length {
+        false -> 0u64,
         true -> {
-            let cur: DeferredRefusalRow = tbl.rows[i];
-            transition |ms|::symbol_key_eq(cur.declaration, decl) {
-                true -> {
-                    transition deferred_request_is_violation(cur.request) {
-                        true -> {
-                            $out = cur;
-                        },
-                        _ -> dr_scan_decl_for_violation(tbl, i + 1u64, lim, decl, fallback, out)
-                    }
-                },
-                _ -> {
-                    $out = fallback;
-                }
-            }
-        },
-        _ -> {
-            $out = fallback;
+            let start: u64 = lower_bound(rows, @order[..count], declaration, 0u8, 0u64, count);
+            select_refusal(rows, @order[..count], declaration, start, 0u64)
         }
-    }
-}
-
-// Single-lookup refusal query: raises the first violation on `declaration` if any,
-// otherwise the first refusal recorded on `declaration`.
-public machine dr_deferred_refusal(
-    tbl: @DeferredRefusalTable,
-    declaration: |ms|::SymbolKey,
-    out: @mutable DeferredRefusalRow
-) -> bool {
-    let len: u64 = match tbl.len <= DR_MAX_ROWS {
-        true -> tbl.len,
-        _ -> DR_MAX_ROWS
-    };
-    let start: u64 = dr_lower_bound_decl(tbl, 0u64, len, declaration);
-    transition start < len {
-        true -> {
-            let first: DeferredRefusalRow = tbl.rows[start];
-            transition |ms|::symbol_key_eq(first.declaration, declaration) {
-                true -> {
-                    transition deferred_request_is_violation(first.request) {
-                        true -> {
-                            $out = first;
-                            true
-                        },
-                        _ -> {
-                            dr_scan_decl_for_violation(tbl, start + 1u64, len, declaration, first, out);
-                            true
-                        }
-                    }
-                },
-                _ -> false
-            }
-        },
-        _ -> false
     }
 }

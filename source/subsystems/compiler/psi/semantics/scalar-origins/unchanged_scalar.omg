@@ -45,6 +45,36 @@ public machine empty_frame(
     }
 }
 
+machine find_origin_scan(
+    nodes: @[ScalarOriginNode],
+    value_id: u64,
+    idx: u64,
+    found_idx: u64,
+    match_count: u64
+) -> u64
+    requires idx <= nodes.length && found_idx <= nodes.length && match_count <= nodes.length
+    ensures result <= nodes.length
+    terminates by nodes.length - idx
+{
+    transition (idx == nodes.length) {
+        true ->
+            match match_count == 1u64 {
+                true -> found_idx,
+                false -> nodes.length
+            },
+        false -> {
+            transition (nodes[idx].value_id == value_id) {
+                true ->
+                    match match_count >= 1u64 {
+                        true -> nodes.length,
+                        false -> find_origin_scan(nodes, value_id, idx + 1u64, idx, match_count + 1u64)
+                    },
+                false -> find_origin_scan(nodes, value_id, idx + 1u64, found_idx, match_count)
+            }
+        }
+    }
+}
+
 machine find_origin_loop(
     nodes: @[ScalarOriginNode],
     value_id: u64,
@@ -52,17 +82,8 @@ machine find_origin_loop(
 ) -> u64
     requires idx <= nodes.length
     ensures result <= nodes.length
-    terminates by nodes.length - idx
 {
-    transition (idx == nodes.length) {
-        true -> nodes.length,
-        false -> {
-            transition (nodes[idx].value_id == value_id) {
-                true -> idx,
-                false -> find_origin_loop(nodes, value_id, idx + 1u64)
-            }
-        }
-    }
+    find_origin_scan(nodes, value_id, idx, nodes.length, 0u64)
 }
 
 machine stack_contains_loop(
@@ -177,13 +198,13 @@ machine dfs_step(
                     }
                 },
                 false -> {
-                    transition (frame.next_edge >= frame.end_edge || frame.next_edge >= incoming.length) {
+                    transition (frame.next_edge >= frame.end_edge) {
                         true -> {
                             let next_done: u64 = append_completed(completed, completed_count, frame.value_id, frame.has_expected, frame.expected);
                             dfs_step(nodes, incoming, stack, top_idx, completed, next_done, 1u64, frame.has_expected, frame.expected, rem_edges, rem_unpushed)
                         },
                         false -> {
-                            transition (rem_edges == 0u64) {
+                            transition (frame.next_edge >= incoming.length || rem_edges == 0u64) {
                                 true -> IdentityResult {
                                         found: false,
                                         identity: 0u64,
@@ -368,7 +389,7 @@ public machine unchanged_scalar_identity(
 ) -> IdentityResult
     ensures result.completed_count <= completed.length
 {
-    transition (fuel == 0u64) {
+    transition (fuel == 0u64 || nodes.length > 4096u64) {
         true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
         false -> {
             let root_idx: u64 = find_origin_loop(nodes, root_value, 0u64);
@@ -385,10 +406,7 @@ public machine unchanged_scalar_identity(
                                 false -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
                                 true -> {
                                     let first_incoming: u64 = incoming[r_start];
-                                    let node_cap: u64 = match nodes.length <= 4096u64 {
-                                        true -> nodes.length,
-                                        false -> 4096u64
-                                    };
+                                    let node_cap: u64 = nodes.length;
                                     transition (r_len == 1u64) {
                                         true -> {
                                             transition (first_incoming == root_value) {

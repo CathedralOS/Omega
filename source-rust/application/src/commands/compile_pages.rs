@@ -1,11 +1,12 @@
 //! Linux x86-64 end-to-end compiler regression. Run alone with the production
 //! mimalloc allocator, one persistent worker and a heap that retains pages.
 //! Set OMEGA_PAGE_TEST_DIR to a fresh output path. Run with
-//! MIMALLOC_PURGE_DELAY=-1 mbx test --release -p omega --bin omega
+//! mbx test --release -p omega --bin omega
 //! --features compile-page-faults -- complete_compilation_pages --nocapture --test-threads=1
 
 use artifacts::compile_timings::counters::compile_work_counters;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Instant;
 
 const SAMPLES: [&str; 4] = [
@@ -54,6 +55,34 @@ fn complete_compilation_pages() {
         std::env::var_os("OMEGA_PAGE_TEST_DIR")
             .expect("set OMEGA_PAGE_TEST_DIR to a fresh directory"),
     );
+    // mimalloc reads its options before the test starts. Set defaults only in
+    // the dedicated process, preserving explicit options for control runs.
+    let defaults = [
+        ("MIMALLOC_PURGE_DELAY", "-1"),
+        ("MIMALLOC_ARENA_RESERVE", "64MiB"),
+        ("MIMALLOC_PAGE_FULL_RETAIN", "0"),
+        ("MIMALLOC_PAGE_MAX_CANDIDATES", "16"),
+    ];
+    let missing: Vec<_> = defaults
+        .into_iter()
+        .filter(|(name, _)| std::env::var_os(name).is_none())
+        .collect();
+    if !missing.is_empty() {
+        assert!(!output_root.exists());
+        let status = Command::new(std::env::current_exe().unwrap())
+            .envs(missing)
+            .args([
+                "--exact",
+                "commands::compile::compile_pages::complete_compilation_pages",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "compiler worker exited with {status}");
+        assert!(output_root.join("pass-0").is_dir());
+        return;
+    }
     std::fs::create_dir(&output_root).unwrap();
     let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -98,6 +127,9 @@ fn complete_compilation_pages() {
         (end.0 - baseline.0, end.1 - baseline.1)
     });
     eprintln!("steady-state minor={} major={}", measured.0, measured.1);
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let peak = super::parse_proc_status_vm_hwm_kib(&status).unwrap();
+    eprintln!("compiler peak_rss_kib={peak}");
     // Read the files after measurement so validation's own allocations and
     // filesystem activity cannot alter the working set between builds.
     for sample in SAMPLES {

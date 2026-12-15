@@ -121,6 +121,28 @@ public machine test_stores_references_and_lifecycles()
     require_true(|ar|::backing_source_type(b_res) == 1u64 && |ar|::backing_resident_base_field(b_res).some && |ar|::backing_resident_base_field(b_res).value == 55u64);
     let b_ext: |ar|::AccessReferenceBacking = |ar|::backing_borrowed_extent(2u64, 10u64, 20u64, 55u64, 56u64, 9u64, commit);
     require_true(|ar|::backing_source_type(b_ext) == 2u64 && !|ar|::backing_derives_address_from_source(b_ext));
+    mutable b_bad: |ar|::AccessReferenceBacking = b_ram;
+    b_bad.kind = 99u8;
+    require_true(!|ar|::backing_derives_address_from_source(b_bad));
+
+    let d_shared: |ss|::StructuralStoreDestination = |ss|::StructuralStoreDestination {
+        kind: |ss|::STORE_DEST_PARAMETER,
+        place: 1u64,
+        structural_type: 2u64,
+        multiplicity: 0u8,
+        access: |ss|::STRUCT_ACCESS_SHARED_BORROW,
+        producer_or_block: 0u64
+    };
+    let d_unknown_access: |ss|::StructuralStoreDestination = |ss|::StructuralStoreDestination {
+        kind: |ss|::STORE_DEST_PARAMETER,
+        place: 1u64,
+        structural_type: 2u64,
+        multiplicity: 0u8,
+        access: 99u8,
+        producer_or_block: 0u64
+    };
+    require_true(|ss|::store_dest_borrowed_parameter(d_shared));
+    require_true(!|ss|::store_dest_borrowed_parameter(d_unknown_access));
 
     // AccessLifecycleOperands ownership role checks (mirrors Rust tests).
     let a1: |al|::StructuralArgRef = |al|::StructuralArgRef {

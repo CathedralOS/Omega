@@ -132,6 +132,87 @@ public machine test_storage_origin_inventory_validation_and_collection(
         @mutable bufs.origin_ws
     );
     require_ok(res_unk.unknown);
+
+    // 70-node chain (> MAX_ORIGIN_NODES = 64) over dirty scratch slices validates and collects origin 69.
+    mutable wide_edges: [|cas|::OriginDepEdge; 69];
+    mutable wide_has_w: [bool; 70];
+    mutable wide_widths: [u32; 70];
+    mutable wide_unk: [bool; 70];
+    mutable wide_is_src: [bool; 70];
+    mutable wide_reached: [bool; 70];
+    mutable wide_seen: [bool; 70];
+    mutable wide_stack: [u64; 70];
+    mutable wide_out_w: [u32; 70];
+    mutable wide_out_s: [u64; 70];
+    init_wide_chain(
+        @mutable wide_edges[..],
+        @mutable wide_reached[..],
+        @mutable wide_seen[..],
+        @mutable wide_stack[..],
+        0u64
+    );
+    wide_has_w[68u64] = true;
+    wide_widths[68u64] = 16u32;
+    wide_is_src[69u64] = true;
+    let wide_origin: [u64; 1] = [69u64];
+    require_ok(|cas|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable wide_reached[..]));
+    let wide_res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins_with_scratch(
+        70u64,
+        @wide_edges[..],
+        @wide_has_w[..],
+        @wide_widths[..],
+        @wide_unk[..],
+        @wide_is_src[..],
+        @mutable wide_seen[..],
+        @mutable wide_stack[..],
+        @mutable wide_out_w[..],
+        @mutable wide_out_s[..]
+    );
+    require_ok(!wide_res.unknown && wide_res.width_count == 1u64 && wide_out_w[0u64] == 16u32 && wide_res.source_count == 1u64 && wide_out_s[0u64] == 69u64);
+
+    // Undersized scratch slices fail closed.
+    mutable short_bool: [bool; 69];
+    require_ok(!|cas|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
+    let short_res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins_with_scratch(
+        70u64,
+        @wide_edges[..],
+        @wide_has_w[..],
+        @wide_widths[..],
+        @wide_unk[..],
+        @wide_is_src[..],
+        @mutable short_bool[..],
+        @mutable wide_stack[..],
+        @mutable wide_out_w[..],
+        @mutable wide_out_s[..]
+    );
+    require_ok(short_res.unknown);
+
+    machine init_wide_chain(
+        edges: @mutable [|cas|::OriginDepEdge],
+        reached: @mutable [bool],
+        seen: @mutable [bool],
+        stack: @mutable [u64],
+        i: u64
+    )
+        requires edges.length == 69u64 && reached.length == 70u64 && seen.length == 70u64 && stack.length == 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                reached[i] = true;
+                seen[i] = true;
+                stack[i] = 99u64;
+                match i < 69u64 {
+                    true -> {
+                        edges[i] = |cas|::OriginDepEdge { parent: i, child: i + 1u64, is_scalar_width_edge: false };
+                    },
+                    _ -> {}
+                };
+                init_wide_chain(edges, reached, seen, stack, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine test_float_hoist_selection_and_tail_call_detection(

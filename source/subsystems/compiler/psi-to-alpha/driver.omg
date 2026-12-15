@@ -1,0 +1,349 @@
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {backend_target}/target_profile.omg as targets;
+use tape.omg;
+use registers.omg as regs;
+use operations.omg as ops;
+
+public data Workspace {
+    parameters: [|scalar|::ScalarValue; 128];
+    operations: [|scalar|::ScalarOperation; 512];
+    arguments: [u64; 1024];
+}
+
+public data Outcome [copy] {
+    case Unsupported;
+    case IdentityMismatch;
+    case BufferTooSmall;
+    case Ready(length: u64);
+}
+
+public machine emit(
+    artifact: @[u8],
+    entry: u64,
+    fingerprint: [u8; 32],
+    workspace: @mutable Workspace,
+    out: @mutable [u8]
+) -> Outcome {
+    transition |inspect|::read_program(
+            artifact,
+            |closed|::default_load_limits(),
+            |targets|::profile_target_name(|targets|::PROFILE_ALPHA_BOOTSTRAP),
+            @mutable workspace.parameters[..],
+            @mutable workspace.operations[..],
+            @mutable workspace.arguments[..]
+        ) {
+        |inspect|::Inspection::Program { summary } ->
+            match summary.entry {
+                |prefix|::CallableEntry::Machine { id } ->
+                    match id == entry && |closed|::digest32_eq(@summary.identity.program_fingerprint, @fingerprint) {
+                        true -> assemble(@summary, workspace, entry, out),
+                        false -> Outcome::IdentityMismatch
+                    },
+                _ -> Outcome::Unsupported
+            },
+        _ -> Outcome::Unsupported
+    }
+}
+
+// Every jump has a fixed width. Address assignment and emission therefore
+// use exactly the same walk, including for forward references and cycles.
+machine assemble(
+    program: @|inspect|::ScalarProgram,
+    workspace: @Workspace,
+    entry: u64,
+    out: @mutable [u8]
+) -> Outcome {
+    mutable t: |tape|::Tape;
+    let root: u64 = machine_index(program, entry, program.count);
+    transition {
+        root >= program.machines.length || program.machines[root].body.parameter_count != 0 || !|scalar|::same_type(program.machines[root].body.result.scalar_type, |scalar|::unit_result_type()) ->
+            Outcome::Unsupported,
+        !generate(@mutable t, out, program, workspace, root) -> Outcome::Unsupported,
+        t.length > |tape|::MAX_BYTES || t.length > out.length -> Outcome::BufferTooSmall,
+        _ -> {
+            let length: u64 = t.length;
+            t.length = 0;
+            t.writing = true;
+            transition generate(@mutable t, out, program, workspace, root) && t.length == length {
+                true -> Outcome::Ready { length: length },
+                false -> Outcome::Unsupported
+            }
+        }
+    }
+}
+
+machine machine_index(
+    program: @|inspect|::ScalarProgram,
+    id: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || remaining > program.machines.length -> program.machines.length,
+        program.machines[remaining - 1].id == id -> remaining - 1,
+        _ -> machine_index(program, id, remaining - 1)
+    }
+}
+
+machine block_index(
+    program: @|inspect|::ScalarProgram,
+    first: u64,
+    id: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || first >= program.blocks.rows.length -> program.blocks.rows.length,
+        program.blocks.rows[first].id == id -> first,
+        _ -> block_index(program, first + 1, id, remaining - 1)
+    }
+}
+
+machine enter(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|inspect|::ScalarProgram,
+    index: u64,
+    tail: bool
+) -> bool {
+    transition {
+        index >= program.machines.length -> false,
+        _ -> {
+            let body: |scalar|::ScalarBodyResult = program.machines[index].body;
+            let label: u64 = block_index(program, body.first_block, body.entry_block, body.block_count);
+            transition {
+                label >= t.labels.length -> false,
+                _ -> {
+                    |tape|::byte(
+                        t,
+                        out,
+                        match tail {
+                            true -> |tape|::JMP,
+                            false -> |tape|::CALL
+                        }
+                    );
+                    let address: u64 = t.labels[label];
+                    |tape|::word(t, out, address);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine generate(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|inspect|::ScalarProgram,
+    workspace: @Workspace,
+    root: u64
+) -> bool {
+    // Alpha's return stack grows downward from 0x10000000. Saved registers
+    // grow upward from the same boundary and never overlap the stamped tape.
+    |tape|::immediate(t, out, 1, 268435456);
+    |tape|::immediate(t, out, 2, 8);
+    let ok: bool = enter(t, out, program, root, false);
+    |tape|::byte(t, out, |tape|::HALT);
+    |tape|::byte(t, out, 0);
+    mutable frame: |regs|::Frame;
+    ok && machines(t, out, program, workspace, @mutable frame, 0)
+
+    machine machines(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        program: @|inspect|::ScalarProgram,
+        workspace: @Workspace,
+        frame: @mutable |regs|::Frame,
+        index: u64
+    ) -> bool
+        requires index <= program.count
+        terminates by program.count - index
+    {
+        transition {
+            index == program.count -> true,
+            index >= program.machines.length -> false,
+            _ -> {
+                let row: @|inspect|::MachineSummary = @program.machines[index];
+                transition {
+                    !|regs|::assign(frame, row, @program.blocks, @workspace.parameters[..], @workspace.operations[..]) -> false,
+                    !emit_blocks(t, out, program, workspace, frame, row, row.body.first_block, row.body.block_count) -> false,
+                    _ -> machines(t, out, program, workspace, frame, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine emit_blocks(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|inspect|::ScalarProgram,
+    workspace: @Workspace,
+    frame: @|regs|::Frame,
+    row: @|inspect|::MachineSummary,
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        index >= t.labels.length || index >= program.blocks.rows.length -> false,
+        _ -> {
+            match !t.writing {
+                true -> {
+                    t.labels[index] = t.length;
+                },
+                false -> {}
+            };
+            let block: @|scalar|::ScalarBlock = @program.blocks.rows[index];
+            transition instructions(t, out, program, workspace, frame, row, block, 0) {
+                true -> emit_blocks(t, out, program, workspace, frame, row, index + 1, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
+
+// Scalar inspection only admits recursive calls in tail position. Forward
+// them as jumps so an unbounded loop cannot exhaust either stack.
+machine returns_call(
+    exit: |scalar|::ScalarExit,
+    op: @|scalar|::ScalarOperation
+) -> bool {
+    match exit {
+        |scalar|::ScalarExit::Return { edge, value } -> op.kind == |scalar|::SCALAR_CALL && value == op.result.id,
+        |scalar|::ScalarExit::ReturnUnit { edge } -> op.kind == |scalar|::UNIT_CALL,
+        _ -> false
+    }
+}
+
+machine instructions(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|inspect|::ScalarProgram,
+    workspace: @Workspace,
+    frame: @|regs|::Frame,
+    row: @|inspect|::MachineSummary,
+    block: @|scalar|::ScalarBlock,
+    index: u64
+) -> bool
+    requires index <= block.op_count
+    terminates by block.op_count - index
+{
+    let slot: u64 = row.first_operation +% block.first_op +% index;
+    transition {
+        index == block.op_count -> finish(t, out, program, workspace, frame, row, block.exit),
+        slot >= workspace.operations.length -> false,
+        _ -> {
+            let op: @|scalar|::ScalarOperation = @workspace.operations[slot];
+            transition {
+                !|scalar|::direct_call(op.kind) -> {
+                    transition |ops|::emit(t, out, frame, op) {
+                        true -> instructions(t, out, program, workspace, frame, row, block, index + 1),
+                        false -> false
+                    }
+                },
+                _ -> {
+                    let tail: bool = index + 1 == block.op_count && returns_call(block.exit, op);
+                    let callee: u64 = machine_index(program, op.callee, program.count);
+                    match !tail {
+                        true -> |regs|::spill(t, out, frame.count, false),
+                        false -> {}
+                    };
+                    transition {
+                        !|regs|::transfer(t, out, frame, @workspace.arguments[..], op.argument_start, op.argument_count, |regs|::FIRST) || !enter(t, out, program, callee, tail) ->
+                            false,
+                        tail -> true,
+                        _ -> {
+                            |regs|::spill(t, out, frame.count, true);
+                            match op.kind == |scalar|::SCALAR_CALL {
+                                true -> |tape|::pair(t, out, |tape|::MOV, |regs|::register(frame, op.result.id), 0),
+                                false -> {}
+                            };
+                            instructions(t, out, program, workspace, frame, row, block, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine edge_to(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|inspect|::ScalarProgram,
+    workspace: @Workspace,
+    frame: @|regs|::Frame,
+    row: @|inspect|::MachineSummary,
+    edge: |scalar|::ScalarSuccessor
+) -> bool {
+    let label: u64 = block_index(program, row.body.first_block, edge.target, row.body.block_count);
+    transition {
+        label >= program.blocks.rows.length || label >= t.labels.length -> false,
+        _ -> {
+            let block: |scalar|::ScalarBlock = program.blocks.rows[label];
+            let first: u8 = match block.param_count != 0 && block.first_param < program.blocks.params.length {
+                true -> |regs|::register(frame, program.blocks.params[block.first_param].id),
+                false -> 0
+            };
+            let ok: bool = (block.param_count == 0 || first != 0) && |regs|::transfer(
+                t,
+                out,
+                frame,
+                @workspace.arguments[..],
+                edge.argument_start,
+                edge.argument_count,
+                first
+            );
+            |tape|::byte(t, out, |tape|::JMP);
+            let address: u64 = t.labels[label];
+            |tape|::word(t, out, address);
+            ok
+        }
+    }
+}
+
+machine finish(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|inspect|::ScalarProgram,
+    workspace: @Workspace,
+    frame: @|regs|::Frame,
+    row: @|inspect|::MachineSummary,
+    exit: |scalar|::ScalarExit
+) -> bool {
+    transition exit {
+        |scalar|::ScalarExit::ReturnUnit { edge } -> {
+            |tape|::immediate(t, out, 0, 0);
+            |tape|::byte(t, out, |tape|::RET);
+            true
+        },
+        |scalar|::ScalarExit::Return { edge, value } -> {
+            let result: u8 = |regs|::register(frame, value);
+            |tape|::pair(t, out, |tape|::MOV, 0, result);
+            |tape|::byte(t, out, |tape|::RET);
+            result != 0
+        },
+        |scalar|::ScalarExit::Crash { edge, cause } -> {
+            |tape|::byte(t, out, |tape|::TRAP);
+            cause == 1
+        },
+        |scalar|::ScalarExit::Jump { successor } -> edge_to(t, out, program, workspace, frame, row, successor),
+        |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+            let reg: u8 = |regs|::register(frame, condition);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, reg);
+            // Each argument moves through two three-byte MOV instructions.
+            let otherwise: u64 = t.length +% 8 +% (6u64 *% when_true.argument_count) +% 9;
+            |tape|::word(t, out, otherwise);
+            reg != 0 && edge_to(t, out, program, workspace, frame, row, when_true) && edge_to(t, out, program, workspace, frame, row, when_false)
+        }
+    }
+}

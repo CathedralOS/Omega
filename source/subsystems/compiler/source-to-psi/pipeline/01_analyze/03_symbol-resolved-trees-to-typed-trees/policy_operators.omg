@@ -1,0 +1,217 @@
+// expressions/operator_calls.rs::selection_for_operands_in_scope. Keep
+// the declaration selected by spelling and the qualifications on both sides.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as side;
+use {stage03_selections}/operator_calls.omg as operators;
+
+const INVALID: u32 = 4294967295u32;
+
+public machine installed(
+    typed: @|side|::TypedSyntaxSideTable,
+    module: u32
+) -> bool {
+    let scope: u64 = module as u64;
+    transition scope != 0 && scope <= typed.numeric_policy_modules.length {
+        true -> typed.numeric_policy_modules[scope - 1],
+        false -> false
+    }
+}
+
+// The ordinary signature already checked the generic binder. Retain the
+// authored domain on each operand before leaving its source page.
+public machine retain(
+    source: @[u8],
+    references: @|types|::TypeReferenceTable,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::Machine,
+    owner: u32,
+    target: u32,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) {
+    let first: u64 = declaration.parameters.start.arena_index as u64;
+    let index: u64 = target as u64;
+    let spelling: |semantics|::OperatorSpellingResult = declaration.spelling;
+    transition {
+        owner == 0 || index == 0 || index > typed.sym_types.length || index > typed.policy_operators.length || index > resolved.symbol_parent.length -> {},
+        !spelling.found || (spelling.op != |semantics|::OP_MULTIPLY && spelling.op != |semantics|::OP_ADD) || !declaration.is_public || declaration.generics.type_parameters.count != 1 -> {},
+        declaration.parameters.count != 2 || first == 0 || first >= parameters.items.length || first >= (parameters.used as u64) -> {},
+        _ -> {
+            let lhs: |machines|::StateParameterNode = parameters.items[first - 1];
+            let rhs: |machines|::StateParameterNode = parameters.items[first];
+            let left: u32 = qualification(source, references, lhs.type_reference, resolved);
+            let right: u32 = qualification(source, references, rhs.type_reference, resolved);
+            let result: u32 = qualification(source, references, declaration.return_type, resolved);
+            let signature: u32 = typed.sym_types[index - 1];
+            match {
+                resolved.symbol_parent[index - 1] != resolved.active_module || !installed(typed, resolved.active_module) -> {},
+                lhs.is_const || lhs.is_mutable || lhs.is_erased || rhs.is_const || rhs.is_mutable || rhs.is_erased -> {},
+                result != owner || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner) -> {},
+                same_binder(@typed.pool, signature) -> {
+                    typed.policy_operators[index - 1] = |side|::PolicyOperator {
+                        owner: owner,
+                        spelling: spelling.op,
+                        left: left != 0,
+                        right: right != 0
+                    };
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
+machine same_binder(
+    pool: @|side|::TypePool,
+    signature: u32
+) -> bool {
+    let first: u64 = |side|::type_data_a(pool, signature) as u64;
+    let result: u32 = |side|::type_data_c(pool, signature);
+    |side|::type_kind(pool, signature) == |side|::TY_KIND_MACHINE && |side|::type_data_b(pool, signature) == 2 && |side|::type_kind(pool, result) == |side|::TY_KIND_GENERIC_PARAM
+        && first < pool.args.length && first + 1 < pool.args.length && first + 1 < (pool.args_count as u64) && pool.args[first] == result && pool.args[first + 1] == result
+}
+
+machine qualification(
+    source: @[u8],
+    references: @|types|::TypeReferenceTable,
+    reference: |spans|::PageHandle,
+    resolved: @|symbols|::ResolvedSyntaxSideTable
+) -> u32 {
+    let target: u64 = reference.arena_index as u64;
+    transition {
+        target == 0 || target > references.count || target > references.nodes.length -> INVALID,
+        _ -> {
+            let node: |types|::TypeReferenceNode = references.nodes[target -1];
+            match node {
+                |types|::TypeReferenceNode::Named { .. } -> 0,
+                |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
+                    let first: u64 = constraints.start.arena_index as u64;
+                    match constraints.count == 1 && first != 0 && first <= references.constraints.length && first <= references.constraint_count {
+                        false -> INVALID,
+                        true -> {
+                            let entry: |types|::DomainConstraint = references.constraints[first - 1];
+                            let name: u64 = entry.name.path.start.arena_index as u64;
+                            match entry.name.qualifier.kind == |ids|::IDENT_KIND_MISSING && entry.arguments.count == 0 && entry.name.path.count == 1
+                                    && name != 0 && name <= references.names.length {
+                                false -> INVALID,
+                                true -> {
+                                    let leaf: |ids|::Identifier = references.names[name - 1];
+                                    let span: |spans|::SyntaxSpan = leaf.source_span.span;
+                                    match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
+                                        false -> INVALID,
+                                        true -> {
+                                            let id: u32 = |symbols|::lookup_name_id(@resolved.names, @source[span.start..span.end]);
+                                            let domain: u32 = |symbols|::find_child_by_name_and_kind(
+                                                resolved,
+                                                resolved.active_module,
+                                                id,
+                                                |symbols|::KIND_DOMAIN
+                                            );
+                                            match domain == 0 {
+                                                true -> INVALID,
+                                                false -> domain
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> INVALID
+            }
+        }
+    }
+}
+
+public machine select(
+    expression: |exprs|::TableBinaryExpression,
+    left: u32,
+    right: u32,
+    slot: u64,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let lhs: bool = |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_POLICY_INTEGER;
+    let rhs: bool = |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_POLICY_INTEGER;
+    transition {
+        (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || slot >= typed.call_targets.length -> 0,
+        _ -> {
+            let qualified: u32 = match lhs {
+                true -> left,
+                false -> right
+            };
+            let carrier: u32 = |side|::type_data_a(@typed.pool, qualified);
+            let owner: u32 = |side|::type_data_b(@typed.pool, qualified);
+            let op: u8 = match expression.operator {
+                |exprs|::BinaryOperator::Multiply -> |semantics|::OP_MULTIPLY,
+                |exprs|::BinaryOperator::Add -> |semantics|::OP_ADD,
+                _ -> 255u8
+            };
+            let other: u32 = match lhs {
+                true -> right,
+                false -> left
+            };
+            let required: u32 = match lhs && rhs {
+                true -> qualified,
+                false -> carrier
+            };
+            match other == required && owner != 0 && |side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT {
+                false -> 0,
+                true -> {
+                    let pattern: |side|::PolicyOperator = |side|::PolicyOperator { owner: owner, spelling: op, left: lhs, right: rhs };
+                    let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
+                    match target != 0 {
+                        true -> {
+                            typed.call_targets[slot] = target;
+                            qualified
+                        },
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine candidate(
+    rows: @[|side|::PolicyOperator],
+    pattern: |side|::PolicyOperator,
+    index: u64,
+    found: u32
+) -> u32
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> found,
+        _ -> {
+            let row: |side|::PolicyOperator = rows[index];
+            let matches: bool = row.owner == pattern.owner && row.left == pattern.left && row.right == pattern.right && row.spelling == pattern.spelling;
+            match {
+                !matches -> candidate(rows, pattern, index + 1, found),
+                index >= 4294967295 -> 0,
+                _ -> {
+                    let count: u32 = match found == 0 {
+                        true -> 1,
+                        false -> 2
+                    };
+                    let meaning: u32 = |operators|::classify_operator_selection_outcome(|operators|::OperatorSelectionCounts {
+                        direct_candidate_count: count,
+                        ..
+                    });
+                    match meaning == |operators|::OP_MEANING_DIRECT {
+                        true -> candidate(rows, pattern, index + 1, (index + 1) as u32),
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}

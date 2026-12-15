@@ -244,7 +244,7 @@ public machine patch_slot_thunk(
     ) -> u8
         reaches none
     {
-        match buf.length >= 12u64 && off <= buf.length - 12u64 && slot_addr % 8u64 == 0u64 {
+        match buf.length >= 12u64 && off <= buf.length - 12u64 && thunk_addr % 4u64 == 0u64 && slot_addr % 8u64 == 0u64 {
             false -> THUNK_ERR_ALIGNMENT,
             true -> {
                 let adrp_in: u32 = |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64]);
@@ -465,7 +465,9 @@ public machine validate_import_program(
 ) -> u8
     reaches none
 {
-    match prog_arch != image_arch || prog_format != image_format {
+    let known_arch: bool = image_arch == |tp|::ARCH_X86_64 || image_arch == |tp|::ARCH_AARCH64;
+    let known_format: bool = image_format == OBJ_FMT_ELF || image_format == OBJ_FMT_MACHO || image_format == OBJ_FMT_COFF;
+    match !known_arch || !known_format || prog_arch != image_arch || prog_format != image_format {
         true -> PROG_ERR_TARGET_MISMATCH,
         false ->
             match prog_locators.length != imports.length {
@@ -509,21 +511,44 @@ public machine validate_import_program(
         }
     }
 
-    machine has_body(
+    machine count_bodies(
         locs: @[u64],
         target_loc: u64,
-        idx: u64
-    ) -> bool
-        requires idx <= locs.length
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= locs.length && acc <= idx
         reaches none
         terminates by locs.length - idx
     {
-        transition idx < locs.length {
+        transition idx < locs.length && acc < 2u64 {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match locs[idx] == target_loc {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_bodies(locs, target_loc, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine has_prior_locator(
+        imps: @[ImageImportRecord],
+        limit: u64,
+        idx: u64,
+        target_loc: u64
+    ) -> bool
+        requires limit <= imps.length && idx <= limit
+        reaches none
+        terminates by limit - idx
+    {
+        transition idx < limit {
             false -> false,
             true ->
-                match locs[idx] == target_loc {
+                match imps[idx].locator_id == target_loc {
                     true -> true,
-                    false -> has_body(locs, target_loc, idx + 1u64)
+                    false -> has_prior_locator(imps, limit, idx + 1u64, target_loc)
                 }
         }
     }
@@ -557,12 +582,16 @@ public machine validate_import_program(
                                         match !row.has_plan {
                                             true -> PROG_ERR_MISSING_PLAN,
                                             false ->
-                                                match !has_body(locs, row.locator_id, 0u64) {
-                                                    true -> PROG_ERR_MISSING_BODY,
-                                                    false -> {
-                                                        seen[slot] = 1u8;
-                                                        check_rows(syms, imps, locs, seen, idx + 1u64)
-                                                    }
+                                                match has_prior_locator(imps, idx, 0u64, row.locator_id) {
+                                                    true -> PROG_ERR_DUPLICATE_IMPORT,
+                                                    false ->
+                                                        match count_bodies(locs, row.locator_id, 0u64, 0u64) != 1u64 {
+                                                            true -> PROG_ERR_MISSING_BODY,
+                                                            false -> {
+                                                                seen[slot] = 1u8;
+                                                                check_rows(syms, imps, locs, seen, idx + 1u64)
+                                                            }
+                                                        }
                                                 }
                                         }
                                 }

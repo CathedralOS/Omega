@@ -1,0 +1,158 @@
+// expressions/parse.rs::parse_expression_list. Start at the opening delimiter or the bare subject.
+// Calls, tuples, measures and mathematical applications share the file page.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_expressions}/parse.omg as expressions;
+use references.omg as refs;
+use {psi_tokens}/compact.omg as tokens;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Result [copy] {
+    case Parsed(span: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
+    case Expected(code: u8, site: |input|::ParserCursor);
+    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+// Type applications and lexicographic measures allow an empty list.
+// Only lexicographic measures allow a trailing comma.
+public data ListKind [copy] {
+    case Subject;
+    case Tuple;
+    case Computed;
+    case Lexicographic;
+    case TypeApplication;
+}
+
+public machine parse_expression_list(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    kind: ListKind,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    let parenthesized: bool = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
+    let opening: u8 = match parenthesized {
+        true -> |input|::PUNCT_LEFT_PAREN,
+        false -> |input|::PUNCT_LEFT_BRACE
+    };
+    transition {
+        kind in ListKind::Subject -> operands(source, stream, cursor, generation, kind, table),
+        |input|::cursor_code(stream, cursor) != opening -> Result::Expected { code: opening, site: cursor },
+        _ -> operands(source, stream, |input|::cursor_advance(stream, cursor), generation, kind, table)
+    }
+}
+
+machine operands(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    kind: ListKind,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    let empty: bool = match kind {
+        ListKind::Lexicographic -> |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE,
+        ListKind::TypeApplication -> |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_PAREN,
+        _ -> false
+    };
+    transition empty {
+        true -> Result::Parsed {
+                span: |spans|::PageHandleSpan { .. },
+                rest: |input|::cursor_advance(stream, cursor)
+            },
+        false -> {
+            mutable parser: |refs|::Stack;
+            parser.expressions.goal = match kind {
+                ListKind::Tuple -> |expressions|::Goal::NoStructLiteral { logical: false },
+                ListKind::Subject -> |expressions|::Goal::NoStructLiteralOrMembership,
+                _ -> |expressions|::Goal::Expression
+            };
+            collect(source, stream, cursor, generation, kind, table, @mutable parser, |values|::EXPRESSION_HANDLE_CAPACITY)
+        }
+    }
+}
+
+// Nested calls publish their own suffix above the preceding operands.
+// Only a complete list occupies a span on the expression page.
+machine collect(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    kind: ListKind,
+    table: @mutable |trees|::SyntaxTreeTables,
+    parser: @mutable |refs|::Stack,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let operand: |expressions|::Step = |expressions|::Step::Operand { cursor: cursor, depth: 0 };
+    let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+    let parsed: |expressions|::ExpressionResult = match |refs|::statement_operand(source, stream, generation, table, parser, operand) {
+        |refs|::Progress::Done { result } -> |refs|::expression_result(result),
+        _ -> |expressions|::ExpressionResult::Incomplete
+    };
+    match parsed {
+        |expressions|::ExpressionResult::Parsed { .. } -> {},
+        _ -> {
+            |trees|::rewind_operand(table, checkpoint);
+        }
+    };
+    transition parsed {
+        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            let separator: u8 = |input|::cursor_code(stream, rest);
+            let parenthesized: bool = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
+            let separated: bool = separator == |input|::PUNCT_COMMA && (parenthesized || (kind in ListKind::Lexicographic));
+            let stop: |input|::ParserCursor = match separated {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> rest
+            };
+            let code: u8 = match separated {
+                true -> |input|::cursor_code(stream, stop),
+                false -> separator
+            };
+            transition {
+                !|expressions|::push_value(@mutable parser.expressions.lists, @mutable parser.expressions.pending[..], handle) -> Result::Incomplete,
+                separated && (parenthesized || code != |input|::PUNCT_RIGHT_BRACE) -> {
+                    transition remaining > 1 {
+                        false -> Result::Incomplete,
+                        true -> collect(source, stream, stop, generation, kind, table, parser, remaining - 1)
+                    }
+                },
+                parenthesized && code != |input|::PUNCT_RIGHT_PAREN -> Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest },
+                ((kind in ListKind::Computed) || (kind in ListKind::Lexicographic)) && code != |input|::PUNCT_RIGHT_BRACE ->
+                    Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: stop },
+                _ -> {
+                    let count: u64 = parser.expressions.lists.pending_count;
+                    let used: u64 = table.expressions.handle_count as u64;
+                    transition count <= parser.expressions.pending.length && used <= table.expressions.expression_handles.length && count <= table.expressions.expression_handles.length - used
+                            && count <= 4294967295u64 - used {
+                        false -> Result::Incomplete,
+                        true -> {
+                            parser.expressions.lists.page_used = table.expressions.handle_count;
+                            let span: |spans|::PageHandleSpan = |expressions|::finish_values(
+                                @mutable parser.expressions.lists,
+                                @parser.expressions.pending[..],
+                                0,
+                                @mutable table.expressions.expression_handles[..],
+                                generation
+                            );
+                            table.expressions.handle_count = parser.expressions.lists.page_used;
+                            let after: |input|::ParserCursor = match kind {
+                                ListKind::Subject -> rest,
+                                _ -> |input|::cursor_advance(stream, stop)
+                            };
+                            Result::Parsed { span: span, rest: after }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

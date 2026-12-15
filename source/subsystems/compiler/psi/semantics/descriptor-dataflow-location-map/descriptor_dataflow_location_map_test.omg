@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -56,6 +55,12 @@ public machine test_page_addressing_and_chunk_splitting()
     assert_true(l_c1.found_candidate && l_c1.chunk_idx == 1u64);
     let l_c2: |pc|::ChunkLookup = |pc|::lookup_chunk_for_key(first_keys, 3u64, 99u64);
     assert_true(l_c2.found_candidate && l_c2.chunk_idx == 2u64);
+
+    // Unsorted or duplicate chunk first_keys fail closed.
+    let bad_keys: [u64; 8] = [30u64, 10u64, 50u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(!|pc|::lookup_chunk_for_key(bad_keys, 3u64, 42u64).found_candidate);
+    let dup_keys: [u64; 8] = [10u64, 10u64, 50u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(!|pc|::lookup_chunk_for_key(dup_keys, 3u64, 42u64).found_candidate);
 }
 
 machine wrote_rows(
@@ -106,6 +111,13 @@ public machine test_sorted_page_merge_and_intersect()
     assert_true(wrote_rows(|smr|::merge_sorted_pages(@left[..0u64], @right[..0u64], @mutable output[..0u64]), 0u64));
     assert_true(wrote_rows(|smr|::merge_sorted_pages(@left[..], @right[..0u64], @mutable output[..]), 3u64));
     assert_true(output[2u64].key == 5u64 && output[2u64].value == 50u64);
+
+    // Unsorted or duplicate inputs fail closed without mutating output.
+    let unsorted: [|smr|::RowEntry; 2] = [|smr|::row_entry(5u64, 50u64), |smr|::row_entry(2u64, 20u64)];
+    output[0u64] = |smr|::row_entry(777u64, 888u64);
+    assert_true(insufficient_space(|smr|::merge_sorted_pages(@unsorted[..], @right[..], @mutable output[..])));
+    assert_true(insufficient_space(|smr|::intersect_sorted_pages(@left[..], @unsorted[..], @mutable output[..])));
+    assert_true(output[0u64].key == 777u64 && output[0u64].value == 888u64);
 }
 
 machine subtree_result(
@@ -205,6 +217,7 @@ public machine test_replacement_bounds_and_zero_key()
     assert_true(output[0u64].key == 0u64 && output[0u64].value == 99u64);
     replacements[0u64].row.key = 1u64;
     replacements[0u64].last_key = 0u64;
+    output[0u64] = |smr|::row_entry(123u64, 456u64);
     let invalid: |smr|::SubtreeWrite = |smr|::replace_sorted_subtrees(@rows[..], @replacements[..], empty, @mutable output[..]);
     assert_true(
         match invalid {
@@ -212,6 +225,8 @@ public machine test_replacement_bounds_and_zero_key()
             _ -> false
         }
     );
+    // Atomic preflight leaves output untouched on InvalidRange.
+    assert_true(output[0u64].key == 123u64 && output[0u64].value == 456u64);
 }
 
 public machine test_sixteen_distinct_rows()
@@ -244,8 +259,7 @@ public machine test_sixteen_distinct_rows()
                 rows[position] = |smr|::row_entry(first + position, first + position);
                 seed_rows(rows, position + 1u64, first)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
@@ -262,8 +276,7 @@ public machine test_sixteen_distinct_rows()
                 assert_true(rows[position].key == position + 1u64 && rows[position].value == position + 1u64);
                 check_rows(rows, position + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }

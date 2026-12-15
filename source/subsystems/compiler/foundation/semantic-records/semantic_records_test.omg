@@ -455,9 +455,34 @@ public machine test_identity_scalars_and_content(
     };
     require_true(|sc|::atomic_cell_scalar_supported(sc_u32));
     require_true(!|sc|::atomic_cell_scalar_supported(sc_addr));
+    let sc_bad_sign: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: 99u8,
+        int_bits: 32u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let sc_bad_carrier: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_INTEGER,
+        int_carrier: 99u8,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 32u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    require_true(!|sc|::atomic_cell_scalar_supported(sc_bad_sign));
+    let forged_bounded: |sc|::BoundedSignedInteger = |sc|::BoundedSignedInteger {
+        closed: |sc|::closed_int_supported_address(),
+        minimum: 0i64,
+        maximum: 10i64
+    };
+    require_true(!|sc|::bounded_signed_contains(forged_bounded, 5i64));
     let id_enc: |cb|::WriteResult = |sc|::encode_scalar_type_identity(sc_u32, @mutable bufs.buf[..], 0u64);
     require_true(id_enc.ok && id_enc.next_pos == 5u64 && bufs.buf[0u64] == 2u8 && bufs.buf[1u64] == 1u8 && bufs.buf[2u64] == 2u8 && bufs.buf[3u64] == 32u8
         && bufs.buf[4u64] == 0u8);
+    require_true(!|sc|::encode_scalar_type_identity(sc_bad_sign, @mutable bufs.buf[..], 0u64).ok);
+    require_true(!|sc|::encode_scalar_type_identity(sc_bad_carrier, @mutable bufs.buf[..], 0u64).ok);
 
     // 3. Streaming ContentConservation report fingerprint.
     let alg_param: [u8; 7] = "Address";
@@ -1773,6 +1798,35 @@ machine check_scalar_arena_eval_and_validation(
     require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 8u64) == |pr|::PROP_ERR_OPAQUE_CALLABLE);
     require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 9u64) == |pr|::PROP_OK);
 
+    // Negative twins: invalid scalar kind and invalid float format fail closed.
+    mutable n10: |pr|::ScalarNode = zero_scalar_node();
+    n10.kind = |pr|::ST_VALUE;
+    n10.scalar_type = |sc|::ScalarTypeDesc {
+        kind: 99u8,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    bufs.scalars.nodes[10u64] = n10;
+    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 10u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
+
+    mutable n11: |pr|::ScalarNode = zero_scalar_node();
+    n11.kind = |pr|::ST_FLOAT_LITERAL;
+    n11.scalar_type = |pr|::scalar_type_float(99u8);
+    bufs.scalars.nodes[11u64] = n11;
+    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 11u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
+
+    mutable n12: |pr|::ScalarNode = zero_scalar_node();
+    n12.kind = |pr|::ST_FLOAT_BITS;
+    n12.left = 11u16;
+    n12.scalar_type = |pr|::scalar_type_float(99u8);
+    bufs.scalars.nodes[12u64] = n12;
+    require_true(|pr|::scalar_node_type(@bufs.scalars.nodes[12u64]).kind == 0u8);
+    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 12u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
+    require_true(!|pr|::scalar_type_eq(|pr|::scalar_type_float(99u8), |pr|::scalar_type_float(99u8)));
+
     |pr|::scalar_arena_eval_all(@bufs.scalars, @mutable bufs.eval_table);
     let ev_wrap: |pr|::OptTypedInt = bufs.eval_table.ints[2u64];
     require_true(ev_wrap.some && ev_wrap.value.unsigned_val == 4u64);
@@ -2416,4 +2470,52 @@ public machine test_packed_operations_and_scalar_address_models(
     check_packed_int_unary_ops(bufs);
     check_packed_float_and_bit_ops(bufs);
     check_scalar_address_models();
+}
+
+machine test_storage_records_atomic_cell_fail_closed(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+{
+    let bounded_ok: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_SIGNED,
+        int_bits: 32u16,
+        bounded_min: -10i64,
+        bounded_max: 10i64
+    };
+    require_true(|str|::atomic_cell_is_supported(bounded_ok));
+
+    let bounded_bad_sign: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: 99u8,
+        int_bits: 32u16,
+        bounded_min: 0i64,
+        bounded_max: 10i64
+    };
+    require_true(!|str|::atomic_cell_is_supported(bounded_bad_sign));
+
+    let bounded_inverted: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_SIGNED,
+        int_bits: 32u16,
+        bounded_min: 10i64,
+        bounded_max: -10i64
+    };
+    require_true(!|str|::atomic_cell_is_supported(bounded_inverted));
+
+    let unknown_kind: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: 99u8,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 32u16,
+        bounded_min: 0i64,
+        bounded_max: 10i64
+    };
+    require_true(!|str|::atomic_cell_is_supported(unknown_kind));
+    require_true(|str|::atomic_cell_scalar_type(unknown_kind).kind == 0u8);
 }

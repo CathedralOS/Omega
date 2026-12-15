@@ -188,5 +188,5 @@ public machine test_invalid_relation_shapes_rewind_the_file_pages()
     check(|syntax|::parse_text("trait Ordered<Element, Compare: Family(value) -> Sort> {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("trait Ordered<Element, Compare: Element -> Family(value)> {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.generics.type_count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
-    check(file.roots.tables.mathematics.used.parameters == 0 && file.roots.tables.mathematics.used.types == 0 && file.roots.tables.mathematics.used.arguments == 0);
+    check(file.roots.tables.mathematics.used.parameters == 0 && file.roots.tables.mathematics.used.types == 0 && file.roots.tables.expressions.handle_count == 0);
 }

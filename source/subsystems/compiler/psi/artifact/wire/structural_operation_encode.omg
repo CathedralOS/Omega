@@ -54,7 +54,9 @@ public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 43u8;
 public const OP_STRUCTURAL_SCALAR_FIELD_STORE: u8 = 46u8;
 public const OP_SCALAR_STRUCTURAL_FIELD: u8 = 47u8;
 public const OP_PRIMITIVE_SCALAR_READ: u8 = 62u8;
+public const OP_ESTABLISH_SCALAR_ARRAY: u8 = 64u8;
 public const OP_ESTABLISH_RECORD: u8 = 68u8;
+public const OP_STRUCTURAL_CASE_MEMBERSHIP: u8 = 66u8;
 public const OP_RELEASE_REFERENCE: u8 = 70u8;
 public const OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED: u8 = 75u8;
 public const OP_MOVE_STRUCTURAL_FIELD: u8 = 77u8;
@@ -69,11 +71,14 @@ public const OP_ELEMENT_VIEW_WRITE: u8 = 97u8;
 public const OP_ESTABLISH_MUTABLE_ELEMENT_VIEW: u8 = 98u8;
 public const OP_ESTABLISH_STRUCTURAL_LOCAL: u8 = 103u8;
 public const OP_RELEASE_REFERENCE_PROJECTED: u8 = 108u8;
+public const OP_ELEMENT_VIEW_LENGTH: u8 = 112u8;
 public const OP_BYTE_SEQUENCE_SUBSLICE: u8 = 113u8;
 public const OP_ELEMENT_VIEW_SUBSLICE: u8 = 114u8;
+public const OP_BYTE_SEQUENCE_LENGTH: u8 = 115u8;
 public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
 public const OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 117u8;
 public const OP_MOVE_STRUCTURAL_VALUE: u8 = 124u8;
+public const OP_FIXED_ARRAY_LENGTH: u8 = 147u8;
 
 // `IeeeFloatComparisonOperation` tags for operation 65 (`wire_fields.rs`).
 public const FLOAT_CMP_EQUAL: u8 = 0u8;
@@ -1678,6 +1683,36 @@ public machine encode_structural_scalar_field_store(
     }
 }
 
+// EstablishScalarArray is an ordered Ids row. Repeated values are valid.
+public machine encode_establish_scalar_array(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    elements: @[u64]
+) -> u8 {
+    let payload: SizeCheck = validate_ids_size(elements);
+    let total: SizeCheck = add_size(1, payload.size);
+    transition {
+        payload.status != |codec|::CODEC_OK -> payload.status,
+        total.status != |codec|::CODEC_OK -> total.status,
+        !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let tag: u8 = |wire|::write_u8(@mutable cursor, buf, OP_ESTABLISH_SCALAR_ARRAY);
+            let status: u8 = match tag == |codec|::CODEC_OK {
+                true -> |wire|::write_ids(@mutable cursor, buf, elements),
+                false -> tag
+            };
+            match status == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                },
+                false -> {}
+            };
+            status
+        }
+    }
+}
+
 // Encodes `OperationKind::EstablishRecord` (tag 68).
 public machine encode_establish_record(
     writer: @mutable |wire|::WireWriter,
@@ -1848,6 +1883,37 @@ public machine encode_move_structural_value(
     buf: @mutable [u8],
     source: @|operands|::StructuralArgument
 ) -> u8 {
+    encode_single_argument(writer, buf, OP_MOVE_STRUCTURAL_VALUE, source)
+}
+
+public machine is_collection_length(
+    opcode: u8
+) -> bool {
+    opcode == OP_ELEMENT_VIEW_LENGTH || opcode == OP_BYTE_SEQUENCE_LENGTH || opcode == OP_FIXED_ARRAY_LENGTH
+}
+
+// Each length reads a structural argument at its selected path. Tag 55
+// (the retired whole-place form) must never be emitted.
+public machine encode_collection_length(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    opcode: u8,
+    source: @|operands|::StructuralArgument
+) -> u8 {
+    transition {
+        !is_collection_length(opcode) -> |codec|::CODEC_ERR_INVALID_TAG,
+        source.access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        opcode == OP_FIXED_ARRAY_LENGTH && source.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> encode_single_argument(writer, buf, opcode, source)
+    }
+}
+
+machine encode_single_argument(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    opcode: u8,
+    source: @|operands|::StructuralArgument
+) -> u8 {
     let sz_source: SizeCheck = validate_structural_arg_size(source);
     let total: SizeCheck = match sz_source.status == |codec|::CODEC_OK {
         true -> add_size(1u64, sz_source.size),
@@ -1858,7 +1924,7 @@ public machine encode_move_structural_value(
         !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_MOVE_STRUCTURAL_VALUE);
+            let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
             let s1: u8 = match s0 == |codec|::CODEC_OK {
                 true -> |operands|::encode_structural_argument(@mutable cursor, buf, source),
                 false -> s0
@@ -1881,12 +1947,42 @@ public machine encode_structural_leaf_copy(
     source: u64,
     path: @|places|::StructuralPathList
 ) -> u8 {
+    encode_place_read(writer, buf, OP_STRUCTURAL_LEAF_COPY, source, path, 0u64)
+}
+
+public machine encode_structural_case_membership(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    source: u64,
+    path: @|places|::StructuralPathList,
+    variant: u64
+) -> u8 {
+    match variant == 0u64 {
+        true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        false -> encode_place_read(writer, buf, OP_STRUCTURAL_CASE_MEMBERSHIP, source, path, variant)
+    }
+}
+
+// Both operations read a place through an operand path. Membership
+// additionally carries the published case identity after that path.
+machine encode_place_read(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    tag: u8,
+    source: u64,
+    path: @|places|::StructuralPathList,
+    variant: u64
+) -> u8 {
+    let fixed: u64 = match tag == OP_STRUCTURAL_CASE_MEMBERSHIP {
+        true -> 17u64,
+        false -> 9u64
+    };
     match source == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_path: SizeCheck = validate_operand_path_size(path, false);
             let total: SizeCheck = match sz_path.status == |codec|::CODEC_OK {
-                true -> add_size(9u64, sz_path.size),
+                true -> add_size(fixed, sz_path.size),
                 false -> sz_path
             };
             match {
@@ -1894,7 +1990,7 @@ public machine encode_structural_leaf_copy(
                 !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_STRUCTURAL_LEAF_COPY);
+                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, tag);
                     let s1: u8 = match s0 == |codec|::CODEC_OK {
                         true -> |wire|::write_id(@mutable cursor, buf, source),
                         false -> s0
@@ -1903,12 +1999,16 @@ public machine encode_structural_leaf_copy(
                         true -> |places|::encode_structural_path(@mutable cursor, buf, path),
                         false -> s1
                     };
-                    match s2 == |codec|::CODEC_OK {
+                    let status: u8 = match s2 == |codec|::CODEC_OK && tag == OP_STRUCTURAL_CASE_MEMBERSHIP {
+                        true -> |wire|::write_id(@mutable cursor, buf, variant),
+                        false -> s2
+                    };
+                    match status == |codec|::CODEC_OK {
                         true -> {
                             writer.offset = cursor.offset;
                             |codec|::CODEC_OK
                         },
-                        false -> s2
+                        false -> status
                     }
                 }
             }

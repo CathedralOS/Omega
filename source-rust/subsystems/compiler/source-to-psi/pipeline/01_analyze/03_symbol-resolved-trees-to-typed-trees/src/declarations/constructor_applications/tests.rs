@@ -374,22 +374,23 @@ fn ordinary_call_inference_completes_the_existing_application() {
 fn a_requirement_call_keeps_its_explicit_count_and_infers_the_element_type() {
     let source = r#"
             boundary trait Bytes {
-                machine last<const Count: u64, T [copy]>(values: @[T; Count]) -> T reaches none;
+                machine last<const Count: u64, Element [copy]>(values: @[Element; Count]) -> Element reaches none;
             }
             machine read(values: @[u8; 3]) -> u8 { Bytes::last::<3u64>(values) }
         "#;
-    let program = checked(&[("main.omg", source)]).expect("the array supplies its element type");
-    let (call, written) = program
+    let mut program =
+        checked(&[("main.omg", source)]).expect("the array supplies its element type");
+    let (expression, call, written) = program
         .expression_table
         .expression_entries()
-        .find_map(|(_, node)| {
+        .find_map(|(expression, node)| {
             let ExpressionNode::Call(call) = node else {
                 return None;
             };
             let [written] = call.machine_arguments.as_ref() else {
                 return None;
             };
-            Some((call, written))
+            Some((expression, call, written))
         })
         .expect("the method call has a written count");
     let [count, element] = program
@@ -403,6 +404,65 @@ fn a_requirement_call_keeps_its_explicit_count_and_infers_the_element_type() {
         program.type_reference_table.type_reference(element.type_reference),
         TypeReferenceNode::Named { symbol, .. }
             if program.symbols.builtin_type_atom(*symbol) == Some(BuiltinTypeAtom::U8)
+    ));
+    let target = call.target_symbol;
+    let application = call.authored_machine_application;
+    let element_type = element.type_reference;
+    assert_eq!(
+        inference::call_result(&mut program, expression, target).unwrap(),
+        Some(element_type)
+    );
+
+    // A retained type alone cannot supply the constant count.
+    program
+        .expression_table
+        .static_machine_application_arguments_mut(application)[0]
+        .type_reference = element_type;
+    assert_eq!(
+        inference::call_result(&mut program, expression, target).unwrap(),
+        None
+    );
+
+    // The written count alone leaves the element binder unfilled.
+    let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) else {
+        unreachable!()
+    };
+    call.authored_machine_application = Default::default();
+    assert_eq!(
+        inference::call_result(&mut program, expression, target).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn wide_call_result_uses_the_last_written_type_argument() {
+    let source = r#"
+        machine select_last<First, Second, Third, Fourth, Fifth, Sixth, Seventh, Eighth, Last>(value: Last) -> Last { value }
+        machine read(value: u64) -> u64 {
+            select_last::<u8, u8, u8, u8, u8, u8, u8, u8, u64>(value)
+        }
+    "#;
+    let mut program = checked(&[("main.omg", source)]).expect("all nine arguments are written");
+    let expression = program
+        .expression_table
+        .expression_entries()
+        .find_map(|(expression, node)| {
+            matches!(node, ExpressionNode::Call(call) if call.target.as_str() == "select_last")
+                .then_some(expression)
+        })
+        .expect("the wide call");
+    let ExpressionNode::Call(call) = program.expression_table.expression_mut(expression) else {
+        unreachable!()
+    };
+    call.authored_machine_application = Default::default();
+    let target = call.target_symbol;
+    let result = inference::call_result(&mut program, expression, target)
+        .unwrap()
+        .expect("the final type argument");
+    assert!(matches!(
+        program.type_reference_table.type_reference(result),
+        TypeReferenceNode::Named { symbol, .. }
+            if program.symbols.builtin_type_atom(*symbol) == Some(BuiltinTypeAtom::U64)
     ));
 }
 
@@ -444,6 +504,60 @@ fn ordinary_call_inference_recovers_a_repeated_const_array_extent() {
             diagnostics::TypingRefusalKind::ConflictingGenericArguments
         )),
         "{refusal:?}"
+    );
+}
+
+#[test]
+fn array_literals_use_only_present_and_valid_destinations() {
+    let mut program = TypedTrees::default();
+    let types = &mut program.type_reference_table;
+    let element_type = types.insert(TypeReferenceNode::Unit);
+    let slice = types.insert(TypeReferenceNode::Slice { element_type });
+    let unresolved_slice = types.insert(TypeReferenceNode::Slice {
+        element_type: TypeReferenceHandle::default(),
+    });
+    let empty_array = types.insert(TypeReferenceNode::FixedArray {
+        element_type,
+        length: FixedArrayLength::Literal(0),
+    });
+    let expressions = &mut program.expression_table;
+    let empty = expressions.insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let element = expressions.insert(ExpressionNode::ZeroValue(element_type));
+    let elements = expressions.insert_expression_handles([element, element]);
+    let pair = expressions.insert(ExpressionNode::ArrayLiteral(elements));
+    let mut active = Vec::new();
+    let mut infer_literal = |literal, destination| {
+        inference::infer_array(&mut program, literal, destination, &mut active, None)
+            .unwrap()
+            .map(|reference| {
+                program
+                    .type_reference_table
+                    .type_reference(reference)
+                    .clone()
+            })
+    };
+    assert_eq!(infer_literal(empty, None), None);
+    for literal in [empty, pair] {
+        assert_eq!(infer_literal(literal, Some(unresolved_slice)), None);
+        assert_eq!(infer_literal(literal, Some(element_type)), None);
+        assert_eq!(
+            infer_literal(literal, Some(slice)),
+            Some(TypeReferenceNode::Slice { element_type })
+        );
+    }
+    assert_eq!(
+        infer_literal(empty, Some(empty_array)),
+        Some(TypeReferenceNode::FixedArray {
+            element_type,
+            length: FixedArrayLength::Literal(0),
+        })
+    );
+    assert_eq!(
+        infer_literal(pair, None),
+        Some(TypeReferenceNode::FixedArray {
+            element_type,
+            length: FixedArrayLength::Literal(2),
+        })
     );
 }
 
@@ -492,6 +606,86 @@ fn explicit_array_views_infer_slice_element_type_without_coercing_array_borrows(
         }
     }
     assert!(inferred_view && uninferred_array);
+}
+
+#[test]
+fn locator_inference_shares_only_the_inactive_lengths() {
+    use crate::qualified_operator_home_tests::{numeric_policy_core_sources, packages};
+
+    let source = r#"
+        use {omega}/language/core/process/external_binding.omg;
+        machine length<const ObjectLength: u64, const SymbolLength: u64, const VersionLength: u64>(
+            locator: |external_binding|::DllImport<ObjectLength, SymbolLength, VersionLength>
+        ) -> u64 { ObjectLength }
+        machine measure() -> u64 {
+            length(|external_binding|::DllImport::PeByOrdinal { library: "core", ordinal: 7u16 })
+        }
+    "#;
+    // Vocabulary recognition checks the installed file's exact source bytes.
+    let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../../source/library/core");
+    let locator_sources = [
+        "process/external_binding.omg",
+        "types/reflect.omg",
+        "types/option.omg",
+    ]
+    .map(|path| (path, std::fs::read_to_string(core.join(path)).unwrap()));
+    let mut units = numeric_policy_core_sources()
+        .iter()
+        .map(|(path, text)| (0, path.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    units.extend(
+        locator_sources
+            .iter()
+            .map(|(path, text)| (0, *path, text.as_str())),
+    );
+    units.push((31, "main.omg", source));
+    let mut program =
+        packages(&units, &[]).expect("the ordinal case supplies only the library length");
+    let literal = program
+        .expression_table
+        .expression_entries()
+        .find_map(|(_, node)| {
+            let ExpressionNode::StructLiteral(literal) = node else {
+                return None;
+            };
+            (literal.case_name.as_ref()?.as_str() == "PeByOrdinal").then_some(literal)
+        })
+        .expect("the locator construction");
+    let application = literal.application_type;
+    assert!(application.is_valid(), "expected a completed locator");
+    let types = &program.type_reference_table;
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(application) else {
+        panic!(
+            "the locator needs its inferred length arguments, found {:?}",
+            types.type_reference(application)
+        )
+    };
+    let [object_length, symbol_length, version_length] = types.type_reference_handles(*arguments)
+    else {
+        panic!("the locator has three length coordinates")
+    };
+    let length = |reference| {
+        program
+            .static_const_literal_from_type_reference(reference)
+            .unwrap()
+            .value_u64()
+    };
+    assert_eq!(length(*object_length), Some(4));
+    assert_eq!(length(*symbol_length), Some(0));
+    assert_eq!(symbol_length, version_length);
+
+    // No case selection means there is no basis for declaring a width unused.
+    let mut unselected = literal.clone();
+    unselected.case_symbol = None;
+    unselected.application_type = TypeReferenceHandle::default();
+    let expression = program
+        .expression_table
+        .insert(ExpressionNode::StructLiteral(unselected));
+    assert_eq!(
+        inference::infer(&mut program, expression, &mut Vec::new(), None).unwrap(),
+        None
+    );
 }
 
 #[test]

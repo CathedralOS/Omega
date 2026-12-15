@@ -149,12 +149,17 @@ public machine validate_vacant_structural_local(
                     transition res.claims_len != 0u64 || res.establishments_len != 0u64 {
                         true -> LOCAL_ERR_INTRODUCES_CUSTODY,
                         false -> {
-                            let is_byte_view: bool = m.shape_kind == |sd|::SHAPE_BORROWED_BYTE_VIEW;
-                            let is_record: bool = m.shape_kind == |sd|::SHAPE_RECORD || m.shape_kind == |sd|::SHAPE_SUM || m.shape_kind == |sd|::SHAPE_MIXED;
-                            let declares_contents: bool = check_projected_contents(m.shape_kind, projected, res.projected_start, res.projected_len);
-                            transition !declares_contents || (res.qualifications_len != 0u64 && !is_byte_view && !is_record) {
+                            transition m.shape_kind > |sd|::SHAPE_PRIMITIVE_SCALAR {
                                 true -> LOCAL_ERR_INVALID_QUALS,
-                                false -> LOCAL_OK
+                                false -> {
+                                    let is_byte_view: bool = m.shape_kind == |sd|::SHAPE_BORROWED_BYTE_VIEW;
+                                    let is_record: bool = m.shape_kind == |sd|::SHAPE_RECORD || m.shape_kind == |sd|::SHAPE_SUM || m.shape_kind == |sd|::SHAPE_MIXED;
+                                    let declares_contents: bool = check_projected_contents(m.shape_kind, projected, res.projected_start, res.projected_len);
+                                    transition !declares_contents || (res.qualifications_len != 0u64 && !is_byte_view && !is_record) {
+                                        true -> LOCAL_ERR_INVALID_QUALS,
+                                        false -> LOCAL_OK
+                                    }
+                                }
                             }
                         }
                     }

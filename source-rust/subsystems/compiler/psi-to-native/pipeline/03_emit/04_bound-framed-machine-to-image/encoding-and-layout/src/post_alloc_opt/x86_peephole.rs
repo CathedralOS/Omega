@@ -20,6 +20,18 @@ use super::aarch64_decode::{MemAccess, REG_FLAGS};
 use super::x86_decode::decode_x86_64;
 use machine_code::FunctionFragmentInstructionSpan;
 
+/// CMOVcc preserves flags. A full-width register self move also preserves
+/// the destination for either condition. A 32-bit destination zero-extends
+/// and a memory source can fault even when the condition is false.
+#[cfg(feature = "elide-self-cmov")]
+fn is_conditional_self_move64(bytes: &[u8]) -> bool {
+    // Canonical REX.W with R and B both clear or both set, no index prefix.
+    let [0x48 | 0x4d, 0x0f, 0x40..=0x4f, modrm] = bytes else {
+        return false;
+    };
+    modrm >> 6 == 3 && (modrm >> 3) & 7 == modrm & 7
+}
+
 /// Apply sound local x86-64 peepholes in place across a straight-line region.
 /// `live_gpr_at_end` is a conservative bitmask of GPRs (`0..15`) that may be read
 /// after the end of `region` (including across outgoing CFG edges).
@@ -40,6 +52,14 @@ pub(super) fn optimize_x86_64_region(
     let mut i = 0;
     while i < len {
         if region[i].bytes.is_empty() {
+            i += 1;
+            continue;
+        }
+        #[cfg(feature = "elide-self-cmov")]
+        if is_conditional_self_move64(&region[i].bytes) {
+            region[i].bytes.clear();
+            changed = true;
+            flags_cursor.valid = false;
             i += 1;
             continue;
         }

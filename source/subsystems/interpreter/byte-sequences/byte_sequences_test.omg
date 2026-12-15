@@ -113,6 +113,17 @@ machine test_view_subslice_cow_and_coordinates()
     let uniq: |bs|::ReplaceByteResult = |bs|::view_replace_byte(ok_cow.ledger, ok_cow.view, @mutable cow_buf[..], @mutable dummy[..], 3u64, 1u64, 89u8);
     assert_true(uniq.status == |st|::BS_OK && !uniq.copied_on_write && uniq.ledger.live_bytes == 6u64);
     assert_true(cow_buf[0u64] == 88u8 && cow_buf[1u64] == 89u8);
+
+    // Corrupt window (window_end > backing_len or window_start > window_end) and ref_count == 0 fail closed.
+    mutable oob_view: |bs|::ByteSequenceViewMeta = orig;
+    oob_view.window_end = 5u64;
+    assert_true(|bs|::view_subslice(oob_view, 0u64, 1u64).status == |st|::BS_ERR_BOUNDS);
+    assert_true(!|bs|::view_storage_address_coordinate(oob_view, 0u64).valid);
+    assert_true(|bs|::view_replace_byte(room, oob_view, @mutable backing[..], @mutable cow_buf[..], 4u64, 0u64, 77u8).status == |st|::BS_ERR_BOUNDS);
+
+    mutable zero_ref: |bs|::ByteSequenceViewMeta = orig;
+    zero_ref.ref_count = 0u64;
+    assert_true(|bs|::view_replace_byte(room, zero_ref, @mutable backing[..], @mutable cow_buf[..], 4u64, 0u64, 77u8).status == |st|::BS_ERR_MALFORMED);
 }
 
 machine test_byte_read_contiguous_and_cells()

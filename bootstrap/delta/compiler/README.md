@@ -61,7 +61,7 @@ historical stress runs pin their own closure digests.
 ## Compact construction ropes
 
 For a packed construction build, pass `--compact-ropes` to
-[`delta_literal_compiler.py`](../../../tests/bootstrap/independent/delta_literal_compiler.py).
+[`delta_literal_compiler.py`](../../../tests/bootstrap/independent/delta/delta_literal_compiler.py).
 This variant puts the [rope operations](literal-words/rope.gamma) in the bound
 fourth member with the literal decoder and the construction adapter. Profile 2
 skips the ordinary rope members in both sizing and emission. Profile 1 still
@@ -102,7 +102,7 @@ output limits; pass `--full-output` to verify the full 128 MiB profile-2 output)
 ```sh
 work=$(mktemp -d)
 tests/bootstrap/linux_x86_64/bootstrap --delta . "$work/host"
-python3 tests/bootstrap/independent/delta_profiles.py "$work/host/program" "$work/host/gamma-compiler"
+python3 tests/bootstrap/independent/delta/delta_profiles.py "$work/host/program" "$work/host/gamma-compiler"
 ```
 
 ## Source organization

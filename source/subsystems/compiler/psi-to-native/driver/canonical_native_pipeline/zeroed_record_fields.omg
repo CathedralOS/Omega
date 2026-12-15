@@ -1,0 +1,373 @@
+// Only nonescaping records with direct scalar fields and read-only scalar arrays reach this path.
+// Wire admission proves the declaration, place owner, and stored scalar type.
+// All accesses stay in the acyclic entry block, so every load has either the
+// original zero or one exact reaching store. No address crosses a block edge.
+use {psi_artifact_wire}/scalar_machine_body.omg as body;
+use {psi_artifact_wire}/structural_operation_encode.omg as structural;
+use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as zeroed;
+use {local_slot_forwarding}/local_slot_forwarding.omg as forwarding;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+
+public data LocalField [copy] {
+    place: u64;
+    position: u64;
+    slot: u32;
+    byte_offset: u32;
+    byte_size: u32;
+    written: bool;
+}
+
+public data LocalFields {
+    layout: |body|::FieldLayout;
+    known_zero_ext: [u8; 64];
+    count: u64;
+    fields: [LocalField; 64];
+    array_extents: [u64; 64];
+    tracked_count: u64;
+    tracked: [|forwarding|::TrackedLocalValue; 64];
+}
+
+public data FieldStep [copy] {
+    ok: bool;
+    next_dest: u64;
+}
+
+machine field_index(
+    locals: @LocalFields,
+    place: u64,
+    position: u64,
+    index: u64
+) -> u64
+    requires index <= 64u64
+    terminates by 64u64 - index
+{
+    transition {
+        index >= locals.count || index >= 64u64 -> 64u64,
+        locals.fields[index].place == place && locals.fields[index].position == position -> index,
+        _ -> field_index(locals, place, position, index + 1u64)
+    }
+}
+
+// Natural scalar storage is aligned to its byte width. A Boolean occupies
+// one byte even when its value is materialized in a general register.
+machine byte_width(
+    scalar: |body|::ScalarType
+) -> u64 {
+    transition {
+        |body|::same_type(scalar, |body|::boolean_type()) || |body|::same_type(scalar, |body|::signed_type(8)) -> 1,
+        |body|::same_type(scalar, |body|::signed_type(16)) -> 2,
+        |body|::same_type(scalar, |body|::signed_type(32)) -> 4,
+        |body|::same_type(scalar, |body|::signed_type(64)) || |body|::same_type(scalar, |body|::unsigned_type(64)) -> 8,
+        _ -> 0
+    }
+}
+
+machine establish(
+    locals: @mutable LocalFields,
+    place: u64,
+    count: u64
+) -> bool {
+    let base: u64 = locals.count;
+    transition {
+        count == 0u64 || count > 64u64 || base > 64u64 - count || field_index(locals, place, 0u64, 0u64) != 64u64 -> false,
+        _ -> {
+            mutable leaves: [|zeroed|::ZeroedLeafSpec; 64];
+            mutable stores: [|zeroed|::ZeroedStoreOp; 64];
+            let described: bool = describe(@locals.layout, place, @mutable leaves, count, 0u64, 0u64);
+            let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..count], @mutable stores[..]);
+            described && plan.valid && plan.store_count == count && install(locals, @stores, place, base, count, 0u64)
+        }
+    }
+
+    machine describe(
+        layout: @|body|::FieldLayout,
+        place: u64,
+        leaves: @mutable [|zeroed|::ZeroedLeafSpec; 64],
+        count: u64,
+        index: u64,
+        end: u64
+    ) -> bool
+        requires index <= count && count <= 64u64
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true -> {
+                let width: u64 = byte_width(|body|::local_field_type(layout, place, index));
+                let offset: u64 = |zeroed|::compute_aligned_stride(end, width);
+                transition {
+                    width == 0 || width > 8 || offset < end || offset > 512 - width -> false,
+                    _ -> {
+                        leaves[index] = |zeroed|::ZeroedLeafSpec {
+                            kind: |zeroed|::LEAF_RECORD_FIELD,
+                            base_offset: offset,
+                            width_bytes: width,
+                            ..
+                        };
+                        describe(layout, place, leaves, count, index + 1, offset + width)
+                    }
+                }
+            }
+        }
+    }
+
+    machine install(
+        locals: @mutable LocalFields,
+        stores: @[|zeroed|::ZeroedStoreOp; 64],
+        place: u64,
+        base: u64,
+        count: u64,
+        index: u64
+    ) -> bool
+        requires index <= count && count <= 64u64 && base <= 64u64 - count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {
+                locals.count = base + count;
+                true
+            },
+            true -> {
+                let store: |zeroed|::ZeroedStoreOp = stores[index];
+                transition base < 64u64 && index < 64u64 - base && store.width_bytes > 0 && store.width_bytes <= 8 && store.byte_offset <= 512 - store.width_bytes {
+                    false -> false,
+                    true -> {
+                        // The first field's position in the local table uniquely
+                        // identifies this slot without narrowing a wire PlaceId.
+                        locals.fields[base + index] = LocalField {
+                            place: place,
+                            position: index,
+                            slot: base as u32,
+                            byte_offset: store.byte_offset as u32,
+                            byte_size: store.width_bytes as u32,
+                            written: false
+                        };
+                        install(locals, stores, place, base, count, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine store_field(
+    locals: @mutable LocalFields,
+    index: u64,
+    source_id: u64
+) -> bool
+    requires index < 64u64
+{
+    let field: LocalField = locals.fields[index];
+    let count: u64 = locals.tracked_count;
+    // A signed narrow store needs exact-load provenance to forward without
+    // changing its upper carrier bits. Only Boolean is known zero-extended.
+    let boolean: bool = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position));
+    transition source_id == 0u64 || source_id >= 64u64 || count > 64u64 || (!boolean && field.byte_size != 8) {
+        true -> false,
+        false -> {
+            let kept: u64 = |forwarding|::invalidate_tracked_range(@mutable locals.tracked[..], count, field.slot, field.byte_offset, field.byte_size);
+            transition kept >= 64u64 || (field.written && kept + 1u64 != count) || (!field.written && kept != count) {
+                true -> false,
+                false -> {
+                    locals.tracked[kept] = |forwarding|::TrackedLocalValue {
+                        slot_id: field.slot,
+                        byte_offset: field.byte_offset,
+                        byte_size: field.byte_size,
+                        value_register: source_id as u32,
+                        from_exact_load: false
+                    };
+                    locals.known_zero_ext[source_id] = match boolean {
+                        true -> 1,
+                        false -> 8
+                    };
+                    locals.tracked_count = kept + 1u64;
+                    locals.fields[index].written = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine load_field(
+    locals: @LocalFields,
+    field: LocalField,
+    result_id: u64,
+    result_type: u8,
+    dest: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> FieldStep {
+    // Keep the original SSA result. Boolean stores carry the one-byte
+    // zero-extension fact used by the shared forwarding analysis.
+    let flags: [bool; 1] = [false];
+    let hit: |forwarding|::ForwardLookupResult = |forwarding|::lookup_forwardable_local_value(
+        @locals.tracked[..],
+        locals.tracked_count,
+        @locals.known_zero_ext[..],
+        @flags[..0],
+        @flags[..0],
+        field.slot,
+        field.byte_offset,
+        field.byte_size,
+        false
+    );
+    transition field.written != hit.found || (hit.found && (hit.value_register == 0u32 || (hit.value_register as u64) == result_id)) {
+        true -> FieldStep { ok: false, next_dest: dest },
+        false -> emit_read(result_id, result_type, dest, hit.found, hit.value_register as u64, out_input)
+    }
+}
+
+machine emit_read(
+    result_id: u64,
+    result_type: u8,
+    dest: u64,
+    forwarded: bool,
+    source: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> FieldStep {
+    // The destination belongs to the whole program. The result ID and
+    // the tracked fields belong to this machine.
+    transition dest < out_input.operations.length {
+        false -> FieldStep { ok: false, next_dest: dest },
+        true -> {
+            out_input.operations[dest] = |ir|::AdmittedOpInput {
+                operation_kind: match forwarded {
+                    true -> |ir|::ADMIT_OP_COPY_VALUE,
+                    false -> |ir|::ADMIT_OP_CONST_INT
+                },
+                result_value_id: result_id,
+                left_value_id: source,
+                result_scalar_type: result_type,
+                register_class: |ir|::REG_CLASS_GPR64,
+                has_immediate: !forwarded,
+                immediate_magnitude: 0u64,
+                scalar_application_kind: 1u8,
+                carrier_matches_result: true,
+                ..
+            };
+            FieldStep { ok: true, next_dest: dest + 1u64 }
+        }
+    }
+}
+
+// No write, address or dynamic index can reach this array. Project the one
+// observable zeroed leaf through the planner without expanding its siblings.
+machine load_element(
+    extent: u64,
+    op: |body|::ScalarOperation,
+    result_type: u8,
+    dest: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> FieldStep {
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
+    let width: u64 = byte_width(op.result.scalar_type);
+    transition {
+        op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 -> rejected,
+        op.result.id == 0 || op.result.id >= 64 || width == 0 || width > 8 -> rejected,
+        _ -> {
+            let offset: u64 = op.constant * width;
+            let leaves: [|zeroed|::ZeroedLeafSpec; 1] = [|zeroed|::ZeroedLeafSpec { kind: |zeroed|::LEAF_ARRAY_SCALAR, base_offset: offset, width_bytes: width,.. }];
+            mutable stores: [|zeroed|::ZeroedStoreOp; 1];
+            let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
+            transition plan.valid && plan.store_count == 1 && stores[0].byte_offset == offset && stores[0].width_bytes == width {
+                true -> emit_read(op.result.id, result_type, dest, false, 0, out_input),
+                false -> rejected
+            }
+        }
+    }
+}
+
+// For nonescaping records, each explicit initializer becomes the exact
+// reaching store for the corresponding field before any load is visible.
+machine initialize_record(
+    locals: @mutable LocalFields,
+    place: u64,
+    values: @[u64],
+    field: u64
+) -> bool
+    requires field <= values.length
+    terminates by values.length - field
+{
+    transition field == values.length {
+        true -> true,
+        false -> {
+            let index: u64 = field_index(locals, place, field, 0);
+            transition index < 64 && store_field(locals, index, values[field]) {
+                false -> false,
+                true -> initialize_record(locals, place, values, field + 1)
+            }
+        }
+    }
+}
+
+public machine lower(
+    arguments: @[u64; 64],
+    locals: @mutable LocalFields,
+    op: |body|::ScalarOperation,
+    result_type: u8,
+    in_acyclic_entry: bool,
+    dest: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> FieldStep {
+    let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
+    transition {
+        // The reader proved a straight-line owned move and the
+        // destination's exact DiscardRoot. No storage escapes.
+        |body|::local_sum_move(op.kind) -> FieldStep {
+                ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0,
+                next_dest: dest
+            },
+        (!in_acyclic_entry && !|body|::case_constructor(op.kind)) || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::case_constructor(op.kind)) || op.callee != 0u64 ->
+            rejected,
+        op.left > locals.array_extents.length -> rejected,
+        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.array_extents[op.left - 1], op, result_type, dest, out_input),
+        locals.array_extents[op.left - 1] != 0 -> rejected,
+        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && op.constant == 0 -> {
+            transition unit && op.right > 0 && op.right <= 4294967295u64 / 8u64 && field_index(locals, op.left, 0, 0) == 64 {
+                false -> rejected,
+                true -> {
+                    locals.array_extents[op.left - 1] = op.right;
+                    FieldStep { ok: true, next_dest: dest }
+                }
+            }
+        },
+        // These sum homes have no observable reads, claims, cleanup machine
+        // or escaping path. Keep every payload producer and its effects.
+        |body|::case_constructor(op.kind) ->
+            FieldStep {
+                ok: unit && op.right != 0 && op.argument_start <= arguments.length && op.argument_count <= arguments.length - op.argument_start,
+                next_dest: dest
+            },
+        op.kind == |structural|::OP_ESTABLISH_RECORD -> {
+            let base: u64 = op.argument_start;
+            let count: u64 = op.argument_count;
+            transition {
+                !unit || op.right == 0 || count != op.constant || base > arguments.length || count > arguments.length - base -> rejected,
+                !establish(locals, op.left, count) -> rejected,
+                _ -> FieldStep {
+                        ok: initialize_record(locals, op.left, @arguments[base..base + count], 0),
+                        next_dest: dest
+                    }
+            }
+        },
+        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+            FieldStep {
+                ok: unit && op.right != 0u64 && establish(locals, op.left, op.constant),
+                next_dest: dest
+            },
+        _ -> {
+            let index: u64 = field_index(locals, op.left, op.constant, 0u64);
+            transition {
+                index >= 64u64 -> rejected,
+                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> FieldStep {
+                        ok: unit && store_field(locals, index, op.right),
+                        next_dest: dest
+                    },
+                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < 64u64 && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
+                    load_field(locals, locals.fields[index], op.result.id, result_type, dest, out_input),
+                _ -> rejected
+            }
+        }
+    }
+}

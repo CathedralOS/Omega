@@ -66,6 +66,37 @@ against unsigned zero fill. Pair a Boolean count with the valid integer
 case and require an exact shift by the width to fail. Inspect the Psi
 operand rule for shifts before assuming both operands need the same type.
 
+## Saved application contracts
+
+A selected main machine alone cannot authorize a saved application. If
+`--emit-psi` reports no unique checked entry, inspect the program entry rows,
+the selected target and the admitted calling policy together. Keep the
+verifier strict. Run `test_checked_saved_application_targets`,
+`test_checked_saved_application_inspection` and
+`test_checked_saved_application_refusals` together to isolate the
+consumer. Its checked source supplies the body. Installed source selection
+supplies target names, digests, applications and service surfaces. Compare
+each surface byte for byte with Rust Psi across all six targets. Exercise
+zero arguments and unsigned returns on Windows and four arguments on macOS.
+Check that missing policy fails before adding the test calling policy.
+Derive each closed ABI key from its requirement and declaring receiver.
+The root application owns the policy instance. Compare the ordered pair of
+IDs with the calling instance in Rust Psi, including the shared storage
+entry. Linux and Windows together have four references to three distinct
+ABIs. A matching service surface alone does not prove the calling keys.
+Check runtime parameter IDs separately from the declaring application.
+They use the complete requirement and the source parameter name. Resolve
+parameter and return type spans in the published name pool. A nonzero
+length alone cannot detect an offset into the wrong surface.
+Verify retention and saved emission, wrong fingerprints, truncated
+bytes and absent targets. Report fixture-backed results separately until
+the installed plan produces the policy. On an interrupted comparison, confirm
+the compiler PID has exited before moving its stale .omega-occupant.
+Use the exact test group with --timings. Restore all backend dependencies
+when switching from a diagnostic to the saved emission test. If
+the group is still too broad, keep the changed test body byte-identical
+in a scoped copy, verify that with diff and report the smaller count.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with
@@ -147,3 +178,19 @@ and sample build counts, newly passing boundaries per compiler build
 (omit the ratio at zero), distinct failure families, matched inputs over
 Rust passes, native executions, first remaining gap and next action.
 Link the evidence here when changing a state. Keep raw logs out of the tree.
+
+For hosted entries, compare the argument identity, access and storage
+declaration at every ordinal. Two addresses can share a structural type
+while retaining different identities. Check signed and unsigned results
+separately and reject an unknown carrier without consuming a table slot.
+
+When refreshing a scoped copy from Git, include rename destinations.
+Use `git diff --no-renames --name-only --diff-filter=AM BASE HEAD -- source`
+and compare copied files with the worktree before compiling. A plain AM
+filter skipped the move from division_evidence.omg to integer_evidence.omg
+and the application failed before scheduling any tests.
+
+For a one-based local ID guarded by `id > start`, alpha.5 could prove
+`(id - 1) - start` but lost the lower bound in `id - start - 1`. Convert
+to the zero-based table index before subtracting the owner offset. Verify
+that removing the guard still refuses and keep exact arithmetic.

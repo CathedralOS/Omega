@@ -148,18 +148,24 @@ public machine plan_subslice_create(
                         descriptor_slot_bytes: desc_bytes
                     },
                 false ->
-                    match spec.elem_align == 0u64 || spec.elem_align > 65536u64 || spec.elem_bytes == 0u64 || spec.elem_bytes > 1073741824u64 {
+                    match spec.elem_align == 0u64 || spec.elem_align > 65535u64 || spec.elem_bytes == 0u64 || spec.elem_bytes > 4294967295u64 {
                         true -> invalid,
                         false -> {
-                            let stride: u64 = ((spec.elem_bytes + (spec.elem_align - 1u64)) / spec.elem_align) * spec.elem_align;
-                            SubsliceCreatePlan {
-                                valid: true,
-                                needs_stride_scale: true,
-                                element_stride: stride,
-                                reuses_parent_view: reuses_parent,
-                                emits_offset_add: reuses_parent,
-                                materializes_descriptor: spec.requires_descriptor,
-                                descriptor_slot_bytes: desc_bytes
+                            let sum: u64 = spec.elem_bytes + (spec.elem_align - 1u64);
+                            match sum > 4294967295u64 {
+                                true -> invalid,
+                                false -> {
+                                    let stride: u64 = (sum / spec.elem_align) * spec.elem_align;
+                                    SubsliceCreatePlan {
+                                        valid: true,
+                                        needs_stride_scale: stride != 1u64,
+                                        element_stride: stride,
+                                        reuses_parent_view: reuses_parent,
+                                        emits_offset_add: reuses_parent,
+                                        materializes_descriptor: spec.requires_descriptor,
+                                        descriptor_slot_bytes: desc_bytes
+                                    }
+                                }
                             }
                         }
                     }

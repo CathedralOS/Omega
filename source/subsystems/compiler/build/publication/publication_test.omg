@@ -326,6 +326,15 @@ public machine test_shared_psi_admission_and_spilled_reload_identity()
     require_true(|out_mod|::verify_reloaded_psi_identity(11u64, true, 22u64, 77u64, 22u64) == |out_mod|::OUT_ERR_MANIFEST_MISMATCH);
     require_true(|out_mod|::verify_reloaded_psi_identity(11u64, true, 22u64, 11u64, 88u64) == |out_mod|::OUT_ERR_SEMANTIC_MISMATCH);
     require_true(|out_mod|::verify_reloaded_psi_identity(11u64, false, 22u64, 11u64, 88u64) == |out_mod|::OUT_OK);
+
+    // #18028: cohort runtime provisions must match both manifest and semantic identity of the retained Psi publication.
+    require_true(|out_mod|::admit_retained_psi_publication(true, false, 11u64, 22u64, 0u64, 0u64, false) == |out_mod|::OUT_OK);
+    require_true(|out_mod|::admit_retained_psi_publication(true, true, 11u64, 22u64, 11u64, 22u64, true) == |out_mod|::OUT_OK);
+    require_true(|out_mod|::admit_retained_psi_publication(false, true, 11u64, 22u64, 11u64, 22u64, true) == |out_mod|::OUT_ERR_UNCHECKED_PSI);
+    // Same semantic module with changed publication manifest (e.g., optional debug section) fails closed.
+    require_true(|out_mod|::admit_retained_psi_publication(true, true, 11u64, 22u64, 99u64, 22u64, true) == |out_mod|::OUT_ERR_COHORT_PUBLICATION_MISMATCH);
+    require_true(|out_mod|::admit_retained_psi_publication(true, true, 11u64, 22u64, 11u64, 88u64, true) == |out_mod|::OUT_ERR_COHORT_PUBLICATION_MISMATCH);
+    require_true(|out_mod|::admit_retained_psi_publication(true, true, 11u64, 22u64, 11u64, 22u64, false) == |out_mod|::OUT_ERR_UNCHECKED_PSI);
 }
 
 public machine test_build_directory_uses_host_paths_and_batch_suffixes()

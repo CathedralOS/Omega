@@ -1,0 +1,406 @@
+// Verify per-file/per-item streaming syntax tables against real product files
+// and single-unit PathMembers boundary controls (parser-only subset).
+//
+// Stdin wire format (zero-copy remaining_input arena):
+//   u32 unit_count, u32 pkg_start, u32 pkg_end
+//   repeated unit_count times: u32 path_start, path_end, src_start, src_end
+//   arena bytes (read via self.console.remaining_input)
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    parser: OmegaParser;
+}
+
+machine Main::read_u32(@mutable self) -> i32 {
+    transition true { true -> byte(0, 1, 0) }
+    machine byte(index: i32, scale: i32, value: i32) {
+        let next: i32 = self.console.read_byte();
+        transition (next >= 0) && ((index < 3) || (next < 128)) {
+            true -> step(index, scale, value + next * scale)
+            _ -> self.console.exit_process(90)
+        }
+    }
+    machine step(index: i32, scale: i32, value: i32) {
+        transition index {
+            3 -> return value
+            _ -> byte(index + 1, scale * 256, value)
+        }
+    }
+}
+
+machine Main::check_real_product_units(@mutable self) {
+    let count: i32 = self.read_u32();
+    assert count > 0;
+    assert count <= 64;
+    self.parser.sources.package_count = 1;
+    self.parser.sources.packages[0].name.start = self.read_u32();
+    self.parser.sources.packages[0].name.end = self.read_u32();
+    self.parser.sources.packages[0].role = 0;
+    self.parser.sources.dependency_count = 0;
+    self.parser.sources.unit_count = count;
+    transition true { true -> read_unit(0, count) }
+    machine read_unit(index: i32, total: i32) {
+        transition index < total {
+            true -> unit_row(index, total)
+            _ -> parse(total, self.console.remaining_input)
+        }
+    }
+    machine unit_row(index: i32, total: i32) {
+        self.parser.sources.units[index].package = 0;
+        self.parser.sources.units[index].path.start = self.read_u32();
+        self.parser.sources.units[index].path.end = self.read_u32();
+        self.parser.sources.units[index].start = self.read_u32();
+        self.parser.sources.units[index].end = self.read_u32();
+        transition true { true -> read_unit(index + 1, total) }
+    }
+    machine parse(total: i32, arena: @[u8]) {
+        self.parser.parse_set_streaming(arena);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> check_counts(total)
+            _ -> self.console.exit_process(10)
+        }
+    }
+    machine check_counts(total: i32) {
+        assert self.parser.stream_unit_count == total;
+        assert self.parser.stream_root_count > 0;
+        assert self.parser.root_count == 0;
+        assert self.parser.member_count == 0;
+    }
+}
+
+machine Main::setup_two_unit(@mutable self, u0_end: i32, u1_end: i32) {
+    self.parser.sources.package_count = 1;
+    self.parser.sources.packages[0].name.start = 0;
+    self.parser.sources.packages[0].name.end = 1;
+    self.parser.sources.packages[0].role = 0;
+    self.parser.sources.dependency_count = 0;
+    self.parser.sources.unit_count = 2;
+    self.parser.sources.units[0].package = 0;
+    self.parser.sources.units[0].path.start = 1;
+    self.parser.sources.units[0].path.end = 7;
+    self.parser.sources.units[0].start = 13;
+    self.parser.sources.units[0].end = u0_end;
+    self.parser.sources.units[1].package = 0;
+    self.parser.sources.units[1].path.start = 7;
+    self.parser.sources.units[1].path.end = 13;
+    self.parser.sources.units[1].start = u0_end;
+    self.parser.sources.units[1].end = u1_end;
+}
+
+machine Main::check_streaming_ceilings(@mutable self) {
+    let ok_src: @[u8] = "bu0.omgu1.omgmachine a(x:u8)->u8{x}machine b(y:u8)->u8{y}machine c(x:u8)->u8{x}machine d(y:u8)->u8{y}";
+    self.setup_two_unit(57, ok_src.len);
+    self.parser.parse_set_streaming(ok_src);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> check_totals()
+        _ -> self.console.exit_process(20)
+    }
+    machine check_totals() {
+        assert self.parser.stream_unit_count == 2;
+        assert self.parser.stream_root_count == 4;
+        assert self.parser.stream_machine_count == 4;
+        assert self.parser.stream_parameter_count == 4;
+        assert self.parser.stream_type_reference_count == 8;
+        assert self.parser.stream_peak_parameters == 1;
+        assert self.parser.stream_peak_types == 2;
+        assert self.parser.member_count == 0;
+        assert self.parser.machine_parameter_count == 0;
+        assert self.parser.type_reference_count == 0;
+        // Late syntax error in unit 1 after streaming reset.
+        let bad_src: @[u8] = "bu0.omgu1.omgmachine a()->u8{1}machine 7(){}";
+        self.setup_two_unit(31, bad_src.len);
+        self.parser.parse_set_streaming(bad_src);
+        transition self.parser.status {
+            OmegaParserStatus::SyntaxFailure -> check_late_error()
+            _ -> self.console.exit_process(21)
+        }
+    }
+    machine check_late_error() {
+        assert self.parser.diagnostic_start == 39;
+        // Single-unit pooled PathMembers boundary (16,384 -> 16,385) stays intact.
+        self.parser.parse_view("");
+        self.parser.member_count = 16383;
+        self.parser.append_unit("machine f()->u8{1}machine g()->u8{2}", 0);
+        transition self.parser.status {
+            OmegaParserStatus::ResourceFailure -> check_single_resource()
+            _ -> self.console.exit_process(22)
+        }
+    }
+    machine check_single_resource() {
+        transition self.parser.resource {
+            OmegaParserResource::PathMembers -> check_streaming_clears_boundary()
+            _ -> self.console.exit_process(23)
+        }
+    }
+    machine check_streaming_clears_boundary() {
+        assert self.parser.resource_limit == 16384;
+        assert self.parser.resource_requested == 16385;
+        // Same input under streaming mode resets arenas and completes cleanly.
+        self.parser.reset_stream_totals();
+        self.parser.parse_unit_streaming("machine f()->u8{1}machine g()->u8{2}", 0);
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> check_stream_pair()
+            _ -> self.console.exit_process(24)
+        }
+    }
+    machine check_stream_pair() {
+        assert self.parser.stream_root_count == 2;
+        assert self.parser.stream_member_count == 2;
+        assert self.parser.stream_peak_members == 1;
+        assert self.parser.member_count == 0;
+    }
+}
+
+// A call only transfers directly when it occupies the entire arm.
+machine Main::check_arm_calls(@mutable self) {
+    self.parser.parse_view("machine f()->u64 { transition true { true -> value(42) /* end */ as u64, _ -> value(1) } }");
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> results()
+        _ -> self.console.exit_process(30)
+    }
+    machine results() {
+        assert self.parser.transition_statement_count == 2;
+        assert self.parser.cast_expression_count == 1;
+        assert self.parser.call_expression_count == 1;
+        assert self.parser.call_expressions[0].argument_count == 1;
+        transition self.parser.transition_statements[0].target_kind {
+            OmegaTransitionTargetKind::Result -> terminal()
+            _ -> self.console.exit_process(31)
+        }
+    }
+    machine terminal() {
+        assert self.parser.transition_statements[1].argument_count == 1;
+        transition self.parser.transition_statements[1].target_kind {
+            OmegaTransitionTargetKind::Machine -> nested()
+            _ -> self.console.exit_process(32)
+        }
+    }
+    machine nested() {
+        self.parser.parse_view("machine f()->u8 { transition { _ -> value(value(41)) + 1 } }");
+        transition self.parser.status {
+            OmegaParserStatus::Complete -> calls()
+            _ -> self.console.exit_process(33)
+        }
+    }
+    machine calls() {
+        assert self.parser.call_expression_count == 2;
+        assert self.parser.call_argument_count == 2;
+        assert self.parser.call_expressions[0].first_argument == 0;
+        assert self.parser.call_expressions[1].first_argument == 1;
+    }
+}
+
+machine Main::check_qualified_indices(@mutable self) {
+    self.parser.parse_view("use limits.omg; machine read(xs:@[u8], i:u64)->u8 { xs[i & |limits|::MASK] } machine part(xs:@[u8]) { let view: @[u8] = @xs[|limits|::START..|limits|::END]; }");
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(34)
+    }
+}
+
+machine Main::check_file_selectors(@mutable self) {
+    assert self.parser.file_selected_name("x |a|::return.", 2) == 1;
+    assert self.parser.selector_alias.start == 3;
+    assert self.parser.selector_alias.end == 4;
+    assert self.parser.selector_member.start == 7;
+    assert self.parser.selector_member.end == 13;
+    assert self.parser.scan.token_start == 2;
+    assert self.parser.scan.next_cursor == 13;
+    assert self.parser.file_selected_name("|a| /* gap */ ::b", 0) == 1;
+    assert self.parser.file_selected_name("|a|:: /* gap */ b", 0) == 1;
+    assert self.parser.file_selected_name("|a||::b", 0) == 0;
+    assert self.parser.file_selected_name("|a|:b", 0) == 0;
+    assert self.parser.file_selected_name("|a|:", 0) == 0;
+    assert self.parser.file_selected_name("|a|::", 0) == 0;
+    assert self.parser.file_selected_name("|a|::self", 0) == 0;
+    assert self.parser.file_selected_name("|a|::r\"raw\"", 0) == 0;
+    assert self.parser.scan.diagnostic_start == 5;
+    assert self.parser.scan.next_cursor == 5;
+}
+
+machine Main::check_static_domains(@mutable self) {
+    let text: @[u8] = "machine f() { view::<|types|::Byte in |input|::FileBytes, u8>(move buffer, move); move result }";
+    self.parser.parse_view(text);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> operands(text)
+        _ -> self.console.exit_process(35)
+    }
+    machine operands(source: @[u8]) {
+        assert self.parser.call_argument_count == 2;
+        assert self.parser.unary_expression_count == 2;
+        transition self.parser.unary_expressions[0].operator {
+            OmegaUnaryOperatorKind::Move -> types(source)
+            _ -> self.console.exit_process(39)
+        }
+    }
+    machine types(source: @[u8]) {
+        assert self.parser.static_machine_argument_count == 2;
+        transition self.parser.static_machine_arguments[0].kind {
+            OmegaStaticMachineArgumentKind::Application{root} -> check(source, self.parser.type_references[root])
+            _ -> self.console.exit_process(36)
+        }
+    }
+    machine check(source: @[u8], row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> names(source, self.parser.type_references[row.payload0], self.parser.type_domains[row.payload1].name)
+            _ -> self.console.exit_process(37)
+        }
+    }
+    machine names(source: @[u8], carrier: OmegaTypeReferenceSyntax, domain: OmegaRelativeSpan) {
+        assert self.parser.scan.span_equals(source, carrier.payload0, carrier.payload1, "|types|::Byte") == 1;
+        assert self.parser.scan.span_equals(source, domain.start, domain.end, "|input|::FileBytes") == 1;
+        self.parser.parse_view("machine f() { view::<u8 in , u8>(); }");
+        transition self.parser.status {
+            OmegaParserStatus::SyntaxFailure -> return
+            _ -> self.console.exit_process(38)
+        }
+    }
+}
+
+machine Main::check_subject_after_guard(@mutable self) {
+    self.parser.parse_view("machine unwrap(item: Choice) -> u8 { match item { Choice::Empty -> { transition { _ -> 9 } }, Choice::Found { value } -> value } }");
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> fields()
+        _ -> self.console.exit_process(40)
+    }
+    machine fields() {
+        assert self.parser.transition_pattern_field_count == 1;
+        assert self.parser.transition_statements[0].has_subject == 0;
+    }
+}
+
+machine Main::check_immediate_operands(@mutable self) {
+    let text: @[u8] = "machine f() { asm { vpsrld tmp, wb.w1, 7; sample left, 0u64, right } }";
+    self.parser.parse_view(text);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> operands(text)
+        _ -> self.console.exit_process(43)
+    }
+    machine operands(source: @[u8]) {
+        assert self.parser.statement_count == 2;
+        let first: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[0].item_index];
+        let second: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[1].item_index];
+        assert first.payload3 == 3;
+        assert second.payload3 == 3;
+        self.check_integer(source, self.parser.expressions[first.payload2 + 2], "7");
+        self.check_integer(source, self.parser.expressions[second.payload2 + 1], "0u64");
+    }
+}
+
+machine Main::check_integer(@mutable self, source: @[u8], row: OmegaExpressionSyntax, text: @[u8]) {
+    transition row.kind {
+        OmegaExpressionKind::Integer -> check(source, row, text)
+        _ -> self.console.exit_process(44)
+    }
+    machine check(bytes: @[u8], literal: OmegaExpressionSyntax, expected: @[u8]) {
+        assert self.parser.scan.span_equals(bytes, literal.payload0, literal.payload1, expected) == 1;
+    }
+}
+
+machine Main::check_reference_operands(@mutable self) {
+    let text: @[u8] = "machine f() { asm { vpaddb $out, plain, $src; sample $next, 8 } }";
+    self.parser.parse_view(text);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> operands(text)
+        _ -> self.console.exit_process(45)
+    }
+    machine operands(source: @[u8]) {
+        assert self.parser.statement_count == 2;
+        let first: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[0].item_index];
+        let second: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[1].item_index];
+        assert first.payload3 == 3;
+        assert second.payload3 == 2;
+        self.check_reference(source, first.payload2, "out");
+        self.check_reference(source, first.payload2 + 2, "src");
+        self.check_reference(source, second.payload2, "next");
+        self.check_integer(source, self.parser.expressions[second.payload2 + 1], "8");
+    }
+}
+
+machine Main::check_reference(@mutable self, source: @[u8], index: i32, expected: @[u8]) {
+    let node: OmegaExpressionSyntax = self.parser.expressions[index];
+    transition node.kind {
+        OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[node.payload0])
+        _ -> self.console.exit_process(46)
+    }
+    machine unary(row: OmegaUnaryExpressionSyntax) {
+        assert self.parser.scan.span_equals(source, row.operator_start, row.operator_end, "$") == 1;
+        transition row.operator {
+            OmegaUnaryOperatorKind::Dereference -> path(self.parser.expressions[row.operand])
+            _ -> self.console.exit_process(47)
+        }
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> member(self.parser.members[row.payload0])
+            _ -> self.console.exit_process(48)
+        }
+    }
+    machine member(span: OmegaRelativeSpan) {
+        assert self.parser.scan.span_equals(source, span.start, span.end, expected) == 1;
+    }
+}
+
+// Exercise the high per-file rows without a large checked-in source.
+machine Main::check_file_rows(@mutable self) {
+    self.parser.parse_view("");
+    self.parser.body_row_limit = 32768;
+    self.parser.expression_count = 32767;
+    self.parser.member_count = 32767;
+    self.parser.append_unit("machine f()->u8{1}", 0);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> last()
+        _ -> self.console.exit_process(49)
+    }
+    machine last() {
+        assert self.parser.expression_count == 32768;
+        assert self.parser.member_count == 32768;
+        self.check_integer("machine f()->u8{1}", self.parser.expressions[32767], "1");
+        self.parser.member_count = 0;
+        self.parser.append_unit("machine g()->u8{2}", 0);
+        transition self.parser.status {
+            OmegaParserStatus::ResourceFailure -> full()
+            _ -> self.console.exit_process(50)
+        }
+    }
+    machine full() {
+        assert self.parser.resource_limit == 32768;
+        assert self.parser.resource_requested == 32769;
+        self.parser.parse_view("");
+        assert self.parser.body_row_limit == 16384;
+        self.parser.body_row_limit = 32768;
+        self.parser.expression_count = 20000;
+        self.parser.indexed_expression_count = 16384;
+        self.parser.append_unit("machine f()->u8{x[0]}", 0);
+        transition self.parser.status {
+            OmegaParserStatus::ResourceFailure -> child()
+            _ -> self.console.exit_process(51)
+        }
+    }
+    machine child() {
+        assert self.parser.resource_limit == 16384;
+        assert self.parser.resource_requested == 16385;
+    }
+}
+
+machine Main::main(@mutable self) {
+    // Demand scans imports before resetting the first file.
+    assert self.parser.path_rows_fit(1) == 1;
+    self.check_real_product_units();
+    self.check_streaming_ceilings();
+    self.check_arm_calls();
+    self.check_qualified_indices();
+    self.check_file_selectors();
+    self.check_static_domains();
+    self.check_subject_after_guard();
+    self.check_immediate_operands();
+    self.check_reference_operands();
+    self.check_file_rows();
+    self.console.write_byte(80);
+}

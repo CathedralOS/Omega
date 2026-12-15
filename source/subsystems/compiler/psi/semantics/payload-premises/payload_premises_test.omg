@@ -96,6 +96,30 @@ public machine test_premise_table_ranks_and_renumbering()
     let r6: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r5.new_count, 50u64, false, 4u64);
     require_true(r6.ok && r6.new_count == 6u64);
     require_true(verify_ranks_monotonic(@rows[..], r6.new_count, 0u64, false, 0u64, 0u64));
+
+    // Reject spacing < 2, unsorted existing rows, and renumber overflow without mutating existing ranks.
+    let bad_spacing: |pp|::InternResult = |pp|::intern_premise(@mutable rows[..], r6.new_count, 75u64, true, 1u64);
+    require_true(!bad_spacing.ok && bad_spacing.new_count == r6.new_count);
+
+    mutable unsorted_rows: [|pp|::PremiseRow; 4] = [
+        |pp|::PremiseRow { key: 20u64, rank: 4u64, closed: true },
+        |pp|::PremiseRow { key: 10u64, rank: 8u64, closed: true },
+        empty_row,
+        empty_row
+    ];
+    let bad_order: |pp|::InternResult = |pp|::intern_premise(@mutable unsorted_rows[..], 2u64, 15u64, true, 4u64);
+    require_true(!bad_order.ok && bad_order.new_count == 2u64);
+
+    // Force renumbering on spacing = ALL_ONES / 2 + 1 with 2 tight rows so renumbering would overflow; ranks must remain intact.
+    let huge_spacing: u64 = 9223372036854775808u64;
+    mutable tight_rows: [|pp|::PremiseRow; 4] = [
+        |pp|::PremiseRow { key: 10u64, rank: 2u64, closed: true },
+        |pp|::PremiseRow { key: 30u64, rank: 3u64, closed: true },
+        empty_row,
+        empty_row
+    ];
+    let bad_renum: |pp|::InternResult = |pp|::intern_premise(@mutable tight_rows[..], 2u64, 20u64, true, huge_spacing);
+    require_true(!bad_renum.ok && !bad_renum.renumbered && tight_rows[0u64].rank == 2u64 && tight_rows[1u64].rank == 3u64);
 }
 
 public machine test_canonical_premise_lattice_and_retirement()
@@ -109,8 +133,10 @@ public machine test_canonical_premise_lattice_and_retirement()
     require_true(|pp|::contains_rebound_premises(@retained[..], @rebound_sorted_ok[..]));
     require_true(|pp|::contains_rebound_premises(@retained[..], @rebound_unsorted_ok[..]));
     require_true(!|pp|::contains_rebound_premises(@retained[..], @rebound_missing[..]));
+    let unsorted_retained: [u64; 3] = [30u64, 10u64, 20u64];
+    require_true(!|pp|::contains_rebound_premises(@unsorted_retained[..], @rebound_sorted_ok[..]));
 
-    // extend_canonical_premises: subset is no-op; new elements merge canonically.
+    // extend_canonical_premises: subset is no-op; new elements merge canonically; unsorted or tiny buffer fails closed.
     mutable merged: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let noop: |pp|::MergeResult = |pp|::extend_canonical_premises(@retained[..], @rebound_sorted_ok[..], @mutable merged[..]);
     require_true(!noop.changed && noop.new_len == 4u64);
@@ -120,26 +146,39 @@ public machine test_canonical_premise_lattice_and_retirement()
     require_true(grew.changed && grew.new_len == 6u64);
     require_true(merged[0u64] == 5u64 && merged[1u64] == 10u64 && merged[2u64] == 20u64 && merged[3u64] == 30u64 && merged[4u64] == 40u64 && merged[5u64] == 50u64);
 
-    // retain_common_premises: intersection keeps [10, 30] and reports changed=true; second call unchanged.
+    mutable tiny_out: [u64; 3] = [99u64, 99u64, 99u64];
+    let overflow_merge: |pp|::MergeResult = |pp|::extend_canonical_premises(@retained[..], @add_new[..], @mutable tiny_out[..]);
+    require_true(!overflow_merge.changed && overflow_merge.new_len == 0u64 && tiny_out[0u64] == 99u64);
+    let unsorted_merge: |pp|::MergeResult = |pp|::extend_canonical_premises(@unsorted_retained[..], @add_new[..], @mutable merged[..]);
+    require_true(!unsorted_merge.changed && unsorted_merge.new_len == 0u64);
+
+    // retain_common_premises: intersection keeps [10, 30] and reports changed=true; second call unchanged; unsorted fails closed.
     mutable buf: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let incoming: [u64; 3] = [10u64, 25u64, 30u64];
     let cut1: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buf[..], 4u64, @incoming[..]);
     require_true(cut1.changed && cut1.new_len == 2u64 && buf[0u64] == 10u64 && buf[1u64] == 30u64);
     let cut2: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buf[..], cut1.new_len, @incoming[..]);
     require_true(!cut2.changed && cut2.new_len == 2u64);
+    let unsorted_incoming: [u64; 2] = [30u64, 10u64];
+    let cut_unsorted: |pp|::RetainResult = |pp|::retain_common_premises(@mutable buf[..], cut1.new_len, @unsorted_incoming[..]);
+    require_true(cut_unsorted.changed && cut_unsorted.new_len == 0u64);
 
-    // retain_captured_premises: keeps elements in local U common.
+    // retain_captured_premises: keeps elements in local U common; unsorted fails closed to 0.
     mutable cap_in: [u64; 5] = [1u64, 2u64, 3u64, 4u64, 5u64];
     let local: [u64; 2] = [2u64, 5u64];
     let common: [u64; 2] = [1u64, 4u64];
     let cap_len: u64 = |pp|::retain_captured_premises(@mutable cap_in[..], 5u64, @local[..], @common[..]);
     require_true(cap_len == 4u64 && cap_in[0u64] == 1u64 && cap_in[1u64] == 2u64 && cap_in[2u64] == 4u64 && cap_in[3u64] == 5u64);
+    let unsorted_local: [u64; 2] = [5u64, 2u64];
+    require_true(|pp|::retain_captured_premises(@mutable cap_in[..], cap_len, @unsorted_local[..], @common[..]) == 0u64);
 
-    // survives_payload_retirement: open fails; closed mentioning retired def fails; closed disjoint survives.
+    // survives_payload_retirement: open fails; closed mentioning retired def fails; unsorted sorted_values fails closed; closed disjoint survives.
     let vals: [u64; 3] = [3u64, 7u64, 11u64];
+    let unsorted_vals: [u64; 3] = [11u64, 3u64, 7u64];
     let defs_hit: [u64; 2] = [5u64, 7u64];
     let defs_miss: [u64; 2] = [4u64, 8u64];
     require_true(!|pp|::survives_payload_retirement(false, @vals[..], @defs_miss[..]));
     require_true(!|pp|::survives_payload_retirement(true, @vals[..], @defs_hit[..]));
+    require_true(!|pp|::survives_payload_retirement(true, @unsorted_vals[..], @defs_miss[..]));
     require_true(|pp|::survives_payload_retirement(true, @vals[..], @defs_miss[..]));
 }

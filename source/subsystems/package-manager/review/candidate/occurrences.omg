@@ -243,3 +243,491 @@ public machine propagate_root_service_audits(
         }
     }
 }
+
+// =========================================================================
+// Custody-verified bundled package review store (`#16245`:
+// `review/candidate/bundled_review_store.rs`):
+// - `OMGREV01` envelope framing & tamper verification
+// - Bundled review context eligibility & `matches_occurrence` invariants
+// - Sorted warm `RetainedReviews` table with O(1) boundary fast paths
+// =========================================================================
+
+public const BUNDLED_REVIEW_HEADER_LEN: u64 = 72u64; // 8 ("OMGREV01") + 32 key + 32 payload digest
+public const BUNDLED_REVIEW_MAX_METADATA_BYTES: u64 = 67108864u64; // 64 MiB
+public const BUNDLED_REVIEW_MAX_POLICY_BYTES: u64 = 67108864u64; // 64 MiB
+
+public data BundledReviewEnvelopeVerdict [copy] {
+    case Ok;
+    case InvalidHeader;
+    case KeyMismatch;
+    case PayloadDigestMismatch;
+    case MetadataOutOfBounds;
+    case PolicyOutOfBoundsOrTrailing;
+}
+
+public data BundledReviewEnvelopeSlices [copy] {
+    verdict: BundledReviewEnvelopeVerdict;
+    meta_offset: u64;
+    meta_len: u64;
+    policy_offset: u64;
+    policy_len: u64;
+}
+
+public data BundledReviewOccurrenceMatch [copy] {
+    restricted_build_requests_empty: bool;
+    preparations_empty: bool;
+    record_package_identity: u64;
+    expected_package_identity: u64;
+    record_package_name_digest: u64;
+    expected_package_name_digest: u64;
+    record_resolution_digest: u64;
+    expected_resolution_digest: u64;
+    handoff_package: u64;
+    inputs_root: u64;
+    handoff_purpose: u8;
+    expected_purpose: u8;
+    handoff_target: u64;
+    expected_target: u64;
+    handoff_has_exec_profile: bool;
+    handoff_exec_profile: u64;
+    expected_has_exec_profile: bool;
+    expected_exec_profile: u64;
+    handoff_source_commitment: u64;
+    record_handoff_commitment: u64;
+    record_source_commitment: u64;
+    observation_summary_matches: bool;
+    handoff_has_selection_obs: bool;
+    build_has_obs_summary: bool;
+    selection_obs_matches_build: bool;
+    semantic_bindings_match: bool;
+    policy_package: u64;
+    policy_target: u64;
+}
+
+public data RetainedReviewEntry [copy] {
+    key_digest: u64;
+    record_id: u64;
+}
+
+public data RetainedReviewLookup [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data RetainedReviewUpsert [copy] {
+    ok: bool;
+    len: u64;
+}
+
+// Mirrors `bundled_review_store.rs::is_eligible_bundled_review_evaluated` +
+// `compute_review_store_key` context eligibility gates.
+public machine is_eligible_bundled_review_context(
+    restricted_build_requests_empty: bool,
+    preparations_empty: bool,
+    snapshot_is_activation: bool,
+    is_bundled_lineage: bool,
+    is_bundled_resolution: bool
+) -> bool {
+    restricted_build_requests_empty && preparations_empty && snapshot_is_activation && is_bundled_lineage && is_bundled_resolution
+}
+
+// Mirrors `bundled_review_store.rs::matches_occurrence` 1:1.
+public machine matches_bundled_review_occurrence(
+    m: BundledReviewOccurrenceMatch
+) -> bool {
+    let eligible: bool = m.restricted_build_requests_empty && m.preparations_empty;
+    let id_ok: bool = m.record_package_identity == m.expected_package_identity && m.record_package_name_digest == m.expected_package_name_digest
+        && m.record_resolution_digest == m.expected_resolution_digest;
+    let exec_ok: bool = m.handoff_has_exec_profile == m.expected_has_exec_profile && (!m.handoff_has_exec_profile || m.handoff_exec_profile == m.expected_exec_profile);
+    let is_product: bool = m.expected_purpose == OCC_PURPOSE_PRODUCT;
+    let handoff_ok: bool = m.handoff_package == m.inputs_root && m.handoff_purpose == m.expected_purpose && m.handoff_target == m.expected_target
+        && exec_ok && m.handoff_source_commitment == m.record_handoff_commitment && (!is_product || m.record_handoff_commitment == m.record_source_commitment);
+    let obs_ok: bool = m.observation_summary_matches && (!m.handoff_has_selection_obs || (m.build_has_obs_summary && m.selection_obs_matches_build));
+    let policy_ok: bool = m.policy_package == m.inputs_root && m.policy_target == m.expected_target;
+    eligible && id_ok && handoff_ok && obs_ok && m.semantic_bindings_match && policy_ok
+}
+
+machine put_u64_le_loop(
+    dst: @mutable [u8],
+    pos: u64,
+    rem: u64,
+    v: u64
+)
+    requires pos <= dst.length && rem <= 8u64
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            transition pos < dst.length {
+                false -> {},
+                true -> {
+                    dst[pos] = (v & 255u64) as u8;
+                    put_u64_le_loop(dst, pos + 1u64, rem - 1u64, v >> 8u8)
+                }
+            }
+        }
+    }
+}
+
+machine put_u64_le_at(
+    dst: @mutable [u8],
+    offset: u64,
+    v: u64
+)
+    requires offset <= dst.length
+{
+    put_u64_le_loop(dst, offset, 8u64, v);
+}
+
+machine read_u64_le_loop(
+    src: @[u8],
+    pos: u64,
+    byte_idx: u64,
+    acc: u64
+) -> u64
+    requires pos <= src.length && byte_idx <= 8u64
+    terminates by 8u64 - byte_idx
+{
+    transition byte_idx < 8u64 {
+        false -> acc,
+        true -> {
+            transition pos < src.length {
+                false -> acc,
+                true -> {
+                    let shift_bits: u8 = (byte_idx * 8u64) as u8;
+                    let part: u64 = (src[pos] as u64) << shift_bits;
+                    read_u64_le_loop(src, pos + 1u64, byte_idx + 1u64, acc | part)
+                }
+            }
+        }
+    }
+}
+
+machine read_u64_le_at(
+    src: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= src.length
+{
+    read_u64_le_loop(src, offset, 0u64, 0u64)
+}
+
+machine copy_bytes_at_loop(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_pos: u64,
+    idx: u64
+)
+    requires dst_pos <= dst.length
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            transition dst_pos < dst.length {
+                false -> {},
+                true -> {
+                    dst[dst_pos] = src[idx];
+                    copy_bytes_at_loop(src, dst, dst_pos + 1u64, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine bytes32_match_at_loop(
+    expected: @[u8; 32],
+    buf: @[u8],
+    buf_pos: u64,
+    idx: u64
+) -> bool
+    requires buf_pos <= buf.length && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        false -> true,
+        true -> {
+            transition buf_pos < buf.length {
+                false -> false,
+                true ->
+                    match buf[buf_pos] == expected[idx] {
+                        true -> bytes32_match_at_loop(expected, buf, buf_pos + 1u64, idx + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_review_store.rs::encode_verified_entry` envelope framing:
+// `"OMGREV01"` (8) || key (32) || payload_digest (32) || meta_len (8 LE) || meta || policy_len (8 LE) || policy.
+public machine encode_bundled_review_envelope(
+    key: @[u8; 32],
+    payload_digest: @[u8; 32],
+    meta: @[u8],
+    policy: @[u8],
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    transition meta.length > BUNDLED_REVIEW_MAX_METADATA_BYTES || policy.length > BUNDLED_REVIEW_MAX_POLICY_BYTES {
+        true -> 0u64,
+        false -> {
+            let total: u64 = BUNDLED_REVIEW_HEADER_LEN + 8u64 + meta.length + 8u64 + policy.length;
+            transition total <= out.length {
+                false -> 0u64,
+                true -> {
+                    // "OMGREV01"
+                    out[0u64] = 79u8;
+                    out[1u64] = 77u8;
+                    out[2u64] = 71u8;
+                    out[3u64] = 82u8;
+                    out[4u64] = 69u8;
+                    out[5u64] = 86u8;
+                    out[6u64] = 48u8;
+                    out[7u64] = 49u8;
+                    copy_bytes_at_loop(@key[..], out, 8u64, 0u64);
+                    copy_bytes_at_loop(@payload_digest[..], out, 40u64, 0u64);
+                    put_u64_le_at(out, 72u64, meta.length);
+                    copy_bytes_at_loop(meta, out, 80u64, 0u64);
+                    let policy_len_pos: u64 = 80u64 + meta.length;
+                    put_u64_le_at(out, policy_len_pos, policy.length);
+                    copy_bytes_at_loop(policy, out, policy_len_pos + 8u64, 0u64);
+                    total
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_review_store.rs::decode_verified_entry` envelope verification.
+public machine decode_bundled_review_envelope(
+    expected_key: @[u8; 32],
+    computed_payload_digest: @[u8; 32],
+    bytes: @[u8]
+) -> BundledReviewEnvelopeSlices {
+    let bad_header: BundledReviewEnvelopeSlices = BundledReviewEnvelopeSlices {
+        verdict: BundledReviewEnvelopeVerdict::InvalidHeader,
+        meta_offset: 0u64,
+        meta_len: 0u64,
+        policy_offset: 0u64,
+        policy_len: 0u64
+    };
+    transition bytes.length < BUNDLED_REVIEW_HEADER_LEN + 16u64 {
+        true -> bad_header,
+        false -> {
+            let magic_ok: bool = bytes[0u64] == 79u8 && bytes[1u64] == 77u8 && bytes[2u64] == 71u8 && bytes[3u64] == 82u8 && bytes[4u64] == 69u8
+                && bytes[5u64] == 86u8 && bytes[6u64] == 48u8 && bytes[7u64] == 49u8;
+            match magic_ok {
+                false -> bad_header,
+                true ->
+                    match bytes32_match_at_loop(expected_key, bytes, 8u64, 0u64) {
+                        false ->
+                            BundledReviewEnvelopeSlices {
+                                verdict: BundledReviewEnvelopeVerdict::KeyMismatch,
+                                meta_offset: 0u64,
+                                meta_len: 0u64,
+                                policy_offset: 0u64,
+                                policy_len: 0u64
+                            },
+                        true ->
+                            match bytes32_match_at_loop(computed_payload_digest, bytes, 40u64, 0u64) {
+                                false ->
+                                    BundledReviewEnvelopeSlices {
+                                        verdict: BundledReviewEnvelopeVerdict::PayloadDigestMismatch,
+                                        meta_offset: 0u64,
+                                        meta_len: 0u64,
+                                        policy_offset: 0u64,
+                                        policy_len: 0u64
+                                    },
+                                true -> {
+                                    let payload_len: u64 = bytes.length - BUNDLED_REVIEW_HEADER_LEN;
+                                    let meta_len: u64 = read_u64_le_at(bytes, 72u64);
+                                    transition meta_len > BUNDLED_REVIEW_MAX_METADATA_BYTES || payload_len < 16u64 + meta_len {
+                                        true ->
+                                            BundledReviewEnvelopeSlices {
+                                                verdict: BundledReviewEnvelopeVerdict::MetadataOutOfBounds,
+                                                meta_offset: 0u64,
+                                                meta_len: 0u64,
+                                                policy_offset: 0u64,
+                                                policy_len: 0u64
+                                            },
+                                        false -> {
+                                            let policy_len_pos: u64 = 80u64 + meta_len;
+                                            let policy_len: u64 = read_u64_le_at(bytes, policy_len_pos);
+                                            transition policy_len > BUNDLED_REVIEW_MAX_POLICY_BYTES || payload_len != 16u64 + meta_len + policy_len {
+                                                true ->
+                                                    BundledReviewEnvelopeSlices {
+                                                        verdict: BundledReviewEnvelopeVerdict::PolicyOutOfBoundsOrTrailing,
+                                                        meta_offset: 0u64,
+                                                        meta_len: 0u64,
+                                                        policy_offset: 0u64,
+                                                        policy_len: 0u64
+                                                    },
+                                                false ->
+                                                    BundledReviewEnvelopeSlices {
+                                                        verdict: BundledReviewEnvelopeVerdict::Ok,
+                                                        meta_offset: 80u64,
+                                                        meta_len: meta_len,
+                                                        policy_offset: policy_len_pos + 8u64,
+                                                        policy_len: policy_len
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `bundled_review_store.rs::RetainedReviews::{lookup_slot, get, insert}`.
+data ReviewSlotLookup [copy] {
+    found: bool;
+    slot: u64;
+}
+
+machine retained_review_bsearch_loop(
+    entries: @[RetainedReviewEntry],
+    len: u64,
+    key_digest: u64,
+    lo: u64,
+    span: u64
+) -> ReviewSlotLookup
+    requires len <= entries.length && lo <= len && span <= len - lo
+    ensures result.slot <= len
+    ensures !result.found || result.slot < len
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> ReviewSlotLookup { found: false, slot: lo },
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < len - lo {
+                false -> ReviewSlotLookup { found: false, slot: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_key: u64 = entries[mid].key_digest;
+                    match mid_key == key_digest {
+                        true -> ReviewSlotLookup { found: true, slot: mid },
+                        false ->
+                            match mid_key < key_digest {
+                                true -> retained_review_bsearch_loop(entries, len, key_digest, mid + 1u64, span_m1 - half),
+                                false -> retained_review_bsearch_loop(entries, len, key_digest, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retained_reviews_lookup_slot(
+    entries: @[RetainedReviewEntry],
+    len: u64,
+    key_digest: u64
+) -> ReviewSlotLookup
+    requires len <= entries.length
+    ensures result.slot <= len
+    ensures !result.found || result.slot < len
+{
+    transition len == 0u64 {
+        true -> ReviewSlotLookup { found: false, slot: 0u64 },
+        false -> {
+            let last_idx: u64 = len - 1u64;
+            let last_key: u64 = entries[last_idx].key_digest;
+            match last_key < key_digest {
+                true -> ReviewSlotLookup { found: false, slot: len },
+                false ->
+                    match last_key == key_digest {
+                        true -> ReviewSlotLookup { found: true, slot: last_idx },
+                        false -> {
+                            transition last_idx == 0u64 {
+                                true -> ReviewSlotLookup { found: false, slot: 0u64 },
+                                false -> {
+                                    let first_key: u64 = entries[0u64].key_digest;
+                                    match first_key > key_digest {
+                                        true -> ReviewSlotLookup { found: false, slot: 0u64 },
+                                        false ->
+                                            match first_key == key_digest {
+                                                true -> ReviewSlotLookup { found: true, slot: 0u64 },
+                                                false -> {
+                                                    transition last_idx == 1u64 {
+                                                        true -> ReviewSlotLookup { found: false, slot: 1u64 },
+                                                        false -> retained_review_bsearch_loop(entries, len, key_digest, 1u64, last_idx - 1u64)
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine retained_reviews_get(
+    entries: @[RetainedReviewEntry],
+    len: u64,
+    key_digest: u64
+) -> RetainedReviewLookup
+    requires len <= entries.length
+{
+    let lk: ReviewSlotLookup = retained_reviews_lookup_slot(entries, len, key_digest);
+    match lk.found {
+        true -> RetainedReviewLookup { found: true, value: entries[lk.slot].record_id },
+        false -> RetainedReviewLookup { found: false, value: 0u64 }
+    }
+}
+
+machine shift_retained_reviews_right_loop(
+    entries: @mutable [RetainedReviewEntry],
+    dst: u64,
+    slot: u64
+)
+    requires slot <= dst && dst < entries.length
+    terminates by dst - slot
+{
+    transition dst > slot {
+        false -> {},
+        true -> {
+            entries[dst] = entries[dst - 1u64];
+            shift_retained_reviews_right_loop(entries, dst - 1u64, slot)
+        }
+    }
+}
+
+public machine retained_reviews_upsert(
+    entries: @mutable [RetainedReviewEntry],
+    len: u64,
+    key_digest: u64,
+    record_id: u64
+) -> RetainedReviewUpsert
+    requires len <= entries.length
+    ensures result.len <= entries.length
+{
+    let lk: ReviewSlotLookup = retained_reviews_lookup_slot(@entries[..], len, key_digest);
+    match lk.found {
+        true -> {
+            entries[lk.slot].record_id = record_id;
+            RetainedReviewUpsert { ok: true, len: len }
+        },
+        false -> {
+            transition len < entries.length {
+                false -> RetainedReviewUpsert { ok: false, len: len },
+                true -> {
+                    shift_retained_reviews_right_loop(entries, len, lk.slot);
+                    entries[lk.slot] = RetainedReviewEntry { key_digest: key_digest, record_id: record_id };
+                    RetainedReviewUpsert { ok: true, len: len + 1u64 }
+                }
+            }
+        }
+    }
+}

@@ -1,9 +1,11 @@
 use resolve_syntax.omg as resolver;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/owner.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -191,7 +193,9 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
     let point_sym: u32 = |resolver|::index_data_definition(source, @tables, point_def, 0u32, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved) && point_sym != |resolver|::SYMBOL_NONE);
 
-    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, point_def, point_sym, @mutable resolved);
+    mutable clauses: |machines|::ClausePage;
+    clauses.fact_count = 0;
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, point_def, point_sym, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved));
     let u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u64");
     let u64_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u64_name, |resolver|::NS_TYPE);
@@ -245,6 +249,131 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
     require_ok(bad_sym == |resolver|::SYMBOL_NONE);
     require_ok(resolved_bad.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
     require_ok(resolved_bad.refusal.span_start == 12u64 && resolved_bad.refusal.span_end == 19u64);
+}
+
+public machine test_stored_slice_binds_only_explicit_uses_of_the_owning_lifetime()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "Plan part static _ item part part other u8 static _";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    _ = |owner|::owner_retain(@mutable tables.text, 1, 0, source.length as u32);
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    tables.generics.lifetime_count = 2;
+    tables.generics.lifetimes[0] = make_ident(5, 9);
+    tables.generics.lifetimes[1] = make_ident(10, 16);
+    tables.type_references.names[0] = make_ident(40, 42);
+    tables.type_references.used = 1;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Slice { element_type: make_handle(0) };
+    let shared: u8 = |semantics|::REF_SHARED;
+    let inner: |ids|::Identifier = make_ident(29, 33);
+    let outer: |ids|::Identifier = make_ident(24, 28);
+    tables.type_references.nodes[2] = borrow(1, shared, inner);
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Slice { element_type: make_handle(2) };
+    tables.type_references.nodes[4] = borrow(3, shared, outer);
+    tables.type_references.count = 5;
+    tables.data_members[0] = |decl|::DataMember::Field {
+        value: |decl|::DataField { name: make_ident(19, 23), type_reference: make_handle(4), .. }
+    };
+    tables.data_member_count = 1;
+    let single: |rel|::PageHandleSpan = make_span(0, 1);
+    check_view(source, @tables, single, true, @mutable resolved);
+
+    // Reuse the same symbol slots. A missing or foreign inner lifetime
+    // must clear the previous evidence even when the outer one matches.
+    tables.type_references.nodes[2] = borrow(1, shared, |ids|::ident_missing());
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[2] = borrow(1, shared, make_ident(34, 39));
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[2] = borrow(1, |semantics|::REF_MUTABLE, inner);
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[2] = borrow(1, shared, |ids|::ident_source_backed(2, inner.source_span));
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[2] = borrow(1, shared, |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 1, span: inner.source_span.span }));
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[2] = borrow(1, shared, inner);
+    tables.type_references.nodes[4] = borrow(3, shared, |ids|::ident_missing());
+    check_view(source, @tables, single, false, @mutable resolved);
+
+    // One shared byte slice has the same rule as a sequence of them.
+    tables.type_references.nodes[4] = borrow(1, shared, outer);
+    check_view(source, @tables, single, true, @mutable resolved);
+    check_view(source, @tables, make_span(0, 2), false, @mutable resolved);
+    check_view(source, @tables, make_span(2, 1), false, @mutable resolved);
+    check_view(source, @tables, |rel|::PageHandleSpan { .. }, false, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(1, shared, make_ident(43, 49));
+    check_view(source, @tables, make_span(1, 1), false, @mutable resolved);
+    tables.generics.lifetimes[1] = make_ident(17, 18);
+    tables.type_references.nodes[4] = borrow(1, shared, make_ident(50, 51));
+    check_view(source, @tables, make_span(1, 1), false, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(1, shared, outer);
+    tables.text.sources[0].generation = 2;
+    check_view(source, @tables, single, false, @mutable resolved);
+
+    // The field still belongs to its case. Its borrow names the sum's binder.
+    tables.text.sources[0].generation = 1;
+    tables.payload_fields[0] = |decl|::DataField { name: make_ident(19, 23), type_reference: make_handle(4), .. };
+    tables.payload_field_count = 1;
+    tables.data_members[0] = |decl|::DataMember::Variant { name: make_ident(10, 14), payload: single, .. };
+    check_view(source, @tables, single, true, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(1, shared, make_ident(34, 39));
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(1, shared, outer);
+    tables.data_members[0] = |decl|::DataMember::Variant {
+        name: make_ident(10, 14),
+        payload: |rel|::page_handle_span(0, 1, 2),
+        ..
+    };
+    check_view(source, @tables, single, false, @mutable resolved);
+}
+
+machine borrow(
+    slot: u64,
+    access: u8,
+    lifetime: |ids|::Identifier
+) -> |types|::TypeReferenceNode
+    requires slot < 4294967295u64
+{
+    |types|::TypeReferenceNode::Reference {
+        referee: make_handle(slot),
+        access: access,
+        lifetime: lifetime
+    }
+}
+
+machine check_view(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    binders: |rel|::PageHandleSpan,
+    expected: bool,
+    resolved: @mutable |resolver|::ResolvedSyntaxSideTable
+)
+    crashes? Trap
+{
+    |resolver|::init_side_table(resolved);
+    let definition: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0, 4),
+        generics: |decl|::GenericParameters { lifetime_parameters: binders, .. },
+        members: make_span(0, 1),
+        ..
+    };
+    let owner: u32 = |resolver|::index_data_definition(source, tables, definition, 0, resolved);
+    require_ok(|resolver|::is_ok(resolved) && owner != 0);
+    let parent: u32 = match tables.data_members[0] in |decl|::DataMember::Variant {
+        true -> |rside|::find_child_by_decl_and_kind(resolved, owner, 0, |rside|::KIND_VARIANT),
+        false -> owner
+    };
+    require_ok(parent != 0);
+    let field: u32 = |rside|::find_child_by_decl_and_kind(resolved, parent, 0, |rside|::KIND_FIELD);
+    transition field > 0 && (field as u64) <= resolved.stored_view_owner.length {
+        true -> {
+            let actual: u32 = resolved.stored_view_owner[(field - 1) as u64];
+            require_ok((expected && actual == owner) || (!expected && actual == 0));
+        },
+        false -> require_ok(false)
+    }
 }
 
 public machine test_resolve_machine_parameters_locals_and_undeclared_identifier()
@@ -398,14 +527,16 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
     mutable resolved: |resolver|::ResolvedSyntaxSideTable;
     |resolver|::init_side_table(@mutable resolved);
     let sym: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
-    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, definition, sym, @mutable resolved);
+    mutable clauses: |machines|::ClausePage;
+    clauses.fact_count = 0;
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, definition, sym, @mutable resolved);
     require_ok(resolved.type_syms[0] != |resolver|::SYMBOL_NONE);
     require_ok(resolved.refusal.kind == |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS);
 
     tables.type_references.names[0] = make_ident(6, 13);
     |resolver|::init_side_table(@mutable resolved);
     let retry: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
-    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, definition, retry, @mutable resolved);
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, definition, retry, @mutable resolved);
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
     require_ok(resolved.refusal.span_start == 6 && resolved.refusal.span_end == 13);
 }

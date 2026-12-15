@@ -1,5 +1,7 @@
 use {omega}/build/dependency.omg;
 use canonical_native_pipeline_test.omg as test;
+use zeroed_record_fields_test.omg as record_test;
+use trapping_shift_test.omg as shift_test;
 use psiart_multifunc_bridge_test.omg as multifunc_test;
 
 machine build(
@@ -12,10 +14,24 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/bound-framed-machine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/aggregate_array_and_zeroed_inputs"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/local_slot_forwarding"
+        })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../front_half_pipeline" }));
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame-protocol" })
+        |dependency|::from_source(Source::Path {
+            location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol"
+        })
     );
     _ = Build::dependency(
         builder,
@@ -25,6 +41,9 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/block_wire" }));
+    _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
+    _ = builder.tests.group::<|shift_test|::TrappingShiftTests::run, |shift_test|::with_shift_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
 }

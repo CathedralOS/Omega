@@ -50,20 +50,6 @@ impl ProductScalarCompletion {
         let Some(demand) = demand else {
             return Ok(None);
         };
-        let deployed = proposals
-            .iter()
-            .any(|proposal| proposal.application_roots.is_some());
-        let scopes = if deployed {
-            Some(
-                proposals
-                    .iter()
-                    .filter(|proposal| proposal.application_required)
-                    .map(|proposal| proposal.target.clone())
-                    .collect::<Vec<_>>(),
-            )
-        } else {
-            None
-        };
         let roots = proposals
             .iter()
             .filter_map(|proposal| {
@@ -73,6 +59,13 @@ impl ProductScalarCompletion {
                     .map(|roots| (proposal.target.clone(), roots.clone()))
             })
             .collect::<Vec<_>>();
+        let scopes = (!roots.is_empty()).then(|| {
+            proposals
+                .iter()
+                .filter(|proposal| proposal.application_required)
+                .map(|proposal| proposal.target.clone())
+                .collect::<Vec<_>>()
+        });
         self.completed
             .extend(scopes.as_deref(), &roots, demand, accounting)
             .map(Some)

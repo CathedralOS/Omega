@@ -74,6 +74,38 @@ public data VisitedConditionRow [copy] {
     position: u64;
 }
 
+machine find_callable_decl_scan(
+    bindings: @[CallableDeclBinding],
+    kind: u8,
+    id: u64,
+    idx: u64,
+    found_idx: u64,
+    match_count: u64
+) -> u64
+    requires idx <= bindings.length && found_idx <= bindings.length && match_count <= bindings.length
+    ensures result <= bindings.length
+    terminates by bindings.length - idx
+{
+    transition (idx == bindings.length) {
+        true ->
+            match match_count == 1u64 {
+                true -> found_idx,
+                false -> bindings.length
+            },
+        false -> {
+            let b: CallableDeclBinding = bindings[idx];
+            transition (b.callable_kind == kind && b.callable_id == id) {
+                true ->
+                    match match_count >= 1u64 {
+                        true -> bindings.length,
+                        false -> find_callable_decl_scan(bindings, kind, id, idx + 1u64, idx, match_count + 1u64)
+                    },
+                false -> find_callable_decl_scan(bindings, kind, id, idx + 1u64, found_idx, match_count)
+            }
+        }
+    }
+}
+
 machine find_callable_decl_loop(
     bindings: @[CallableDeclBinding],
     kind: u8,
@@ -82,15 +114,38 @@ machine find_callable_decl_loop(
 ) -> u64
     requires idx <= bindings.length
     ensures result <= bindings.length
-    terminates by bindings.length - idx
 {
-    transition (idx == bindings.length) {
-        true -> bindings.length,
+    find_callable_decl_scan(bindings, kind, id, idx, bindings.length, 0u64)
+}
+
+machine validate_provider_edges_loop(
+    bindings: @[CallableDeclBinding],
+    providers: @[ProviderPair],
+    idx: u64,
+    cap: u64
+) -> u8
+    requires idx <= providers.length
+    terminates by providers.length - idx
+{
+    transition (idx == providers.length) {
+        true -> COND_OK,
         false -> {
-            let b: CallableDeclBinding = bindings[idx];
-            transition (b.callable_kind == kind && b.callable_id == id) {
-                true -> idx,
-                false -> find_callable_decl_loop(bindings, kind, id, idx + 1u64)
+            let pair: ProviderPair = providers[idx];
+            let req_idx: u64 = find_callable_decl_loop(bindings, CALLABLE_BOUNDARY, pair.boundary_id, 0u64);
+            transition (req_idx == bindings.length) {
+                true -> COND_ERR_MISSING_DECL,
+                false -> {
+                    let real_idx: u64 = find_callable_decl_loop(bindings, CALLABLE_MACHINE, pair.machine_id, 0u64);
+                    transition (real_idx == bindings.length) {
+                        true -> COND_ERR_MISSING_DECL,
+                        false -> {
+                            transition (idx >= cap) {
+                                true -> COND_ERR_CAPACITY,
+                                false -> validate_provider_edges_loop(bindings, providers, idx + 1u64, cap)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -145,7 +200,65 @@ public machine proof_provider_edges(
 ) -> EdgeBuildResult
     ensures result.count <= out.length
 {
-    build_provider_edges_loop(bindings, providers, 0u64, out, 0u64)
+    let pre: u8 = validate_provider_edges_loop(bindings, providers, 0u64, out.length);
+    transition (pre != COND_OK) {
+        true -> EdgeBuildResult { error: pre, count: 0u64 },
+        false -> build_provider_edges_loop(bindings, providers, 0u64, out, 0u64)
+    }
+}
+
+machine validate_ranges_loop(
+    ranges: @[RangeConditionRow],
+    idx: u64,
+    count: u64,
+    cap: u64
+) -> EdgeBuildResult
+    requires idx <= ranges.length && count <= cap
+    ensures result.count <= cap
+    terminates by ranges.length - idx
+{
+    transition (idx == ranges.length) {
+        true -> EdgeBuildResult { error: COND_OK, count: count },
+        false -> {
+            let row: RangeConditionRow = ranges[idx];
+            transition (!row.present) {
+                true -> EdgeBuildResult { error: COND_ERR_ABSENT_RANGE, count: 0u64 },
+                false -> {
+                    transition (count == cap) {
+                        true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: 0u64 },
+                        false -> validate_ranges_loop(ranges, idx + 1u64, count + 1u64, cap)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_completions_loop(
+    completions: @[CompletionConditionRow],
+    idx: u64,
+    count: u64,
+    cap: u64
+) -> EdgeBuildResult
+    requires idx <= completions.length && count <= cap
+    ensures result.count <= cap
+    terminates by completions.length - idx
+{
+    transition (idx == completions.length) {
+        true -> EdgeBuildResult { error: COND_OK, count: count },
+        false -> {
+            let row: CompletionConditionRow = completions[idx];
+            transition (!row.present) {
+                true -> EdgeBuildResult { error: COND_ERR_ABSENT_COMPLETION, count: 0u64 },
+                false -> {
+                    transition (count == cap) {
+                        true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: 0u64 },
+                        false -> validate_completions_loop(completions, idx + 1u64, count + 1u64, cap)
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine visit_ranges_loop(
@@ -259,14 +372,63 @@ public machine collect_condition_rows(
 ) -> EdgeBuildResult
     ensures result.count <= out.length
 {
-    let after_ranges: EdgeBuildResult = visit_ranges_loop(ranges, 0u64, out, 0u64);
-    transition (after_ranges.error != COND_OK) {
-        true -> after_ranges,
+    let pre_r: EdgeBuildResult = validate_ranges_loop(ranges, 0u64, 0u64, out.length);
+    transition (pre_r.error != COND_OK) {
+        true -> EdgeBuildResult { error: pre_r.error, count: 0u64 },
         false -> {
-            let after_preds: EdgeBuildResult = visit_predicates_loop(predicates, 0u64, out, after_ranges.count);
-            transition (after_preds.error != COND_OK) {
-                true -> after_preds,
-                false -> visit_completions_loop(completions, 0u64, out, after_preds.count)
+            transition (predicates.length > out.length - pre_r.count) {
+                true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: 0u64 },
+                false -> {
+                    let pre_c: EdgeBuildResult = validate_completions_loop(completions, 0u64, pre_r.count + predicates.length, out.length);
+                    transition (pre_c.error != COND_OK) {
+                        true -> EdgeBuildResult { error: pre_c.error, count: 0u64 },
+                        false -> {
+                            let after_ranges: EdgeBuildResult = visit_ranges_loop(ranges, 0u64, out, 0u64);
+                            transition (after_ranges.error != COND_OK) {
+                                true -> after_ranges,
+                                false -> {
+                                    let after_preds: EdgeBuildResult = visit_predicates_loop(predicates, 0u64, out, after_ranges.count);
+                                    transition (after_preds.error != COND_OK) {
+                                        true -> after_preds,
+                                        false -> visit_completions_loop(completions, 0u64, out, after_preds.count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_obs_slice_loop(
+    leaves: @[ObservationLeaf],
+    idx: u64,
+    end: u64,
+    count: u64,
+    cap: u64
+) -> u8
+    requires idx <= end && end <= leaves.length && count <= cap
+    terminates by end - idx
+{
+    transition (idx == end) {
+        true -> COND_OK,
+        false -> {
+            let leaf: ObservationLeaf = leaves[idx];
+            transition (leaf.kind == OBS_LITERAL) {
+                true -> validate_obs_slice_loop(leaves, idx + 1u64, end, count, cap),
+                false -> {
+                    transition (leaf.kind == OBS_APPLICATION || leaf.kind == OBS_ENTRY_RESULT) {
+                        false -> COND_ERR_ABSENT_OBSERVATION,
+                        true -> {
+                            transition (count == cap) {
+                                true -> COND_ERR_CAPACITY,
+                                false -> validate_obs_slice_loop(leaves, idx + 1u64, end, count + 1u64, cap)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -289,12 +451,12 @@ machine collect_obs_slice_loop(
         true -> EdgeBuildResult { error: COND_OK, count: count },
         false -> {
             let leaf: ObservationLeaf = leaves[idx];
-            transition (leaf.kind == OBS_MISSING) {
-                true -> EdgeBuildResult { error: COND_ERR_ABSENT_OBSERVATION, count: count },
+            transition (leaf.kind == OBS_LITERAL) {
+                true -> collect_obs_slice_loop(leaves, idx + 1u64, end, out, count),
                 false -> {
-                    transition (leaf.kind == OBS_LITERAL) {
-                        true -> collect_obs_slice_loop(leaves, idx + 1u64, end, out, count),
-                        false -> {
+                    transition (leaf.kind == OBS_APPLICATION || leaf.kind == OBS_ENTRY_RESULT) {
+                        false -> EdgeBuildResult { error: COND_ERR_ABSENT_OBSERVATION, count: count },
+                        true -> {
                             transition (count == out.length) {
                                 true -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: count },
                                 false -> {
@@ -354,7 +516,13 @@ public machine collect_condition_applications(
                                 false -> {
                                     transition (row.obs_start <= leaves.length && row.obs_len <= leaves.length - row.obs_start) {
                                         false -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: 0u64 },
-                                        true -> collect_obs_slice_loop(leaves, row.obs_start, row.obs_start + row.obs_len, out, 0u64)
+                                        true -> {
+                                            let pre: u8 = validate_obs_slice_loop(leaves, row.obs_start, row.obs_start + row.obs_len, 0u64, out.length);
+                                            transition (pre != COND_OK) {
+                                                true -> EdgeBuildResult { error: pre, count: 0u64 },
+                                                false -> collect_obs_slice_loop(leaves, row.obs_start, row.obs_start + row.obs_len, out, 0u64)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -362,13 +530,19 @@ public machine collect_condition_applications(
                     }
                 },
                 false -> {
-                    transition (position >= predicates.length) {
-                        true -> EdgeBuildResult { error: COND_ERR_ABSENT_RANGE, count: 0u64 },
-                        false -> {
+                    transition (cond_kind == COND_PREDICATE && position < predicates.length) {
+                        false -> EdgeBuildResult { error: COND_ERR_ABSENT_RANGE, count: 0u64 },
+                        true -> {
                             let row: PredicateConditionRow = predicates[position];
                             transition (row.obs_start <= leaves.length && row.obs_len <= leaves.length - row.obs_start) {
                                 false -> EdgeBuildResult { error: COND_ERR_CAPACITY, count: 0u64 },
-                                true -> collect_obs_slice_loop(leaves, row.obs_start, row.obs_start + row.obs_len, out, 0u64)
+                                true -> {
+                                    let pre: u8 = validate_obs_slice_loop(leaves, row.obs_start, row.obs_start + row.obs_len, 0u64, out.length);
+                                    transition (pre != COND_OK) {
+                                        true -> EdgeBuildResult { error: pre, count: 0u64 },
+                                        false -> collect_obs_slice_loop(leaves, row.obs_start, row.obs_start + row.obs_len, out, 0u64)
+                                    }
+                                }
                             }
                         }
                     }

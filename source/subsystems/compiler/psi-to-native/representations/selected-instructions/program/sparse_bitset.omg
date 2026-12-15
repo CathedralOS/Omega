@@ -113,8 +113,7 @@ machine shift_right_words(
             words[end] = words[end - 1u64];
             shift_right_words(words, pos, end - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -281,8 +280,7 @@ machine zero_u64_range_64(
             buf[lo] = 0u64;
             zero_u64_range_64(buf, lo + 1u64, hi)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -294,17 +292,21 @@ public machine bitset_builder_set(
     match word < BITSET_MAX_DENSE_WORDS {
         true -> {
             let dlen: u64 = b.dense_len;
-            let target_len: u64 = word + 1u64;
-            match dlen < target_len && target_len <= BITSET_MAX_DENSE_WORDS {
+            match dlen <= BITSET_MAX_DENSE_WORDS {
+                false -> false,
                 true -> {
-                    zero_u64_range_64(@mutable b.dense, dlen, target_len);
-                    b.dense_len = target_len;
-                },
-                _ -> {
+                    let target_len: u64 = word + 1u64;
+                    match dlen < target_len && target_len <= BITSET_MAX_DENSE_WORDS {
+                        true -> {
+                            zero_u64_range_64(@mutable b.dense, dlen, target_len);
+                            b.dense_len = target_len;
+                        },
+                        _ -> {}
+                    };
+                    b.dense[word] = b.dense[word] | (1u64 << ((id & 63u32) as u64));
+                    true
                 }
-            };
-            b.dense[word] = b.dense[word] | (1u64 << ((id & 63u32) as u64));
-            true
+            }
         },
         _ -> sparse_bitset_set(@mutable b.overflow, id)
     }
@@ -318,14 +320,12 @@ public machine bitset_builder_finish(
     let dlen: u64 = b.dense_len;
     match dlen <= BITSET_MAX_DENSE_WORDS {
         true -> emit_dense(b, 0u64, dlen, out),
-        _ -> {
-        }
+        _ -> {}
     };
     let olen: u64 = b.overflow.len;
     match olen <= BITSET_MAX_WORDS {
         true -> emit_overflow(b, 0u64, olen, out),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine emit_dense(
@@ -346,13 +346,11 @@ public machine bitset_builder_finish(
                         out.words[cur] = SparseWord { word: i as u32, bits: bits };
                         out.len = cur + 1u64;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 emit_dense(b, i + 1u64, dlen, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -373,13 +371,11 @@ public machine bitset_builder_finish(
                         out.words[cur] = b.overflow.words[i];
                         out.len = cur + 1u64;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 emit_overflow(b, i + 1u64, olen, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -1,6 +1,7 @@
 // patterns/equality_and_exhaustiveness/exhaustiveness/matrix.rs.
 // A row is a conjunction of tests on captured subjects. Search only
 // undecided axes. A satisfied row covers every extension of the prefix.
+use coverage_subjects.omg as guards;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -23,6 +24,9 @@ public data Matrix {
     order: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
     assignment: [u32; |exprs|::SUBJECT_CAPTURE_CAPACITY];
     axes: u64;
+    // Subjectless transitions obtain axes from their equality guards.
+    guards: [|guards|::Test; |exprs|::SUBJECT_CAPTURE_CAPACITY];
+    first_stable: u64;
     terms: [Constraint; |exprs|::MATCH_ARM_CAPACITY];
     count: u64;
 }

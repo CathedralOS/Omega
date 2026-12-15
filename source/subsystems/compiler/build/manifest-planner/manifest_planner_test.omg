@@ -229,6 +229,9 @@ public machine test_default_build_selects_named_file_and_target()
     require_true(plan.entry_path.offset == 0u64 && plan.entry_path.length == 7u64);
     require_true(|target_prof|::bytes_eq(@plan.normalized_pool[..7u64], "app.omg"));
 
+    |planner|::plan_build_manifest(@manifest, "app.omg", "alpha_bootstrap", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.owner == |target_prof|::PROFILE_ALPHA_BOOTSTRAP);
+    require_true(!|target_prof|::profile_has_native_realization(plan.default_main_slot.owner));
     |planner|::plan_build_manifest(@manifest, "build.omg", "windows_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.owner == |target_prof|::PROFILE_WINDOWS_X64);
     |planner|::plan_build_manifest(@manifest, "app.omg", "unknown", request, @mutable plan);
@@ -304,9 +307,9 @@ public machine test_negative_targets_paths_and_settings_twins()
     |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "mars_riscv64", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
 
-    // Non-realizable target profile (`alpha_bootstrap`).
+    // A package can be planned for Alpha without requiring native image support.
     |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "alpha_bootstrap", request, @mutable validated_plan);
-    require_true(validated_plan.status == |planner|::PLAN_ERR_TARGET_NOT_REALIZABLE);
+    require_true(validated_plan.status == |planner|::PLAN_OK && validated_plan.selected_target_profile == |target_prof|::PROFILE_ALPHA_BOOTSTRAP);
 
     // Disallowed relative path escape above workspace root.
     init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "escape_pkg");
@@ -459,6 +462,9 @@ public machine test_target_identity_through_manifest_planning()
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
     check_profiles(@manifest, @mutable plan, 0);
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "alpha_bootstrap", "ProgramEntry", 1u32, 1u32));
+    require_true(manifest.bound_profiles_mask == |checked|::target_profile_bit(|target_prof|::PROFILE_ALPHA_BOOTSTRAP));
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
     require_true(|planner|::manifest_bind_target(@mutable manifest, "uefi_x86_64", "ProgramEntry", 1u32, 1u32));
     require_true(|planner|::manifest_bind_target(@mutable manifest, "local_unchecked", "ProgramEntry", 1u32, 1u32));
     let firmware: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_UEFI_X64);
@@ -484,14 +490,9 @@ public machine test_target_identity_through_manifest_planning()
             true -> {
                 let profile: u8 = |target_prof|::PROFILE_ALL_ORDER[index];
                 |planner|::plan_build_manifest(input, "build.omg", |target_prof|::profile_target_name(profile), |planner|::default_plan_request(), output);
-                match profile == |target_prof|::PROFILE_ALPHA_BOOTSTRAP {
-                    true -> require_true(output.status == |planner|::PLAN_ERR_TARGET_NOT_REALIZABLE),
-                    false -> {
-                        let expected: u16 = |checked|::target_profile_bit(profile);
-                        require_true(output.status == |planner|::PLAN_OK && output.selected_target_profile == profile);
-                        require_true(output.target_check_plan.checked_mask == expected && output.target_check_plan.realization_targets_mask == expected);
-                    }
-                };
+                let expected: u16 = |checked|::target_profile_bit(profile);
+                require_true(output.status == |planner|::PLAN_OK && output.selected_target_profile == profile);
+                require_true(output.target_check_plan.checked_mask == expected && output.target_check_plan.realization_targets_mask == expected);
                 check_profiles(input, output, index + 1)
             }
         }

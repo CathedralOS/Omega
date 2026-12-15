@@ -1,0 +1,1382 @@
+// CFG dominance verification for copied call literals and single-path
+// signed/unsigned comparison-interval derivation over captured control flow.
+// Mirrors `aegraph/byte_site_replay/bindings/flow.rs` (`#15766`) 1:1.
+
+public const FLOW_MAX_BLOCKS: u64 = 64u64;
+public const FLOW_BLOCK_NONE: u64 = 64u64;
+
+public const FLOW_FLAGS_X86: u32 = 96u32;
+public const FLOW_PC_X86: u32 = 98u32;
+public const FLOW_FLAGS_ARM64: u32 = 97u32;
+public const FLOW_PC_ARM64: u32 = 100u32;
+
+public const FLOW_BRANCH_NONE: u8 = 0u8;
+public const FLOW_BRANCH_I64_LT: u8 = 1u8;
+public const FLOW_BRANCH_I64_GE: u8 = 2u8;
+public const FLOW_BRANCH_U64_LT: u8 = 3u8;
+public const FLOW_BRANCH_U64_GE: u8 = 4u8;
+
+public const FLOW_CMP_NONE: u8 = 0u8;
+public const FLOW_CMP_ZERO: u8 = 1u8;
+public const FLOW_CMP_IMM_U16: u8 = 2u8;
+
+public const FLOW_I64_MIN: i64 = -9223372036854775807i64;
+public const FLOW_I64_MAX: i64 = 9223372036854775807i64;
+public const FLOW_U64_MAX: u64 = 18446744073709551615u64;
+public const FLOW_I64_MAX_U64: u64 = 9223372036854775807u64;
+
+public data FlowComparisonInput [copy] {
+    compare_read_count: u8;
+    compare_source: u64;
+    compare_write_count: u8;
+    branch_read_count: u8;
+    branch_write_count: u8;
+    defined_flags: u32;
+    used_flags: u32;
+    used_pc: u32;
+    counter_pc: u32;
+    branch_kind: u8;
+    compare_kind: u8;
+    compare_imm: u16;
+}
+
+public data FlowTest [copy] {
+    valid: bool;
+    source: u64;
+    limit: u16;
+    flags: u32;
+    taken_less: bool;
+    unsigned: bool;
+}
+
+public data FlowBlockSpec [copy] {
+    succ_count: u8;
+    succ0: u64;
+    succ1: u64;
+    has_test: bool;
+    test_source: u64;
+    test_limit: u16;
+    test_flags: u32;
+    test_taken_less: bool;
+    test_unsigned: bool;
+}
+
+public data FlowBoundsResult [copy] {
+    valid: bool;
+    low: i64;
+    high: i64;
+}
+
+public data FlowWorkspace {
+    reached: [bool; 64];
+    pred_valid: [bool; 64];
+    pred_block: [u64; 64];
+    pred_ordinal: [u8; 64];
+    seen: [bool; 64];
+    stack: [u64; 128];
+}
+
+// Mirrors `flow.rs::comparison` 1:1.
+public machine flow_classify_comparison(
+    inp: FlowComparisonInput
+) -> FlowTest {
+    let invalid: FlowTest = FlowTest {
+        valid: false,
+        source: 0u64,
+        limit: 0u16,
+        flags: 0u32,
+        taken_less: false,
+        unsigned: false
+    };
+    let arity_ok: bool = inp.compare_read_count == 1u8 && inp.compare_write_count == 0u8 && inp.branch_read_count == 0u8 && inp.branch_write_count == 0u8;
+    match arity_ok {
+        false -> invalid,
+        true -> {
+            let flags: u32 = match inp.defined_flags == FLOW_FLAGS_X86 && inp.used_flags == FLOW_FLAGS_X86 && inp.used_pc == FLOW_PC_X86 && inp.counter_pc == FLOW_PC_X86 {
+                true -> FLOW_FLAGS_X86,
+                _ ->
+                    match inp.defined_flags == FLOW_FLAGS_ARM64 && inp.used_flags == FLOW_FLAGS_ARM64 && inp.used_pc == FLOW_PC_ARM64 && inp.counter_pc == FLOW_PC_ARM64 {
+                        true -> FLOW_FLAGS_ARM64,
+                        _ -> 0u32
+                    }
+            };
+            match flags == 0u32 {
+                true -> invalid,
+                _ -> {
+                    let branch_ok: bool = inp.branch_kind == FLOW_BRANCH_I64_LT || inp.branch_kind == FLOW_BRANCH_I64_GE || inp.branch_kind == FLOW_BRANCH_U64_LT
+                        || inp.branch_kind == FLOW_BRANCH_U64_GE;
+                    let cmp_ok: bool = inp.compare_kind == FLOW_CMP_ZERO || inp.compare_kind == FLOW_CMP_IMM_U16;
+                    match branch_ok && cmp_ok {
+                        false -> invalid,
+                        true -> {
+                            let taken_less: bool = inp.branch_kind == FLOW_BRANCH_I64_LT || inp.branch_kind == FLOW_BRANCH_U64_LT;
+                            let unsigned: bool = inp.branch_kind == FLOW_BRANCH_U64_LT || inp.branch_kind == FLOW_BRANCH_U64_GE;
+                            let limit: u16 = match inp.compare_kind == FLOW_CMP_ZERO {
+                                true -> 0u16,
+                                _ -> inp.compare_imm
+                            };
+                            FlowTest {
+                                valid: true,
+                                source: inp.compare_source,
+                                limit: limit,
+                                flags: flags,
+                                taken_less: taken_less,
+                                unsigned: unsigned
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_flow_preds_loop(
+    ws: @mutable FlowWorkspace,
+    idx: u64
+)
+    requires idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        true -> {
+            ws.reached[idx] = false;
+            ws.pred_valid[idx] = false;
+            ws.pred_block[idx] = 0u64;
+            ws.pred_ordinal[idx] = 0u8;
+            clear_flow_preds_loop(ws, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine record_edge_pred(
+    block_count: u64,
+    parent: u64,
+    ordinal: u8,
+    target: u64,
+    ws: @mutable FlowWorkspace
+) -> bool
+    requires block_count <= 64u64
+{
+    match target < block_count && target < 64u64 {
+        false -> false,
+        true -> {
+            match !ws.reached[target] {
+                true -> {
+                    ws.pred_valid[target] = true;
+                    ws.pred_block[target] = parent;
+                    ws.pred_ordinal[target] = ordinal;
+                },
+                _ -> {
+                    ws.pred_valid[target] = false;
+                }
+            };
+            ws.reached[target] = true;
+            true
+        }
+    }
+}
+
+machine build_flow_preds_loop(
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    ws: @mutable FlowWorkspace,
+    idx: u64
+) -> bool
+    requires block_count <= 64u64 && block_count <=
+    blocks.length && idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        true -> {
+            let blk: FlowBlockSpec = blocks[idx];
+            match blk.has_test && blk.succ_count != 2u8 {
+                true -> false,
+                _ -> {
+                    let ok0: bool = match blk.succ_count >= 1u8 {
+                        true -> record_edge_pred(block_count, idx, 0u8, blk.succ0, ws),
+                        _ -> true
+                    };
+                    let ok1: bool = match ok0 && blk.succ_count >= 2u8 {
+                        true -> record_edge_pred(block_count, idx, 1u8, blk.succ1, ws),
+                        _ -> ok0
+                    };
+                    match ok1 && blk.succ_count <= 2u8 {
+                        true -> build_flow_preds_loop(block_count, blocks, ws, idx + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors `Flow::parse` unique-predecessor recording 1:1.
+public machine flow_build_predecessors(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    ws: @mutable FlowWorkspace
+) -> bool {
+    match block_count == 0u64 || block_count > FLOW_MAX_BLOCKS || block_count > blocks.length || entry >= block_count {
+        true -> false,
+        _ -> {
+            clear_flow_preds_loop(ws, 0u64);
+            build_flow_preds_loop(block_count, blocks, ws, 0u64)
+        }
+    }
+}
+
+machine clear_flow_seen_loop(
+    seen: @mutable [bool],
+    idx: u64
+)
+    requires seen.length == 64u64 && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        true -> {
+            seen[idx] = false;
+            clear_flow_seen_loop(seen, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine flow_reaches_dfs_loop(
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    consumer: u64,
+    has_avoid: bool,
+    avoid_block: u64,
+    ws: @mutable FlowWorkspace,
+    stack_len: @mutable u64,
+    steps_left: u64
+) -> bool
+    requires block_count <= 64u64 && block_count <=
+    blocks.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= 128u64 {
+        true -> {
+            $stack_len = $stack_len - 1u64;
+            let block: u64 = ws.stack[$stack_len];
+            match block >= block_count || block >= 64u64 || ws.seen[block] || (has_avoid && block == avoid_block) {
+                true -> flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, ws, stack_len, steps_left - 1u64),
+                _ ->
+                    match block == consumer {
+                        true -> true,
+                        _ -> {
+                            ws.seen[block] = true;
+                            let blk: FlowBlockSpec = blocks[block];
+                            match blk.succ_count >= 1u8 && $stack_len < 128u64 {
+                                true -> {
+                                    ws.stack[$stack_len] = blk.succ0;
+                                    $stack_len = $stack_len + 1u64;
+                                },
+                                _ -> {}
+                            };
+                            match blk.succ_count >= 2u8 && $stack_len < 128u64 {
+                                true -> {
+                                    ws.stack[$stack_len] = blk.succ1;
+                                    $stack_len = $stack_len + 1u64;
+                                },
+                                _ -> {}
+                            };
+                            flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, ws, stack_len, steps_left - 1u64)
+                        }
+                    }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine flow_reaches(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    consumer: u64,
+    has_avoid: bool,
+    avoid_block: u64,
+    ws: @mutable FlowWorkspace
+) -> bool
+    requires block_count <= 64u64 && block_count <=
+    blocks.length
+{
+    clear_flow_seen_loop(@mutable ws.seen[..], 0u64);
+    ws.stack[0u64] = entry;
+    mutable stack_len: u64 = 1u64;
+    flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, ws, @mutable stack_len, 256u64)
+}
+
+// Mirrors `Flow::dominates` (`#15766`) 1:1.
+public machine flow_dominates(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    writer: u64,
+    consumer: u64,
+    ws: @mutable FlowWorkspace
+) -> bool {
+    match block_count == 0u64 || block_count > FLOW_MAX_BLOCKS || block_count > blocks.length || entry >= block_count || writer >= block_count
+            || consumer >= block_count || writer == consumer {
+        true -> false,
+        _ -> flow_reaches(entry, block_count, blocks, consumer, false, 0u64, ws) && !flow_reaches(entry, block_count, blocks, consumer, true, writer, ws)
+    }
+}
+
+machine i64_max(
+    a: i64,
+    b: i64
+) -> i64 {
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine i64_min(
+    a: i64,
+    b: i64
+) -> i64 {
+    match a <= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine u64_max(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine u64_min(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+machine flow_bounds_walk_loop(
+    entry: u64,
+    entry_end: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    source: u64,
+    flags: u32,
+    def_pos: u64,
+    ws: @FlowWorkspace,
+    block: u64,
+    low: i64,
+    high: i64,
+    u_low: u64,
+    u_high: u64,
+    constrained: bool,
+    steps_left: u64
+) -> FlowBoundsResult
+    requires block_count <= 64u64 && block_count <=
+    blocks.length
+    terminates by steps_left
+{
+    let invalid: FlowBoundsResult = FlowBoundsResult { valid: false, low: 0i64, high: 0i64 };
+    transition steps_left > 0u64 {
+        true ->
+            match block == entry {
+                true -> {
+                    let final_low: i64 = match u_high <= FLOW_I64_MAX_U64 && u_low <= FLOW_I64_MAX_U64 {
+                        true -> i64_max(low, u_low as i64),
+                        _ -> low
+                    };
+                    let final_high: i64 = match u_high <= FLOW_I64_MAX_U64 {
+                        true -> i64_min(high, u_high as i64),
+                        _ -> high
+                    };
+                    let final_constrained: bool = constrained || u_high <= FLOW_I64_MAX_U64;
+                    let valid: bool = final_constrained && final_low < final_high && (u_high > FLOW_I64_MAX_U64 || u_low <= u_high);
+                    match valid {
+                        true -> FlowBoundsResult { valid: true, low: final_low, high: final_high },
+                        _ -> invalid
+                    }
+                },
+                _ ->
+                    match block < block_count && block < 64u64 && ws.pred_valid[block] {
+                        false -> invalid,
+                        true -> {
+                            let parent: u64 = ws.pred_block[block];
+                            let ordinal: u8 = ws.pred_ordinal[block];
+                            match parent < block_count && parent < 64u64 && parent < blocks.length {
+                                false -> invalid,
+                                true -> {
+                                    let pblk: FlowBlockSpec = blocks[parent];
+                                    match pblk.has_test && pblk.test_source == source && pblk.test_flags == flags {
+                                        false ->
+                                            flow_bounds_walk_loop(
+                                                entry,
+                                                entry_end,
+                                                block_count,
+                                                blocks,
+                                                source,
+                                                flags,
+                                                def_pos,
+                                                ws,
+                                                parent,
+                                                low,
+                                                high,
+                                                u_low,
+                                                u_high,
+                                                constrained,
+                                                steps_left - 1u64
+                                            ),
+                                        true ->
+                                            match parent == entry && (def_pos > FLOW_U64_MAX - 2u64 || def_pos + 2u64 >= entry_end) {
+                                                true -> invalid,
+                                                _ -> {
+                                                    let is_upper: bool = (ordinal == 0u8) == pblk.test_taken_less;
+                                                    let lim_i64: i64 = pblk.test_limit as i64;
+                                                    let lim_u64: u64 = pblk.test_limit as u64;
+                                                    match pblk.test_unsigned {
+                                                        true ->
+                                                            match is_upper {
+                                                                true ->
+                                                                    match lim_u64 == 0u64 {
+                                                                        true -> invalid,
+                                                                        _ ->
+                                                                            flow_bounds_walk_loop(
+                                                                                entry,
+                                                                                entry_end,
+                                                                                block_count,
+                                                                                blocks,
+                                                                                source,
+                                                                                flags,
+                                                                                def_pos,
+                                                                                ws,
+                                                                                parent,
+                                                                                low,
+                                                                                high,
+                                                                                u_low,
+                                                                                u64_min(u_high, lim_u64 - 1u64),
+                                                                                constrained,
+                                                                                steps_left - 1u64
+                                                                            )
+                                                                    },
+                                                                _ ->
+                                                                    flow_bounds_walk_loop(
+                                                                        entry,
+                                                                        entry_end,
+                                                                        block_count,
+                                                                        blocks,
+                                                                        source,
+                                                                        flags,
+                                                                        def_pos,
+                                                                        ws,
+                                                                        parent,
+                                                                        low,
+                                                                        high,
+                                                                        u64_max(u_low, lim_u64),
+                                                                        u_high,
+                                                                        constrained,
+                                                                        steps_left - 1u64
+                                                                    )
+                                                            },
+                                                        _ ->
+                                                            match is_upper {
+                                                                true ->
+                                                                    flow_bounds_walk_loop(
+                                                                        entry,
+                                                                        entry_end,
+                                                                        block_count,
+                                                                        blocks,
+                                                                        source,
+                                                                        flags,
+                                                                        def_pos,
+                                                                        ws,
+                                                                        parent,
+                                                                        low,
+                                                                        i64_min(high, lim_i64 - 1i64),
+                                                                        u_low,
+                                                                        u_high,
+                                                                        true,
+                                                                        steps_left - 1u64
+                                                                    ),
+                                                                _ ->
+                                                                    flow_bounds_walk_loop(
+                                                                        entry,
+                                                                        entry_end,
+                                                                        block_count,
+                                                                        blocks,
+                                                                        source,
+                                                                        flags,
+                                                                        def_pos,
+                                                                        ws,
+                                                                        parent,
+                                                                        i64_max(low, lim_i64),
+                                                                        high,
+                                                                        u_low,
+                                                                        u_high,
+                                                                        true,
+                                                                        steps_left - 1u64
+                                                                    )
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            },
+        _ -> invalid
+    }
+}
+
+// Mirrors `Flow::bounds` 1:1 (assumes `flow_build_predecessors` already succeeded).
+public machine flow_derive_bounds(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    block_starts: @[u64],
+    target_block: u64,
+    source: u64,
+    flags: u32,
+    has_def: bool,
+    def_pos: u64,
+    ws: @FlowWorkspace
+) -> FlowBoundsResult {
+    let invalid: FlowBoundsResult = FlowBoundsResult { valid: false, low: 0i64, high: 0i64 };
+    match block_count == 0u64 || block_count > FLOW_MAX_BLOCKS || block_count > blocks.length || (flags != FLOW_FLAGS_X86 && flags != FLOW_FLAGS_ARM64)
+            || !has_def {
+        true -> invalid,
+        _ ->
+            match entry < block_count && entry + 1u64 < block_starts.length {
+                false -> invalid,
+                true -> {
+                    let entry_start: u64 = block_starts[entry];
+                    let entry_end: u64 = block_starts[entry + 1u64];
+                    match def_pos < entry_start || def_pos > FLOW_U64_MAX - 1u64 || def_pos + 1u64 >= entry_end {
+                        true -> invalid,
+                        _ ->
+                            flow_bounds_walk_loop(
+                                entry,
+                                entry_end,
+                                block_count,
+                                blocks,
+                                source,
+                                flags,
+                                def_pos,
+                                ws,
+                                target_block,
+                                FLOW_I64_MIN,
+                                FLOW_I64_MAX,
+                                0u64,
+                                FLOW_U64_MAX,
+                                false,
+                                block_count
+                            )
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// Erased unsigned addition bounds from dominating selected guards and
+// retained unsigned decrements (`#17834`: `bindings/flow.rs`,
+// `bindings/flow/sums.rs`, `correspondence/facts.rs`).
+// =========================================================================
+
+public const SUM_OP_OTHER: u8 = 0u8;
+public const SUM_OP_COPY_I64: u8 = 1u8;
+public const SUM_OP_EXACT_ADD_I64: u8 = 2u8;
+public const SUM_OP_EXACT_MUL_I64: u8 = 3u8;
+public const SUM_OP_EXACT_SUB_IMM: u8 = 4u8;
+public const SUM_OP_EXACT_ADD_IMM: u8 = 5u8;
+
+public const SUM_CARRIER_NONE: u8 = 0u8;
+public const SUM_CARRIER_UNSIGNED_SUM: u8 = 1u8;
+public const SUM_CARRIER_UNSIGNED_INCREMENT: u8 = 2u8;
+
+public data FlowTwoRegCompareInput [copy] {
+    compare_read_count: u8;
+    compare_write_count: u8;
+    branch_read_count: u8;
+    branch_write_count: u8;
+    defined_flags: u32;
+    used_flags: u32;
+    used_pc: u32;
+    counter_pc: u32;
+    branch_kind: u8;
+    compare_is_compare_i64: bool;
+    literal_unsigned_word: bool;
+    literal_class: u16;
+    literal_definitions: u32;
+    literal_writer_found: bool;
+    literal_writer_read_count: u8;
+    literal_has_bits: bool;
+    literal_bits: u64;
+    source: u64;
+}
+
+public data FlowUnsignedGuard [copy] {
+    valid: bool;
+    source: u64;
+    upper_inclusive: u64;
+    flags: u32;
+    taken_less: bool;
+    unsigned: bool;
+}
+
+public data SumRegInfo [copy] {
+    integer: bool;
+    unsigned_word: bool;
+    class_id: u16;
+    definitions: u32;
+    has_producer: bool;
+    producer: u64;
+    has_literal: bool;
+    literal: u64;
+}
+
+public data SumRowInfo [copy] {
+    op_kind: u8;
+    read_count: u8;
+    read0: u64;
+    read1: u64;
+    write_count: u8;
+    write0: u64;
+    imm_u64: u64;
+}
+
+public data KeptDecrementEntry [copy] {
+    row_pos: u64;
+    amount: u64;
+}
+
+public data SumBoundResult [copy] {
+    carrier_kind: u8;
+    left_or_headroom: u64;
+    right: u64;
+    discharged: bool;
+}
+
+// Mirrors `flow.rs::comparison` two-register unsigned `CompareI64` arm (`#17834`):
+// unsigned `limit >= word` is equivalent to `word <= limit` (no `MAX + 1` wrap).
+public machine flow_classify_unsigned_compare_two_reg(
+    inp: FlowTwoRegCompareInput
+) -> FlowUnsignedGuard {
+    let invalid: FlowUnsignedGuard = FlowUnsignedGuard {
+        valid: false,
+        source: 0u64,
+        upper_inclusive: 0u64,
+        flags: 0u32,
+        taken_less: false,
+        unsigned: false
+    };
+    let arity_ok: bool = inp.compare_read_count == 2u8 && inp.compare_write_count == 0u8 && inp.branch_read_count == 0u8 && inp.branch_write_count == 0u8;
+    match arity_ok && inp.compare_is_compare_i64 {
+        false -> invalid,
+        true -> {
+            let flags: u32 = match inp.defined_flags == FLOW_FLAGS_X86 && inp.used_flags == FLOW_FLAGS_X86 && inp.used_pc == FLOW_PC_X86 && inp.counter_pc == FLOW_PC_X86 {
+                true -> FLOW_FLAGS_X86,
+                _ ->
+                    match inp.defined_flags == FLOW_FLAGS_ARM64 && inp.used_flags == FLOW_FLAGS_ARM64 && inp.used_pc == FLOW_PC_ARM64 && inp.counter_pc == FLOW_PC_ARM64 {
+                        true -> FLOW_FLAGS_ARM64,
+                        _ -> 0u32
+                    }
+            };
+            let branch_unsigned: bool = inp.branch_kind == FLOW_BRANCH_U64_LT || inp.branch_kind == FLOW_BRANCH_U64_GE;
+            let lit_ok: bool = inp.literal_unsigned_word && inp.literal_class == 0u16 && inp.literal_definitions == 1u32 && inp.literal_writer_found
+                && inp.literal_writer_read_count == 0u8 && inp.literal_has_bits;
+            match flags != 0u32 && branch_unsigned && lit_ok {
+                false -> invalid,
+                true -> {
+                    let raw_taken_less: bool = inp.branch_kind == FLOW_BRANCH_U64_LT;
+                    FlowUnsignedGuard {
+                        valid: true,
+                        source: inp.source,
+                        upper_inclusive: inp.literal_bits,
+                        flags: flags,
+                        taken_less: !raw_taken_less,
+                        unsigned: true
+                    }
+                }
+            }
+        }
+    }
+}
+
+data BlockOfPosResult [copy] {
+    valid: bool;
+    block: u64;
+}
+
+machine find_block_of_pos_loop(
+    block_starts: @[u64],
+    block_count: u64,
+    pos: u64,
+    idx: u64
+) -> BlockOfPosResult
+    requires block_count <= 64u64
+    requires block_count + 1u64 <= block_starts.length
+    requires idx <= block_count
+    ensures !result.valid || result.block < block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> BlockOfPosResult { valid: false, block: 0u64 },
+        true ->
+            match block_starts[idx] <= pos && pos < block_starts[idx + 1u64] {
+                true -> BlockOfPosResult { valid: true, block: idx },
+                false -> find_block_of_pos_loop(block_starts, block_count, pos, idx + 1u64)
+            }
+    }
+}
+
+data ReachesSumResult [copy] {
+    valid: bool;
+    writer: u64;
+    writer_block: u64;
+}
+
+// Mirrors `sums.rs::Input::reaches_sum` 1:1.
+machine flow_reaches_sum(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    block_starts: @[u64],
+    regs: @[SumRegInfo],
+    source: u64,
+    consumer: u64,
+    ws: @mutable FlowWorkspace
+) -> ReachesSumResult
+    requires block_count <= 64u64
+    requires block_count <=
+    blocks.length
+    requires block_count + 1u64 <= block_starts.length
+    ensures !result.valid || result.writer_block < block_count
+{
+    let none: ReachesSumResult = ReachesSumResult { valid: false, writer: 0u64, writer_block: 0u64 };
+    transition source < regs.length {
+        false -> none,
+        true -> {
+            let reg: SumRegInfo = regs[source];
+            match reg.integer && reg.class_id == 0u16 && reg.definitions == 1u32 && reg.has_producer {
+                false -> none,
+                true -> {
+                    let writer: u64 = reg.producer;
+                    let wblk: BlockOfPosResult = find_block_of_pos_loop(block_starts, block_count, writer, 0u64);
+                    let cblk: BlockOfPosResult = find_block_of_pos_loop(block_starts, block_count, consumer, 0u64);
+                    match wblk.valid && cblk.valid {
+                        false -> none,
+                        true -> {
+                            let w_end: u64 = block_starts[wblk.block + 1u64];
+                            let not_terminator: bool = writer < FLOW_U64_MAX && writer + 1u64 < w_end;
+                            let reaches: bool = match not_terminator {
+                                false -> false,
+                                true ->
+                                    match wblk.block == cblk.block {
+                                        true -> writer < consumer,
+                                        false -> flow_dominates(entry, block_count, blocks, wblk.block, cblk.block, ws)
+                                    }
+                            };
+                            match reaches {
+                                true -> ReachesSumResult { valid: true, writer: writer, writer_block: wblk.block },
+                                false -> none
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `sums.rs::Input::record_kept_decrement` 1:1.
+// Returns the nonzero subtracted amount when the retained single-row decrement
+// is eligible to provide headroom, or 0 otherwise.
+public machine flow_check_kept_decrement(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    block_starts: @[u64],
+    rows: @[SumRowInfo],
+    regs: @[SumRegInfo],
+    span_block: u64,
+    span_start: u64,
+    span_width: u64,
+    ws: @mutable FlowWorkspace
+) -> u64 {
+    transition span_width == 1u64 && block_count > 0u64 && block_count <= FLOW_MAX_BLOCKS && block_count <= blocks.length && block_count + 1u64 <= block_starts.length
+            && span_block < block_count {
+        false -> 0u64,
+        true -> {
+            let b_start: u64 = block_starts[span_block];
+            let b_end: u64 = block_starts[span_block + 1u64];
+            transition b_start <= b_end && span_start < b_end - b_start && span_start <= FLOW_U64_MAX - b_start {
+                false -> 0u64,
+                true -> {
+                    let pos: u64 = b_start + span_start;
+                    transition pos < rows.length {
+                        false -> 0u64,
+                        true -> {
+                            let row: SumRowInfo = rows[pos];
+                            let read_idx: u64 = row.read0;
+                            let write_idx: u64 = row.write0;
+                            transition read_idx < regs.length && write_idx < regs.length {
+                                false -> 0u64,
+                                true -> {
+                                    transition row.op_kind == SUM_OP_EXACT_SUB_IMM && row.read_count == 1u8 && row.write_count == 1u8 && row.imm_u64 != 0u64 {
+                                        false -> 0u64,
+                                        true -> {
+                                            let src_reg: SumRegInfo = regs[read_idx];
+                                            let dst_reg: SumRegInfo = regs[write_idx];
+                                            let regs_ok: bool = src_reg.definitions == 1u32 && src_reg.unsigned_word && src_reg.class_id == 0u16
+                                                && dst_reg.definitions == 1u32 && dst_reg.unsigned_word && dst_reg.class_id == 0u16;
+                                            match regs_ok {
+                                                false -> 0u64,
+                                                true -> {
+                                                    let reach: ReachesSumResult = flow_reaches_sum(
+                                                        entry,
+                                                        block_count,
+                                                        blocks,
+                                                        block_starts,
+                                                        regs,
+                                                        read_idx,
+                                                        pos,
+                                                        ws
+                                                    );
+                                                    match reach.valid {
+                                                        true -> row.imm_u64,
+                                                        false -> 0u64
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data UpperOpt [copy] {
+    found: bool;
+    value: u64;
+}
+
+machine walk_pred_unsigned_guard_loop(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    guards: @[FlowUnsignedGuard],
+    block_starts: @[u64],
+    regs: @[SumRegInfo],
+    source: u64,
+    writer: u64,
+    defining_block: u64,
+    consumer_block: u64,
+    flags: u32,
+    cur_block: u64,
+    steps_left: u64,
+    ws: @mutable FlowWorkspace
+) -> UpperOpt
+    requires block_count <= 64u64
+    requires block_count <=
+    blocks.length
+    requires block_count <= guards.length
+    requires block_count + 1u64 <= block_starts.length
+    terminates by steps_left
+{
+    let none: UpperOpt = UpperOpt { found: false, value: 0u64 };
+    transition steps_left > 0u64 && cur_block != entry && cur_block != defining_block && cur_block < block_count {
+        false -> none,
+        true ->
+            match ws.pred_valid[cur_block] {
+                false -> none,
+                true -> {
+                    let parent: u64 = ws.pred_block[cur_block];
+                    let ordinal: u8 = ws.pred_ordinal[cur_block];
+                    transition parent < block_count {
+                        false -> none,
+                        true -> {
+                            let guard: FlowUnsignedGuard = guards[parent];
+                            let edge_matches: bool = guard.valid && guard.source == source && guard.flags == flags && guard.unsigned && ((ordinal == 0u8) == guard.taken_less);
+                            let dom_ok: bool = match edge_matches {
+                                false -> false,
+                                true -> flow_dominates(entry, block_count, blocks, parent, consumer_block, ws)
+                            };
+                            let p_end: u64 = block_starts[parent + 1u64];
+                            let reach_ok: bool = match dom_ok && p_end >= 2u64 {
+                                false -> false,
+                                true -> {
+                                    let r: ReachesSumResult = flow_reaches_sum(entry, block_count, blocks, block_starts, regs, source, p_end - 2u64, ws);
+                                    r.valid && r.writer == writer
+                                }
+                            };
+                            match reach_ok {
+                                true -> UpperOpt { found: true, value: guard.upper_inclusive },
+                                false ->
+                                    walk_pred_unsigned_guard_loop(
+                                        entry,
+                                        block_count,
+                                        blocks,
+                                        guards,
+                                        block_starts,
+                                        regs,
+                                        source,
+                                        writer,
+                                        defining_block,
+                                        consumer_block,
+                                        flags,
+                                        parent,
+                                        steps_left - 1u64,
+                                        ws
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+data SumEvalTask [copy] {
+    kind: u8; // 0 = eval(source, consumer), 1 = combine_add, 2 = combine_mul
+    source: u64;
+    consumer: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> UpperOpt {
+    transition a <= FLOW_U64_MAX - b {
+        true -> UpperOpt { found: true, value: a + b },
+        false -> UpperOpt { found: false, value: 0u64 }
+    }
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> UpperOpt {
+    transition a == 0u64 {
+        true -> UpperOpt { found: true, value: 0u64 },
+        false -> {
+            transition b <= FLOW_U64_MAX / a {
+                true -> UpperOpt { found: true, value: a *% b },
+                false -> UpperOpt { found: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+machine eval_upper_stack_loop(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    guards: @[FlowUnsignedGuard],
+    block_starts: @[u64],
+    rows: @[SumRowInfo],
+    regs: @[SumRegInfo],
+    flags: u32,
+    tasks: @mutable [SumEvalTask; 64],
+    task_len: u64,
+    vals: @mutable [u64; 64],
+    val_len: u64,
+    budget_left: u64,
+    ws: @mutable FlowWorkspace
+) -> UpperOpt
+    requires block_count <= 64u64
+    requires block_count <=
+    blocks.length
+    requires block_count <= guards.length
+    requires block_count + 1u64 <= block_starts.length
+    requires task_len <= 64u64
+    requires val_len <= 64u64
+    terminates by budget_left
+{
+    let none: UpperOpt = UpperOpt { found: false, value: 0u64 };
+    transition task_len == 0u64 {
+        true -> {
+            transition val_len == 1u64 {
+                true -> UpperOpt { found: true, value: vals[0u64] },
+                false -> none
+            }
+        },
+        false -> {
+            transition budget_left == 0u64 {
+                true -> none,
+                false -> {
+                    let top_idx: u64 = task_len - 1u64;
+                    let task: SumEvalTask = tasks[top_idx];
+                    match task.kind == 1u8 || task.kind == 2u8 {
+                        true -> {
+                            transition val_len >= 2u64 {
+                                false -> none,
+                                true -> {
+                                    let rhs: u64 = vals[val_len - 1u64];
+                                    let lhs: u64 = vals[val_len - 2u64];
+                                    let comb: UpperOpt = match task.kind == 1u8 {
+                                        true -> checked_add_u64(lhs, rhs),
+                                        false -> checked_mul_u64(lhs, rhs)
+                                    };
+                                    match comb.found {
+                                        false -> none,
+                                        true -> {
+                                            vals[val_len - 2u64] = comb.value;
+                                            eval_upper_stack_loop(
+                                                entry,
+                                                block_count,
+                                                blocks,
+                                                guards,
+                                                block_starts,
+                                                rows,
+                                                regs,
+                                                flags,
+                                                tasks,
+                                                top_idx,
+                                                vals,
+                                                val_len - 1u64,
+                                                budget_left - 1u64,
+                                                ws
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let reach: ReachesSumResult = flow_reaches_sum(entry, block_count, blocks, block_starts, regs, task.source, task.consumer, ws);
+                            transition reach.valid && task.source < regs.length && reach.writer < rows.length {
+                                false -> none,
+                                true -> {
+                                    let reg: SumRegInfo = regs[task.source];
+                                    let row: SumRowInfo = rows[reach.writer];
+                                    match reg.has_literal && row.read_count == 0u8 {
+                                        true -> {
+                                            transition val_len < 64u64 {
+                                                false -> none,
+                                                true -> {
+                                                    vals[val_len] = reg.literal;
+                                                    eval_upper_stack_loop(
+                                                        entry,
+                                                        block_count,
+                                                        blocks,
+                                                        guards,
+                                                        block_starts,
+                                                        rows,
+                                                        regs,
+                                                        flags,
+                                                        tasks,
+                                                        top_idx,
+                                                        vals,
+                                                        val_len + 1u64,
+                                                        budget_left - 1u64,
+                                                        ws
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let cblk: BlockOfPosResult = find_block_of_pos_loop(block_starts, block_count, task.consumer, 0u64);
+                                            let guard_hit: UpperOpt = match cblk.valid {
+                                                false -> none,
+                                                true ->
+                                                    walk_pred_unsigned_guard_loop(
+                                                        entry,
+                                                        block_count,
+                                                        blocks,
+                                                        guards,
+                                                        block_starts,
+                                                        regs,
+                                                        task.source,
+                                                        reach.writer,
+                                                        reach.writer_block,
+                                                        cblk.block,
+                                                        flags,
+                                                        cblk.block,
+                                                        block_count,
+                                                        ws
+                                                    )
+                                            };
+                                            match guard_hit.found {
+                                                true -> {
+                                                    transition val_len < 64u64 {
+                                                        false -> none,
+                                                        true -> {
+                                                            vals[val_len] = guard_hit.value;
+                                                            eval_upper_stack_loop(
+                                                                entry,
+                                                                block_count,
+                                                                blocks,
+                                                                guards,
+                                                                block_starts,
+                                                                rows,
+                                                                regs,
+                                                                flags,
+                                                                tasks,
+                                                                top_idx,
+                                                                vals,
+                                                                val_len + 1u64,
+                                                                budget_left - 1u64,
+                                                                ws
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match row.op_kind == SUM_OP_COPY_I64 && row.read_count == 1u8 {
+                                                        true -> {
+                                                            tasks[top_idx] = SumEvalTask { kind: 0u8, source: row.read0, consumer: reach.writer };
+                                                            eval_upper_stack_loop(
+                                                                entry,
+                                                                block_count,
+                                                                blocks,
+                                                                guards,
+                                                                block_starts,
+                                                                rows,
+                                                                regs,
+                                                                flags,
+                                                                tasks,
+                                                                task_len,
+                                                                vals,
+                                                                val_len,
+                                                                budget_left - 1u64,
+                                                                ws
+                                                            )
+                                                        },
+                                                        false ->
+                                                            match reg.unsigned_word && row.read_count == 2u8 && (row.op_kind == SUM_OP_EXACT_ADD_I64
+                                                                    || row.op_kind == SUM_OP_EXACT_MUL_I64) {
+                                                                false -> none,
+                                                                true -> {
+                                                                    transition top_idx + 2u64 < 64u64 {
+                                                                        false -> none,
+                                                                        true -> {
+                                                                            let comb_kind: u8 = match row.op_kind == SUM_OP_EXACT_ADD_I64 {
+                                                                                true -> 1u8,
+                                                                                false -> 2u8
+                                                                            };
+                                                                            tasks[top_idx] = SumEvalTask { kind: comb_kind, source: 0u64, consumer: 0u64 };
+                                                                            tasks[top_idx + 1u64] = SumEvalTask {
+                                                                                kind: 0u8,
+                                                                                source: row.read1,
+                                                                                consumer: reach.writer
+                                                                            };
+                                                                            tasks[top_idx + 2u64] = SumEvalTask {
+                                                                                kind: 0u8,
+                                                                                source: row.read0,
+                                                                                consumer: reach.writer
+                                                                            };
+                                                                            eval_upper_stack_loop(
+                                                                                entry,
+                                                                                block_count,
+                                                                                blocks,
+                                                                                guards,
+                                                                                block_starts,
+                                                                                rows,
+                                                                                regs,
+                                                                                flags,
+                                                                                tasks,
+                                                                                top_idx + 3u64,
+                                                                                vals,
+                                                                                val_len,
+                                                                                budget_left - 1u64,
+                                                                                ws
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_upper_at(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    guards: @[FlowUnsignedGuard],
+    block_starts: @[u64],
+    rows: @[SumRowInfo],
+    regs: @[SumRegInfo],
+    source: u64,
+    consumer: u64,
+    flags: u32,
+    ws: @mutable FlowWorkspace
+) -> UpperOpt
+    requires block_count <= 64u64
+    requires block_count <=
+    blocks.length
+    requires block_count <= guards.length
+    requires block_count + 1u64 <= block_starts.length
+{
+    mutable tasks: [SumEvalTask; 64];
+    mutable vals: [u64; 64];
+    tasks[0u64] = SumEvalTask { kind: 0u8, source: source, consumer: consumer };
+    eval_upper_stack_loop(entry, block_count, blocks, guards, block_starts, rows, regs, flags, @mutable tasks, 1u64, @mutable vals, 0u64, 128u64, ws)
+}
+
+machine find_kept_decrement_loop(
+    kept: @[KeptDecrementEntry],
+    writer: u64,
+    idx: u64
+) -> UpperOpt
+    requires idx <= kept.length
+    terminates by kept.length - idx
+{
+    transition idx < kept.length {
+        false -> UpperOpt { found: false, value: 0u64 },
+        true ->
+            match kept[idx].row_pos == writer {
+                true -> UpperOpt { found: true, value: kept[idx].amount },
+                false -> find_kept_decrement_loop(kept, writer, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `sums.rs::Input::sum_bounds` + `correspondence/facts.rs` discharge
+// checks for `ExactAddI64` (`UnsignedSum`) and `ExactAddI64Immediate` (`UnsignedIncrement`).
+public machine flow_prove_erased_unsigned_add(
+    entry: u64,
+    block_count: u64,
+    blocks: @[FlowBlockSpec],
+    guards: @[FlowUnsignedGuard],
+    block_starts: @[u64],
+    rows: @[SumRowInfo],
+    regs: @[SumRegInfo],
+    kept_decrements: @[KeptDecrementEntry],
+    site: SumRowInfo,
+    flags: u32,
+    ws: @mutable FlowWorkspace
+) -> SumBoundResult {
+    let none: SumBoundResult = SumBoundResult {
+        carrier_kind: SUM_CARRIER_NONE,
+        left_or_headroom: 0u64,
+        right: 0u64,
+        discharged: false
+    };
+    transition block_count > 0u64 && block_count <= FLOW_MAX_BLOCKS && block_count <= blocks.length && block_count <= guards.length && block_count + 1u64 <= block_starts.length
+            && site.write_count >= 1u8 && site.write0 < regs.length {
+        false -> none,
+        true -> {
+            let dst_reg: SumRegInfo = regs[site.write0];
+            match dst_reg.has_producer {
+                false -> none,
+                true -> {
+                    let position: u64 = dst_reg.producer;
+                    match site.op_kind == SUM_OP_EXACT_ADD_I64 && site.read_count == 2u8 {
+                        true -> {
+                            transition site.read0 < regs.length && site.read1 < regs.length && (flags == FLOW_FLAGS_X86 || flags == FLOW_FLAGS_ARM64) {
+                                false -> none,
+                                true ->
+                                    match regs[site.read0].unsigned_word && regs[site.read1].unsigned_word {
+                                        false -> none,
+                                        true -> {
+                                            let left: UpperOpt = eval_upper_at(
+                                                entry,
+                                                block_count,
+                                                blocks,
+                                                guards,
+                                                block_starts,
+                                                rows,
+                                                regs,
+                                                site.read0,
+                                                position,
+                                                flags,
+                                                ws
+                                            );
+                                            let right: UpperOpt = match left.found {
+                                                false -> UpperOpt { found: false, value: 0u64 },
+                                                true ->
+                                                    eval_upper_at(entry, block_count, blocks, guards, block_starts, rows, regs, site.read1, position, flags, ws)
+                                            };
+                                            match left.found && right.found {
+                                                false -> none,
+                                                true -> {
+                                                    let fits: bool = checked_add_u64(left.value, right.value).found;
+                                                    SumBoundResult {
+                                                        carrier_kind: SUM_CARRIER_UNSIGNED_SUM,
+                                                        left_or_headroom: left.value,
+                                                        right: right.value,
+                                                        discharged: fits
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        false ->
+                            match site.op_kind == SUM_OP_EXACT_ADD_IMM && site.read_count == 1u8 {
+                                false -> none,
+                                true -> {
+                                    transition site.read0 < regs.length {
+                                        false -> none,
+                                        true ->
+                                            match regs[site.read0].unsigned_word {
+                                                false -> none,
+                                                true -> {
+                                                    let reach: ReachesSumResult = flow_reaches_sum(
+                                                        entry,
+                                                        block_count,
+                                                        blocks,
+                                                        block_starts,
+                                                        regs,
+                                                        site.read0,
+                                                        position,
+                                                        ws
+                                                    );
+                                                    match reach.valid {
+                                                        false -> none,
+                                                        true -> {
+                                                            let headroom: UpperOpt = find_kept_decrement_loop(kept_decrements, reach.writer, 0u64);
+                                                            match headroom.found {
+                                                                false -> none,
+                                                                true ->
+                                                                    SumBoundResult {
+                                                                        carrier_kind: SUM_CARRIER_UNSIGNED_INCREMENT,
+                                                                        left_or_headroom: headroom.value,
+                                                                        right: site.imm_u64,
+                                                                        discharged: site.imm_u64 <= headroom.value
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

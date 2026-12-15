@@ -251,23 +251,30 @@ public machine apply_elf_fixup(
                 }
             },
         false ->
-            match buf.length < 4u64 || offset > buf.length - 4u64 {
+            match kind > FIXUP_AARCH64_BRANCH26 {
                 true -> RELOC_ERR_INVALID,
-                false -> {
-                    let orig: u32 = read_le_u32(buf, offset);
-                    let mask: u32 = match kind {
-                        0u8 -> 0xffffffffu32,
-                        1u8 -> 0x60ffffe0u32,
-                        2u8 -> 0x003ffc00u32,
-                        3u8 -> 0x003ffc00u32,
-                        4u8 -> 0x03ffffffu32,
-                        _ -> 0u32
-                    };
-                    match mask == 0u32 || (orig & mask) != 0u32 {
-                        true -> RELOC_ERR_PLACEHOLDER,
-                        false -> patch_word32(buf, offset, kind, orig, mask, source_address, target_address)
+                false ->
+                    match buf.length < 4u64 || offset > buf.length - 4u64 {
+                        true -> RELOC_ERR_INVALID,
+                        false ->
+                            match kind >= FIXUP_AARCH64_PAGE21 && ((offset & 3u64) != 0u64 || (source_address & 3u64) != 0u64) {
+                                true -> RELOC_ERR_ALIGNMENT,
+                                false -> {
+                                    let orig: u32 = read_le_u32(buf, offset);
+                                    let mask: u32 = match kind {
+                                        0u8 -> 0xffffffffu32,
+                                        1u8 -> 0x60ffffe0u32,
+                                        2u8 -> 0x003ffc00u32,
+                                        3u8 -> 0x003ffc00u32,
+                                        _ -> 0x03ffffffu32
+                                    };
+                                    match (orig & mask) != 0u32 {
+                                        true -> RELOC_ERR_PLACEHOLDER,
+                                        false -> patch_word32(buf, offset, kind, orig, mask, source_address, target_address)
+                                    }
+                                }
+                            }
                     }
-                }
             }
     }
 
@@ -363,41 +370,45 @@ public machine apply_elf_fixup(
                 RELOC_OK
             },
             4u8 ->
-                match target_address >= source_address {
-                    true -> {
-                        let diff: u64 = target_address - source_address;
-                        match (diff & 3u64) != 0u64 {
-                            true -> RELOC_ERR_ALIGNMENT,
-                            false -> {
-                                let words: u64 = diff >> 2u64;
-                                match words >= 33554432u64 {
-                                    true -> RELOC_ERR_RANGE,
+                match (target_address & 3u64) != 0u64 {
+                    true -> RELOC_ERR_ALIGNMENT,
+                    false ->
+                        match target_address >= source_address {
+                            true -> {
+                                let diff: u64 = target_address - source_address;
+                                match (diff & 3u64) != 0u64 {
+                                    true -> RELOC_ERR_ALIGNMENT,
                                     false -> {
-                                        let bits: u32 = (words as u32) & 0x03ffffffu32;
-                                        put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
-                                        RELOC_OK
+                                        let words: u64 = diff >> 2u64;
+                                        match words >= 33554432u64 {
+                                            true -> RELOC_ERR_RANGE,
+                                            false -> {
+                                                let bits: u32 = (words as u32) & 0x03ffffffu32;
+                                                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                                RELOC_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                let back: u64 = source_address - target_address;
+                                match (back & 3u64) != 0u64 {
+                                    true -> RELOC_ERR_ALIGNMENT,
+                                    false -> {
+                                        let words: u64 = back >> 2u64;
+                                        match words > 33554432u64 {
+                                            true -> RELOC_ERR_RANGE,
+                                            false -> {
+                                                let bits: u32 = ((67108864u64 - words) & 0x03ffffffu64) as u32;
+                                                put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
+                                                RELOC_OK
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    },
-                    false -> {
-                        let back: u64 = source_address - target_address;
-                        match (back & 3u64) != 0u64 {
-                            true -> RELOC_ERR_ALIGNMENT,
-                            false -> {
-                                let words: u64 = back >> 2u64;
-                                match words > 33554432u64 {
-                                    true -> RELOC_ERR_RANGE,
-                                    false -> {
-                                        let bits: u32 = ((67108864u64 - words) & 0x03ffffffu64) as u32;
-                                        put_le_u32(buf, offset, (orig & (mask ^ 0xffffffffu32)) | bits);
-                                        RELOC_OK
-                                    }
-                                }
-                            }
-                        }
-                    }
                 },
             _ -> RELOC_ERR_INVALID
         }
@@ -477,35 +488,35 @@ public machine check_call_sites_non_overlapping(
 ) -> u8
     reaches none
 {
-    match sorted_sites.length <= 1u64 {
-        true -> RELOC_OK,
-        false -> scan_pairs(sorted_sites, 1u64)
-    }
+    scan_sites(sorted_sites, 0u64, false, 0u64)
 
-    machine scan_pairs(
+    machine scan_sites(
         sorted_sites: @[DirectCallSiteSpan],
-        site_index: u64
+        site_index: u64,
+        has_prev: bool,
+        prev_end: u64
     ) -> u8
-        requires site_index >= 1u64 && site_index <= sorted_sites.length
+        requires site_index <= sorted_sites.length
         reaches none
         terminates by sorted_sites.length - site_index
     {
         transition site_index < sorted_sites.length {
+            false -> RELOC_OK,
             true -> {
-                let left: DirectCallSiteSpan = sorted_sites[site_index - 1u64];
-                let right: DirectCallSiteSpan = sorted_sites[site_index];
-                match left.relocation_offset > 18446744073709551615u64 - left.byte_width {
-                    true -> RELOC_ERR_RANGE,
-                    false -> {
-                        let left_end: u64 = left.relocation_offset + left.byte_width;
-                        match left_end > right.instruction_offset {
-                            true -> RELOC_ERR_OVERLAP,
-                            false -> scan_pairs(sorted_sites, site_index + 1u64)
+                let site: DirectCallSiteSpan = sorted_sites[site_index];
+                match site.byte_width == 0u64 || site.instruction_offset > site.relocation_offset {
+                    true -> RELOC_ERR_INVALID,
+                    false ->
+                        match site.relocation_offset > 18446744073709551615u64 - site.byte_width {
+                            true -> RELOC_ERR_RANGE,
+                            false ->
+                                match has_prev && prev_end > site.instruction_offset {
+                                    true -> RELOC_ERR_OVERLAP,
+                                    false -> scan_sites(sorted_sites, site_index + 1u64, true, site.relocation_offset + site.byte_width)
+                                }
                         }
-                    }
                 }
-            },
-            false -> RELOC_OK
+            }
         }
     }
 }
@@ -517,33 +528,31 @@ public machine check_general_relocations_non_overlapping(
 ) -> u8
     reaches none
 {
-    match sorted_offsets.length <= 1u64 {
-        true -> RELOC_OK,
-        false -> scan_pairs(sorted_offsets, 1u64)
-    }
+    scan_slots(sorted_offsets, 0u64, false, 0u64)
 
-    machine scan_pairs(
+    machine scan_slots(
         sorted_offsets: @[u64],
-        slot_index: u64
+        slot_index: u64,
+        has_prev: bool,
+        prev_end: u64
     ) -> u8
-        requires slot_index >= 1u64 && slot_index <= sorted_offsets.length
+        requires slot_index <= sorted_offsets.length
         reaches none
         terminates by sorted_offsets.length - slot_index
     {
         transition slot_index < sorted_offsets.length {
+            false -> RELOC_OK,
             true -> {
-                let left: u64 = sorted_offsets[slot_index - 1u64];
-                let right: u64 = sorted_offsets[slot_index];
-                match left > 18446744073709551607u64 {
+                let off: u64 = sorted_offsets[slot_index];
+                match off > 18446744073709551607u64 {
                     true -> RELOC_ERR_RANGE,
                     false ->
-                        match left + 8u64 > right {
+                        match has_prev && prev_end > off {
                             true -> RELOC_ERR_OVERLAP,
-                            false -> scan_pairs(sorted_offsets, slot_index + 1u64)
+                            false -> scan_slots(sorted_offsets, slot_index + 1u64, true, off + 8u64)
                         }
                 }
-            },
-            false -> RELOC_OK
+            }
         }
     }
 }

@@ -13,7 +13,7 @@ from compiled import (
     ROOT, add_invocation_budget, execute, gamma_program, gamma_request as frame, pack, reconstruct, shell,
 )
 from conformance.vectors import epsilon_observations, epsilon_request, epsilon_syntax_controls
-from independent.product_wire import declarations
+from independent.product.product_wire import declarations
 from interpreted.delta.character_literals import character_programs, invalid_characters
 
 HERE = Path(__file__).resolve().parent

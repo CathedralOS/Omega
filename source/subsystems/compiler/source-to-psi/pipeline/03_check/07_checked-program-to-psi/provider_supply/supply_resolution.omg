@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 // Stage 07 (`07_checked-program-to-psi`) target provider supply selection and resolution.
 // Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/provider_supply.rs`.
 //
@@ -15,6 +16,7 @@ public const RESOLVE_OK: u64 = 0u64;
 public const RESOLVE_ERR_MISSING_DECLARATION: u64 = 1u64;
 public const RESOLVE_ERR_MISSING_TARGET: u64 = 2u64;
 public const RESOLVE_ERR_UNPLANNED_BOUNDARY: u64 = 3u64;
+public const RESOLVE_ERR_CAPACITY: u64 = 4u64;
 
 public data ProviderSupplyEntry [copy] {
     authority: u64;
@@ -133,23 +135,29 @@ machine collect_competing_loop(
     supply_index: u64,
     winning_authority: u64,
     out_indices: @mutable [u64],
-    written_count: u64
-) -> u64
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
     requires supply_count <= supplies.length
     requires supply_index <= supply_count
-    requires written_count <= out_indices.length
-    ensures result <= out_indices.length
+    requires counts.written_count <= out_indices.length
+    ensures result.written_count <= out_indices.length
     terminates by supply_count - supply_index
 {
     match supply_index < supply_count {
-        false -> written_count,
+        false -> counts,
         true ->
-            match supplies[supply_index].authority == winning_authority && written_count < out_indices.length {
+            match supplies[supply_index].authority == winning_authority {
                 true -> {
-                    out_indices[written_count] = supply_index;
-                    collect_competing_loop(supplies, supply_count, supply_index + 1u64, winning_authority, out_indices, written_count + 1u64)
+                    match counts.written_count < out_indices.length {
+                        true -> {
+                            out_indices[counts.written_count] = supply_index;
+                        },
+                        false -> {}
+                    };
+                    let next: |output|::OutputCounts = |output|::include_row(counts, out_indices.length);
+                    collect_competing_loop(supplies, supply_count, supply_index + 1u64, winning_authority, out_indices, next)
                 },
-                false -> collect_competing_loop(supplies, supply_count, supply_index + 1u64, winning_authority, out_indices, written_count)
+                false -> collect_competing_loop(supplies, supply_count, supply_index + 1u64, winning_authority, out_indices, counts)
             }
     }
 }
@@ -159,11 +167,11 @@ public machine collect_competing_supplies(
     supply_count: u64,
     winning_authority: u64,
     out_indices: @mutable [u64]
-) -> u64
+) -> |output|::OutputCounts
     requires supply_count <= supplies.length
-    ensures result <= out_indices.length
+    ensures result.written_count <= out_indices.length
 {
-    collect_competing_loop(supplies, supply_count, 0u64, winning_authority, out_indices, 0u64)
+    collect_competing_loop(supplies, supply_count, 0u64, winning_authority, out_indices, |output|::OutputCounts { .. })
 }
 
 machine compare_judged_pair(
@@ -333,33 +341,39 @@ machine collect_checked_supplies_loop(
     requirement: |val|::ReachedBoundaryRequirement,
     target_hash: u64,
     supply_scratch: @mutable [ProviderSupplyEntry],
-    written_count: u64
-) -> u64
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
     requires selection_count <= checked_selections.length
     requires selection_count <= checked_authorities.length
     requires selection_index <= selection_count
-    requires written_count <= supply_scratch.length
-    ensures result <= supply_scratch.length
+    requires counts.written_count <= supply_scratch.length
+    ensures result.written_count <= supply_scratch.length
     terminates by selection_count - selection_index
 {
     match selection_index < selection_count {
-        false -> written_count,
+        false -> counts,
         true -> {
             let selection: |val|::ProviderSelectionRow = checked_selections[selection_index];
             let target_ok: bool = match selection.has_target {
                 false -> true,
                 true -> selection.target_hash == target_hash
             };
-            match target_ok && |val|::names_requirement(selection, family_members, requirement) && written_count < supply_scratch.length {
+            match target_ok && |val|::names_requirement(selection, family_members, requirement) {
                 true -> {
-                    supply_scratch[written_count] = ProviderSupplyEntry {
-                        authority: checked_authorities[selection_index],
-                        is_native: false,
-                        provider_symbol: selection.provider_symbol,
-                        has_provider_application: selection.has_provider_application,
-                        provider_application_hash: selection.provider_application_hash,
-                        source_index: selection_index
+                    match counts.written_count < supply_scratch.length {
+                        true -> {
+                            supply_scratch[counts.written_count] = ProviderSupplyEntry {
+                                authority: checked_authorities[selection_index],
+                                is_native: false,
+                                provider_symbol: selection.provider_symbol,
+                                has_provider_application: selection.has_provider_application,
+                                provider_application_hash: selection.provider_application_hash,
+                                source_index: selection_index
+                            };
+                        },
+                        false -> {}
                     };
+                    let next: |output|::OutputCounts = |output|::include_row(counts, supply_scratch.length);
                     collect_checked_supplies_loop(
                         checked_selections,
                         checked_authorities,
@@ -369,7 +383,7 @@ machine collect_checked_supplies_loop(
                         requirement,
                         target_hash,
                         supply_scratch,
-                        written_count + 1u64
+                        next
                     )
                 },
                 false ->
@@ -382,7 +396,7 @@ machine collect_checked_supplies_loop(
                         requirement,
                         target_hash,
                         supply_scratch,
-                        written_count
+                        counts
                     )
             }
         }
@@ -396,55 +410,45 @@ machine collect_native_supplies_loop(
     requirement: |val|::ReachedBoundaryRequirement,
     target_hash: u64,
     supply_scratch: @mutable [ProviderSupplyEntry],
-    written_count: u64
-) -> u64
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
     requires native_count <= sorted_natives.length
     requires native_index <= native_count
-    requires written_count <= supply_scratch.length
-    ensures result <= supply_scratch.length
+    requires counts.written_count <= supply_scratch.length
+    ensures result.written_count <= supply_scratch.length
     terminates by native_count - native_index
 {
     match native_index < native_count {
-        false -> written_count,
+        false -> counts,
         true -> {
             let native_row: NativeBindingRow = sorted_natives[native_index];
             match |val|::symbol_key_equals(native_row.slot_symbol, requirement.slot_symbol) {
-                false -> written_count,
+                false -> counts,
                 true -> {
                     let matches_row: bool = native_row.target_hash == target_hash && |val|::symbol_key_equals(
                         native_row.requirement_symbol,
                         requirement.requirement_symbol
                     );
-                    match matches_row && written_count < supply_scratch.length {
+                    match matches_row {
                         true -> {
-                            supply_scratch[written_count] = ProviderSupplyEntry {
-                                authority: |val|::AUTHORITY_NATIVE_BINDING,
-                                is_native: true,
-                                provider_symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 },
-                                has_provider_application: false,
-                                provider_application_hash: 0u64,
-                                source_index: native_row.source_index
+                            match counts.written_count < supply_scratch.length {
+                                true -> {
+                                    supply_scratch[counts.written_count] = ProviderSupplyEntry {
+                                        authority: |val|::AUTHORITY_NATIVE_BINDING,
+                                        is_native: true,
+                                        provider_symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 },
+                                        has_provider_application: false,
+                                        provider_application_hash: 0u64,
+                                        source_index: native_row.source_index
+                                    };
+                                },
+                                false -> {}
                             };
-                            collect_native_supplies_loop(
-                                sorted_natives,
-                                native_count,
-                                native_index + 1u64,
-                                requirement,
-                                target_hash,
-                                supply_scratch,
-                                written_count + 1u64
-                            )
+                            let next: |output|::OutputCounts = |output|::include_row(counts, supply_scratch.length);
+                            collect_native_supplies_loop(sorted_natives, native_count, native_index + 1u64, requirement, target_hash, supply_scratch, next)
                         },
                         false ->
-                            collect_native_supplies_loop(
-                                sorted_natives,
-                                native_count,
-                                native_index + 1u64,
-                                requirement,
-                                target_hash,
-                                supply_scratch,
-                                written_count
-                            )
+                            collect_native_supplies_loop(sorted_natives, native_count, native_index + 1u64, requirement, target_hash, supply_scratch, counts)
                     }
                 }
             }
@@ -481,7 +485,7 @@ public machine resolve_requirement_supplies(
             match |val|::unplanned_boundary(declarations, declaration_count, requirement.boundary_id) != |val|::BOUNDARY_OK {
                 true -> RESOLVE_ERR_UNPLANNED_BOUNDARY,
                 false -> {
-                    let after_checked: u64 = collect_checked_supplies_loop(
+                    let after_checked: |output|::OutputCounts = collect_checked_supplies_loop(
                         checked_selections,
                         checked_authorities,
                         selection_count,
@@ -490,65 +494,72 @@ public machine resolve_requirement_supplies(
                         requirement,
                         target_hash,
                         supply_scratch,
-                        0u64
+                        |output|::OutputCounts { .. }
                     );
                     let native_start: u64 = native_binding_partition_point_loop(sorted_natives, 0u64, native_count, requirement.slot_symbol);
-                    let total_supplies: u64 = match native_start <= native_count {
+                    let counts: |output|::OutputCounts = match native_start <= native_count {
                         false -> after_checked,
                         true ->
                             collect_native_supplies_loop(sorted_natives, native_count, native_start, requirement, target_hash, supply_scratch, after_checked)
                     };
-                    let choice: SupplyChoiceOutcome = choose_supply(supply_scratch, total_supplies);
-                    let has_realization: bool = match choice.kind == CHOICE_UNIQUE && choice.chosen_index < total_supplies {
-                        false -> false,
-                        true -> {
-                            let winner: ProviderSupplyEntry = supply_scratch[choice.chosen_index];
-                            match winner.is_native {
-                                true -> false,
-                                false -> {
-                                    let judged_index: u64 = find_judged_realization(
-                                        sorted_judged,
-                                        judged_count,
-                                        winner.provider_symbol,
-                                        requirement.requirement_symbol,
-                                        winner.has_provider_application,
-                                        winner.provider_application_hash
-                                    );
-                                    judged_index < judged_count
-                                }
-                            }
-                        }
-                    };
-                    let realization_machine_id: u64 = match choice.kind == CHOICE_UNIQUE && choice.chosen_index < total_supplies {
-                        false -> 0u64,
-                        true -> {
-                            let winner: ProviderSupplyEntry = supply_scratch[choice.chosen_index];
-                            match winner.is_native {
-                                true -> 0u64,
-                                false -> {
-                                    let judged_index: u64 = find_judged_realization(
-                                        sorted_judged,
-                                        judged_count,
-                                        winner.provider_symbol,
-                                        requirement.requirement_symbol,
-                                        winner.has_provider_application,
-                                        winner.provider_application_hash
-                                    );
-                                    match judged_index < judged_count {
-                                        true -> sorted_judged[judged_index].machine_id,
-                                        false -> 0u64
+                    // A missing contender can change both the winner and whether the result is ambiguous.
+                    match !|output|::complete(counts) {
+                        true -> RESOLVE_ERR_CAPACITY,
+                        false -> {
+                            let total_supplies: u64 = counts.written_count;
+                            let choice: SupplyChoiceOutcome = choose_supply(supply_scratch, total_supplies);
+                            let has_realization: bool = match choice.kind == CHOICE_UNIQUE && choice.chosen_index < total_supplies {
+                                false -> false,
+                                true -> {
+                                    let winner: ProviderSupplyEntry = supply_scratch[choice.chosen_index];
+                                    match winner.is_native {
+                                        true -> false,
+                                        false -> {
+                                            let judged_index: u64 = find_judged_realization(
+                                                sorted_judged,
+                                                judged_count,
+                                                winner.provider_symbol,
+                                                requirement.requirement_symbol,
+                                                winner.has_provider_application,
+                                                winner.provider_application_hash
+                                            );
+                                            judged_index < judged_count
+                                        }
                                     }
                                 }
-                            }
+                            };
+                            let realization_machine_id: u64 = match choice.kind == CHOICE_UNIQUE && choice.chosen_index < total_supplies {
+                                false -> 0u64,
+                                true -> {
+                                    let winner: ProviderSupplyEntry = supply_scratch[choice.chosen_index];
+                                    match winner.is_native {
+                                        true -> 0u64,
+                                        false -> {
+                                            let judged_index: u64 = find_judged_realization(
+                                                sorted_judged,
+                                                judged_count,
+                                                winner.provider_symbol,
+                                                requirement.requirement_symbol,
+                                                winner.has_provider_application,
+                                                winner.provider_application_hash
+                                            );
+                                            match judged_index < judged_count {
+                                                true -> sorted_judged[judged_index].machine_id,
+                                                false -> 0u64
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            out_row.boundary_id = requirement.boundary_id;
+                            out_row.supply_count = total_supplies;
+                            out_row.choice_kind = choice.kind;
+                            out_row.winning_authority = choice.winning_authority;
+                            out_row.has_realization = has_realization;
+                            out_row.realization_machine_id = realization_machine_id;
+                            RESOLVE_OK
                         }
-                    };
-                    out_row.boundary_id = requirement.boundary_id;
-                    out_row.supply_count = total_supplies;
-                    out_row.choice_kind = choice.kind;
-                    out_row.winning_authority = choice.winning_authority;
-                    out_row.has_realization = has_realization;
-                    out_row.realization_machine_id = realization_machine_id;
-                    RESOLVE_OK
+                    }
                 }
             }
     }

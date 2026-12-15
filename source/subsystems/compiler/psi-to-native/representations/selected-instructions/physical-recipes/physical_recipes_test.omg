@@ -21,8 +21,7 @@ machine require_true(
     crashes? Trap
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -52,6 +51,15 @@ public machine test_fixed_control_layouts_across_targets()
     // Wasm: 0B context + 80B = 80B
     let wasm: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_policy(|fa|::POLICY_WASM32_CORE);
     require_true(wasm.worker_context == 0u32 && wasm.control_bytes == 80u32 && wasm.fp_control_offset == 0u32);
+
+    // UEFI x64 uses Microsoft x64 layout (560B); Wasm64 uses POLICY_WASM64_CORE; unknown arch/family fails closed.
+    require_true(|fa|::native_policy_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_UEFI) == |fa|::POLICY_MICROSOFT_X64);
+    let uefi: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_UEFI);
+    require_true(uefi.control_bytes == 560u32);
+    require_true(|fa|::native_policy_for_target(|tp|::ARCH_AARCH64, |tp|::FAMILY_WINDOWS) == |fa|::POLICY_AAPCS64);
+    require_true(|fa|::native_policy_for_target(|tp|::ARCH_WASM64, |tp|::FAMILY_WASM) == |fa|::POLICY_WASM64_CORE);
+    require_true(|fa|::native_policy_for_target(99u8, |tp|::FAMILY_LINUX) == |fa|::POLICY_INVALID);
+    require_true(|fa|::native_policy_for_target(|tp|::ARCH_X86_64, 99u8) == |fa|::POLICY_INVALID);
 }
 
 public machine test_callable_entry_permutation_and_identity_transport()
@@ -100,6 +108,15 @@ public machine test_callable_entry_permutation_and_identity_transport()
     ];
     require_true(|be|::identity_transport(cp, cp, @int_params_match[0u64..3u64], @in_params[0u64..3u64], @out[0u64..3u64]));
     require_true(!|be|::identity_transport(cp, cp, @in_params[0u64..3u64], @in_params[0u64..3u64], @out[0u64..3u64]));
+
+    // Extra inbound params or duplicate inbound_ordinals must not claim identity transport.
+    let dup_entry: [|be|::NativeEntryParameter; 2] = [
+        |be|::NativeEntryParameter { inbound_ordinal: 0u32, scalar_codec: 0u64 },
+        |be|::NativeEntryParameter { inbound_ordinal: 0u32, scalar_codec: 0u64 }
+    ];
+    let two_same: [|be|::ParameterTransport; 2] = [in_params[0u64], in_params[0u64]];
+    require_true(!|be|::identity_transport(cp, cp, @two_same[0u64..2u64], @in_params[0u64..3u64], @dup_entry[0u64..2u64]));
+    require_true(!|be|::identity_transport(cp, cp, @two_same[0u64..2u64], @two_same[0u64..2u64], @dup_entry[0u64..2u64]));
 }
 
 public machine test_stack_switch_validation_and_frame_recipes()
@@ -119,6 +136,10 @@ public machine test_stack_switch_validation_and_frame_recipes()
     ];
     let fixups_dup: [|be|::Fixup; 2] = [
         |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY },
+        |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY }
+    ];
+    let fixups_bad_dest: [|be|::Fixup; 2] = [
+        |be|::Fixup { field: 1u64, destination: 99u8 },
         |be|::Fixup { field: 4u64, destination: |be|::DEST_BODY }
     ];
     let sw: |be|::StackSwitchSummary = |be|::StackSwitchSummary {
@@ -145,6 +166,7 @@ public machine test_stack_switch_validation_and_frame_recipes()
     require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_ok[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |be|::SWITCH_OK);
     require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_ok[0u64..2u64], bridge, @br_bad[0u64..5u64]) == |be|::SWITCH_ERR_BRIDGE_BYTES_MISMATCH);
     require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_dup[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |be|::SWITCH_ERR_BODY_FIXUP_MISMATCH);
+    require_true(|be|::validate_stack_switch_bridge(sw, @sw_bytes[0u64..8u64], @fixups_bad_dest[0u64..2u64], bridge, @br_bytes[0u64..5u64]) == |be|::SWITCH_ERR_BODY_FIXUP_MISMATCH);
 
     // Frame function lookup + Hosted entry op counts + Windows steps effects.
     let fns: [|fi|::PlannedFrameFunction; 2] = [
@@ -166,6 +188,8 @@ public machine test_stack_switch_validation_and_frame_recipes()
     let hit: |fi|::FrameEffectsLookup = |fi|::find_frame_function_effects(@fns[0u64..2u64], 20u64);
     require_true(hit.found && hit.used_state_mask == 3u8 && hit.clobbered_state_mask == 4u8);
     require_true(!|fi|::find_frame_function_effects(@fns[0u64..2u64], 99u64).found);
+    let dup_fns: [|fi|::PlannedFrameFunction; 2] = [fns[0u64], fns[0u64]];
+    require_true(!|fi|::find_frame_function_effects(@dup_fns[0u64..2u64], 10u64).found);
 
     let hops: [|he|::HostedEntryOperation; 3] = [
         |he|::HostedEntryOperation {

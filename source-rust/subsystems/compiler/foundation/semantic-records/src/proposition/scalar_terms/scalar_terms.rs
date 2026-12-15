@@ -104,6 +104,13 @@ pub enum IeeeFloatValue {
 }
 
 impl IeeeFloatValue {
+    fn raw_bits(self) -> u128 {
+        match self {
+            Self::Binary32(bits) => u128::from(bits),
+            Self::Binary64(bits) => u128::from(bits),
+        }
+    }
+
     pub const fn format(self) -> IeeeFloatFormat {
         match self {
             Self::Binary32(_) => IeeeFloatFormat::Binary32,
@@ -848,11 +855,7 @@ impl ScalarTerm {
         // A literal's representation is written in the term itself, so its
         // bits are that unsigned integer: `bits(from_bits(c))` is `c`.
         if let Self::IeeeFloatLiteral(value) = operand {
-            let bits = match value {
-                IeeeFloatValue::Binary32(bits) => u128::from(bits),
-                IeeeFloatValue::Binary64(bits) => u128::from(bits),
-            };
-            return Self::integer(format.bits_type(), IntegerValue::Unsigned(bits));
+            return Self::integer(format.bits_type(), IntegerValue::Unsigned(value.raw_bits()));
         }
         Ok(Self::IeeeFloatBits {
             format,

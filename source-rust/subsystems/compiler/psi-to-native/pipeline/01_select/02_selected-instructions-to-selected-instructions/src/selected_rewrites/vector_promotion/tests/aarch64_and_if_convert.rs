@@ -6084,6 +6084,90 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
             );
         }
 
+        // The other arm returns word. The select must survive even when
+        // (word & (salt << 8)) ^ salt reduces to salt on its own edge.
+        for (upper, opposite_only) in [(255, false), (256, false), (255, true)] {
+            use operation_evidence::value_ranges::ValueRange;
+            let mut guarded = build_obligated_return_diamond(true);
+            let [word, shifted, intersection, combined, salt] =
+                [0, 1, 2, 3, 4].map(VirtualRegisterId);
+            guarded.blocks[0].instructions[0].kind = SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(if opposite_only { 256 } else { upper as u128 }),
+            };
+            guarded.virtual_registers.push(mk_vreg(
+                4,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ));
+            let shift = &mut guarded.blocks[1].instructions[0];
+            shift.kind = SelectedInstructionKind::ShiftLeftI64Immediate { shift: 8 };
+            shift.operands[0].virtual_register = salt;
+            for (instruction, kind, operands) in [
+                (
+                    3,
+                    SelectedInstructionKind::BitwiseAndI64,
+                    [word, shifted, intersection],
+                ),
+                (
+                    4,
+                    SelectedInstructionKind::BitwiseXorI64,
+                    [intersection, salt, combined],
+                ),
+            ] {
+                guarded.virtual_registers.insert(
+                    (instruction - 1) as usize,
+                    mk_vreg(
+                        instruction - 1,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(instruction),
+                            source_value: ValueId::new(u64::from(instruction)).unwrap(),
+                        },
+                    ),
+                );
+                guarded.blocks[1].instructions.push(mk_inst(
+                    instruction,
+                    kind,
+                    keys.subtract_i64,
+                    env.constraint(keys.subtract_i64).unwrap(),
+                    &operands,
+                ));
+            }
+            let SelectedTerminator::Return { instruction, .. } = &mut guarded.blocks[1].terminator
+            else {
+                unreachable!()
+            };
+            instruction.operands[0].virtual_register = combined;
+            let ranges = selected_instructions::SelectedValueRanges {
+                register_ranges: [(word, ValueRange::new(0, 256).unwrap())].into(),
+                block_offsets: [0, 0, u32::from(!opposite_only), 1].into(),
+                block_entries: [(word, ValueRange::new(0, upper).unwrap())].into(),
+            };
+            ranges.verify_for_function(&guarded).unwrap();
+            assert!(super::if_convert::if_convert_diamonds_with_ranges(
+                &mut guarded,
+                &env,
+                &keys,
+                gpr_class,
+                Some(&ranges)
+            ));
+            let select = guarded.blocks[0]
+                .instructions
+                .iter()
+                .find(|row| matches!(row.kind, SelectedInstructionKind::SelectI64 { .. }))
+                .unwrap();
+            assert_eq!(
+                select.operands[0].virtual_register,
+                if upper == 255 && !opposite_only {
+                    salt
+                } else {
+                    combined
+                }
+            );
+            assert_eq!(select.operands[1].virtual_register, word);
+        }
+
         let mut add_fn = build_obligated_return_diamond(false);
         assert!(
             !super::if_convert::if_convert_diamonds(&mut add_fn, &env, &keys, gpr_class),

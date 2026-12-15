@@ -1,6 +1,265 @@
 use super::*;
 
 #[test]
+fn call_arguments_keep_their_parameter_positions() {
+    let resolved = crate::resolve_fixture(
+        r#"machine accept(enabled: bool, bytes: [u8; 3]) -> bool { enabled }
+           machine sample() -> bool { accept(true, "abc") }"#,
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let expressions = &program.expression_table;
+    let arguments = expressions
+        .iter_expressions()
+        .find_map(|(_, expression)| match expression {
+            ExpressionNode::Call(call) if call.target.as_str() == "accept" => {
+                Some(expressions.expression_handles(call.arguments))
+            }
+            _ => None,
+        })
+        .expect("call to accept");
+    assert_eq!(arguments.len(), 2);
+    assert!(
+        !expressions
+            .construction_required_type_reference(arguments[0])
+            .is_valid()
+    );
+    assert!(matches!(
+        expressions.expression(arguments[1]),
+        ExpressionNode::ArrayLiteral(elements) if elements.count() == 3
+    ));
+}
+
+#[test]
+fn fixed_byte_literals_keep_decoded_order_and_only_mutate_after_validation() {
+    use crate::source_state::types::FixedArrayLength;
+
+    let source = crate::resolve_fixture("machine accept(bytes: [u8; 3]) {}");
+    let mut program = crate::lower_symbol_resolved_trees(&source).unwrap();
+    let (array, element_type) = program
+        .type_reference_table
+        .type_reference_rows()
+        .find_map(|(handle, node)| match node {
+            TypeReferenceNode::FixedArray { element_type, .. } => Some((handle, *element_type)),
+            _ => None,
+        })
+        .expect("fixed byte array parameter");
+    let empty_array = program
+        .type_reference_table
+        .insert(TypeReferenceNode::FixedArray {
+            element_type,
+            length: FixedArrayLength::Literal(0),
+        });
+    let mut destination = array;
+    for _ in 0..40 {
+        destination = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: destination,
+                constraints: Default::default(),
+            });
+    }
+    let bytes = b"\xff\0A";
+    let literal = program
+        .expression_table
+        .insert(ExpressionNode::String(bytes.into()));
+    let empty = program
+        .expression_table
+        .insert(ExpressionNode::String(Default::default()));
+    let owners = CohortOperandOwners::full(&program);
+    let mut receiving = DestinationPreparation::new(&source, &owners);
+    let original_count = program.expression_table.expression_count();
+    let error = receiving
+        .land_one(&mut program, literal, empty_array, SymbolHandle::invalid())
+        .unwrap_err();
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::InvalidByteArrayLiteral
+        ))
+    );
+    assert_eq!(program.expression_table.expression_count(), original_count);
+    assert!(receiving.mutated_expressions.is_empty());
+    assert!(matches!(
+        program.expression_table.expression(literal),
+        ExpressionNode::String(_)
+    ));
+
+    assert!(
+        receiving
+            .land_one(&mut program, literal, destination, SymbolHandle::invalid())
+            .unwrap()
+    );
+    assert!(
+        receiving
+            .land_one(&mut program, empty, empty_array, SymbolHandle::invalid())
+            .unwrap()
+    );
+    assert_eq!(receiving.mutated_expressions, [literal, empty]);
+    let expressions = &program.expression_table;
+    assert_eq!(expressions.constructed_value_type_reference(literal), array);
+    assert_eq!(expressions.expression_count(), original_count + bytes.len());
+    assert!(
+        matches!(expressions.expression(empty), ExpressionNode::ArrayLiteral(elements) if elements.is_empty())
+    );
+    let ExpressionNode::ArrayLiteral(elements) = expressions.expression(literal) else {
+        panic!("expected a fixed byte array")
+    };
+    let elements = expressions.expression_handles(*elements);
+    assert_eq!(elements.len(), bytes.len());
+    for (&element, &byte) in elements.iter().zip(bytes) {
+        assert_eq!(
+            expressions.expression(element),
+            &ExpressionNode::Integer(numeric_literals::IntegerLiteral::from_value(i64::from(
+                byte
+            )))
+        );
+    }
+}
+
+#[test]
+fn mathematical_arguments_keep_the_bindings_of_their_own_call() {
+    let resolved = crate::resolve_fixture(
+        "data Reading { amount: u32; }
+         data Count { total: u64; }
+         let select_first<Value>(first: Value, second: Value): Value = first;
+         let sample_reading(): Reading = select_first::<Reading>(Reading { amount: 1u32 }, Reading { amount: 2u32 });
+         let sample_count(): Count = select_first::<Count>(Count { total: 3u64 }, Count { total: 4u64 });",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let expressions = &program.expression_table;
+    let mut calls = 0;
+    for (_, expression) in expressions.iter_expressions() {
+        let ExpressionNode::Call(call) = expression else {
+            continue;
+        };
+        if call.target.as_str() != "select_first" {
+            continue;
+        }
+        calls += 1;
+        let expected = program
+            .type_reference_table
+            .type_reference(call.machine_arguments[0].type_reference);
+        let arguments = expressions.expression_handles(call.arguments);
+        assert_eq!(arguments.len(), 2);
+        for &argument in arguments {
+            let destination = expressions.construction_required_type_reference(argument);
+            assert!(program.contains_type_reference(destination));
+            assert_eq!(
+                program.type_reference_table.type_reference(destination),
+                expected
+            );
+        }
+    }
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn mathematical_bindings_only_omit_installed_universe_levels() {
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_symbols::{
+        SymbolTableBuilder, builtin_function_symbols, builtin_type_symbols,
+        fixed_core_declaration_symbols,
+    };
+    use symbols::{FixedCoreDeclaration, SymbolKind, SymbolNameRef};
+
+    let mut symbols = SymbolTableBuilder::default();
+    let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let declarations = symbols.insert_children(
+        root,
+        builtin_type_symbols()
+            .into_iter()
+            .chain(builtin_function_symbols())
+            .chain(fixed_core_declaration_symbols())
+            .chain([
+                (SymbolKind::Data, SymbolNameRef::Static("Level")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Element")),
+            ]),
+    );
+    let mut declarations = declarations.handles().rev();
+    let element = declarations.next().unwrap();
+    let local_level = declarations.next().unwrap();
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let level = program
+        .symbols
+        .fixed_core_declaration_symbol(FixedCoreDeclaration::Level)
+        .unwrap();
+    let [installed, local] = [level, local_level].map(|symbol| {
+        program
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol,
+                name: "Level".into(),
+            })
+    });
+    let actual = program.type_reference_table.insert(TypeReferenceNode::Unit);
+    let written = [StaticMachineArgument {
+        type_reference: actual,
+        ..Default::default()
+    }];
+    let mut bindings = MathematicalBindings::default();
+    let mut retained = arena::HandleSpan::empty();
+    for (kind, can_omit) in [
+        (
+            TypeParameterKind::Value {
+                type_reference: installed,
+            },
+            true,
+        ),
+        (
+            TypeParameterKind::Const {
+                type_reference: installed,
+            },
+            true,
+        ),
+        (
+            TypeParameterKind::Value {
+                type_reference: local,
+            },
+            false,
+        ),
+        (TypeParameterKind::Type, false),
+    ] {
+        let definition = MathematicalDefinition {
+            binders: program.data_type_parameters.insert_many([
+                TypeParameter {
+                    kind,
+                    ..Default::default()
+                },
+                TypeParameter {
+                    symbol: element,
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        };
+        let span = bindings.collect_call(&program, &definition, &written);
+        if can_omit {
+            assert_eq!(bindings.symbols, [element]);
+            assert_eq!(
+                bindings.substitutions.span_or_empty(span),
+                &[(element, actual)]
+            );
+            retained = span;
+        } else {
+            assert!(span.is_empty());
+            assert!(bindings.symbols.is_empty());
+        }
+    }
+    assert_eq!(
+        bindings.substitutions.span_or_empty(retained),
+        &[(element, actual)]
+    );
+    assert!(
+        bindings
+            .collect_call(&program, &MathematicalDefinition::default(), &written)
+            .is_empty()
+    );
+}
+
+#[test]
 fn ordinary_named_call_arguments_need_no_constructor_signature() {
     use crate::source_state::expression::{TableCallExpression, TableNamePath};
     use crate::source_symbols::{SymbolTableBuilder, builtin_function_symbols};
@@ -256,6 +515,144 @@ fn a_named_machine_argument_keeps_its_exact_callable_destination() {
             .symbol,
         contract_symbol
     );
+}
+
+#[test]
+fn destination_demand_follows_block_tails_without_recursing() {
+    use crate::source_state::expression::TableBlockExpression;
+
+    let mut program = TypedTrees::default();
+    let block = |tail| {
+        ExpressionNode::Block(TableBlockExpression {
+            statements: Default::default(),
+            tail,
+        })
+    };
+    let literal = program
+        .expression_table
+        .insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let mut outer = literal;
+    for _ in 0..1024 {
+        outer = program.expression_table.insert(block(outer));
+    }
+    assert!(needs_destination(&program, outer));
+    *program.expression_table.expression_mut(literal) = block(outer);
+    assert!(!needs_destination(&program, outer));
+    let stale = ExpressionHandle::from_parts(literal.arena_index(), literal.generation() + 1);
+    *program.expression_table.expression_mut(outer) = block(stale);
+    assert!(!needs_destination(&program, outer));
+}
+
+#[test]
+fn receiving_types_keep_constrained_referents_and_slice_descriptors() {
+    use crate::source_state::types::FixedArrayLength;
+
+    let mut program = TypedTrees::default();
+    let literal = program
+        .expression_table
+        .insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let types = &mut program.type_reference_table;
+    let element_type = types.insert(TypeReferenceNode::Unit);
+    let array = types.insert(TypeReferenceNode::FixedArray {
+        element_type,
+        length: FixedArrayLength::Literal(0),
+    });
+    let slice = types.insert(TypeReferenceNode::Slice { element_type });
+    for carrier in [array, slice] {
+        let types = &mut program.type_reference_table;
+        let referent = types.insert(TypeReferenceNode::Constrained {
+            base_type: carrier,
+            constraints: Default::default(),
+        });
+        let reference = types.insert(TypeReferenceNode::Reference {
+            referee: referent,
+            access: language_core::ReferenceAccess::Mutable,
+            lifetime: None,
+        });
+        let declared = types.insert(TypeReferenceNode::Constrained {
+            base_type: reference,
+            constraints: Default::default(),
+        });
+        let receiving = if carrier == slice { declared } else { referent };
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, declared, true),
+            Some(receiving)
+        );
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, declared, false),
+            Some(declared)
+        );
+        assert_eq!(
+            array_literal_destination(&program, literal, referent),
+            Some((carrier, element_type))
+        );
+        assert_eq!(array_literal_destination(&program, literal, declared), None);
+    }
+}
+
+#[test]
+fn receiving_types_refuse_stale_rows_and_constraint_cycles() {
+    let mut program = TypedTrees::default();
+    let literal = program
+        .expression_table
+        .insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let types = &mut program.type_reference_table;
+    let constrained = |base_type| TypeReferenceNode::Constrained {
+        base_type,
+        constraints: Default::default(),
+    };
+    let first = types.insert(constrained(TypeReferenceHandle::invalid()));
+    let second = types.insert(constrained(first));
+    types.replace_type_reference(first, constrained(second));
+    let stale = TypeReferenceHandle::from_parts(first.arena_index(), first.generation() + 1);
+    let missing_base = types.insert(constrained(stale));
+    let stale_element = types.insert(TypeReferenceNode::Slice {
+        element_type: stale,
+    });
+    let bytes = program
+        .expression_table
+        .insert(ExpressionNode::String(Default::default()));
+    let source = crate::source_resolved::SymbolResolvedTrees::default();
+    let owners = CohortOperandOwners::full(&program);
+    let mut receiving = DestinationPreparation::new(&source, &owners);
+    for destination in [first, missing_base] {
+        let error = receiving
+            .land_one(&mut program, bytes, destination, SymbolHandle::invalid())
+            .unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::RuntimeCallableInvalid
+            ))
+        );
+    }
+    assert!(receiving.mutated_expressions.is_empty());
+    assert_eq!(
+        array_literal_destination(&program, literal, stale_element),
+        None
+    );
+    for invalid in [first, stale, TypeReferenceHandle::invalid()] {
+        let reference = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: invalid,
+                access: language_core::ReferenceAccess::Mutable,
+                lifetime: None,
+            });
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, invalid, true),
+            None
+        );
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, invalid, false),
+            None
+        );
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, reference, true),
+            None
+        );
+        assert_eq!(array_literal_destination(&program, literal, invalid), None);
+    }
 }
 
 #[test]

@@ -193,7 +193,7 @@ pub fn admit_prepared_native_realization<'execution>(
             .iter()
             .map(|boundary| boundary.id)
             .collect();
-        if executed_boundaries.len() > 1 {
+        if executed_boundaries.len() > 1 && !executed_boundaries.is_sorted() {
             executed_boundaries.sort_unstable();
         }
         request
@@ -253,7 +253,7 @@ pub fn admit_prepared_native_realization<'execution>(
                     })
             })
             .collect();
-        if plan_boundary_call_ops.len() > 1 {
+        if plan_boundary_call_ops.len() > 1 && !plan_boundary_call_ops.is_sorted() {
             plan_boundary_call_ops.sort_unstable();
         }
         let module_boundary_call_ops = std::cell::OnceCell::new();
@@ -280,7 +280,7 @@ pub fn admit_prepared_native_realization<'execution>(
                         })
                     })
                     .collect();
-                if ops.len() > 1 {
+                if ops.len() > 1 && !ops.is_sorted() {
                     ops.sort_unstable();
                 }
                 ops

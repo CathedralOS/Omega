@@ -23,6 +23,7 @@ public data QualifierPage {
 public data Start [copy] {
     types: u64;
     expressions: u64;
+    statements: u32;
 }
 
 public machine begin_declaration(
@@ -30,6 +31,7 @@ public machine begin_declaration(
 ) -> Start {
     Start {
         types: tables.type_references.count,
+        statements: tables.statements.count,
         expressions: tables.expressions.qualifier_count
     }
 }
@@ -236,6 +238,40 @@ machine append_matches(
                     output.rows[slot] = |uses|::file_qualifier(row, false, false, false);
                     output.used = slot + 1;
                     append_matches(source, alias, rows, output, index + 1)
+                }
+            }
+        }
+    }
+}
+
+// Only a nonempty, valid range of exclusively Product uses can elide a
+// Build import. Keep the import's original ordinal in both scopes.
+public machine product_only(
+    page: @QualifierPage,
+    item: |imports|::UseItem,
+    generation: u32
+) -> bool {
+    let first: u64 = item.qualifiers.start.arena_index as u64;
+    let count: u64 = item.qualifiers.count as u64;
+    transition first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= page.rows.length {
+        true -> all_product(@page.rows[first - 1..first - 1 + count], 0),
+        false -> false
+    }
+
+    machine all_product(
+        rows: @[|page|::FileQualifier],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i == rows.length {
+            true -> true,
+            false -> {
+                let item: |page|::FileQualifier = rows[i];
+                transition {
+                    item.role in |page|::FileQualifierRole::Product -> all_product(rows, i + 1),
+                    _ -> false
                 }
             }
         }

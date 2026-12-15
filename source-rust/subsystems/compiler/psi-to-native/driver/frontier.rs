@@ -159,9 +159,10 @@ fn copy_fallback(
     Some(joint.mask & !(1 << index))
 }
 
-// The three literal nominations only use bits 0..=2. The extra row
-// denotes one independent candidate, never a combination of both policies.
+// Literal masks use bits 0..=2. Each additional mask identifies a
+// complete copy proposal, independent of the literal interventions.
 const CHAIN: usize = 8;
+const CHAIN_PAIRS: usize = 16;
 
 fn improves_chain(candidate: &Measurement, incumbent: &Measurement) -> bool {
     candidate.dominates(incumbent)
@@ -175,14 +176,33 @@ fn begin_chains(keys: &[String]) -> ResearchResult<GraphComparison> {
         .ok_or_else(|| vec![Diagnostic::error("copy chain comparison unavailable")])
 }
 
+// Apply the size guard against the incumbent at each step. In particular,
+// the extra probe cannot trade a larger file for less text than chain.
+fn chain_winner<'rows>(
+    candidates: &'rows [(Measurement, Vec<String>)],
+    baseline: &Measurement,
+) -> Option<&'rows (Measurement, Vec<String>)> {
+    let mut incumbent = baseline;
+    let mut winner = None;
+    for candidate in candidates {
+        if improves_chain(&candidate.0, incumbent) {
+            incumbent = &candidate.0;
+            winner = Some(candidate);
+        }
+    }
+    winner
+}
+
 pub(super) fn compare(
     keys: &str,
     probe: impl Fn() -> ResearchResult<(Compilation, u64)>,
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
-    let chains = keys == "chain";
+    let pairs = keys == "chain-pairs";
+    let chains = pairs || keys == "chain";
     let keys = if chains { "literal" } else { keys };
     let mut chain_keys = Vec::new();
-    let mut chain_row = None;
+    let mut extended = Vec::new();
+    let mut chain_rows = Vec::new();
     let tie = keys.strip_prefix("tie:");
     let probes = match keys {
         "joint" | "local" | "homes" | "adaptive" | "literal" => Probes::Joint,
@@ -220,22 +240,27 @@ pub(super) fn compare(
         }
         let ((image, _), occupied) = probe()?;
         if chains {
-            chain_keys = screen
-                .chain_keys()
-                .ok_or_else(|| vec![Diagnostic::error("copy chain discovery unavailable")])?;
+            let unavailable = || vec![Diagnostic::error("copy chain discovery unavailable")];
+            chain_keys = screen.chain_keys().ok_or_else(unavailable)?;
+            if pairs {
+                extended = screen.extended_chain_keys().ok_or_else(unavailable)?;
+            }
         }
         (discovered, reuse) = screen
             .finish_with_reuse()
             .ok_or_else(|| vec![Diagnostic::error("graph screen observation unavailable")])?;
         let ordinary = Measurement::read(0, &image, occupied)?;
-        if !chain_keys.is_empty() {
+        for (mask, chain_keys) in [(CHAIN, chain_keys), (CHAIN_PAIRS, extended)] {
+            if chain_keys.is_empty() {
+                continue;
+            }
             eprintln!("frontier chains {chain_keys:?}");
             let scope = begin_chains(&chain_keys)?;
             let ((candidate, _), body) = probe()?;
             if scope.matches_plan() {
-                let row = Measurement::read(CHAIN, &candidate, body)?;
+                let row = Measurement::read(mask, &candidate, body)?;
                 eprintln!("frontier measured {row:?}");
-                chain_row = Some(row);
+                chain_rows.push((row, chain_keys));
             } else {
                 eprintln!("frontier skipped ambiguous copy chains");
             }
@@ -248,8 +273,8 @@ pub(super) fn compare(
                         "graph tie requires a nonempty shortlist",
                     )]);
                 }
-                if let Some(candidate) = chain_row.filter(|row| improves_chain(row, &ordinary)) {
-                    return Ok((Some(begin_chains(&chain_keys)?), candidate));
+                if let Some((candidate, sites)) = chain_winner(&chain_rows, &ordinary) {
+                    return Ok((Some(begin_chains(sites)?), candidate.clone()));
                 }
                 return Ok((None, ordinary));
             }
@@ -325,7 +350,7 @@ pub(super) fn compare(
             );
         }
     }
-    let measured = || rows.iter().chain(chain_row.iter());
+    let measured = || rows.iter().chain(chain_rows.iter().map(|(row, _)| row));
     for row in measured() {
         if !measured().any(|other| other.dominates(row)) {
             eprintln!("frontier nondominated {}", row.mask);
@@ -342,8 +367,8 @@ pub(super) fn compare(
         }
         None => winner(&rows),
     };
-    if let Some(candidate) = chain_row.filter(|row| improves_chain(row, selected)) {
-        return Ok((Some(begin_chains(&chain_keys)?), candidate));
+    if let Some((candidate, sites)) = chain_winner(&chain_rows, selected) {
+        return Ok((Some(begin_chains(sites)?), candidate.clone()));
     }
     let scope = if reuse_ordinary && selected.mask == 0 {
         None
@@ -356,6 +381,22 @@ pub(super) fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_chain_must_improve_the_actual_incumbent() {
+        let baseline = measurement(0, 100, 120);
+        let first = measurement(CHAIN, 90, 110);
+        let mut candidates = [(first, vec![]), (measurement(CHAIN_PAIRS, 80, 115), vec![])];
+        assert_eq!(chain_winner(&candidates, &baseline).unwrap().0.mask, CHAIN);
+        candidates[1].0 = measurement(CHAIN_PAIRS, 90, 110);
+        assert_eq!(chain_winner(&candidates, &baseline).unwrap().0.mask, CHAIN);
+        candidates[1].0.occupied -= 1;
+        assert_eq!(
+            chain_winner(&candidates, &baseline).unwrap().0.mask,
+            CHAIN_PAIRS
+        );
+        assert!(chain_winner(&[], &baseline).is_none());
+    }
 
     #[test]
     fn chains_require_strict_progress_without_primary_regressions() {

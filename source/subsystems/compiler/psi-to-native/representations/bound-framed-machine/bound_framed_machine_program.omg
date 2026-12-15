@@ -22,8 +22,8 @@ public const ALLOC_REFUSAL_FRAME_ALIGNMENT: u32 = 307u32;
 public const ALLOC_REFUSAL_CAPACITY: u32 = 308u32;
 
 public const MAX_BOUND_FUNCTIONS: u64 = 8u64;
-public const MAX_BOUND_BLOCKS: u64 = 16u64;
-public const MAX_BOUND_INSTRUCTIONS: u64 = 64u64;
+public const MAX_BOUND_INSTRUCTIONS: u64 = MAX_BOUND_FUNCTIONS * 64u64;
+public const MAX_BOUND_BLOCKS: u64 = MAX_BOUND_INSTRUCTIONS;
 
 // Entry moves run after saving the caller state and before any branch target.
 public data ParameterMove [copy] {
@@ -54,8 +54,20 @@ public data BoundBlockEntry [copy] {
     instructions_len: u64;
 }
 
+// The value and count can have different carriers even for one shift.
+// Keep the original Psi operation site through physical register binding.
+public data TrappingShift [copy] {
+    psi_operation: u64;
+    left: bool;
+    value_bits: u16;
+    value_signed: bool;
+    count_bits: u16;
+    count_signed: bool;
+}
+
 public data BoundInstructionEntry [copy] {
     opcode: u8;
+    trapping_shift: TrappingShift;
     register_class: u8;
     destination_preg: u8;
     source_left_preg: u8;
@@ -76,10 +88,18 @@ public data BoundInstructionEntry [copy] {
     call_arg_1_preg: u8;
     call_arg_2_preg: u8;
     call_arg_3_preg: u8;
+    call_arg_4_preg: u8;
+    call_arg_5_preg: u8;
+    call_arg_6_preg: u8;
+    call_arg_7_preg: u8;
     call_arg_0_spill_slot: u16;
     call_arg_1_spill_slot: u16;
     call_arg_2_spill_slot: u16;
     call_arg_3_spill_slot: u16;
+    call_arg_4_spill_slot: u16;
+    call_arg_5_spill_slot: u16;
+    call_arg_6_spill_slot: u16;
+    call_arg_7_spill_slot: u16;
     reads_flags: bool;
     writes_flags: bool;
 }
@@ -111,19 +131,18 @@ public data BoundFramedMachineProgram {
     callee_saved_count: u64;
     functions: [BoundFunctionEntry; 8];
     parameter_moves: [ParameterMove; 64];
-    blocks: [BoundBlockEntry; 16];
-    instructions: [BoundInstructionEntry; 64];
-    terminators: [BoundTerminatorEntry; 16];
+    blocks: [BoundBlockEntry; MAX_BOUND_BLOCKS];
+    instructions: [BoundInstructionEntry; MAX_BOUND_INSTRUCTIONS];
+    terminators: [BoundTerminatorEntry; MAX_BOUND_BLOCKS];
 }
 
 public machine bound_program_frames_aligned_16(
     program: @BoundFramedMachineProgram
 ) -> bool {
-    let bounded_len: u64 = match program.function_count <= MAX_BOUND_FUNCTIONS {
-        true -> program.function_count,
-        false -> MAX_BOUND_FUNCTIONS
-    };
-    scan_functions(program, 0u64, bounded_len)
+    match program.function_count <= MAX_BOUND_FUNCTIONS {
+        true -> scan_functions(program, 0u64, program.function_count),
+        false -> false
+    }
 
     machine scan_functions(
         source_program: @BoundFramedMachineProgram,

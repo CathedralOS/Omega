@@ -126,6 +126,89 @@ fn direct_call_machine(kind: &SelectedInstructionKind) -> Option<MachineId> {
     }
 }
 
+const MAX_ALIGNED_QWORD_INVALIDATIONS: usize = 32;
+
+/// Zero-allocation in-place local qword store recording and overlap invalidation
+/// (backported from `encoded_scalar_specialization.omg::record_local_qword_store`).
+fn record_local_store_into(
+    slot: LocalStorageSlotId,
+    offset: u32,
+    byte_size: u32,
+    known_source: Option<QwordSource>,
+    local_qwords: &mut FlatMap<(LocalStorageSlotId, u32), QwordLattice>,
+    local_escaped_mutably: &mut FlatSet<LocalStorageSlotId>,
+) {
+    let write_start = u64::from(offset);
+    let write_end = write_start + u64::from(byte_size);
+    let is_aligned = offset.is_multiple_of(8);
+    if byte_size == 0 || write_end > u64::from(u32::MAX) + 1 {
+        local_qwords.retain(|&(s, _), lattice| {
+            if s == slot {
+                *lattice = QwordLattice::Top;
+            }
+            true
+        });
+        local_escaped_mutably.insert(slot);
+        return;
+    }
+    if byte_size == 8
+        && is_aligned
+        && let Some(src) = known_source
+    {
+        let entry = local_qwords
+            .entry((slot, offset))
+            .or_insert(QwordLattice::Bottom);
+        *entry = entry.join(QwordLattice::Known(src));
+        return;
+    }
+
+    // Any non-8-byte, unaligned, or unknown store invalidates overlapping qword entries
+    // in place without allocating a temporary key Vec.
+    let mut touched = false;
+    local_qwords.retain(|&(s, off), lattice| {
+        let entry_start = u64::from(off);
+        if s == slot && entry_start < write_end && write_start < entry_start + 8 {
+            *lattice = QwordLattice::Top;
+            touched = true;
+        }
+        true
+    });
+    if !touched && byte_size == 8 && is_aligned {
+        local_qwords.insert((slot, offset), QwordLattice::Top);
+    } else if byte_size != 8 || !is_aligned {
+        // Mark aligned qword offsets covering `[offset, end)` as Top (capped at 32 qwords).
+        let mut cur = u64::from(offset & !7);
+        let mut marked = 0usize;
+        while cur < write_end && marked < MAX_ALIGNED_QWORD_INVALIDATIONS {
+            let Ok(cur_u32) = u32::try_from(cur) else {
+                break;
+            };
+            local_qwords.insert((slot, cur_u32), QwordLattice::Top);
+            cur += 8;
+            marked += 1;
+        }
+        if !is_aligned || cur < write_end {
+            local_escaped_mutably.insert(slot);
+        }
+    }
+}
+
+#[inline]
+fn store_overlaps_entry_view_offset_8(
+    origin_offset: u32,
+    byte_offset: u32,
+    byte_size: u64,
+) -> bool {
+    if byte_size == 0 {
+        return true;
+    }
+    let total_off = u64::from(origin_offset) + u64::from(byte_offset);
+    let Some(end) = total_off.checked_add(byte_size) else {
+        return true;
+    };
+    total_off < 16 && end > 8
+}
+
 fn analyze_function(
     function: &SelectedFunction,
     machine_to_idx: &FlatMap<MachineId, usize>,
@@ -520,51 +603,22 @@ fn analyze_function(
         }
     }
 
-    let mut overlapping_keys_scratch: Vec<(LocalStorageSlotId, u32)> = Vec::new();
-    let mut record_local_store =
+    let record_local_store =
         |slot: LocalStorageSlotId,
          offset: u32,
          byte_size: u32,
          val: Option<VirtualRegisterId>,
          local_qwords: &mut FlatMap<(LocalStorageSlotId, u32), QwordLattice>,
          local_escaped_mutably: &mut FlatSet<LocalStorageSlotId>| {
-            if byte_size == 8
-                && let Some(v) = val
-                && let Some(&src) = vreg_qword.get(&v)
-            {
-                let entry = local_qwords
-                    .entry((slot, offset))
-                    .or_insert(QwordLattice::Bottom);
-                *entry = entry.join(QwordLattice::Known(src));
-            } else {
-                // Any non-8-byte or unknown store invalidates overlapping qword entries,
-                // or conservatively marks the slot escaped if offset overlaps tracked qwords.
-                let end = offset.saturating_add(byte_size);
-                overlapping_keys_scratch.clear();
-                overlapping_keys_scratch.extend(
-                    local_qwords.keys().filter(|&(s, off)| {
-                        s == slot && off < end && offset < off.saturating_add(8)
-                    }),
-                );
-                let touched = !overlapping_keys_scratch.is_empty();
-                for &key in &overlapping_keys_scratch {
-                    local_qwords.insert(key, QwordLattice::Top);
-                }
-                if !touched && byte_size == 8 {
-                    local_qwords.insert((slot, offset), QwordLattice::Top);
-                } else if byte_size != 8 {
-                    // Mark aligned qword offset covering `[offset, end)` as Top.
-                    let first = offset & !7;
-                    let mut cur = first;
-                    while cur < end {
-                        local_qwords.insert((slot, cur), QwordLattice::Top);
-                        cur = cur.saturating_add(8);
-                    }
-                    if !offset.is_multiple_of(8) {
-                        local_escaped_mutably.insert(slot);
-                    }
-                }
-            }
+            let known_source = val.and_then(|v| vreg_qword.get(&v).copied());
+            record_local_store_into(
+                slot,
+                offset,
+                byte_size,
+                known_source,
+                local_qwords,
+                local_escaped_mutably,
+            );
         };
 
     for block in &function.blocks {
@@ -730,9 +784,11 @@ fn analyze_function(
                                 }
                             }
                             PtrOriginKind::EntryView { view, offset } => {
-                                let total_off = offset.saturating_add(byte_offset);
-                                let end = total_off.saturating_add(u32::from(byte_size));
-                                if total_off < 16 && end > 8 {
+                                if store_overlaps_entry_view_offset_8(
+                                    offset,
+                                    byte_offset,
+                                    u64::from(byte_size),
+                                ) {
                                     entry_view_mutated_at_8.insert(view);
                                 }
                             }
@@ -798,9 +854,11 @@ fn analyze_function(
                                     }
                                 }
                                 PtrOriginKind::EntryView { view, offset } => {
-                                    let total_off = offset.saturating_add(byte_offset);
-                                    let end = total_off.saturating_add(width as u32);
-                                    if total_off < 16 && end > 8 {
+                                    if store_overlaps_entry_view_offset_8(
+                                        offset,
+                                        byte_offset,
+                                        width as u64,
+                                    ) {
                                         entry_view_mutated_at_8.insert(view);
                                     }
                                 }
@@ -1476,7 +1534,18 @@ fn propagate_view_mutated_worklist(
 
 #[cfg(test)]
 mod view_mutation_worklist_tests {
-    use super::{FlatSet, RegisterViewId, propagate_view_mutated_worklist};
+    use super::{
+        FlatMap, FlatSet, LocalStorageSlotId, QwordLattice, QwordSource, RegisterViewId,
+        propagate_view_mutated_worklist, record_local_store_into,
+        store_overlaps_entry_view_offset_8,
+    };
+    use semantic_vocabulary::PlaceId;
+
+    fn test_local_slot(id: u64) -> LocalStorageSlotId {
+        LocalStorageSlotId::StructuralParameter {
+            place: PlaceId::new(id).expect("non-zero place id"),
+        }
+    }
 
     #[test]
     fn view_mutation_worklist_propagates_across_chains_and_cycles() {
@@ -1499,5 +1568,84 @@ mod view_mutation_worklist_tests {
         assert!(mutated[0].contains(&v1));
         assert!(!mutated[0].contains(&v4));
         assert!(!mutated[2].contains(&v4));
+    }
+
+    #[test]
+    fn unaligned_eight_byte_known_store_invalidates_overlapping_qword_and_escapes() {
+        let slot = test_local_slot(1);
+        let mut local_qwords: FlatMap<(LocalStorageSlotId, u32), QwordLattice> = FlatMap::new();
+        let mut escaped: FlatSet<LocalStorageSlotId> = FlatSet::new();
+
+        record_local_store_into(
+            slot,
+            8,
+            8,
+            Some(QwordSource::Const(4)),
+            &mut local_qwords,
+            &mut escaped,
+        );
+        assert_eq!(
+            local_qwords.get(&(slot, 8)),
+            Some(&QwordLattice::Known(QwordSource::Const(4)))
+        );
+        assert!(!escaped.contains(&slot));
+
+        // Unaligned 8-byte known store at offset 4 overwrites bytes [8, 12): must poison (slot, 8) and escape.
+        record_local_store_into(
+            slot,
+            4,
+            8,
+            Some(QwordSource::Const(0)),
+            &mut local_qwords,
+            &mut escaped,
+        );
+        assert_eq!(local_qwords.get(&(slot, 8)), Some(&QwordLattice::Top));
+        assert!(escaped.contains(&slot));
+    }
+
+    #[test]
+    fn zero_overflowing_and_wide_local_stores_fail_closed_and_escape() {
+        let slot_zero = test_local_slot(2);
+        let slot_wide = test_local_slot(3);
+        let slot_ovf = test_local_slot(4);
+        let mut local_qwords: FlatMap<(LocalStorageSlotId, u32), QwordLattice> = FlatMap::new();
+        let mut escaped: FlatSet<LocalStorageSlotId> = FlatSet::new();
+
+        record_local_store_into(
+            slot_zero,
+            8,
+            8,
+            Some(QwordSource::Const(4)),
+            &mut local_qwords,
+            &mut escaped,
+        );
+        record_local_store_into(slot_zero, 8, 0, None, &mut local_qwords, &mut escaped);
+        assert_eq!(local_qwords.get(&(slot_zero, 8)), Some(&QwordLattice::Top));
+        assert!(escaped.contains(&slot_zero));
+
+        // Wide store (> 256 bytes) caps aligned insertions and escapes the slot.
+        record_local_store_into(slot_wide, 0, 512, None, &mut local_qwords, &mut escaped);
+        assert!(escaped.contains(&slot_wide));
+
+        // Overflowing offset + byte_size escapes the slot.
+        record_local_store_into(
+            slot_ovf,
+            u32::MAX - 3,
+            8,
+            None,
+            &mut local_qwords,
+            &mut escaped,
+        );
+        assert!(escaped.contains(&slot_ovf));
+    }
+
+    #[test]
+    fn entry_view_offset_8_overlap_handles_exact_u64_and_zero_width() {
+        assert!(store_overlaps_entry_view_offset_8(0, 8, 8));
+        assert!(store_overlaps_entry_view_offset_8(4, 0, 8));
+        assert!(!store_overlaps_entry_view_offset_8(0, 0, 8));
+        assert!(!store_overlaps_entry_view_offset_8(0, 16, 8));
+        assert!(store_overlaps_entry_view_offset_8(0, 0, 0));
+        assert!(!store_overlaps_entry_view_offset_8(u32::MAX, 1, 8));
     }
 }

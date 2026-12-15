@@ -1,9 +1,41 @@
 use crate::lowerer::name::{lower_name, lower_names};
 use crate::lowerer::{Lowerer, declaration_exposure};
 use crate::signatures::type_parameters::lower_type_parameters;
-use crate::source_resolved::trait_definition::Conformance;
+use crate::source_resolved::name::DiagnosticName;
+use crate::source_resolved::trait_definition::{
+    Conformance, ConformanceRowSource as ResolvedRowSource,
+};
+use crate::source_state::trait_definition::{ConformanceRow, ConformanceRowSource};
 use arena::HandleSpan;
 use diagnostics::{Diagnostic, TypingRefusalKind};
+
+pub(super) enum LifetimeOrdinalError<'source> {
+    Unbound(&'source DiagnosticName),
+    Overflow(&'source DiagnosticName),
+}
+
+/// Trait slots can repeat or reorder the declaring owner's unique binders.
+/// In declaration order the matching slot is already the ordinal. Allocate
+/// only the final mapping retained by the typed declaration.
+pub(super) fn bind_trait_lifetimes<'source>(
+    parameters: &[DiagnosticName],
+    arguments: &'source [DiagnosticName],
+) -> Result<Vec<u32>, LifetimeOrdinalError<'source>> {
+    let mut ordinals = Vec::with_capacity(arguments.len());
+    for (slot, argument) in arguments.iter().enumerate() {
+        let ordinal = if parameters.get(slot) == Some(argument) {
+            slot
+        } else {
+            parameters
+                .iter()
+                .position(|parameter| parameter == argument)
+                .ok_or(LifetimeOrdinalError::Unbound(argument))?
+        };
+        ordinals
+            .push(u32::try_from(ordinal).map_err(|_| LifetimeOrdinalError::Overflow(argument))?);
+    }
+    Ok(ordinals)
+}
 
 pub(crate) fn lower_conformance(
     lowerer: &mut Lowerer,
@@ -44,40 +76,26 @@ pub(crate) fn lower_conformance(
         .typed_trees
         .type_reference_table
         .insert_type_reference_handles(operands);
-    let trait_lifetime_arguments = if conformance.trait_lifetime_arguments.is_empty() {
-        Vec::new()
-    } else {
-        let mut ordinals = Vec::with_capacity(conformance.trait_lifetime_arguments.len());
-        for argument in &conformance.trait_lifetime_arguments {
-            let ordinal = conformance
-                .lifetime_parameters
-                .iter()
-                .position(|parameter| parameter == argument)
-                .ok_or_else(|| {
-                    Diagnostic::error(format!(
-                        "conformance `{}` target trait lifetime `'{}' does not name an in-scope conformance lifetime binder",
-                        conformance
-                            .alias
-                            .as_ref()
-                            .map_or("<unnamed-conformance>", |name| name.as_str()),
-                        argument.as_str(),
-                    ))
-                    .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-                })?;
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                Diagnostic::error(format!(
-                    "conformance `{}` target trait lifetime ordinal exceeds the compiler limit",
-                    conformance
-                        .alias
-                        .as_ref()
-                        .map_or("<unnamed-conformance>", |name| name.as_str()),
-                ))
-                .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-            })?;
-            ordinals.push(ordinal);
-        }
-        ordinals
-    };
+    let trait_lifetime_arguments = bind_trait_lifetimes(
+        &conformance.lifetime_parameters,
+        &conformance.trait_lifetime_arguments,
+    )
+    .map_err(|error| {
+        let name = conformance
+            .alias
+            .as_ref()
+            .map_or("<unnamed-conformance>", DiagnosticName::as_str);
+        let message = match error {
+            LifetimeOrdinalError::Unbound(argument) => format!(
+                "conformance `{name}` target trait lifetime `'{}' does not name an in-scope conformance lifetime binder",
+                argument.as_str(),
+            ),
+            LifetimeOrdinalError::Overflow(_) => format!(
+                "conformance `{name}` target trait lifetime ordinal exceeds the compiler limit"
+            ),
+        };
+        Diagnostic::error(message).with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
+    })?;
     let mut conformance = crate::source_state::trait_definition::Conformance {
         symbol: conformance.symbol,
         is_public: conformance.is_public,
@@ -91,30 +109,20 @@ pub(crate) fn lower_conformance(
         rows: conformance
             .rows
             .iter()
-            .map(|row| {
-                crate::source_state::trait_definition::ConformanceRow {
-            declaring_trait: row.declaring_trait,
-            declaring_trait_name: lower_name(&row.declaring_trait_name),
-            requirement: row.requirement,
-            requirement_name: lower_name(&row.requirement_name),
-            realization_machine: row.realization_machine,
-            realization_state: row.realization_state,
-            realization_name: lower_name(&row.realization_name),
-            source: match row.source {
-                crate::source_resolved::trait_definition::ConformanceRowSource::Inline => {
-                    crate::source_state::trait_definition::ConformanceRowSource::Inline
-                }
-                crate::source_resolved::trait_definition::ConformanceRowSource::Reference => {
-                    crate::source_state::trait_definition::ConformanceRowSource::Reference
-                }
-                crate::source_resolved::trait_definition::ConformanceRowSource::TraitDefault => {
-                    crate::source_state::trait_definition::ConformanceRowSource::TraitDefault
-                }
-                crate::source_resolved::trait_definition::ConformanceRowSource::Synthesized => {
-                    crate::source_state::trait_definition::ConformanceRowSource::Synthesized
-                }
-            },
-        }
+            .map(|row| ConformanceRow {
+                declaring_trait: row.declaring_trait,
+                declaring_trait_name: lower_name(&row.declaring_trait_name),
+                requirement: row.requirement,
+                requirement_name: lower_name(&row.requirement_name),
+                realization_machine: row.realization_machine,
+                realization_state: row.realization_state,
+                realization_name: lower_name(&row.realization_name),
+                source: match row.source {
+                    ResolvedRowSource::Inline => ConformanceRowSource::Inline,
+                    ResolvedRowSource::Reference => ConformanceRowSource::Reference,
+                    ResolvedRowSource::TraitDefault => ConformanceRowSource::TraitDefault,
+                    ResolvedRowSource::Synthesized => ConformanceRowSource::Synthesized,
+                },
             })
             .collect(),
         value_identity: Default::default(),

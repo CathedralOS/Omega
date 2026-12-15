@@ -3,6 +3,10 @@ use {native_driver_callback_thunks}/callback_thunks.omg as cb_thunks;
 use {native_driver_component_settlement}/component_settlement.omg as comp_settle;
 use {native_driver_psi_to_native_facade}/psi_to_native.omg as facade;
 use {backend_native_artifact}/native_artifact.omg as nat_art;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {psi_artifact_codec}/closed_module.omg;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 
 public trait PsiToNativeTests {
     machine run()
@@ -220,4 +224,55 @@ public machine test_psi_to_native_driver_preflight_pipeline()
         1u64
     );
     require_true(bad_custody.status == |ptn|::DRIVER_ERR_REPLAY_CUSTODY);
+}
+
+public data SavedPsiDriverTestBuffers {
+    workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+    image_output: [u8; 8192];
+}
+
+public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) crashes? Trap;
+
+public machine with_saved_psi_driver_bufs<const Test: SavedPsiDriverTestFn>()
+    crashes? Trap
+{
+    mutable bufs: SavedPsiDriverTestBuffers;
+    Test(@mutable bufs);
+}
+
+public trait PsiToNativeSavedPsiTests {
+    machine run(
+        bufs: @mutable SavedPsiDriverTestBuffers
+    )
+        crashes? Trap;
+}
+
+public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
+    bufs: @mutable SavedPsiDriverTestBuffers
+)
+    satisfies PsiToNativeSavedPsiTests::run
+    crashes? Trap
+{
+    let truncated: [u8; 4] = [80u8, 83u8, 73u8, 65u8];
+    let bad_profile: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi(
+        @truncated[..],
+        |closed_module|::default_load_limits(),
+        99u8,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_true(!bad_profile.admitted);
+    require_true(bad_profile.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
+    require_true(bad_profile.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
+
+    let bad_bytes: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi(
+        @truncated[..],
+        |closed_module|::default_load_limits(),
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_true(!bad_bytes.admitted);
+    require_true(bad_bytes.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
+    require_true(bad_bytes.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
 }

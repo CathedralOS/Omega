@@ -270,4 +270,56 @@ public machine test_validate_completion_custody_precedence()
         |cr|::REALIZATION_OTHER,
         true
     ) == |cr|::COMPLETION_CUSTODY_ERR_ARGUMENT_PATH);
+
+    // 6. Negative twins: unknown PathSegment.kind tags (0 and 99) fail closed
+    // in argument paths, entry paths, and content segment paths.
+    mutable bad_kind_arg: |cr|::StructuralArgumentRecord = make_argument(1u64);
+    bad_kind_arg.path_len = 1u64;
+    bad_kind_arg.path[0u64] = |cr|::PathSegment {
+        kind: 99u32,
+        identity_or_index: 1u64,
+        name_is_empty: false,
+        resolved_text_hash: 1u64
+    };
+    let bad_kind_args: [|cr|::StructuralArgumentRecord; 1] = [bad_kind_arg];
+    require_true(|cr|::validate_completion_custody(
+        @bad_kind_args[..],
+        @one_source[..],
+        @one_receipt[..],
+        |cr|::EXEC_ADMITTED_PROVIDER,
+        |cr|::BUILTIN_NONE,
+        |cr|::REALIZATION_OTHER,
+        true
+    ) == |cr|::COMPLETION_CUSTODY_ERR_ARGUMENT_PATH);
+
+    mutable bad_entry_source: |cr|::CompletionClaimSourceRecord = make_entry_source(1u64, 1u64, 1u64);
+    bad_entry_source.entry_path_len = 1u64;
+    bad_entry_source.entry_path[0u64] = |cr|::PathSegment {
+        kind: 0u32,
+        identity_or_index: 1u64,
+        name_is_empty: false,
+        resolved_text_hash: 1u64
+    };
+    require_true(!|cr|::claim_source_is_canonical(@bad_entry_source));
+
+    mutable bad_content_source: |cr|::CompletionClaimSourceRecord = make_entry_source(1u64, 1u64, 1u64);
+    bad_content_source.has_entry = false;
+    bad_content_source.has_content = true;
+    bad_content_source.content_claim = 1u64;
+    bad_content_source.content_version_is_entry = true;
+    bad_content_source.content_root = 1u64;
+    bad_content_source.content_segment_len = 1u64;
+    bad_content_source.content_segments[0u64] = |cr|::PathSegment {
+        kind: 99u32,
+        identity_or_index: 1u64,
+        name_is_empty: false,
+        resolved_text_hash: 1u64
+    };
+    bad_content_source.projection_len = 1u64;
+    bad_content_source.projections[0u64] = |cr|::ContentProjectionRecord {
+        sort_key: 1u64,
+        report_fingerprint: 7u64,
+        parameter_is_empty: false
+    };
+    require_true(!|cr|::claim_source_is_canonical(@bad_content_source));
 }

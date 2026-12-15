@@ -552,6 +552,69 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
 
     // The scheduler reaches earlier catalog rows and also references
     // prelude files. A second root shares the never type with the scheduler.
+    let local_source: @[u8] = "use build/dependency.omg;";
+    let local_path: [|ids|::Identifier; 2] = [name(4, 9), name(10, 20)];
+    let local: |ids|::Identifier = |ids|::Identifier { .. };
+    let original: [|ids|::Identifier; 2] = [name(12, 17), name(18, 28)];
+    mutable mixed: |authored|::EntryImports;
+    require_true(|authored|::request(local_source, 0, 1, local, @local_path[..], 0, @mutable mixed));
+    require_true(|authored|::request(source, 0, 1, root, @original[..], 1, @mutable mixed));
+    require_true(|authored|::request(local_source, 0, 1, local, @local_path[..], 2, @mutable mixed));
+    require_true(mixed.local_count == 1 && mixed.used == 20 && mixed.count == 3);
+    require_true(!|authored|::request(local_source, 0, 2, local, @local_path[..], 3, @mutable mixed));
+    // The new page has its own ordinal zero. A cycle back to the same path
+    // retains its edge without adding another source. Installed targets
+    // reached from either importer share the same catalog entry.
+    let again: [|ids|::Identifier; 2] = [child(4, 9), child(10, 20)];
+    let installed: [|ids|::Identifier; 2] = [child(12, 17), child(18, 28)];
+    require_true(|authored|::request(local_source, 25, 26, local, @again[..], 0, @mutable mixed));
+    require_true(|authored|::request(source, 25, 26, child(5, 10), @installed[..], 1, @mutable mixed));
+    require_true(mixed.local_count == 1 && mixed.count == 5);
+    mutable captured: [|custody|::SourceFile; 1];
+    captured[0] = files[25];
+    require_true(!|prelude|::install_locals(@captured[..], @mutable files[..], 0));
+    captured[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    let used: u64 = |prelude|::seed_prelude(@mutable files[..], @mutable pool[..], 0);
+    require_true(used > 0 && used == captured[0].path.start && |prelude|::install_locals(@captured[..], @mutable files[..], 0));
+    selection.flag_len = 26;
+    let assembled: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @mixed,
+        decision,
+        0,
+        @mutable files[..],
+        26,
+        @mutable pool[..],
+        prepared.byte_count,
+        @mutable selection
+    );
+    require_true(assembled.units.status == |prelude|::PRELUDE_OK && assembled.file_count == 27 && assembled.import_count == 39);
+    require_true(files[25].source_id.index == 25 && files[25].origin == |custody|::SOURCE_ORIGIN_USER && selection.flags[25] && selection.flags[26]);
+    require_true(assembled.imports[0].import_ordinal == 0 && assembled.imports[0].declaration_source_id == 25);
+    require_true(assembled.imports[1].import_ordinal == 1 && assembled.imports[1].declaration_source_id == 26);
+    require_true(assembled.imports[2].import_ordinal == 2 && assembled.imports[2].declaration_source_id == 25);
+    require_true(assembled.imports[37].importer_source_id == 25 && assembled.imports[37].import_ordinal == 0 && assembled.imports[37].declaration_source_id == 25);
+    require_true(assembled.imports[38].importer_source_id == 25 && assembled.imports[38].import_ordinal == 1 && assembled.imports[38].declaration_source_id == 26);
+
+    // This optional catalog key is larger than the file table.
+    // With only this import it must still land just after the prelude.
+    mutable wire: |authored|::EntryImports;
+    let path_wire: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 30), name(31, 35)];
+    require_true(|authored|::request("use {omega}/language/core/wire/wire.omg;", 0, 1, root, @path_wire[..], 0, @mutable wire));
+    require_true(installed_slot(wire.edges[0].target) > files.length);
+    selection.flag_len = 1;
+    let short_list: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @wire,
+        decision,
+        0,
+        @mutable files[..26],
+        1,
+        @mutable pool[..],
+        0,
+        @mutable selection
+    );
+    require_true(short_list.units.status == |prelude|::PRELUDE_OK && short_list.file_count == 26 && short_list.import_count == 35);
+    require_true(short_list.imports[0].declaration_source_id == 25 && files[25].path.len == 27 && files[25].source.len > 0);
+
     let scheduler: @[u8] = "use {omega}/language/core/concurrency/task_scheduler.omg;";
     let exit_service: @[u8] = "use {omega}/language/core/process/process_exit.omg;";
     mutable parts: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 37), name(38, 52)];
@@ -563,14 +626,94 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     mutable closure: |authored|::Selection;
     require_true(|authored|::select(@services, @mutable closure));
     require_true(closure.additional == 6 && closure.count == 51);
-    require_true(closure.edges[2].importer_slot == services.targets[0] && closure.edges[2].ordinal == 0);
-    require_true(closure.edges[3].target_slot == closure.edges[7].target_slot);
-    require_true(closure.edges[4].target_slot < |authored|::PRELUDE_COUNT);
+    match services.edges[0].target {
+        |authored|::Target::Installed { slot } ->
+            match closure.edges[2].importer {
+                |authored|::Importer::Installed { slot as owner } -> require_true(owner == slot && closure.edges[2].ordinal == 0),
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(installed_slot(closure.edges[3].target) == installed_slot(closure.edges[7].target));
+    require_true(installed_slot(closure.edges[4].target) < |authored|::PRELUDE_COUNT);
 
-    machine name(
+    machine child(
         start: u64,
         end: u64
     ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
     }
+
+    machine installed_slot(
+        target: |authored|::Target
+    ) -> u64
+        crashes? Trap
+    {
+        match target {
+            |authored|::Target::Installed { slot } -> slot,
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+}
+
+machine name(
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+}
+
+// The compiler and worker host request WaitWake directly. The system
+// package also imports wasm_primitives, which uses the same declaration.
+public machine test_compiler_and_system_share_the_wait_wake_source()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    let root: |ids|::Identifier = name(5, 10);
+    let wait_path: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 37), name(38, 47)];
+    let wasm_path: [|ids|::Identifier; 3] = [name(12, 20), name(21, 25), name(26, 41)];
+    mutable requests: |authored|::EntryImports;
+    require_true(|authored|::request("use {omega}/language/core/wasm_primitives.omg as wasm_prim;", 0, 1, root, @wasm_path[..], 6, @mutable requests));
+    mutable only_wasm: |authored|::Selection;
+    require_true(|authored|::select(@requests, @mutable only_wasm));
+    require_true(only_wasm.additional == 2);
+    require_true(|authored|::request("use {omega}/language/core/concurrency/wait_wake.omg as core_wait;", 0, 1, root, @wait_path[..], 7, @mutable requests));
+
+    mutable selection: |sources|::SourceSelection;
+    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT + 2];
+    mutable pool: [u8; 393216];
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.flag_len = 1;
+    selection.flags[0] = true;
+    let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @requests,
+        |vocabulary|::BuildPreludeDecision { inject: true, .. },
+        0,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        0,
+        @mutable selection
+    );
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == files.length);
+    let wasm: u64 = prepared.imports[0].declaration_source_id;
+    let wait: u64 = prepared.imports[1].declaration_source_id;
+    require_true(prepared.imports[0].import_ordinal == 6 && prepared.imports[1].import_ordinal == 7);
+    require_true(wasm != wait && wasm < files.length && wait < files.length);
+    // Published bindings are grouped by importer. The prelude's own
+    // imports come between the two root requests and the Wasm edge.
+    let last: u64 = prepared.import_count -| 1;
+    require_true(last == only_wasm.count && last >= 2);
+    require_true(last < prepared.imports.length && prepared.imports[last].importer_source_id == wasm && prepared.imports[last].import_ordinal == 0
+        && prepared.imports[last].declaration_source_id == wait);
+    require_true(wasm < files.length && files[wasm].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[wasm].source.len > 0);
+    require_true(wait < files.length && files[wait].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[wait].source.len > 0);
 }

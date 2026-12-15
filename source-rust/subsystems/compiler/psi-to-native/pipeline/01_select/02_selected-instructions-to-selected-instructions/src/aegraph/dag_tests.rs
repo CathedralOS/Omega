@@ -894,27 +894,40 @@ fn selected_input_range(input: u32, upper: i128) -> selected_instructions::Selec
     }
 }
 
+fn byte_extension_program(
+    target: NativeTarget,
+    copy_input: bool,
+    ranges: selected_instructions::SelectedValueRanges,
+) -> (
+    selected_instructions::SelectedProgram,
+    ValidatedTargetRegisterEnvironment,
+) {
+    use std::sync::Arc;
+
+    let (function, environment, _, _) = extend_byte_then_invert(target, copy_input);
+    let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+    plan.target = target;
+    plan.entry = function.machine;
+    plan.contracts = Arc::new(
+        selected_instructions::SelectedProgramContracts::default()
+            .with_selected_value_ranges(vec![(function.machine, Arc::new(ranges))]),
+    );
+    plan.functions = vec![function].into();
+    let program = selected_instructions::SelectedProgram {
+        work_schedule: plan.work_schedule,
+        plan: Arc::new(plan),
+        optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+    };
+    (program, environment)
+}
+
 #[test]
 fn baseline_graph_uses_selected_ranges_only_when_the_word_fits() {
     use selected_instructions::SelectedInstructionKind as Kind;
-    use std::sync::Arc;
 
     let target = NativeTarget::linux_x64();
     let normalize = |copy_input, ranges| {
-        let (function, environment, _, _) = extend_byte_then_invert(target, copy_input);
-        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
-        plan.target = target;
-        plan.entry = function.machine;
-        plan.contracts = Arc::new(
-            selected_instructions::SelectedProgramContracts::default()
-                .with_selected_value_ranges(vec![(function.machine, Arc::new(ranges))]),
-        );
-        plan.functions = vec![function].into();
-        let mut program = selected_instructions::SelectedProgram {
-            work_schedule: plan.work_schedule,
-            plan: Arc::new(plan),
-            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
-        };
+        let (mut program, environment) = byte_extension_program(target, copy_input, ranges);
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut program,
             &environment,
@@ -975,4 +988,329 @@ fn selected_value_ranges_seed_aegraph_and_without_selected_drops_them() {
         "redundant ZeroExtendU8 must be elided using SelectedValueRanges: {:?}",
         function.blocks[0].instructions
     );
+}
+
+#[test]
+fn bounded_search_consumes_current_ranges_and_invalidates_rewritten_registers() {
+    use crate::selected_rewrites::structural_rewrites::checks;
+    use optimization_core::{Optimization, OptimizationSelections};
+    use selected_instructions::{SelectedInstructionKind as Kind, StagedOptimizedCustodyCore};
+
+    let selections =
+        OptimizationSelections::new([Optimization::SelectedBoundedExactExtraction]).unwrap();
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        for (input, upper, redundant) in [(0, 255, true), (0, 256, false), (1, 255, false)] {
+            let (program, environment) =
+                byte_extension_program(target, false, selected_input_range(input, upper));
+            let custody = StagedOptimizedCustodyCore {
+                psi: program.plan.psi,
+                target,
+                entry: program.plan.entry,
+                selection: optimization_core::OptimizationSelectionIdentity::from_bytes([3; 32]),
+                budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1)
+                    .unwrap(),
+                optimization_unit: program.optimization_unit,
+                work_schedule: program.work_schedule,
+                register_environment: environment.identity(),
+            };
+            let run = checks::run_structural_rewrites(&program, custody, &environment, &selections)
+                .unwrap()
+                .unwrap();
+            checks::validate_structural_rewrites(&run).unwrap();
+            let output = run.output();
+            let rewritten = output.function(output.entry).unwrap();
+            selected_instructions::verify_selected_function_invariants(rewritten).unwrap();
+            let kinds = rewritten.blocks[0]
+                .instructions
+                .iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>();
+            if redundant {
+                assert_eq!(kinds, [Kind::BitwiseNotI64]);
+                assert!(
+                    output
+                        .contracts
+                        .selected_value_ranges(output.entry)
+                        .is_none()
+                );
+            } else {
+                assert_eq!(kinds, [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
+            }
+        }
+    }
+}
+
+fn neighboring_extensions(
+    target: NativeTarget,
+) -> (
+    selected_instructions::SelectedProgram,
+    ValidatedTargetRegisterEnvironment,
+) {
+    use std::sync::Arc;
+
+    let (mut program, environment) =
+        byte_extension_program(target, false, selected_input_range(0, 255));
+    let plan = Arc::make_mut(&mut program.plan);
+    let first = plan.functions[0].clone();
+    let mut second = first.clone();
+    let other = semantic_vocabulary::MachineId::new(9).unwrap();
+    Arc::make_mut(&mut second.contracts).machine = other;
+    plan.contracts = Arc::new((*plan.contracts).clone().with_selected_value_ranges(vec![
+        (first.machine, Arc::new(selected_input_range(0, 255))),
+        (other, Arc::new(selected_input_range(0, 256))),
+    ]));
+    plan.entry = other;
+    plan.functions = vec![first, second].into();
+    (program, environment)
+}
+
+#[test]
+fn baseline_rebuild_keeps_ranges_only_for_unchanged_functions() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let (mut program, environment) = neighboring_extensions(target);
+        let original = std::sync::Arc::clone(&program.plan);
+        crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+            &mut program,
+            &environment,
+            &optimization_core::OptimizationSelections::default(),
+        )
+        .unwrap();
+        let rewritten = &program.plan.functions[0];
+        assert!(
+            matches!(&rewritten.blocks[0].instructions[..], [row] if row.kind == Kind::BitwiseNotI64)
+        );
+        assert!(
+            program
+                .plan
+                .contracts
+                .selected_value_ranges(rewritten.machine)
+                .is_none()
+        );
+        assert_eq!(
+            program.plan.function(original.entry),
+            original.function(original.entry)
+        );
+        assert_eq!(
+            program.plan.contracts.selected_value_ranges(original.entry),
+            Some(&selected_input_range(0, 256))
+        );
+    }
+}
+
+#[test]
+fn removing_a_body_preserves_shifted_ranges_without_restoring_obsolete_facts() {
+    let (program, _) = neighboring_extensions(NativeTarget::linux_x64());
+    let first = program.plan.functions[0].clone();
+    let second = program.plan.functions[1].clone();
+    let shortened = crate::rewritten_plan(&program.plan, vec![second.clone()]);
+    assert_eq!(
+        shortened.contracts.selected_value_ranges(second.machine),
+        Some(&selected_input_range(0, 256))
+    );
+    assert!(
+        shortened
+            .contracts
+            .selected_value_ranges(first.machine)
+            .is_none()
+    );
+    let restored = crate::rewritten_plan(&shortened, vec![first, second]);
+    assert_eq!(restored.contracts, shortened.contracts);
+}
+
+#[test]
+fn packed_promotion_tracks_entry_words_across_dead_register_compaction() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+    use std::sync::Arc;
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        for (register, upper, redundant) in [(1, 255, true), (1, 256, false), (0, 255, false)] {
+            let (mut program, environment) =
+                byte_extension_program(target, true, selected_input_range(register, upper));
+            let plan = Arc::make_mut(&mut program.plan);
+            let function = &mut plan.functions[0];
+            // Both extensions read entry word 1. The unused byte in 0 is
+            // always bounded by 255. Pruning it gives its ID to the input.
+            function.virtual_registers.swap(0, 1);
+            function.virtual_registers[0].id = VirtualRegisterId(0);
+            function.virtual_registers[1].id = VirtualRegisterId(1);
+            let rows = &mut function.blocks[0].instructions;
+            let mut dead = rows[1].clone();
+            dead.id = rows[0].id;
+            dead.operands[1].virtual_register = VirtualRegisterId(0);
+            rows[0] = dead;
+            selected_instructions::verify_selected_function_invariants(function).unwrap();
+            crate::selected_rewrites::vector_promotion::promote_and_simplify_with_contracts(
+                std::slice::from_mut(function),
+                &environment,
+                Some(&plan.contracts),
+            )
+            .unwrap();
+            selected_instructions::verify_selected_function_invariants(function).unwrap();
+            assert!(matches!(
+                function.virtual_registers[0].origin,
+                selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
+            ));
+            let kinds = function.blocks[0]
+                .instructions
+                .iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>();
+            if redundant {
+                assert_eq!(kinds, [Kind::BitwiseNotI64]);
+            } else {
+                assert_eq!(kinds, [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
+            }
+        }
+    }
+}
+
+#[test]
+fn entry_remap_rejects_a_different_source_and_drops_block_refinements() {
+    use selected_instructions::{SelectedBlockId, VirtualRegisterOrigin};
+    use std::sync::Arc;
+
+    let (mut function, _, _, _) = extend_byte_then_invert(NativeTarget::linux_x64(), false);
+    let original = Arc::clone(&function.contracts);
+    let mut selected = selected_input_range(0, 256);
+    selected.block_offsets = Arc::from([0, 1]);
+    selected.block_entries = selected_input_range(0, 255).register_ranges;
+    let entry = EntryRanges::with_selected(&selected);
+    let remapped = entry.remap_parameters(&original, &function).unwrap();
+    assert_eq!(
+        remapped.range_at_block(VirtualRegisterId(0), SelectedBlockId(0)),
+        selected.register_range(VirtualRegisterId(0))
+    );
+
+    function.virtual_registers[0].origin = VirtualRegisterOrigin::EntryParameter {
+        parameter_index: 0,
+        source_value: semantic_vocabulary::ValueId::new(900).unwrap(),
+    };
+    assert!(entry.remap_parameters(&original, &function).is_none());
+}
+
+#[test]
+fn graph_uses_the_guard_only_in_its_own_successor() {
+    use crate::selected_rewrites::structural_rewrites::instruction_from_row;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedInstructionKind as Kind,
+        SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let (mut function, environment, keys, class) =
+            tests::build_single_block_fn(target, 1, 4, vec![], VirtualRegisterId(2));
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let instruction = |index, kind, key, operands: &[VirtualRegisterId]| {
+            instruction_from_row(
+                SelectedInstructionId(index),
+                kind,
+                operands,
+                SelectedInstructionProvenance::default(),
+                environment.constraint(key).unwrap(),
+            )
+            .unwrap()
+        };
+        let edge = |number: u32| EdgeId::new(u64::from(number)).unwrap();
+        let source = |index: u32| BlockId::new(u64::from(index) + 1).unwrap();
+        let successor = |index| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(edge(index)),
+            block: SelectedBlockId(index),
+            source_target: source(index),
+            bindings: vec![],
+            structural_bindings: vec![],
+            structural_case: None,
+            work: vec![],
+        };
+        let guard = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(source(0)),
+            instructions: vec![instruction(
+                0,
+                Kind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(256),
+                },
+                keys.compare_i64_immediate,
+                &[VirtualRegisterId(0)],
+            )],
+            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                instruction: instruction(
+                    1,
+                    Kind::ConditionalBranchU64LessThan,
+                    keys.conditional_branch,
+                    &[],
+                ),
+                when_less: successor(1),
+                when_not_less: successor(2),
+            },
+        };
+        let mut arm = |index: u32| {
+            let start = 2 + (index - 1) * 3;
+            let first = 1 + (index - 1) * 2;
+            let mut instructions = Vec::new();
+            for (offset, node) in [
+                (0, ENode::Zext(EClassId(0), 8)),
+                (1, ENode::Not(EClassId(first))),
+            ] {
+                let destination = VirtualRegisterId(first + offset);
+                let id = SelectedInstructionId(start + offset);
+                function.virtual_registers[destination.0 as usize].origin =
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: id,
+                        operand: 0,
+                    };
+                instructions.push(
+                    rows.build_instruction(
+                        node,
+                        destination,
+                        id,
+                        SelectedInstructionProvenance::default(),
+                        |child| Some(VirtualRegisterId(child.0)),
+                    )
+                    .unwrap(),
+                );
+            }
+            SelectedBlock {
+                id: SelectedBlockId(index),
+                origin: SelectedBlockOrigin::Source(source(index)),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: instruction(
+                        start + 2,
+                        Kind::ReturnScalar,
+                        keys.return_i64,
+                        &[VirtualRegisterId(first + 1)],
+                    ),
+                    psi_return_edge: edge(index + 2),
+                },
+            }
+        };
+        function.blocks = vec![guard, arm(1), arm(2)].into();
+        function.provenance.edges = (1..=4).map(edge).collect();
+        let mut ranges = selected_input_range(0, 256);
+        ranges.block_offsets = [0, 0, 1, 1].into();
+        ranges.block_entries = selected_input_range(0, 255).register_ranges;
+        selected_instructions::verify_selected_function_invariants(&function).unwrap();
+        selected_instructions::verify_selected_function_value_ranges(&function, &ranges).unwrap();
+        optimize_function_aegraph(
+            &mut function,
+            &environment,
+            &keys,
+            class,
+            Some(EntryRanges::with_selected(&ranges)),
+        );
+        selected_instructions::verify_selected_function_invariants(&function).unwrap();
+        let kinds = |index: usize| {
+            function.blocks[index]
+                .instructions
+                .iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(1), [Kind::BitwiseNotI64]);
+        assert_eq!(kinds(2), [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
+    }
 }

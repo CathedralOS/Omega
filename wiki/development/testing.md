@@ -118,6 +118,27 @@ Expectations validate before building the compiler. `--target <host>` defaults
 to and must match the current host, and each sample must bind that target. Dirty
 working trees fail so only committed sources qualify.
 
+Before sample execution, qualification compares the two Build optimization
+catalogs and runs the Rust optimizer verifier tests with `dag-bytes`.
+The `optimizer-tests` receipt covers the `aegraph::byte_` suite, including
+deliberately incomplete cases. The `optimizer-minima` receipt covers a
+second run of the positive dot product trace and scalar generator with
+`OMEGA_DAG_REQUIRE_EXACT=1`, `OMEGA_DAG_REQUIRE_MINIMA=1`,
+`OMEGA_DAG_REQUIRE_CALLS=1` and `OMEGA_DAG_REQUIRE_LINEAGE=1`. Qualification
+clears inherited `OMEGA_DAG_*` options and sets the generator to 64 cases
+per architecture. Each run retains its command, logs and passing test names.
+A failed command, ignored test, missing required case or incomplete
+positive population fails qualification.
+
+The dot product fixture supplies 93 region visits per architecture and
+eight exact arithmetic obligations in total. The second run checks the
+proposal and region minima on x86-64 and Arm64 for both populations.
+The paired Linux captures include indexed proof lineage for all 186
+regions. Each has 32 function visits and 37 retained invocation records.
+Three targets per architecture are opaque external boundaries. These checks
+exercise the verifier on fixed inputs. They do not certify each requested
+sample's optimizations or establish parity with the Omega compiler.
+
 ```sh
 mbx xtask qualify \
   --samples samples/cli/facts/core/length/local \

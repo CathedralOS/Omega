@@ -373,6 +373,14 @@ public machine validate_git_revision_and_pin_policy(
     }
 }
 
+// Filesystem entry names are single path components, independent of the
+// fixed-size identifiers used for private cache children.
+public machine is_snapshot_entry_name(
+    name: @[u8]
+) -> bool {
+    is_canonical_snapshot_entry_path(name) && find_byte_from_loop(name, 0u64, 47u8) == name.length
+}
+
 public machine is_canonical_snapshot_entry_path(
     relative_path: @[u8]
 ) -> bool {

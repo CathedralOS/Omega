@@ -46,6 +46,39 @@ data ZeroFrame [copy] {
     end_field: u64;
 }
 
+machine find_zero_type_unique_step(
+    types: @[ZeroInitTypeRow],
+    idx: u64,
+    len: u64,
+    target: u32,
+    found_count: u64,
+    first_idx: u64
+) -> u64
+    requires idx <= len
+    requires len <= types.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> {
+            transition found_count == 1u64 {
+                true -> first_idx,
+                false -> types.length
+            }
+        },
+        false -> {
+            transition types[idx].type_id == target {
+                false -> find_zero_type_unique_step(types, idx + 1u64, len, target, found_count, first_idx),
+                true -> {
+                    transition found_count == 0u64 {
+                        true -> find_zero_type_unique_step(types, idx + 1u64, len, target, 1u64, idx),
+                        false -> types.length
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_zero_type_step(
     types: @[ZeroInitTypeRow],
     idx: u64,
@@ -54,16 +87,10 @@ machine find_zero_type_step(
 ) -> u64
     requires idx <= len
     requires len <= types.length
-    terminates by len - idx
 {
-    transition idx == len {
+    transition target == 0u32 {
         true -> types.length,
-        false -> {
-            transition types[idx].type_id == target {
-                true -> idx,
-                false -> find_zero_type_step(types, idx + 1u64, len, target)
-            }
-        }
+        false -> find_zero_type_unique_step(types, idx, len, target, 0u64, types.length)
     }
 }
 
@@ -95,24 +122,17 @@ machine classify_zero_leaf(
     transition !row.is_plain_unrestricted {
         true -> ZERO_ERR_RESTRICTED,
         false -> {
-            transition row.shape == RC_SHAPE_SCALAR_ZEROABLE {
-                true -> ZERO_OK,
-                false -> {
-                    transition row.shape == RC_SHAPE_SCALAR_CALLABLE {
-                        true -> ZERO_ERR_SCALAR,
-                        false -> {
-                            transition row.shape == RC_SHAPE_OTHER {
-                                true -> ZERO_ERR_UNSUPPORTED_SHAPE,
-                                false -> {
-                                    transition row.shape == RC_SHAPE_SUM && !row.first_case_present {
-                                        true -> ZERO_ERR_EMPTY_SUM,
-                                        false -> 255u8
-                                    }
-                                }
-                            }
-                        }
+            transition {
+                row.shape == RC_SHAPE_SCALAR_ZEROABLE -> ZERO_OK,
+                row.shape == RC_SHAPE_SCALAR_CALLABLE -> ZERO_ERR_SCALAR,
+                row.shape == RC_SHAPE_FIXED_ARRAY || row.shape == RC_SHAPE_RECORD -> 255u8,
+                row.shape == RC_SHAPE_SUM -> {
+                    transition row.first_case_present {
+                        true -> 255u8,
+                        false -> ZERO_ERR_EMPTY_SUM
                     }
-                }
+                },
+                _ -> ZERO_ERR_UNSUPPORTED_SHAPE
             }
         }
     }
@@ -181,7 +201,15 @@ machine count_zero_work_step(
                 true -> 1u64,
                 false -> row.fields_len
             };
-            count_zero_work_step(types, idx + 1u64, types_len, acc +% step_work)
+            let next_acc: u64 = match acc > 1000000u64 {
+                true -> 1000001u64,
+                false ->
+                    match step_work > 1000000u64 - acc {
+                        true -> 1000001u64,
+                        false -> acc + step_work
+                    }
+            };
+            count_zero_work_step(types, idx + 1u64, types_len, next_acc)
         }
     }
 }
@@ -281,8 +309,7 @@ machine zero_dfs_step(
                                 true -> {
                                     clear[top.type_idx] = true;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             zero_dfs_step(types, types_len, fields, clear, frames, top_idx, rem_unvisited, rem_work)
                         },

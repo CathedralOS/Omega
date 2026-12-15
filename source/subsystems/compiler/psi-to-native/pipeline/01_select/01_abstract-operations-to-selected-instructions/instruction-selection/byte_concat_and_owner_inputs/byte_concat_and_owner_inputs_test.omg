@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -93,6 +92,28 @@ public machine test_byte_concat_owner_type_and_capacity()
     assert_true(!cap_alias.valid);
     let cap_ovf: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(false, true, false, true, true, 4294967290u64, 10u64, left_ok, right_ok);
     assert_true(!cap_ovf.valid);
+
+    // Unknown access tag on whole operand fails closed.
+    let left_unknown_access: |bc|::ConcatOperandSpec = |bc|::ConcatOperandSpec {
+        kind: |bc|::OPERAND_WHOLE,
+        source_place: 1u64,
+        access: 99u64,
+        readable: true,
+        is_byte_sequence: true,
+        field_offset_valid: false
+    };
+    let cap_unknown: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(
+        false,
+        true,
+        false,
+        true,
+        true,
+        256u64,
+        10u64,
+        left_unknown_access,
+        right_ok
+    );
+    assert_true(!cap_unknown.valid);
 }
 
 public machine test_byte_owner_view_header_and_sources()

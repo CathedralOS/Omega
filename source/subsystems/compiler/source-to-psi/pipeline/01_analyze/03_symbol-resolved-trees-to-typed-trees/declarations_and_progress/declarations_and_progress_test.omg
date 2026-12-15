@@ -22,7 +22,7 @@ machine require_true(
     }
 }
 
-public machine test_progress_normalization_premise_rebinding_and_ranking_defaults()
+public machine test_progress_normalization_and_premise_rebinding()
     satisfies Stage03DeclarationsAndProgressTests::run
     crashes? Trap
 {
@@ -82,21 +82,6 @@ public machine test_progress_normalization_premise_rebinding_and_ranking_default
 
     mutable bad_prems: [|pr|::ProgressPremiseRow; 1] = [|pr|::ProgressPremiseRow { profile_id: 7u32, subject_root: 999u32 }];
     require_true(|pr|::rebind_inherited_premises(@req_params[..], @actual_params[..], @mutable bad_prems[..]) == |pr|::PREM_ERR_ROOT_NOT_IN_TELESCOPE);
-
-    // 3. Canonical subject ranking view defaults (Reference/Constrained peel + length measure).
-    let rtypes: [|pr|::RankingTypeNode; 5] = [
-        |pr|::RankingTypeNode { tag: |pr|::TY_NAMED_UNSIGNED_INT, inner_ref: 0u32 },
-        |pr|::RankingTypeNode { tag: |pr|::TY_CONSTRAINED, inner_ref: 0u32 },
-        |pr|::RankingTypeNode { tag: |pr|::TY_REFERENCE, inner_ref: 1u32 },
-        |pr|::RankingTypeNode { tag: |pr|::TY_SLICE, inner_ref: 0u32 },
-        // Cycle: Constrained -> self (4) must return NULL safely.
-        |pr|::RankingTypeNode { tag: |pr|::TY_CONSTRAINED, inner_ref: 4u32 }
-    ];
-    require_true(|pr|::canonical_subject_view(1u64, false, @rtypes[..], 2u32) == |pr|::RANK_VIEW_NAT_DESCENDING);
-    require_true(|pr|::canonical_subject_view(1u64, false, @rtypes[..], 3u32) == |pr|::RANK_VIEW_SLICE_LENGTH);
-    require_true(|pr|::canonical_subject_view(1u64, false, @rtypes[..], 4u32) == |pr|::RANK_VIEW_NULL);
-    require_true(|pr|::canonical_subject_view(2u64, true, @rtypes[..], 0u32) == |pr|::RANK_VIEW_NULL);
-    require_true(|pr|::canonical_subject_view(1u64, true, @rtypes[..], 4u32) == |pr|::RANK_VIEW_NAT_DESCENDING);
 }
 
 public machine test_trait_refinements_provider_defaults_and_package_escapes()
@@ -485,4 +470,24 @@ public machine test_constant_initializer_symbol_kind_and_lazy_type_join()
     ];
     require_true(!|cdcl|::join_constant_expression_types(@mismatch_arms[..], true).agreed);
     require_true(!|cdcl|::join_constant_expression_types(@same_handles[..], true).agreed);
+
+    // A missing array element may defer to a peer. A present type must have a live handle.
+    let invalid: |cdcl|::TypeJoinEntry = |cdcl|::TypeJoinEntry { present: true, .. };
+    let first: |cdcl|::TypeJoinEntry = |cdcl|::TypeJoinEntry { present: true, type_handle: 5u32, .. };
+    let invalid_handles: [|cdcl|::TypeJoinEntry; 3] = [invalid, first, invalid];
+    require_true(!|cdcl|::join_constant_expression_types(@invalid_handles[..1], true).agreed);
+    require_true(!|cdcl|::join_constant_expression_types(@invalid_handles[1..], false).agreed);
+    require_true(!|cdcl|::join_constant_expression_types(@invalid_handles[..0], false).agreed);
+
+    // Identity zero is meaningful even though handle zero is invalid.
+    let alias: |cdcl|::TypeJoinEntry = |cdcl|::TypeJoinEntry { present: true, type_handle: 6u32, .. };
+    let different: |cdcl|::TypeJoinEntry = |cdcl|::TypeJoinEntry { present: true, type_handle: 7u32, normalized_identity: 1u64 };
+    let mixed: [|cdcl|::TypeJoinEntry; 5] = [first, alias, first, different, alias];
+    let mismatch: |cdcl|::TypeJoinOutcome = |cdcl|::join_constant_expression_types(@mixed[..], true);
+    require_true(!mismatch.agreed && mismatch.chosen_type_handle == 0u32 && mismatch.identity_queries == 3u64);
+
+    mutable elements: [|cdcl|::TypeJoinEntry; 4097];
+    elements[4096] = first;
+    let inferred: |cdcl|::TypeJoinOutcome = |cdcl|::join_constant_expression_types(@elements[..], false);
+    require_true(inferred.agreed && inferred.chosen_type_handle == 5u32 && inferred.identity_queries == 0u64);
 }

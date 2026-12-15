@@ -11,6 +11,7 @@ use module_codec.omg as mc;
 
 public const SHADOW_STACK_ALIGN: u64 = 16u64;
 
+public const WASM_MEM_OP_NONE: u8 = 0u8;
 public const WASM_MEM_OP_I32_LOAD: u8 = 0x28u8;
 public const WASM_MEM_OP_I64_LOAD: u8 = 0x29u8;
 public const WASM_MEM_OP_F32_LOAD: u8 = 0x2Au8;
@@ -228,9 +229,13 @@ public machine scalar_to_val_type(
                 _ ->
                     match scalar_kind == |mlay|::SCALAR_KIND_INT {
                         true ->
-                            match bit_width <= 32u16 {
-                                true -> |am|::VALTYPE_I32,
-                                _ -> |am|::VALTYPE_I64
+                            match bit_width == 0u16 || bit_width > 64u16 {
+                                true -> WASM_MEM_OP_NONE,
+                                _ ->
+                                    match bit_width <= 32u16 {
+                                        true -> |am|::VALTYPE_I32,
+                                        _ -> |am|::VALTYPE_I64
+                                    }
                             },
                         _ ->
                             match scalar_kind == |mlay|::SCALAR_KIND_F32 {
@@ -238,7 +243,11 @@ public machine scalar_to_val_type(
                                 _ ->
                                     match scalar_kind == |mlay|::SCALAR_KIND_F64 {
                                         true -> |mc|::VALTYPE_F64,
-                                        _ -> |am|::VALTYPE_I32
+                                        _ ->
+                                            match scalar_kind == |mlay|::SCALAR_KIND_CALLABLE {
+                                                true -> |am|::VALTYPE_I32,
+                                                _ -> WASM_MEM_OP_NONE
+                                            }
                                     }
                             }
                     }
@@ -279,23 +288,27 @@ public machine scalar_load_opcode(
                 _ ->
                     match scalar_kind == |mlay|::SCALAR_KIND_INT {
                         true ->
-                            match bit_width == 8u16 {
-                                true ->
-                                    match is_signed {
-                                        true -> WASM_MEM_OP_I32_LOAD8_S,
-                                        _ -> WASM_MEM_OP_I32_LOAD8_U
-                                    },
+                            match bit_width == 0u16 || bit_width > 64u16 {
+                                true -> WASM_MEM_OP_NONE,
                                 _ ->
-                                    match bit_width == 16u16 {
+                                    match bit_width == 8u16 {
                                         true ->
                                             match is_signed {
-                                                true -> WASM_MEM_OP_I32_LOAD16_S,
-                                                _ -> WASM_MEM_OP_I32_LOAD16_U
+                                                true -> WASM_MEM_OP_I32_LOAD8_S,
+                                                _ -> WASM_MEM_OP_I32_LOAD8_U
                                             },
                                         _ ->
-                                            match bit_width <= 32u16 {
-                                                true -> WASM_MEM_OP_I32_LOAD,
-                                                _ -> WASM_MEM_OP_I64_LOAD
+                                            match bit_width == 16u16 {
+                                                true ->
+                                                    match is_signed {
+                                                        true -> WASM_MEM_OP_I32_LOAD16_S,
+                                                        _ -> WASM_MEM_OP_I32_LOAD16_U
+                                                    },
+                                                _ ->
+                                                    match bit_width <= 32u16 {
+                                                        true -> WASM_MEM_OP_I32_LOAD,
+                                                        _ -> WASM_MEM_OP_I64_LOAD
+                                                    }
                                             }
                                     }
                             },
@@ -305,7 +318,11 @@ public machine scalar_load_opcode(
                                 _ ->
                                     match scalar_kind == |mlay|::SCALAR_KIND_F64 {
                                         true -> WASM_MEM_OP_F64_LOAD,
-                                        _ -> WASM_MEM_OP_I32_LOAD
+                                        _ ->
+                                            match scalar_kind == |mlay|::SCALAR_KIND_CALLABLE {
+                                                true -> WASM_MEM_OP_I32_LOAD,
+                                                _ -> WASM_MEM_OP_NONE
+                                            }
                                     }
                             }
                     }
@@ -330,15 +347,19 @@ public machine scalar_store_opcode(
                 _ ->
                     match scalar_kind == |mlay|::SCALAR_KIND_INT {
                         true ->
-                            match bit_width == 8u16 {
-                                true -> WASM_MEM_OP_I32_STORE8,
+                            match bit_width == 0u16 || bit_width > 64u16 {
+                                true -> WASM_MEM_OP_NONE,
                                 _ ->
-                                    match bit_width == 16u16 {
-                                        true -> WASM_MEM_OP_I32_STORE16,
+                                    match bit_width == 8u16 {
+                                        true -> WASM_MEM_OP_I32_STORE8,
                                         _ ->
-                                            match bit_width <= 32u16 {
-                                                true -> WASM_MEM_OP_I32_STORE,
-                                                _ -> WASM_MEM_OP_I64_STORE
+                                            match bit_width == 16u16 {
+                                                true -> WASM_MEM_OP_I32_STORE16,
+                                                _ ->
+                                                    match bit_width <= 32u16 {
+                                                        true -> WASM_MEM_OP_I32_STORE,
+                                                        _ -> WASM_MEM_OP_I64_STORE
+                                                    }
                                             }
                                     }
                             },
@@ -348,7 +369,11 @@ public machine scalar_store_opcode(
                                 _ ->
                                     match scalar_kind == |mlay|::SCALAR_KIND_F64 {
                                         true -> WASM_MEM_OP_F64_STORE,
-                                        _ -> WASM_MEM_OP_I32_STORE
+                                        _ ->
+                                            match scalar_kind == |mlay|::SCALAR_KIND_CALLABLE {
+                                                true -> WASM_MEM_OP_I32_STORE,
+                                                _ -> WASM_MEM_OP_NONE
+                                            }
                                     }
                             }
                     }
@@ -360,42 +385,32 @@ public machine sum_tag_load_opcode(
     tag_size: u64,
     tag_signed: bool
 ) -> u8 {
-    match tag_size == 1u64 {
-        true ->
+    match tag_size {
+        1u64 ->
             match tag_signed {
                 true -> WASM_MEM_OP_I32_LOAD8_S,
                 _ -> WASM_MEM_OP_I32_LOAD8_U
             },
-        _ ->
-            match tag_size == 2u64 {
-                true ->
-                    match tag_signed {
-                        true -> WASM_MEM_OP_I32_LOAD16_S,
-                        _ -> WASM_MEM_OP_I32_LOAD16_U
-                    },
-                _ ->
-                    match tag_size == 8u64 {
-                        true -> WASM_MEM_OP_I64_LOAD,
-                        _ -> WASM_MEM_OP_I32_LOAD
-                    }
-            }
+        2u64 ->
+            match tag_signed {
+                true -> WASM_MEM_OP_I32_LOAD16_S,
+                _ -> WASM_MEM_OP_I32_LOAD16_U
+            },
+        4u64 -> WASM_MEM_OP_I32_LOAD,
+        8u64 -> WASM_MEM_OP_I64_LOAD,
+        _ -> WASM_MEM_OP_NONE
     }
 }
 
 public machine sum_tag_store_opcode(
     tag_size: u64
 ) -> u8 {
-    match tag_size == 1u64 {
-        true -> WASM_MEM_OP_I32_STORE8,
-        _ ->
-            match tag_size == 2u64 {
-                true -> WASM_MEM_OP_I32_STORE16,
-                _ ->
-                    match tag_size == 8u64 {
-                        true -> WASM_MEM_OP_I64_STORE,
-                        _ -> WASM_MEM_OP_I32_STORE
-                    }
-            }
+    match tag_size {
+        1u64 -> WASM_MEM_OP_I32_STORE8,
+        2u64 -> WASM_MEM_OP_I32_STORE16,
+        4u64 -> WASM_MEM_OP_I32_STORE,
+        8u64 -> WASM_MEM_OP_I64_STORE,
+        _ -> WASM_MEM_OP_NONE
     }
 }
 
@@ -420,30 +435,34 @@ public machine emit_shadow_stack_prologue(
     match frame_size == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
-            match (out_ops.length >= 11u64) && (start_cursor <= out_ops.length - 11u64) {
-                false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
-                _ -> {
-                    let sub_op: |am|::WasmOp = match is_memory64 {
-                        true -> |am|::wasm_op_simple(|am|::OP_I64_SUB),
-                        _ -> |am|::wasm_op_simple(OP_I32_SUB_TAG)
-                    };
-                    let ltu_op: |am|::WasmOp = match is_memory64 {
-                        true -> |am|::wasm_op_simple(OP_I64_LT_U_TAG),
-                        _ -> |am|::wasm_op_simple(|am|::OP_I32_LT_U)
-                    };
-                    out_ops[start_cursor] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER);
-                    out_ops[start_cursor + 1u64] = addr_const_op(frame_size, is_memory64);
-                    out_ops[start_cursor + 2u64] = sub_op;
-                    out_ops[start_cursor + 3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, frame_ptr_local);
-                    out_ops[start_cursor + 4u64] = addr_const_op(stack_limit, is_memory64);
-                    out_ops[start_cursor + 5u64] = ltu_op;
-                    out_ops[start_cursor + 6u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
-                    out_ops[start_cursor + 7u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
-                    out_ops[start_cursor + 8u64] = |am|::wasm_op_simple(|am|::OP_END);
-                    out_ops[start_cursor + 9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, frame_ptr_local);
-                    out_ops[start_cursor + 10u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER);
-                    |am|::EmitStreamResult { ok: true, count: start_cursor + 11u64 }
-                }
+            match !is_memory64 && (frame_size > 0xFFFFFFFFu64 || stack_limit > 0xFFFFFFFFu64) {
+                true -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                _ ->
+                    match (out_ops.length >= 11u64) && (start_cursor <= out_ops.length - 11u64) {
+                        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                        _ -> {
+                            let sub_op: |am|::WasmOp = match is_memory64 {
+                                true -> |am|::wasm_op_simple(|am|::OP_I64_SUB),
+                                _ -> |am|::wasm_op_simple(OP_I32_SUB_TAG)
+                            };
+                            let ltu_op: |am|::WasmOp = match is_memory64 {
+                                true -> |am|::wasm_op_simple(OP_I64_LT_U_TAG),
+                                _ -> |am|::wasm_op_simple(|am|::OP_I32_LT_U)
+                            };
+                            out_ops[start_cursor] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER);
+                            out_ops[start_cursor + 1u64] = addr_const_op(frame_size, is_memory64);
+                            out_ops[start_cursor + 2u64] = sub_op;
+                            out_ops[start_cursor + 3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, frame_ptr_local);
+                            out_ops[start_cursor + 4u64] = addr_const_op(stack_limit, is_memory64);
+                            out_ops[start_cursor + 5u64] = ltu_op;
+                            out_ops[start_cursor + 6u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+                            out_ops[start_cursor + 7u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+                            out_ops[start_cursor + 8u64] = |am|::wasm_op_simple(|am|::OP_END);
+                            out_ops[start_cursor + 9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, frame_ptr_local);
+                            out_ops[start_cursor + 10u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER);
+                            |am|::EmitStreamResult { ok: true, count: start_cursor + 11u64 }
+                        }
+                    }
             }
     }
 }
@@ -457,19 +476,23 @@ public machine emit_shadow_stack_epilogue(
     match frame_size == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
-            match (out_ops.length >= 4u64) && (start_cursor <= out_ops.length - 4u64) {
-                false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
-                _ -> {
-                    let add_op: |am|::WasmOp = match is_memory64 {
-                        true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
-                        _ -> |am|::wasm_op_simple(OP_I32_ADD_TAG)
-                    };
-                    out_ops[start_cursor] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER);
-                    out_ops[start_cursor + 1u64] = addr_const_op(frame_size, is_memory64);
-                    out_ops[start_cursor + 2u64] = add_op;
-                    out_ops[start_cursor + 3u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER);
-                    |am|::EmitStreamResult { ok: true, count: start_cursor + 4u64 }
-                }
+            match !is_memory64 && (frame_size > 0xFFFFFFFFu64) {
+                true -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                _ ->
+                    match (out_ops.length >= 4u64) && (start_cursor <= out_ops.length - 4u64) {
+                        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                        _ -> {
+                            let add_op: |am|::WasmOp = match is_memory64 {
+                                true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
+                                _ -> |am|::wasm_op_simple(OP_I32_ADD_TAG)
+                            };
+                            out_ops[start_cursor] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER);
+                            out_ops[start_cursor + 1u64] = addr_const_op(frame_size, is_memory64);
+                            out_ops[start_cursor + 2u64] = add_op;
+                            out_ops[start_cursor + 3u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER);
+                            |am|::EmitStreamResult { ok: true, count: start_cursor + 4u64 }
+                        }
+                    }
             }
     }
 }
@@ -530,45 +553,49 @@ public machine emit_trap_if_out_of_range_i64(
     bits: u32,
     is_signed: bool
 ) -> |am|::EmitStreamResult {
-    match bits >= 64u32 {
-        true ->
-            match start_cursor < out_ops.length {
-                false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
-                _ -> {
-                    out_ops[start_cursor] = |am|::wasm_op_simple(OP_DROP_TAG);
-                    |am|::EmitStreamResult { ok: true, count: start_cursor + 1u64 }
-                }
-            },
+    match bits == 0u32 {
+        true -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ ->
-            match is_signed {
+            match bits >= 64u32 {
                 true ->
-                    match (out_ops.length >= 7u64) && (start_cursor <= out_ops.length - 7u64) {
+                    match start_cursor < out_ops.length {
                         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                         _ -> {
-                            let min_bits: u64 = signed_min_bits(bits);
-                            let span: u64 = unsigned_max_for_bits(bits);
-                            out_ops[start_cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, min_bits);
-                            out_ops[start_cursor + 1u64] = |am|::wasm_op_simple(|am|::OP_I64_SUB);
-                            out_ops[start_cursor + 2u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, span);
-                            out_ops[start_cursor + 3u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
-                            out_ops[start_cursor + 4u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
-                            out_ops[start_cursor + 5u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
-                            out_ops[start_cursor + 6u64] = |am|::wasm_op_simple(|am|::OP_END);
-                            |am|::EmitStreamResult { ok: true, count: start_cursor + 7u64 }
+                            out_ops[start_cursor] = |am|::wasm_op_simple(OP_DROP_TAG);
+                            |am|::EmitStreamResult { ok: true, count: start_cursor + 1u64 }
                         }
                     },
                 _ ->
-                    match (out_ops.length >= 5u64) && (start_cursor <= out_ops.length - 5u64) {
-                        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
-                        _ -> {
-                            let max_val: u64 = unsigned_max_for_bits(bits);
-                            out_ops[start_cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, max_val);
-                            out_ops[start_cursor + 1u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
-                            out_ops[start_cursor + 2u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
-                            out_ops[start_cursor + 3u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
-                            out_ops[start_cursor + 4u64] = |am|::wasm_op_simple(|am|::OP_END);
-                            |am|::EmitStreamResult { ok: true, count: start_cursor + 5u64 }
-                        }
+                    match is_signed {
+                        true ->
+                            match (out_ops.length >= 7u64) && (start_cursor <= out_ops.length - 7u64) {
+                                false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                                _ -> {
+                                    let min_bits: u64 = signed_min_bits(bits);
+                                    let span: u64 = unsigned_max_for_bits(bits);
+                                    out_ops[start_cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, min_bits);
+                                    out_ops[start_cursor + 1u64] = |am|::wasm_op_simple(|am|::OP_I64_SUB);
+                                    out_ops[start_cursor + 2u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, span);
+                                    out_ops[start_cursor + 3u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
+                                    out_ops[start_cursor + 4u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+                                    out_ops[start_cursor + 5u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+                                    out_ops[start_cursor + 6u64] = |am|::wasm_op_simple(|am|::OP_END);
+                                    |am|::EmitStreamResult { ok: true, count: start_cursor + 7u64 }
+                                }
+                            },
+                        _ ->
+                            match (out_ops.length >= 5u64) && (start_cursor <= out_ops.length - 5u64) {
+                                false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+                                _ -> {
+                                    let max_val: u64 = unsigned_max_for_bits(bits);
+                                    out_ops[start_cursor] = |am|::wasm_op_i64(|am|::OP_I64_CONST, max_val);
+                                    out_ops[start_cursor + 1u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
+                                    out_ops[start_cursor + 2u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+                                    out_ops[start_cursor + 3u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+                                    out_ops[start_cursor + 4u64] = |am|::wasm_op_simple(|am|::OP_END);
+                                    |am|::EmitStreamResult { ok: true, count: start_cursor + 5u64 }
+                                }
+                            }
                     }
             }
     }

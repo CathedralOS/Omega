@@ -199,7 +199,7 @@ machine lower_atomic_access(
     spec: AtomicEventSpec
 ) -> AtomicLoweringResult {
     let ord_ok: bool = event_ordering_is_legal(spec.kind, spec.ordering, spec.failure_ordering);
-    let access_ok: bool = !(event_observes_resident(spec.kind) && spec.root_access == ACCESS_WRITE_ONLY_BORROW);
+    let access_ok: bool = spec.root_access <= ACCESS_WRITE_ONLY_BORROW && !(event_observes_resident(spec.kind) && spec.root_access == ACCESS_WRITE_ONLY_BORROW);
     match ord_ok && access_ok {
         false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
         _ -> {

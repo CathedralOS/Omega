@@ -78,6 +78,10 @@ public machine test_float_spelling_equivalence_negation_and_nan_payload(
     let authored: |fs|::FloatSpelling = |fs|::float_spelling_source_backed(h_left, 7u32, 0u32, 7u32);
     let shifted: |fs|::FloatSpelling = |fs|::float_spelling_source_backed(h_right, 8u32, 2u32, 9u32);
 
+    require_true(|fs|::landing(@shifted, @bufs.right_owner, @bufs.right_slab[..]) in |fs|::FloatLanding::F32);
+    require_true(|fs|::landing(@shifted, @bufs.right_owner, @bufs.right_slab[..8]) in |fs|::FloatLanding::Invalid);
+    require_true(|fs|::landing(@shifted, @bufs.left_owner, @bufs.left_slab[..]) in |fs|::FloatLanding::Invalid);
+
     // Cross-owner exact spelling matches; same-owner fast path matches.
     require_true(|fs|::float_spelling_same_syntax(@authored, @shifted, false, @bufs.left_owner, @bufs.left_slab, @bufs.right_owner, @bufs.right_slab));
     require_true(|fs|::float_spelling_same_syntax(@authored, @authored, true, @bufs.left_owner, @bufs.left_slab, @bufs.left_owner, @bufs.left_slab));
@@ -97,12 +101,20 @@ public machine test_float_spelling_equivalence_negation_and_nan_payload(
     let mat_nan: |fs|::FloatSpelling = |fs|::float_spelling_materialized(|fs|::FLOAT_FMT_F32, 2139099700u64, @same_text, 7u64, 0u32, 0u32, 0u32);
     require_true(!|fs|::float_spelling_same_syntax(@authored, @mat_nan, true, @bufs.left_owner, @bufs.left_slab, @bufs.left_owner, @bufs.left_slab));
 
+    let wide: |fs|::FloatSpelling = |fs|::float_spelling_materialized(|fs|::FLOAT_FMT_F64, 0, @same_text, 7, 0, 0, 0);
+    require_true(|fs|::landing(@wide, @bufs.left_owner, @bufs.left_slab[..]) in |fs|::FloatLanding::F64);
+    require_true(|fs|::landing(@owned_same, @bufs.left_owner, @bufs.left_slab[..]) in |fs|::FloatLanding::F32);
+    let anonymous: |fs|::FloatSpelling = |fs|::float_spelling_owned(@same_text, 4, 0, 0, 0);
+    require_true(|fs|::landing(@anonymous, @bufs.left_owner, @bufs.left_slab[..]) in |fs|::FloatLanding::Anonymous);
+
     // Negating materialized NaN (0x7f80_1234) flips sign bit -> 0xff80_1234 preserving payload.
     let neg_nan: |fs|::FloatSpelling = |fs|::float_spelling_negated(@mat_nan, @bufs.left_owner, @bufs.left_slab, 0u32, 0u32, 0u32);
+    require_true(|fs|::landing(@neg_nan, @bufs.left_owner, @bufs.left_slab[..]) in |fs|::FloatLanding::F32);
     require_true(neg_nan.presented_bits == 4286583348u64);
 
     // Negating source-backed "1.25f32" produces "-1.25f32" and negating again strips '-'.
     let neg_text: |fs|::FloatSpelling = |fs|::float_spelling_negated(@authored, @bufs.left_owner, @bufs.left_slab, 0u32, 0u32, 0u32);
+    require_true(|fs|::landing(@neg_text, @bufs.left_owner, @bufs.left_slab[..]) in |fs|::FloatLanding::F32);
     require_true(neg_text.owned_len == 8u64 && neg_text.owned_bytes[0u64] == 45u8);
     let pos_again: |fs|::FloatSpelling = |fs|::float_spelling_negated(@neg_text, @bufs.left_owner, @bufs.left_slab, 0u32, 0u32, 0u32);
     require_true(|fs|::float_spelling_same_syntax(@authored, @pos_again, true, @bufs.left_owner, @bufs.left_slab, @bufs.left_owner, @bufs.left_slab));

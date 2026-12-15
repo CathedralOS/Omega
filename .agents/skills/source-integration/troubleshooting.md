@@ -110,9 +110,33 @@ and check which obligation fails. Keep an unguarded twin that must refuse.
 See the [hosted output path investigation](https://github.com/CathedralOS/Omega/pull/16895).
 
 At the first failure record the owning boundary, missing fact and a minimal
-control. At the third occurrence revisit the architecture before retrying.
+control. At the second occurrence investigate the cause and update this
+skill before retrying.
 Check whether the producer can express the required fact at all. Retain a
 regression test when resolved and update the inventory with the evidence.
+
+When a long application test traps on both engines, use one temporary Omega
+entry that logs each assertion before evaluating it. Keep the input and the
+original order. Stop at the first failed assertion and reduce its producer.
+Splitting a long shared prefix across registered tests repeats the expensive
+work. In the saved entry investigation eight prefixes exceeded 900 seconds
+without a result. `build --tests` can schedule both engines. Use a scoped
+`build --no-opt` executable for diagnosis and rerun the unchanged acceptance
+through `build --compare-tests` after the fix.
+
+If native passes and Psi exhausts its work budget, inspect repeated source
+projection and publication before splitting the test. Reject duplicate
+targets before projection. Registered tests use TEST_PSI_WORK_ALLOWANCE
+in source-rust/subsystems/compiler/build/planning/registered_tests/psi.rs.
+Even `run --tests` uses that fixed allowance. For a separate measurement,
+bind a temporary main to the unchanged test with its normal buffer setup.
+Use `omega run --keep --psi-work-budget <units>` on that application and
+read work_used from the retained report. Report separate runs as such.
+Only claim comparison when `build --compare-tests` passes.
+A single saved artifact test crossed the allowance again when publication
+started carrying the real inherited signatures. Keep inspection and absent
+target refusal together. Emit both installed images from one retained
+artifact in the other case so a fresh publication cannot hide a mismatch.
 
 For explicit Build refusals compare a direct file, an authored Build selecting
 a renamed machine and a twin missing the third `Build::bind` argument. Check
@@ -212,6 +236,14 @@ without intervening writes and with the operands reversed. Pass each start
 to one checked append operation. Check the start and remaining space there,
 then form the slice and return its end. Confirm an unguarded twin still fails
 and test refused capacity with the original selection unchanged.
+For two spans that share a base, check and relocate each span in one helper.
+In installed entry publication, a combined guard proved the first addition
+but lost the second. Check for empty spans before committing either row.
+Keep a refused input in the test and confirm the name pool is unchanged.
+When a saved byte slice loses its bound across a mutable call, create the
+slice inside one checked helper taking the immutable retained record.
+A package --check can skip registered bodies. Confirm every expected test
+was scheduled before treating a successful package check as test coverage.
 
 When trimming a temporary parser manifest, retain whole dependency
 statements. A nested `Build::dependency(builder, ...from_source(...))`
@@ -247,3 +279,25 @@ function from the full compiler entry. Keeping that function unchanged and
 limiting the temporary graph to parsing and resolution ran four comparisons
 on 278 source files. Verify both test files and implementations with `cmp`
 and record this as scoped evidence. The full hosted build remains separate.
+
+## Return promises
+
+Check the callee by itself first. Pair a return of 68 with a return of 69
+under `ensures result < 69u64`. If both pass, inspect the clause traversal
+from resolution through every normal exit. A bare source name can have one
+path segment. Check for a parameter shadowing `result` before binding the
+return subject. If both fail, separate lookup, typing and proof refusals.
+Then hold the returned value fixed and change only the promised limit at
+a caller that subtracts the result from 68. Run
+`--group source-syntax::ParameterBoundsTests::run` and give separate
+failure cases distinct test names so a trap identifies the failing program.
+
+## Exact casts in large functions
+
+On alpha.5, the u32 argument limit in `type_build_selection` failed even
+after naming the u64 sum and guarding it against 4294967295. The same
+guard and local cast passed in a small function and removing the guard
+made that function fail. Check both cases before changing arithmetic.
+Keep the original overflow refusal and use a helper that checks the
+same immutable value immediately before its exact cast. A clamped value
+must never admit an invalid range. Recheck the full caller as well.

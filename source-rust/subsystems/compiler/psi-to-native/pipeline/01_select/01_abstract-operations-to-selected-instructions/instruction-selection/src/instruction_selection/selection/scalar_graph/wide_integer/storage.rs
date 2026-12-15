@@ -182,8 +182,8 @@ pub(crate) fn emit_wide_read(
     let pointer =
         structural::runtime_address::scale(builder, row, place, byte_offset, pointer, indices)?;
     let slot = ensure_wide_slot(builder, definition.value, integer);
-    let base_offset = if indices.is_empty() { byte_offset } else { 0 };
-    load_wide_from_memory(builder, row, slot, integer, pointer, base_offset)?;
+    // Scaling adds the runtime strides. The field displacement is independent.
+    load_wide_from_memory(builder, row, slot, integer, pointer, byte_offset)?;
     builder
         .wide_definitions
         .push((definition.value, slot, definition.definition_site, integer));

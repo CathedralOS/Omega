@@ -355,17 +355,19 @@ public machine test_source_audit_and_review_decisions()
     };
     require_condition(missing_build);
 
-    // Local source inspection report rendering.
+    // The local-path report must fit exactly. A truncated report cannot be published.
     mutable digest_bytes: [u8; 32];
     digest_bytes[0u64] = 171u8;
     digest_bytes[31u64] = 205u8;
-    mutable report_buffer: [u8; 512];
+    mutable report_buffer: [u8; 171];
     let report_len: u64 = |pm_driver|::render_local_source_audit_report("demo/pkg", @digest_bytes, 3u64, 512u64, @mutable report_buffer[..]);
-    require_condition(report_len > 0u64);
+    require_condition(report_len == report_buffer.length);
     require_condition(|review_render|::bytes_eq(
         @report_buffer[0u64..report_len],
-        "package source inspection\nsource kind: local\nlocator: demo/pkg\ncontent identity: ab000000000000000000000000000000000000000000000000000000000000cd\nfiles: 3\nbytes: 512\n"
+        "package source inspection\nsource kind: local-path\nlocator: demo/pkg\ncontent identity: ab000000000000000000000000000000000000000000000000000000000000cd\nfiles: 3\nbytes: 512\n"
     ));
+    let short_report_len: u64 = |pm_driver|::render_local_source_audit_report("demo/pkg", @digest_bytes, 3u64, 512u64, @mutable report_buffer[0u64..170u64]);
+    require_condition(short_report_len == 0u64);
 
     // Review decision document verification positive + negative twins.
     let root_subject: |review_decision|::PackagePolicyDecisionSubject = |review_decision|::zero_subject();
@@ -867,6 +869,8 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
 
     // Capture paths & workspace member normalization positive + negative twins.
     require_condition(|pm_driver|::is_valid_snapshot_entry_name("main.omg"));
+    require_condition(|pm_driver|::is_valid_snapshot_entry_name("a-very-long-canonical-package-source-file-name-beyond-sixty-four-bytes.omg"));
+    require_condition(!|pm_driver|::is_valid_snapshot_entry_name("src/main.omg"));
     require_condition(!|pm_driver|::is_valid_snapshot_entry_name("../escape"));
     require_condition(!|pm_driver|::is_valid_snapshot_entry_name("C:drive"));
 
@@ -1410,4 +1414,23 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         _ -> false
     };
     require_condition(is_state_dir_appeared);
+}
+
+public machine test_pathless_check_keeps_the_nearest_entry_and_stops_at_the_volume()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    require_condition(|staged|::check_root_length("/project/leaf") == 1);
+    require_condition(|staged|::check_root_length("C:\\project") == 3);
+    require_condition(|staged|::check_root_length("\\\\?\\C:\\project") == 7);
+    require_condition(|staged|::check_root_length("\\\\host\\share\\project") == 12);
+    require_condition(|staged|::check_root_length("\\\\?\\UNC\\host\\share\\project") == 18);
+    require_condition(|staged|::check_root_length("relative") == 0);
+    mutable entries: |staged|::CheckEntries = |staged|::CheckEntries { .. };
+    require_condition(|staged|::observe_check_entry(@mutable entries, 27, false) in |staged|::CheckObservation::NotFile);
+    require_condition(entries.selected_length == 0);
+    require_condition(|staged|::observe_check_entry(@mutable entries, 27, true) in |staged|::CheckObservation::Selected);
+    require_condition(|staged|::observe_check_entry(@mutable entries, 19, false) in |staged|::CheckObservation::NotFile);
+    require_condition(|staged|::observe_check_entry(@mutable entries, 19, true) in |staged|::CheckObservation::Multiple);
+    require_condition(entries.selected_length == 27);
 }

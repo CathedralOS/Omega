@@ -203,6 +203,8 @@ public machine test_native_and_interrupt_geometry()
     require_true(one.found && one.index == 0u64);
     let many: |ng|::CatalogLookup = |ng|::find_catalog_key(@keys[..], 3u64, k1);
     require_true(many.found && many.index == 1u64);
+    let unsorted_keys: [|ng|::CatalogSliceKey; 3] = [k2, k0, k1];
+    require_true(!|ng|::find_catalog_key(@unsorted_keys[..], 3u64, k0).found);
 
     // Structural producer sorting and range partition_point lookup.
     mutable prods: [|ng|::StructuralProducer; 4] = [
@@ -211,6 +213,8 @@ public machine test_native_and_interrupt_geometry()
         |ng|::StructuralProducer { place_id: 7u64, block_idx: 2u64, inst_idx: 1u64 },
         |ng|::StructuralProducer { place_id: 5u64, block_idx: 0u64, inst_idx: 4u64 }
     ];
+    let unsorted_rng: |ng|::ProducerRange = |ng|::find_structural_producers_range(@prods[..], 4u64, 7u64);
+    require_true(unsorted_rng.start == 0u64 && unsorted_rng.len == 0u64);
     |ng|::sort_structural_producers(@mutable prods[..], 4u64);
     let rng: |ng|::ProducerRange = |ng|::find_structural_producers_range(@prods[..], 4u64, 7u64);
     require_true(rng.start == 2u64 && rng.len == 2u64);
@@ -231,8 +235,11 @@ public machine test_native_and_interrupt_geometry()
         sign: |arith|::SIGN_UNSIGNED,
         bits: 128u16
     };
+    let bad_sign_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: |arith|::CARRIER_FIXED, sign: 99u8, bits: 32u16 };
     require_true(|ng|::exact_cast_has_native_carriers(i32_d, u64_d));
     require_true(!|ng|::exact_cast_has_native_carriers(i32_d, u128_d));
+    require_true(!|ng|::exact_cast_has_native_carriers(bad_sign_d, u64_d));
+    require_true(!|ng|::exact_cast_has_native_carriers(i32_d, bad_sign_d));
 
     // Installed interrupt operand layout derivation (valid x86-64 geometry vs invalid TSS).
     let good_int: |ig|::InstalledInterruptInputs = |ig|::InstalledInterruptInputs {
@@ -399,13 +406,14 @@ public machine test_structural_inputs_and_reach()
     let empty_elems: [|si|::RuntimeElement; 1] = [|si|::RuntimeElement { index: 1u64, obligation: 10u64, stride: 16u32, has_extent: true, extent: 0u64 }];
     require_true(|si|::runtime_span_within_storage(1000u64, 4u64, @empty_elems[..], 0u64));
 
-    // Primitive array shape unwrapping: [[u32; 4]; 2] succeeds; bare u32 fails; cycle fails.
+    // Primitive array shape unwrapping: [[u32; 4]; 2] succeeds; bare u32 fails; cycle fails;
+    // unknown scalar_kind, invalid integer sign, and duplicate declaration IDs all fail closed.
     let u32_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
         carrier: |arith|::CARRIER_FIXED,
         sign: |arith|::SIGN_UNSIGNED,
         bits: 32u16
     };
-    let decls: [|si|::StructuralDeclNode; 4] = [
+    let decls: [|si|::StructuralDeclNode; 6] = [
         |si|::StructuralDeclNode {
             id: 1u64,
             shape_kind: |si|::SHAPE_FIXED_ARRAY_LITERAL,
@@ -433,11 +441,50 @@ public machine test_structural_inputs_and_reach()
             element_id: 4u64,
             scalar_kind: 0u8,
             scalar_int: u32_d
+        },
+        |si|::StructuralDeclNode {
+            id: 5u64,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_id: 6u64,
+            scalar_kind: 0u8,
+            scalar_int: u32_d
+        },
+        |si|::StructuralDeclNode {
+            id: 6u64,
+            shape_kind: |si|::SHAPE_PRIMITIVE_SCALAR,
+            element_id: 0u64,
+            scalar_kind: 99u8,
+            scalar_int: u32_d
         }
     ];
     require_true(|si|::is_primitive_array_shape(1u64, @decls[..]));
     require_true(!|si|::is_primitive_array_shape(3u64, @decls[..]));
     require_true(!|si|::is_primitive_array_shape(4u64, @decls[..]));
+    require_true(!|si|::is_primitive_array_shape(5u64, @decls[..]));
+    let dup_decls: [|si|::StructuralDeclNode; 3] = [
+        |si|::StructuralDeclNode {
+            id: 1u64,
+            shape_kind: |si|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_id: 2u64,
+            scalar_kind: 0u8,
+            scalar_int: u32_d
+        },
+        |si|::StructuralDeclNode {
+            id: 2u64,
+            shape_kind: |si|::SHAPE_PRIMITIVE_SCALAR,
+            element_id: 0u64,
+            scalar_kind: |ops|::SCALAR_INTEGER,
+            scalar_int: u32_d
+        },
+        |si|::StructuralDeclNode {
+            id: 2u64,
+            shape_kind: |si|::SHAPE_PRIMITIVE_SCALAR,
+            element_id: 0u64,
+            scalar_kind: |ops|::SCALAR_INTEGER,
+            scalar_int: u32_d
+        }
+    ];
+    require_true(!|si|::is_primitive_array_shape(1u64, @dup_decls[..]));
     require_true(|si|::owned_storage_shape_eligible(|si|::SHAPE_COMPOSITE));
     require_true(!|si|::owned_storage_shape_eligible(|si|::SHAPE_ELEMENT_VIEW_BORROWED));
     require_true(|si|::primitive_store_destination_admissible(|si|::STORE_DEST_PARAM, |si|::ACCESS_WRITE_ONLY_BORROW));
@@ -448,13 +495,14 @@ public machine test_reference_geometry_and_views()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
 {
-    // Borrow crossing admissibility (projections.rs).
+    // Borrow crossing admissibility (projections.rs), including unknown access tags.
     require_true(|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |ops|::ACCESS_SHARED, true));
     require_true(|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |si|::ACCESS_WRITE_ONLY_BORROW, true));
     require_true(!|rg|::borrow_crossing_admissible(|ops|::ACCESS_SHARED, |ops|::ACCESS_EXCLUSIVE, false));
     require_true(!|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |ops|::ACCESS_OWNED, false));
     require_true(|rg|::borrow_crossing_admissible(|si|::ACCESS_WRITE_ONLY_BORROW, |si|::ACCESS_WRITE_ONLY_BORROW, false));
     require_true(!|rg|::borrow_crossing_admissible(|si|::ACCESS_WRITE_ONLY_BORROW, |si|::ACCESS_WRITE_ONLY_BORROW, true));
+    require_true(!|rg|::borrow_crossing_admissible(99u8, 99u8, false));
 
     // Bounded byte borrow access rules (byte_views.rs).
     require_true(|rg|::bounded_byte_borrow_access_valid(false, |ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_UNRESTRICTED, true, false));
@@ -466,14 +514,17 @@ public machine test_reference_geometry_and_views()
     require_true(|rg|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_AFFINE, false));
     require_true(!|rg|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_LINEAR, false));
     require_true(|rg|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |rg|::MULT_LINEAR, true));
+    require_true(!|rg|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, 99u8, true));
 
-    // Representation length scale (collection_views.rs).
+    // Representation length scale (collection_views.rs), rejecting zero or non-power-of-two alignments.
     let scale_ok: |rg|::OptU64 = |rg|::whole_representation_length_scale(16u64, 8u64, 4u64, 4u64, true);
     require_true(scale_ok.some && scale_ok.value == 4u64);
     require_true(!|rg|::whole_representation_length_scale(16u64, 4u64, 4u64, 8u64, true).some);
     require_true(!|rg|::whole_representation_length_scale(15u64, 8u64, 4u64, 4u64, true).some);
+    require_true(!|rg|::whole_representation_length_scale(16u64, 0u64, 4u64, 0u64, true).some);
+    require_true(!|rg|::whole_representation_length_scale(16u64, 6u64, 4u64, 6u64, true).some);
 
-    // Borrowed element index prepend/shift (reference_geometry.rs).
+    // Borrowed element index prepend/shift (reference_geometry.rs), plus atomic rejection on overflow.
     let zero_slot: |rg|::PointerSlot = |rg|::PointerSlot {
         byte_offset: 0u32,
         indices_start: 0u64,
@@ -521,7 +572,45 @@ public machine test_reference_geometry_and_views()
     require_true(slots[1u64].byte_offset == 20u32 && slots[1u64].indices_start == 0u64 && slots[1u64].indices_end == 2u64);
     require_true(elems[0u64].index == 99u64 && elems[1u64].index == 1u64);
 
-    // Collection window calculation (fixed window, live length, borrowed stored length, overflow).
+    // Byte-offset overflow rejects without mutating slots or elems.
+    mutable ov_slots: [|rg|::PointerSlot; 3] = [
+        |rg|::PointerSlot {
+            byte_offset: 4294967295u32,
+            indices_start: 0u64,
+            indices_end: 1u64,
+            scalar_descriptor: false
+        },
+        zero_slot,
+        zero_slot
+    ];
+    mutable ov_elems: [|si|::RuntimeElement; 3] = [el0, el0, el0];
+    let ov_res: |rg|::ApplyBorrowedResult = |rg|::apply_borrowed_element_index(base_geom, @mutable ov_slots[..], @mutable ov_elems[..], 1u32, true, sel_el);
+    require_true(!ov_res.ok);
+    require_true(ov_slots[0u64].byte_offset == 4294967295u32 && ov_elems[0u64].index == 1u64);
+
+    // indices_end overflow rejects without mutating slots or elems.
+    mutable ov_idx_slots: [|rg|::PointerSlot; 3] = [
+        |rg|::PointerSlot {
+            byte_offset: 8u32,
+            indices_start: 0u64,
+            indices_end: 18446744073709551615u64,
+            scalar_descriptor: false
+        },
+        zero_slot,
+        zero_slot
+    ];
+    let ov_idx_res: |rg|::ApplyBorrowedResult = |rg|::apply_borrowed_element_index(
+        base_geom,
+        @mutable ov_idx_slots[..],
+        @mutable ov_elems[..],
+        4u32,
+        true,
+        sel_el
+    );
+    require_true(!ov_idx_res.ok);
+    require_true(ov_idx_slots[0u64].byte_offset == 8u32 && ov_idx_slots[0u64].indices_end == 18446744073709551615u64);
+
+    // Collection window calculation (fixed window, live length, borrowed stored length, overflow, unknown storage_kind).
     let win_ok: |rg|::CollectionWindowResult = |rg|::compute_collection_window(
         true,
         2u64,
@@ -538,6 +627,22 @@ public machine test_reference_geometry_and_views()
         32u32
     );
     require_true(win_ok.ok && win_ok.offset == 24u32 && win_ok.element_count == 3u64 && win_ok.storage_size == 12u64);
+    let win_bad_storage: |rg|::CollectionWindowResult = |rg|::compute_collection_window(
+        true,
+        2u64,
+        5u64,
+        |rg|::EXTENT_FIXED,
+        8u64,
+        8u32,
+        4u32,
+        99u8,
+        false,
+        0u64,
+        false,
+        16u32,
+        32u32
+    );
+    require_true(!win_bad_storage.ok);
     let win_oob: |rg|::CollectionWindowResult = |rg|::compute_collection_window(
         true,
         2u64,
@@ -612,7 +717,7 @@ public machine test_validation_blocks_and_producers()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
 {
-    // O(1) dense 1-based BlockId lookup + sparse binary-search fallback.
+    // O(1) dense 1-based BlockId lookup + sparse binary-search fallback; unsorted blocks fail closed.
     let blocks: [|val|::LegalizedBlockRow; 3] = [
         |val|::LegalizedBlockRow { block_id: 1u64, instruction_count: 3u64 },
         |val|::LegalizedBlockRow { block_id: 2u64, instruction_count: 5u64 },
@@ -626,8 +731,14 @@ public machine test_validation_blocks_and_producers()
     require_true(b2.found && b2.index == 1u64);
     require_true(b9.found && b9.index == 2u64);
     require_true(!b5.found);
+    let unsorted_blocks: [|val|::LegalizedBlockRow; 3] = [
+        |val|::LegalizedBlockRow { block_id: 1u64, instruction_count: 3u64 },
+        |val|::LegalizedBlockRow { block_id: 9u64, instruction_count: 1u64 },
+        |val|::LegalizedBlockRow { block_id: 2u64, instruction_count: 5u64 }
+    ];
+    require_true(!|val|::find_block_index(@unsorted_blocks[..], 1u64).found);
 
-    // Structural producer range lookup (including duplicate producers in malformed inputs).
+    // Structural producer range lookup (including duplicate producers and unsorted-row rejection).
     let prod_rows: [|val|::StructuralProducerRow; 4] = [
         |val|::StructuralProducerRow {
             place_id: 2u64,
@@ -656,6 +767,20 @@ public machine test_validation_blocks_and_producers()
     require_true(sp8.start == 3u64 && sp8.end == 4u64);
     let sp3: |val|::ProducerSpan = |val|::find_structural_producers(@prod_rows[..], 3u64);
     require_true(sp3.start == 1u64 && sp3.end == 1u64);
+    let unsorted_prods: [|val|::StructuralProducerRow; 2] = [
+        |val|::StructuralProducerRow {
+            place_id: 8u64,
+            block_index: 2u64,
+            instruction_position: 2u64
+        },
+        |val|::StructuralProducerRow {
+            place_id: 2u64,
+            block_index: 0u64,
+            instruction_position: 1u64
+        }
+    ];
+    let sp_bad: |val|::ProducerSpan = |val|::find_structural_producers(@unsorted_prods[..], 2u64);
+    require_true(sp_bad.start == 0u64 && sp_bad.end == 0u64);
 }
 
 public machine test_scalar_graph_operands_and_function_references()

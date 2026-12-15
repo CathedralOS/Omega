@@ -114,22 +114,35 @@ machine all_params_match(
     }
 }
 
-machine structural_is_float_class(
+machine structural_is_float_class_step(
     types: @[StructuralTypeShape],
     target_id: u32,
-    idx: u64
+    idx: u64,
+    found_any: bool,
+    matched_is_float_class: bool
 ) -> bool
     requires idx <= types.length
     terminates by types.length - idx
 {
     match idx == types.length {
-        true -> false,
+        true -> found_any && matched_is_float_class,
         false ->
             match types[idx].id == target_id {
-                true -> types[idx].is_float_class_shape,
-                false -> structural_is_float_class(types, target_id, idx + 1u64)
+                true ->
+                    match found_any {
+                        true -> false,
+                        false -> structural_is_float_class_step(types, target_id, idx + 1u64, true, types[idx].is_float_class_shape)
+                    },
+                false -> structural_is_float_class_step(types, target_id, idx + 1u64, found_any, matched_is_float_class)
             }
     }
+}
+
+machine structural_is_float_class(
+    types: @[StructuralTypeShape],
+    target_id: u32
+) -> bool {
+    structural_is_float_class_step(types, target_id, 0u64, false, false)
 }
 
 // Mirrors `numeric_intrinsics.rs::validate_numeric_intrinsic_signature` 1:1.
@@ -175,7 +188,7 @@ public machine validate_numeric_intrinsic_signature(
                                     },
                                 NumericResultKind::FloatClass ->
                                     match boundary.result_kind {
-                                        BoundaryResultKind::Structural -> structural_is_float_class(structural_types, boundary.result_structural_type, 0u64),
+                                        BoundaryResultKind::Structural -> structural_is_float_class(structural_types, boundary.result_structural_type),
                                         _ -> false
                                     }
                             };

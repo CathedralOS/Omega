@@ -111,9 +111,16 @@ public machine test_all_146_ieee_float_forms_and_bit_transfers(
     require_true(bufs.binary_count == 48u64);
     require_true(bufs.unary_count == 88u64);
 
-    // Out-of-range payloads fail closed
+    // Out-of-range payloads and malformed forms fail closed
     require_true(!|fp|::ieee_float_form_from_payload(|fp|::IEEE_FLOAT_FORM_COUNT).valid);
     require_true(!|fp|::ieee_float_form_from_payload(255u8).valid);
+    let bad_op: |fp|::IeeeFloatArithmeticForm = |fp|::IeeeFloatArithmeticForm {
+        operation_ordinal: |fp|::IEEE_FLOAT_OPERATION_COUNT,
+        format: |fp|::IEEE_FLOAT_FORMAT_BINARY32
+    };
+    let bad_fmt: |fp|::IeeeFloatArithmeticForm = |fp|::IeeeFloatArithmeticForm { operation_ordinal: 36u8, format: 99u8 };
+    require_true(|fp|::ieee_float_form_machine_tag(bad_op) == 255u8 && |fp|::ieee_float_form_operand_count(bad_op) == 0u64);
+    require_true(|fp|::ieee_float_form_machine_tag(bad_fmt) == 255u8 && |fp|::ieee_float_form_operand_count(bad_fmt) == 0u64 && !|fp|::ieee_float_arithmetic_is_trapping(bad_fmt));
 
     // Float-bit transfer classification and properties
     require_true(!|fp|::is_float_bit_transfer(|fp|::BIT_TRANSFER_NONE));

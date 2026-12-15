@@ -2,8 +2,9 @@
 // modules (`module_inspection::ModuleSummary` + `ModuleCatalogTables`).
 //
 // Emits UTF-8 summary lines matching `source-rust/application/src/inspection/summary.rs`
-// and the `psi program_fingerprint=` footer from `commands/inspect.rs` into a
-// caller-supplied `@mutable [u8]` buffer without OS or console dependencies.
+// plus synchronization projections and the `psi program_fingerprint=` footer
+// from `commands/inspect.rs`. Writes to a caller-supplied `@mutable [u8]`
+// buffer without OS or console dependencies.
 // Fails closed (`ok: false, written: 0`) on buffer overflow or any invalid
 // identity slot, table bound, wire tag, or semantic span.
 
@@ -15,6 +16,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/integer_term_leaves.omg as leaves;
 use {psi_declaration_encoding}/integer_values.omg as integers;
 use {psi_declaration_encoding}/terms_table_and_fields.omg as term_table;
+use {psi_artifact_wire}/structural_operation_encode.omg as op;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/structural_catalog.omg as structural;
@@ -28,6 +30,7 @@ use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/machine_body_catalog.omg as machine_body;
 use module_inspection.omg as mi;
 use closed_module.omg as closed;
+use envelope.omg;
 use {psi_publication_records}/published_entry.omg as publication;
 
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
@@ -173,6 +176,10 @@ machine format_summary(
                     write_boundary_machines(@mutable cursor, out, semantic, live_identities, live_types, live_services, live_boundaries, 0u64);
                     write_machines(@mutable cursor, out, semantic, live_identities, live_types, live_services, live_boundaries, live_machines, 0u64);
                     write_synchronization_projection(@mutable cursor, out, semantic, summary, live_machines, live_candidates, live_descriptors);
+                    write_slice(@mutable cursor, out, "psi control-v1 ");
+                    mutable control: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+                    write_sync_machines(@mutable cursor, out, semantic, live_machines, false, |machine_body|::SYNC_SCAN_CONTROL, @mutable control, 0u64);
+                    write_byte(@mutable cursor, out, 10u8);
                     let fp: [u8; 32] = summary.identity.program_fingerprint;
                     write_fingerprint(@mutable cursor, out, @fp);
                     match cursor.ok {
@@ -5908,13 +5915,99 @@ public machine synchronization_free(
     }
 }
 
-machine write_sync_layout_machines(
+// Stage 07 publishes a local program without an installer. Reopen the
+// exact output, including dormant machines, before creating local custody.
+// No report, caller-supplied catalog or earlier admission can stand in for it.
+public data LocalPublication {
+    case Refused;
+    case Admitted(module: |closed|::ClosedTerminalModuleMeta);
+}
+
+machine uninstalled_declarations(
+    counts: @|catalog|::ModuleSectionCounts
+) -> bool {
+    counts.boundary_demand_count == 0 && counts.boundary_candidate_count == 0 && counts.boundary_envelope_count == 0 && counts.provider_selection_count == 0
+        && counts.provider_export_count == 0 && counts.external_provider_count == 0 && counts.provider_candidate_count == 0 && counts.provider_instance_requirements_count == 0
+        && counts.callable_descriptor_count == 0
+}
+
+public machine admit_local_publication(
+    bytes: @[u8],
+    expected: @|closed|::TerminalPsiIdentity,
+    entry: u64,
+    machines: u64
+) -> LocalPublication {
+    match reopen_publication(bytes, expected, entry, machines, 0, 0) {
+        ReopenedPublication::Refused -> LocalPublication::Refused,
+        ReopenedPublication::Checked { module } -> LocalPublication::Admitted { module: module }
+    }
+}
+
+public data ReopenedPublication {
+    case Refused;
+    case Checked(module: |closed|::ClosedTerminalModuleMeta);
+}
+
+// Reopen the sealed bytes once. A source artifact can describe unresolved
+// service requirements. Only a local image can be admitted for execution.
+public machine reopen_publication(
+    bytes: @[u8],
+    expected: @|closed|::TerminalPsiIdentity,
+    entry: u64,
+    machines: u64,
+    services: u64,
+    requirements: u64
+) -> ReopenedPublication {
+    mutable identities: [|prefix|::IdentitySlot; 8192];
+    mutable declarations: [u8; 65536];
+    mutable metadata: |publication|::PublishedEntryMetadata;
+    mutable tables: |catalog|::ModuleCatalogTables;
+    match |mi|::read(bytes, |closed|::default_load_limits(), @mutable identities[..], @mutable declarations[..], @mutable metadata, @mutable tables) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let len: u64 = summary.sections.semantic_len;
+            let selected: u64 = match summary.entry {
+                |prefix|::CallableEntry::Machine { id } -> id,
+                _ -> 0u64
+            };
+            let identity: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
+                vocabulary_marker: summary.identity.vocabulary_marker,
+                program_fingerprint: summary.identity.program_fingerprint
+            };
+            transition {
+                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> ReopenedPublication::Refused,
+                start > bytes.length || len == 0 || len > bytes.length - start -> ReopenedPublication::Refused,
+                entry == 0 || selected != entry || summary.counts.machine_count != machines -> ReopenedPublication::Refused,
+                !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@summary.counts) -> ReopenedPublication::Refused,
+                summary.counts.service_count != services || summary.counts.boundary_machine_count != requirements -> ReopenedPublication::Refused,
+                // The checked wire image still needs a provider. It cannot
+                // satisfy local execution or preparation without installation.
+                services != 0 || requirements != 0 -> {
+                    let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0 };
+                    let work: |closed|::LoadAccount = |closed|::LoadAccount { limit: summary.work.limit, used: summary.work.used };
+                    ReopenedPublication::Checked {
+                        module: |closed|::closed_received(identity, scope, start, len, work, false)
+                    }
+                },
+                !synchronization_free(@bytes[start..start + len], @summary, @tables) -> ReopenedPublication::Refused,
+                _ -> {
+                    let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
+                    ReopenedPublication::Checked { module: |closed|::closed_local(identity, scope, start, len) }
+                }
+            }
+        },
+        _ -> ReopenedPublication::Refused
+    }
+}
+
+machine write_sync_machines(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
     local_catalog: bool,
-    layout_state: @mutable |machine_body|::MachineSyncScanState,
+    mode: u8,
+    state: @mutable |machine_body|::MachineSyncScanState,
     idx: u64
 )
     requires idx <= machines.length
@@ -5924,36 +6017,47 @@ machine write_sync_layout_machines(
         true -> {},
         false -> {
             let row: |catalog|::MachineEntryRow = machines[idx];
-            match idx == 0u64 {
-                true -> write_slice(cursor, out, " layout="),
-                false -> write_byte(cursor, out, 44u8)
+            match mode == |machine_body|::SYNC_SCAN_CONTROL {
+                true -> {
+                    match idx > 0u64 {
+                        true -> write_slice(cursor, out, ";"),
+                        false -> {}
+                    };
+                    write_u64(cursor, out, row.body.machine_id);
+                    write_slice(cursor, out, ":");
+                    write_u64(cursor, out, row.body.entry_block);
+                    match {
+                        row.contract.published_may_suspend || row.contract.declared_must_block || row.contract.declared_must_suspend ->
+                            write_slice(cursor, out, ":?"),
+                        row.contract.published_may_block -> write_slice(cursor, out, ":1"),
+                        _ -> write_slice(cursor, out, ":0")
+                    };
+                },
+                false -> {
+                    match idx == 0u64 {
+                        true -> write_slice(cursor, out, " layout="),
+                        false -> write_byte(cursor, out, 44u8)
+                    };
+                    write_u64(cursor, out, row.body.machine_id);
+                    write_byte(cursor, out, 58u8);
+                    write_u64(cursor, out, state.rows);
+                }
             };
-            write_u64(cursor, out, row.body.machine_id);
-            write_byte(cursor, out, 58u8);
-            write_u64(cursor, out, layout_state.rows);
-            layout_state.out_pos = cursor.pos;
-            layout_state.out_ok = cursor.ok;
-            let status: u8 = |machine_body|::scan_machine_body_sync(
-                semantic,
-                row.body.start,
-                row.body.blocks_end,
-                local_catalog,
-                |machine_body|::SYNC_SCAN_LAYOUT,
-                layout_state,
-                out
-            );
+            state.out_pos = cursor.pos;
+            state.out_ok = cursor.ok;
+            let status: u8 = |machine_body|::scan_machine_body_sync(semantic, row.body.start, row.body.blocks_end, local_catalog, mode, state, out);
             match status != |codec|::CODEC_OK {
                 true -> {
                     cursor.ok = false;
                 },
                 false -> {
-                    match sync_machine_has_trailing_row(@row.contract) {
-                        true -> |machine_body|::sync_observe_row(layout_state, out, |machine_body|::SYNC_SCAN_LAYOUT, 121u8),
+                    match mode == |machine_body|::SYNC_SCAN_LAYOUT && sync_machine_has_trailing_row(@row.contract) {
+                        true -> |machine_body|::sync_observe_row(state, out, mode, 121u8),
                         false -> {}
                     };
-                    cursor.pos = layout_state.out_pos;
-                    cursor.ok = layout_state.out_ok;
-                    write_sync_layout_machines(cursor, out, semantic, machines, local_catalog, layout_state, idx + 1u64)
+                    cursor.pos = state.out_pos;
+                    cursor.ok = state.out_ok;
+                    write_sync_machines(cursor, out, semantic, machines, local_catalog, mode, state, idx + 1u64)
                 }
             }
         }
@@ -6043,7 +6147,7 @@ machine write_synchronization_projection(
                             layout_state.out_pos = cursor.pos;
                             layout_state.out_ok = cursor.ok;
                             observe_global_sync_rows(summary, machines, @mutable layout_state, out, |machine_body|::SYNC_SCAN_LAYOUT);
-                            write_sync_layout_machines(cursor, out, semantic, machines, local_catalog, @mutable layout_state, 0u64);
+                            write_sync_machines(cursor, out, semantic, machines, local_catalog, |machine_body|::SYNC_SCAN_LAYOUT, @mutable layout_state, 0u64);
                         },
                         false -> {}
                     };
@@ -7454,6 +7558,46 @@ machine write_exact_vc_op(
     }
 }
 
+// Match Debug for the nested TrappingIntegerOperation in the Rust report.
+machine write_trapping_integer(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    write_slice(cursor, out, "TrappingInteger { operation: ");
+    match {
+        kind.status != |codec|::CODEC_OK -> {
+            cursor.ok = false;
+        },
+        kind.value == |op|::TRAPPING_ADD -> write_binary_lr_op(cursor, out, reader, bytes, "Add"),
+        kind.value == |op|::TRAPPING_SUBTRACT -> write_binary_lr_op(cursor, out, reader, bytes, "Subtract"),
+        kind.value == |op|::TRAPPING_MULTIPLY -> write_binary_lr_op(cursor, out, reader, bytes, "Multiply"),
+        kind.value == |op|::TRAPPING_DIVIDE -> write_binary_lr_op(cursor, out, reader, bytes, "Divide"),
+        kind.value == |op|::TRAPPING_REMAINDER -> write_binary_lr_op(cursor, out, reader, bytes, "Remainder"),
+        kind.value == |op|::TRAPPING_SHIFT_LEFT -> write_binary_vc_op(cursor, out, reader, bytes, "ShiftLeft"),
+        kind.value == |op|::TRAPPING_SHIFT_RIGHT -> write_binary_vc_op(cursor, out, reader, bytes, "ShiftRight"),
+        kind.value == |op|::TRAPPING_CONVERT -> {
+            let operand: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match operand.status == |codec|::CODEC_OK {
+                true -> {
+                    write_slice(cursor, out, "Convert { operand: ValueId(");
+                    write_u64(cursor, out, operand.value);
+                    write_slice(cursor, out, ") }");
+                },
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
+        _ -> {
+            cursor.ok = false;
+        }
+    };
+    write_slice(cursor, out, " }");
+}
+
 machine write_scalar_op_kind(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
@@ -8615,6 +8759,7 @@ machine write_single_operation(
                     write_u64(cursor, out, op_id.value);
                     write_slice(cursor, out, " kind=");
                     match {
+                        op_tag.value == |op|::OP_TRAPPING_INTEGER -> write_trapping_integer(cursor, out, reader, bytes),
                         op_tag.value >= 1u8 && op_tag.value <= 32u8 -> write_scalar_op_kind(cursor, out, reader, bytes, op_tag.value),
                         op_tag.value == 33u8 || op_tag.value == 39u8 || op_tag.value == 41u8 || op_tag.value == 50u8 ->
                             write_call_op_kind(cursor, out, reader, bytes, op_tag.value),

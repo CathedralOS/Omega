@@ -19,392 +19,790 @@ machine assert_true(
     }
 }
 
-public machine test_contract_table_and_callable_peeling()
+machine fill_constrained_chain(
+    nodes: @mutable [|ff|::TypeRefEntry; 41],
+    position: u64
+)
+    requires position <= 40u64
+    terminates by 40u64 - position
+{
+    transition position < 40u64 {
+        true -> {
+            nodes[position] = |ff|::TypeRefEntry {
+                kind: |ff|::TY_NODE_CONSTRAINED,
+                payload: (position + 2u64) as u32,
+                ..
+            };
+            fill_constrained_chain(nodes, position + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_deep_callable_contract()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    // 1. ContractTable insert/get/overwrite preserves occupied_count.
-    mutable slots: [|ff|::ContractSlot; 8];
-    let c1: u64 = |ff|::contract_table_insert(@mutable slots[..], 0u64, 3u32, 100u32, 2u32);
-    let c2: u64 = |ff|::contract_table_insert(@mutable slots[..], c1, 3u32, 101u32, 4u32);
-    let c3: u64 = |ff|::contract_table_insert(@mutable slots[..], c2, 6u32, 200u32, 3u32);
-    let hit3: |ff|::ContractLookupResult = |ff|::contract_table_get(@slots[..], 3u32);
-    let miss2: |ff|::ContractLookupResult = |ff|::contract_table_get(@slots[..], 2u32);
-    assert_true(c1 == 1u64 && c2 == 1u64 && c3 == 2u64);
-    assert_true(hit3.found && hit3.record_symbol == 101u32 && hit3.row_count == 4u32);
-    assert_true(!miss2.found);
+    mutable nodes: [|ff|::TypeRefEntry; 41];
+    fill_constrained_chain(@mutable nodes, 0u64);
+    nodes[40] = |ff|::TypeRefEntry {
+        kind: |ff|::TY_NODE_CALLABLE,
+        payload: 7u32,
+        contract_generation: 3u32
+    };
+    let resolved: |ff|::RuntimeCallableContractHandle = |ff|::callable_contract_of(@nodes[..], 1u32);
+    assert_true(resolved.arena_index == 7u32 && resolved.generation == 3u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..40], 1u32).arena_index == 0u32);
+    nodes[40] = |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 36u32, .. };
+    assert_true(|ff|::callable_contract_of(@nodes[..], 1u32).arena_index == 0u32);
+}
 
-    // 2. callable_contract_of peels Constrained chains and rejects cycles & non-callable leaves.
-    let type_refs: [|ff|::TypeRefEntry; 6] = [
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 1u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 2u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CALLABLE, payload: 42u32 },
-        // Cycle: 3 -> 4 -> 3
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 4u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 3u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32 }
-    ];
-    let peeled: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 0u32);
-    let cyclic: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 3u32);
-    let non_call: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 5u32);
-    assert_true(peeled.found && peeled.contract == 42u32);
-    assert_true(!cyclic.found);
-    assert_true(!non_call.found);
+public machine test_contract_table_tracks_sparse_indices_and_overwrites()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable slots: [u32; 4097];
+    mutable entries: [|ff|::ContractEntry; 2];
+    let first: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 3u32, generation: 1u32 };
+    let original: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 4097u32, generation: 3u32 };
+    let replacement: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 4097u32, generation: 4u32 };
+    let inserted: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        0u64,
+        |ff|::ContractEntry {
+            contract: first,
+            record_index: 100u64,
+            row_start: 0u64,
+            row_count: 2u64
+        }
+    );
+    let added: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        inserted.count,
+        |ff|::ContractEntry {
+            contract: original,
+            record_index: 0u64,
+            row_start: 2u64,
+            row_count: 4u64
+        }
+    );
+    assert_true(inserted.ok && inserted.count == 1u64 && added.ok && added.count == 2u64);
+    let record_zero: |ff|::ContractEntry = |ff|::contract_table_get(@slots[..], @entries[..], original);
+    assert_true(record_zero.contract.arena_index == 4097u32 && record_zero.record_index == 0u64 && record_zero.row_start == 2u64);
+    assert_true(|ff|::contract_table_get(@slots[..], @entries[..], replacement).contract.arena_index == 0u32);
 
-    // 3. Sorted identity binary search hits and reports exact insertion slot on miss.
-    let entries: [|ff|::IdentityEntry; 3] = [
-        |ff|::IdentityEntry { identity_hash: 10u64, record_symbol: 1u32 },
-        |ff|::IdentityEntry { identity_hash: 30u64, record_symbol: 2u32 },
-        |ff|::IdentityEntry { identity_hash: 50u64, record_symbol: 3u32 }
+    let overwritten: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        added.count,
+        |ff|::ContractEntry {
+            contract: first,
+            record_index: 150u64,
+            row_start: 6u64,
+            row_count: 3u64
+        }
+    );
+    let replaced: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        overwritten.count,
+        |ff|::ContractEntry {
+            contract: replacement,
+            record_index: 91u64,
+            row_start: 9u64,
+            row_count: 2u64
+        }
+    );
+    assert_true(overwritten.ok && replaced.ok && replaced.count == 2u64);
+    let current: |ff|::ContractEntry = |ff|::contract_table_get(@slots[..], @entries[..], first);
+    assert_true(current.record_index == 150u64 && current.row_start == 6u64 && current.row_count == 3u64);
+    assert_true(|ff|::contract_table_get(@slots[..], @entries[..], original).contract.arena_index == 0u32);
+    assert_true(|ff|::contract_table_get(@slots[..], @entries[..], replacement).record_index == 91u64);
+
+    let gap: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 5u32, generation: 1u32 };
+    let full: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        replaced.count,
+        |ff|::ContractEntry { contract: gap, .. }
+    );
+    assert_true(!full.ok && full.count == 2u64 && |ff|::contract_table_get(@slots[..], @entries[..], gap).contract.arena_index == 0u32);
+}
+
+public machine test_contract_table_rejects_invalid_handles()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable slots: [u32; 1];
+    mutable entries: [|ff|::ContractEntry; 1];
+    let absent: |ff|::ContractInsertResult = |ff|::contract_table_insert(@mutable slots[..], @mutable entries[..], 0u64, |ff|::ContractEntry { .. });
+    assert_true(!absent.ok && absent.count == 0u64 && slots[0] == 0u32);
+    let outside: |ff|::RuntimeCallableContractHandle = |ff|::RuntimeCallableContractHandle { arena_index: 2u32, generation: 1u32 };
+    let refused: |ff|::ContractInsertResult = |ff|::contract_table_insert(
+        @mutable slots[..],
+        @mutable entries[..],
+        0u64,
+        |ff|::ContractEntry { contract: outside, .. }
+    );
+    assert_true(!refused.ok && refused.count == 0u64 && slots[0] == 0u32);
+    assert_true(|ff|::contract_table_get(@slots[..], @entries[..], outside).contract.arena_index == 0u32);
+}
+
+public machine test_callable_contract_rejects_missing_handles_and_cycles()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let nodes: [|ff|::TypeRefEntry; 9] = [
+        |ff|::TypeRefEntry {
+            kind: |ff|::TY_NODE_CALLABLE,
+            payload: 42u32,
+            contract_generation: 7u32
+        },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 1u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 2u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 5u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 4u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 8u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CALLABLE, contract_generation: 9u32, .. }
     ];
-    let hit_id: |ff|::IdentityLookupResult = |ff|::lookup_identity_slot(@entries[..], 3u64, 30u64);
-    let miss_id: |ff|::IdentityLookupResult = |ff|::lookup_identity_slot(@entries[..], 3u64, 40u64);
-    assert_true(hit_id.found && hit_id.slot == 1u64 && hit_id.record_symbol == 2u32);
-    assert_true(!miss_id.found && miss_id.slot == 2u64);
+    let contract: |ff|::RuntimeCallableContractHandle = |ff|::callable_contract_of(@nodes[..], 3u32);
+    assert_true(contract.arena_index == 42u32 && contract.generation == 7u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 0u32).arena_index == 0u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 4u32).arena_index == 0u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 6u32).arena_index == 0u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 7u32).arena_index == 0u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 8u32).arena_index == 0u32);
+    let absent: |ff|::RuntimeCallableContractHandle = |ff|::callable_contract_of(@nodes[..], 9u32);
+    assert_true(absent.arena_index == 0u32 && absent.generation == 0u32);
+}
+
+public machine test_first_invalid_argument_precedes_a_later_const_refusal()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let parameters: [|ff|::FamilyParamSpec; 3] = [
+        |ff|::FamilyParamSpec { .. },
+        |ff|::FamilyParamSpec { .. },
+        |ff|::FamilyParamSpec { is_const: true, .. }
+    ];
+    let arguments: [|ff|::FamilyCallArg; 3] = [
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 33u64, .. },
+        |ff|::FamilyCallArg { type_reference: 3u32, .. },
+        |ff|::FamilyCallArg { symbol_id: 44u32, .. }
+    ];
+    let references: [|ff|::TypeRefEntry; 0] = [];
+    let roster: [u64; 0] = [];
+    let enclosing: [|ff|::EnclosingParameter; 0] = [];
+    mutable plans: [|ff|::RuntimeArgPlan; 3];
+    plans[0] = |ff|::RuntimeArgPlan { source_kind: |ff|::ARG_SOURCE_SYMBOL, value_or_id: 77u64 };
+    let refused: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(refused.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && refused.runtime_arg_count == 0u64);
+    let runtime_arguments: [|ff|::FamilyCallArg; 2] = [arguments[2], |ff|::FamilyCallArg { .. }];
+    let invalid_tail: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..2],
+        @roster[..],
+        0u64,
+        @runtime_arguments[..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(invalid_tail.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && plans[0].value_or_id == 77u64);
+}
+
+public machine test_runtime_argument_requires_a_nonzero_expression_handle()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let references: [|ff|::TypeRefEntry; 2] = [
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 0u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32, .. }
+    ];
+    let parameters: [|ff|::FamilyParamSpec; 1] = [|ff|::FamilyParamSpec { .. }];
+    let arguments: [|ff|::FamilyCallArg; 3] = [
+        |ff|::FamilyCallArg { .. },
+        |ff|::FamilyCallArg { type_reference: 1u32, .. },
+        |ff|::FamilyCallArg { type_reference: 2u32, .. }
+    ];
+    let roster: [u64; 0] = [];
+    let enclosing: [|ff|::EnclosingParameter; 0] = [];
+    mutable plans: [|ff|::RuntimeArgPlan; 1];
+    plans[0] = |ff|::RuntimeArgPlan { source_kind: |ff|::ARG_SOURCE_SYMBOL, value_or_id: 41u64 };
+    let absent: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[1..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[..1],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(absent.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && plans[0].value_or_id == 41u64);
+    let invalid: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[1..2],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(invalid.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && plans[0].value_or_id == 41u64);
+    let valid: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[2..],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(valid.kind == |ff|::DISPATCH_RUNTIME_VALUES && valid.runtime_arg_count == 1u64);
+    assert_true(plans[0].source_kind == |ff|::ARG_SOURCE_CONST_EXPR && plans[0].value_or_id == 77u64);
+}
+
+machine fill_roster_arguments(
+    arguments: @mutable [|ff|::FamilyCallArg; 18],
+    roster: @mutable [u64; 34],
+    position: u64
+)
+    requires position <= 17u64
+    terminates by 17u64 - position
+{
+    transition position < 17u64 {
+        false -> {},
+        true -> {
+            arguments[position] = |ff|::FamilyCallArg { has_static_value: true, static_value: position, .. };
+            roster[position] = position;
+            roster[17u64 + position] = position;
+            fill_roster_arguments(arguments, roster, position + 1u64)
+        }
+    }
+}
+
+public machine test_roster_lookup_uses_the_active_argument_slice()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable parameters: [|ff|::FamilyParamSpec; 18];
+    mutable arguments: [|ff|::FamilyCallArg; 18];
+    mutable roster: [u64; 34];
+    mutable plans: [|ff|::RuntimeArgPlan; 17];
+    let references: [|ff|::TypeRefEntry; 0] = [];
+    let enclosing: [|ff|::EnclosingParameter; 0] = [];
+    fill_roster_arguments(@mutable arguments, @mutable roster, 0u64);
+    roster[16] = 99u64;
+    let selected: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..17],
+        @roster[..],
+        2u64,
+        @arguments[..17],
+        @enclosing[..],
+        @mutable plans[..0]
+    );
+    assert_true(selected.kind == |ff|::DISPATCH_STATIC_ROW && selected.row_index == 1u64);
+    let truncated: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..17],
+        @roster[..33],
+        2u64,
+        @arguments[..17],
+        @enclosing[..],
+        @mutable plans[..0]
+    );
+    assert_true(truncated.kind == |ff|::DISPATCH_ERR_NOT_IN_ROSTER);
+    arguments[16] = |ff|::FamilyCallArg { symbol_id: 88u32, .. };
+    let runtime: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..17],
+        @roster[..],
+        2u64,
+        @arguments[..17],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(runtime.kind == |ff|::DISPATCH_RUNTIME_VALUES && runtime.runtime_arg_count == 17u64);
+    assert_true(plans[15].source_kind == |ff|::ARG_SOURCE_STATIC_LIT && plans[15].value_or_id == 15u64);
+    assert_true(plans[16].source_kind == |ff|::ARG_SOURCE_SYMBOL && plans[16].value_or_id == 88u64);
 }
 
 public machine test_classify_call_arguments_static_runtime_and_refusals()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let type_refs: [|ff|::TypeRefEntry; 2] = [
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32 }
+    let type_references: [|ff|::TypeRefEntry; 2] = [
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32, .. }
     ];
-    let params: [|ff|::FamilyParamSpec; 2] = [
+    let parameters: [|ff|::FamilyParamSpec; 2] = [
         |ff|::FamilyParamSpec { is_const: true, carrier_kind: 0u8 },
         |ff|::FamilyParamSpec { is_const: false, carrier_kind: 0u8 }
     ];
     // Roster rows: (16, 1), (32, 2), (64, 4)
     let roster: [u64; 6] = [16u64, 1u64, 32u64, 2u64, 64u64, 4u64];
-    let enclosing: [u32; 1] = [900u32];
+    let enclosing: [|ff|::EnclosingParameter; 1] = [|ff|::EnclosingParameter { symbol: 900u32, is_const_or_value: true }];
     mutable plans: [|ff|::RuntimeArgPlan; 4];
 
     // 1. All-static call hits row 1 ((32, 2)).
-    let static_args: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 32u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 2u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        }
+    let static_arguments: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 32u64, .. },
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 2u64, .. }
     ];
-    let r_static: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let static_result: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
-        @static_args[..],
+        @static_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_static.kind == |ff|::DISPATCH_STATIC_ROW && r_static.row_index == 1u64);
+    assert_true(static_result.kind == |ff|::DISPATCH_STATIC_ROW && static_result.row_index == 1u64);
 
     // 2. All-static tuple outside roster is rejected.
     let bad_tuple: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 32u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 9u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        }
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 32u64, .. },
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 9u64, .. }
     ];
-    let r_oob: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let missing_row: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
         @bad_tuple[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_oob.kind == |ff|::DISPATCH_ERR_NOT_IN_ROSTER);
+    assert_true(missing_row.kind == |ff|::DISPATCH_ERR_NOT_IN_ROSTER);
 
     // 3. Runtime value for non-enclosing `const` param is refused.
-    let bad_const: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: true,
-            symbol_id: 500u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 1u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        }
+    let non_enclosing_arguments: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg { symbol_id: 500u32, .. },
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 1u64, .. }
     ];
-    let r_const: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let const_refusal: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
-        @bad_const[..],
+        @non_enclosing_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_const.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+    assert_true(const_refusal.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
 
     // 4. Enclosing static param for `const` + ConstExpression for non-const lowers to runtime dispatch.
-    let runtime_args: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: true,
-            symbol_id: 900u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: true,
-            type_ref_id: 0u32
-        }
+    let runtime_arguments: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg { symbol_id: 900u32, .. },
+        |ff|::FamilyCallArg { type_reference: 1u32, .. }
     ];
-    let r_rt: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let runtime_result: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
-        @runtime_args[..],
+        @runtime_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_rt.kind == |ff|::DISPATCH_RUNTIME_VALUES && r_rt.runtime_arg_count == 2u64);
+    assert_true(runtime_result.kind == |ff|::DISPATCH_RUNTIME_VALUES && runtime_result.runtime_arg_count == 2u64);
     assert_true(plans[0].source_kind == |ff|::ARG_SOURCE_SYMBOL && plans[0].value_or_id == 900u64);
     assert_true(plans[1].source_kind == |ff|::ARG_SOURCE_CONST_EXPR && plans[1].value_or_id == 77u64);
 
     // 5. Arity mismatch is rejected.
-    let short_args: [|ff|::FamilyCallArg; 1] = [static_args[0]];
-    let r_arity: |ff|::DispatchClassification = |ff|::classify_call_arguments(
-        @type_refs[..],
-        @params[..],
+    let short_arguments: [|ff|::FamilyCallArg; 1] = [static_arguments[0]];
+    let arity_error: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         3u64,
-        @short_args[..],
+        @short_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
-    assert_true(r_arity.kind == |ff|::DISPATCH_ERR_ARITY);
+    assert_true(arity_error.kind == |ff|::DISPATCH_ERR_ARITY);
 }
 
-public machine test_static_param_pool_and_call_rewrite_planning()
+public machine test_const_arguments_require_an_enclosing_const_or_value_symbol()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    // 1. Static-parameter pool skips empty slices and appends non-empty spans once per machine.
-    mutable entries: [|dl|::StaticParamPoolEntry; 4];
-    mutable sym_buf: [u32; 8];
-    let empty_params: [u32; 0] = [];
-    let r0: |dl|::PoolAppendResult = |dl|::pool_append_static_params(@mutable entries[..], 0u64, @mutable sym_buf[..], 0u64, @empty_params[..]);
-    assert_true(r0.ok && r0.entry_index == 4294967295u32 && r0.new_entry_count == 0u64);
-
-    let m1_params: [u32; 2] = [900u32, 901u32];
-    let r1: |dl|::PoolAppendResult = |dl|::pool_append_static_params(
-        @mutable entries[..],
-        r0.new_entry_count,
-        @mutable sym_buf[..],
-        r0.new_symbol_count,
-        @m1_params[..]
+    let type_references: [|ff|::TypeRefEntry; 0] = [];
+    let parameters: [|ff|::FamilyParamSpec; 1] = [|ff|::FamilyParamSpec { is_const: true,.. }];
+    let roster: [u64; 0] = [];
+    let declarations: [|ff|::EnclosingParameter; 3] = [
+        |ff|::EnclosingParameter { symbol: 17u32, is_const_or_value: false },
+        |ff|::EnclosingParameter { symbol: 0u32, is_const_or_value: true },
+        |ff|::EnclosingParameter { symbol: 23u32, is_const_or_value: true }
+    ];
+    let arguments: [|ff|::FamilyCallArg; 3] = [
+        |ff|::FamilyCallArg { symbol_id: 17u32, .. },
+        |ff|::FamilyCallArg { .. },
+        |ff|::FamilyCallArg { symbol_id: 23u32, .. }
+    ];
+    mutable plans: [|ff|::RuntimeArgPlan; 1];
+    let type_parameter: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[..1],
+        @declarations[..2],
+        @mutable plans[..]
     );
-    assert_true(r1.ok && r1.entry_index == 0u32 && r1.new_entry_count == 1u64 && r1.new_symbol_count == 2u64);
-    assert_true(entries[0].offset == 0u32 && entries[0].len == 2u32);
-    assert_true(sym_buf[0] == 900u32 && sym_buf[1] == 901u32);
+    assert_true(type_parameter.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+    let invalid_symbol: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[1..2],
+        @declarations[..2],
+        @mutable plans[..]
+    );
+    assert_true(invalid_symbol.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+    let other_machine: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[2..],
+        @declarations[..2],
+        @mutable plans[..]
+    );
+    assert_true(other_machine.kind == |ff|::DISPATCH_ERR_CONST_RUNTIME);
+    let enclosing_value: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        0u64,
+        @arguments[2..],
+        @declarations[2..],
+        @mutable plans[..]
+    );
+    assert_true(enclosing_value.kind == |ff|::DISPATCH_RUNTIME_VALUES && plans[0].value_or_id == 23u64);
+}
 
-    // 2. Call rewrite planning: StaticRow projects row field & contract without writing new_args_out.
-    let type_refs: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 }];
-    let params: [|ff|::FamilyParamSpec; 2] = [
+public machine test_call_rewrite_borrows_the_enclosing_parameters()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    // Static projection leaves the output untouched.
+    let type_references: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32,.. }];
+    let parameters: [|ff|::FamilyParamSpec; 2] = [
         |ff|::FamilyParamSpec { is_const: true, carrier_kind: 0u8 },
         |ff|::FamilyParamSpec { is_const: false, carrier_kind: 0u8 }
     ];
     let roster: [u64; 4] = [16u64, 1u64, 32u64, 2u64];
-    let field_syms: [u32; 2] = [501u32, 502u32];
+    let first_field_symbol: u32 = 501u32;
     let row_contracts: [u32; 2] = [601u32, 602u32];
-    let enclosing: [u32; 1] = [900u32];
-    let orig_args: [u32; 2] = [40u32, 41u32];
-    mutable rt_plans: [|ff|::RuntimeArgPlan; 4];
-    mutable new_args: [u64; 8];
+    let enclosing: [|ff|::EnclosingParameter; 1] = [|ff|::EnclosingParameter { symbol: 900u32, is_const_or_value: true }];
+    let ordinary_arguments: [u32; 2] = [40u32, 41u32];
+    mutable runtime_plans: [|ff|::RuntimeArgPlan; 4];
+    mutable dispatch_arguments: [u64; 5] = [91u64, 92u64, 93u64, 94u64, 95u64];
 
-    let static_args: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 32u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: true,
-            static_value: 2u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        }
+    let static_arguments: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 32u64, .. },
+        |ff|::FamilyCallArg { has_static_value: true, static_value: 2u64, .. }
     ];
-    let p_static: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
-        @type_refs[..],
-        @params[..],
+    let static_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
-        2u64,
-        @field_syms[..],
+        first_field_symbol,
         @row_contracts[..],
-        @static_args[..],
+        @static_arguments[..],
         @enclosing[..],
         10u32,
-        @orig_args[..],
-        @mutable rt_plans[..],
-        @mutable new_args[..]
+        @ordinary_arguments[..],
+        @mutable runtime_plans[..],
+        @mutable dispatch_arguments[..]
     );
-    assert_true(p_static.kind == |dl|::REWRITE_STATIC_ROW && p_static.row_index == 1u64);
-    assert_true(p_static.field_symbol == 502u32 && p_static.row_contract == 602u32);
-    assert_true(p_static.new_arg_count == 0u64);
+    assert_true(static_plan.kind == |dl|::REWRITE_STATIC_ROW && static_plan.row_index == 1u64);
+    assert_true(static_plan.field_symbol == 502u32 && static_plan.row_contract == 602u32);
+    assert_true(static_plan.new_argument_count == 0u64 && dispatch_arguments[0] == 91u64);
 
-    // 3. RuntimeValues builds `[callee, index_exprs..., orig_args...]` in order.
-    let runtime_args: [|ff|::FamilyCallArg; 2] = [
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: true,
-            symbol_id: 900u32,
-            type_ref_valid: false,
-            type_ref_id: 0u32
-        },
-        |ff|::FamilyCallArg {
-            has_static_value: false,
-            static_value: 0u64,
-            symbol_valid: false,
-            symbol_id: 0u32,
-            type_ref_valid: true,
-            type_ref_id: 0u32
-        }
+    // Runtime dispatch writes the callee, indices and ordinary arguments in order.
+    let runtime_arguments: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg { symbol_id: 900u32, .. },
+        |ff|::FamilyCallArg { type_reference: 1u32, .. }
     ];
-    let p_rt: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
-        @type_refs[..],
-        @params[..],
+    let short_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
-        2u64,
-        @field_syms[..],
+        first_field_symbol,
         @row_contracts[..],
-        @runtime_args[..],
+        @runtime_arguments[..],
         @enclosing[..],
         10u32,
-        @orig_args[..],
-        @mutable rt_plans[..],
-        @mutable new_args[..]
+        @ordinary_arguments[..],
+        @mutable runtime_plans[..],
+        @mutable dispatch_arguments[..4]
     );
-    assert_true(p_rt.kind == |dl|::REWRITE_RUNTIME_DISPATCH && p_rt.new_arg_count == 5u64);
-    assert_true(new_args[0] == 10u64 && new_args[1] == 900u64 && new_args[2] == 77u64);
-    assert_true(new_args[3] == 40u64 && new_args[4] == 41u64);
+    assert_true(short_plan.kind == |dl|::REWRITE_ERROR && short_plan.new_argument_count == 0u64);
+    assert_true(dispatch_arguments[0] == 91u64 && dispatch_arguments[1] == 92u64 && dispatch_arguments[2] == 93u64 && dispatch_arguments[3] == 94u64);
+    let runtime_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        first_field_symbol,
+        @row_contracts[..],
+        @runtime_arguments[..],
+        @enclosing[..],
+        10u32,
+        @ordinary_arguments[..],
+        @mutable runtime_plans[..],
+        @mutable dispatch_arguments[..]
+    );
+    assert_true(runtime_plan.kind == |dl|::REWRITE_RUNTIME_DISPATCH && runtime_plan.new_argument_count == 5u64);
+    assert_true(dispatch_arguments[0] == 10u64 && dispatch_arguments[1] == 900u64 && dispatch_arguments[2] == 77u64);
+    assert_true(dispatch_arguments[3] == 40u64 && dispatch_arguments[4] == 41u64);
+    mutable larger_output: [u64; 6];
+    larger_output[5] = 96u64;
+    let larger_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        first_field_symbol,
+        @row_contracts[..],
+        @runtime_arguments[..],
+        @enclosing[..],
+        10u32,
+        @ordinary_arguments[..],
+        @mutable runtime_plans[..],
+        @mutable larger_output[..]
+    );
+    assert_true(larger_plan.kind == |dl|::REWRITE_RUNTIME_DISPATCH && larger_plan.new_argument_count == 5u64);
+    assert_true(larger_output[4] == 41u64 && larger_output[5] == 96u64);
+}
+
+public machine test_dispatch_layout_uses_full_parameter_and_row_spans()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable family_symbols: [u32; 65];
+    mutable family_types: [u32; 65];
+    mutable index_symbols: [u32; 65];
+    mutable ordinary_symbols: [u32; 257];
+    mutable substituted_types: [u32; 257];
+    mutable new_ordinary_symbols: [u32; 257];
+    mutable row_contracts: [u32; 4097];
+    let first_field_symbol: u32 = 4294963199u32;
+    family_symbols[64] = 100u32;
+    family_types[64] = 200u32;
+    index_symbols[64] = 300u32;
+    ordinary_symbols[256] = 110u32;
+    substituted_types[256] = 210u32;
+    new_ordinary_symbols[256] = 310u32;
+    row_contracts[4096] = 600u32;
+    let free_lifetimes: [u32; 1] = [7u32];
+    let declared_lifetimes: [u32; 0] = [];
+    mutable parameters: [|dl|::DispatchParamSlot; 323];
+    mutable remaps: [|dl|::SymbolRemapPair; 323];
+    mutable lifetimes: [u32; 1];
+    mutable arms: [|dl|::DispatchArmPlan; 4097];
+
+    let short_remaps: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        30u32,
+        40u32,
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..],
+        @declared_lifetimes[..],
+        @row_contracts[..],
+        first_field_symbol,
+        @mutable parameters[..],
+        @mutable remaps[..322],
+        @mutable lifetimes[..],
+        @mutable arms[..]
+    );
+    assert_true(!short_remaps.ok && short_remaps.param_count == 0u64 && short_remaps.arm_count == 0u64);
+    assert_true(parameters[0].param_symbol == 0u32 && remaps[0].from_symbol == 0u32 && lifetimes[0] == 0u32 && arms[4096].row_contract == 0u32);
+
+    let layout: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        30u32,
+        40u32,
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..],
+        @declared_lifetimes[..],
+        @row_contracts[..],
+        first_field_symbol,
+        @mutable parameters[..],
+        @mutable remaps[..],
+        @mutable lifetimes[..],
+        @mutable arms[..]
+    );
+    assert_true(layout.ok && layout.param_count == 323u64 && layout.remap_count == 323u64 && layout.arm_count == 4097u64);
+    assert_true(parameters[65].kind == |dl|::PARAM_KIND_INDEX && parameters[65].source_index == 64u32 && parameters[65].type_ref == 200u32);
+    assert_true(remaps[65].from_symbol == 100u32 && remaps[65].to_symbol == 300u32);
+    assert_true(parameters[66].kind == |dl|::PARAM_KIND_ORIG && parameters[66].source_index == 0u32);
+    assert_true(parameters[322].source_index == 256u32 && parameters[322].type_ref == 210u32 && parameters[322].param_symbol == 310u32);
+    assert_true(remaps[322].from_symbol == 110u32 && remaps[322].to_symbol == 310u32);
+    assert_true(arms[4095].pattern_kind == |dl|::MATCH_ARM_EXACT_VALUES);
+    assert_true(arms[4096].pattern_kind == |dl|::MATCH_ARM_WILDCARD_FALLBACK && arms[4096].row_index == 4096u32);
+    assert_true(arms[4096].row_contract == 600u32 && arms[4096].field_symbol == 4294967295u32);
 }
 
 public machine test_dispatch_machine_layout_single_and_multi_row()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let fam_syms: [u32; 2] = [100u32, 101u32];
-    let fam_types: [u32; 2] = [200u32, 201u32];
-    let idx_syms: [u32; 2] = [301u32, 302u32];
-    let orig_syms: [u32; 1] = [110u32];
-    let sub_orig_types: [u32; 1] = [210u32];
-    let new_orig_syms: [u32; 1] = [310u32];
-    let free_lts: [u32; 2] = [7u32, 9u32];
-    let decl_lts: [u32; 2] = [9u32, 12u32];
+    let family_symbols: [u32; 2] = [100u32, 101u32];
+    let family_types: [u32; 2] = [200u32, 201u32];
+    let index_symbols: [u32; 2] = [301u32, 302u32];
+    let ordinary_symbols: [u32; 1] = [110u32];
+    let substituted_types: [u32; 1] = [210u32];
+    let new_ordinary_symbols: [u32; 1] = [310u32];
+    let free_lifetimes: [u32; 2] = [7u32, 9u32];
+    let declared_lifetimes: [u32; 3] = [9u32, 12u32, 12u32];
     let multi_contracts: [u32; 3] = [600u32, 601u32, 602u32];
-    let multi_fields: [u32; 3] = [500u32, 501u32, 502u32];
+    let first_field_symbol: u32 = 500u32;
 
-    mutable params_out: [|dl|::DispatchParamSlot; 6];
+    mutable parameters_out: [|dl|::DispatchParamSlot; 6];
     mutable remaps_out: [|dl|::SymbolRemapPair; 6];
     mutable lifetimes_out: [u32; 6];
     mutable arms_out: [|dl|::DispatchArmPlan; 4];
 
-    // 1. Multi-row family produces `$callee` + 2 idx + 1 orig param, 3 deduped lifetimes,
-    //    and 3 match arms with the last arm as wildcard fallback.
+    // One lifetime short must leave every output untouched.
+    lifetimes_out[0] = 91u32;
+    lifetimes_out[1] = 92u32;
+    let short_output: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        300u32,
+        400u32,
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..],
+        @declared_lifetimes[..],
+        @multi_contracts[..],
+        first_field_symbol,
+        @mutable parameters_out[..],
+        @mutable remaps_out[..],
+        @mutable lifetimes_out[..2],
+        @mutable arms_out[..]
+    );
+    assert_true(!short_output.ok && short_output.lifetime_count == 0u64 && short_output.param_count == 0u64 && short_output.remap_count == 0u64
+        && short_output.arm_count == 0u64);
+    assert_true(lifetimes_out[0] == 91u32 && lifetimes_out[1] == 92u32);
+    assert_true(parameters_out[0].param_symbol == 0u32 && remaps_out[0].from_symbol == 0u32 && arms_out[0].row_contract == 0u32);
+
+    // The shared lifetime occupies one slot, so three slots suffice.
     let multi: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
         10u32,
         20u32,
         300u32,
         400u32,
-        @fam_syms[..],
-        @fam_types[..],
-        @idx_syms[..],
-        @orig_syms[..],
-        @sub_orig_types[..],
-        @new_orig_syms[..],
-        @free_lts[..],
-        @decl_lts[..],
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..],
+        @declared_lifetimes[..],
         @multi_contracts[..],
-        @multi_fields[..],
-        @mutable params_out[..],
+        first_field_symbol,
+        @mutable parameters_out[..],
         @mutable remaps_out[..],
-        @mutable lifetimes_out[..],
+        @mutable lifetimes_out[..3],
         @mutable arms_out[..]
     );
     assert_true(multi.ok && multi.param_count == 4u64 && multi.remap_count == 4u64);
     assert_true(multi.lifetime_count == 3u64 && lifetimes_out[0] == 7u32 && lifetimes_out[1] == 9u32 && lifetimes_out[2] == 12u32);
-    assert_true(params_out[0].kind == |dl|::PARAM_KIND_CALLEE && params_out[0].param_symbol == 300u32 && params_out[0].type_ref == 400u32);
-    assert_true(params_out[1].kind == |dl|::PARAM_KIND_INDEX && params_out[1].param_symbol == 301u32 && params_out[1].type_ref == 200u32);
-    assert_true(params_out[3].kind == |dl|::PARAM_KIND_ORIG && params_out[3].param_symbol == 310u32 && params_out[3].type_ref == 210u32);
+    assert_true(parameters_out[0].kind == |dl|::PARAM_KIND_CALLEE && parameters_out[0].param_symbol == 300u32 && parameters_out[0].type_ref == 400u32);
+    assert_true(parameters_out[1].kind == |dl|::PARAM_KIND_INDEX && parameters_out[1].param_symbol == 301u32 && parameters_out[1].type_ref == 200u32);
+    assert_true(parameters_out[3].kind == |dl|::PARAM_KIND_ORIG && parameters_out[3].param_symbol == 310u32 && parameters_out[3].type_ref == 210u32);
     assert_true(remaps_out[0].from_symbol == 10u32 && remaps_out[0].to_symbol == 20u32);
     assert_true(remaps_out[2].from_symbol == 101u32 && remaps_out[2].to_symbol == 302u32);
     assert_true(remaps_out[3].from_symbol == 110u32 && remaps_out[3].to_symbol == 310u32);
     assert_true(multi.body_kind == |dl|::DISPATCH_BODY_MATCH_ARMS && multi.arm_count == 3u64);
+    assert_true(multi.direct_field_symbol == 0u32 && multi.direct_row_contract == 0u32);
     assert_true(arms_out[0].pattern_kind == |dl|::MATCH_ARM_EXACT_VALUES && arms_out[1].pattern_kind == |dl|::MATCH_ARM_EXACT_VALUES);
+    assert_true(arms_out[0].field_symbol == 500u32 && arms_out[1].field_symbol == 501u32 && arms_out[2].field_symbol == 502u32);
     assert_true(arms_out[2].pattern_kind == |dl|::MATCH_ARM_WILDCARD_FALLBACK && arms_out[2].row_contract == 602u32);
 
-    // 2. Single-row family lowers directly without match expression.
-    let single_contracts: [u32; 1] = [600u32];
-    let single_fields: [u32; 1] = [500u32];
+    // A single-row family lowers directly without a match expression.
+    let single_contracts: [u32; 1] = [710u32];
     let single: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
         10u32,
         20u32,
         300u32,
         400u32,
-        @fam_syms[..],
-        @fam_types[..],
-        @idx_syms[..],
-        @orig_syms[..],
-        @sub_orig_types[..],
-        @new_orig_syms[..],
-        @free_lts[..],
-        @decl_lts[..],
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..0],
+        @declared_lifetimes[..],
         @single_contracts[..],
-        @single_fields[..],
-        @mutable params_out[..],
+        510u32,
+        @mutable parameters_out[..],
+        @mutable remaps_out[..],
+        @mutable lifetimes_out[..],
+        @mutable arms_out[..0]
+    );
+    assert_true(single.ok && single.body_kind == |dl|::DISPATCH_BODY_DIRECT_ROW && single.arm_count == 0u64);
+    assert_true(single.direct_field_symbol == 510u32 && single.direct_row_contract == 710u32);
+    assert_true(single.lifetime_count == 3u64 && lifetimes_out[0] == 9u32 && lifetimes_out[1] == 12u32 && lifetimes_out[2] == 12u32);
+    assert_true(arms_out[0].field_symbol == 500u32 && arms_out[0].row_contract == 600u32);
+
+    // The default empty span has no first symbol and writes no arms.
+    let empty: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        300u32,
+        400u32,
+        @family_symbols[..],
+        @family_types[..],
+        @index_symbols[..],
+        @ordinary_symbols[..],
+        @substituted_types[..],
+        @new_ordinary_symbols[..],
+        @free_lifetimes[..0],
+        @declared_lifetimes[..],
+        @single_contracts[..0],
+        0u32,
+        @mutable parameters_out[..],
         @mutable remaps_out[..],
         @mutable lifetimes_out[..],
         @mutable arms_out[..]
     );
-    assert_true(single.ok && single.body_kind == |dl|::DISPATCH_BODY_DIRECT_ROW && single.arm_count == 1u64);
+    assert_true(empty.ok && empty.body_kind == |dl|::DISPATCH_BODY_EMPTY && empty.arm_count == 0u64);
+    assert_true(empty.direct_field_symbol == 0u32 && empty.direct_row_contract == 0u32);
     assert_true(arms_out[0].field_symbol == 500u32 && arms_out[0].row_contract == 600u32);
 }
 
@@ -412,14 +810,25 @@ public machine test_identity_record_pool_dedup_by_index()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let identities: [u64; 5] = [100u64, 200u64, 100u64, 300u64, 200u64];
-    mutable scratch: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable out_indices: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    let pool: [u8; 5] = [0u8, 42u8, 0u8, 42u8, 17u8];
+    let first: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 2u32 };
+    let duplicate: |ff|::IdentityKey = |ff|::IdentityKey { start: 3u32, count: 2u32 };
+    let prefix: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 1u32 };
+    let last: |ff|::IdentityKey = |ff|::IdentityKey { start: 5u32, count: 1u32 };
+    let identities: [|ff|::IdentityKey; 6] = [first, prefix, duplicate, last, prefix, first];
+    mutable slots: [u32; 8];
+    mutable record_indices: [u32; 6];
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(!summary.overflow && summary.unique_records == 3u64 && summary.reused_hits == 3u64);
+    assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32);
+    assert_true(record_indices[3] == 2u32 && record_indices[4] == 1u32 && record_indices[5] == 0u32);
 
-    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable scratch[..], @mutable out_indices[..]);
-    assert_true(summary.unique_records == 3u64 && summary.reused_hits == 2u64);
-    assert_true(out_indices[0u64] == 0u32 && out_indices[1u64] == 1u32 && out_indices[2u64] == 0u32);
-    assert_true(out_indices[3u64] == 2u32 && out_indices[4u64] == 1u32);
+    // A fresh batch can reuse the scratch, even with a different first record.
+    let reordered: [|ff|::IdentityKey; 3] = [last, first, last];
+    let reused: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @reordered[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(!reused.overflow && reused.unique_records == 2u64 && reused.reused_hits == 1u64);
+    assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32);
+    assert_true(record_indices[3] == 2u32);
 }
 
 public machine test_dispatch_lifetime_merge_and_machine_value_eligibility()
@@ -441,39 +850,135 @@ public machine test_dispatch_lifetime_merge_and_machine_value_eligibility()
     assert_true(!|dl|::can_rewrite_machine_value_entry(true, true, false));
 }
 
-public machine test_identity_record_pool_open_addressed_dedup()
+public machine test_identity_record_pool_wraps_and_preserves_the_completed_prefix()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let identities: [u64; 6] = [100u64, 200u64, 100u64, 300u64, 200u64, 100u64];
-    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable slot_keys: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable slot_records: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable out_indices: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    // These distinct keys have the same full hash in Rust and Omega.
+    // Both probes start at the final slot, so the second wraps to zero.
+    let pool: [u8; 32] = [
+        107u8,
+        102u8,
+        97u8,
+        97u8,
+        105u8,
+        102u8,
+        97u8,
+        97u8,
+        102u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        98u8,
+        97u8,
+        99u8,
+        97u8,
+        97u8,
+        97u8,
+        99u8,
+        97u8,
+        97u8,
+        99u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        97u8,
+        98u8
+    ];
+    let first_hash: u64 = |ff|::identity_key_hash(@pool[..16]);
+    assert_true(first_hash == 16502894973319248347u64 && first_hash == |ff|::identity_key_hash(@pool[16..]));
+    let first: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 16u32 };
+    let second: |ff|::IdentityKey = |ff|::IdentityKey { start: 17u32, count: 16u32 };
+    let prefix: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 1u32 };
+    let identities: [|ff|::IdentityKey; 5] = [first, second, first, second, prefix];
+    mutable slots: [u32; 2];
+    mutable record_indices: [u32; 5];
+    record_indices[4] = 91u32;
+    let full: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(full.overflow && full.unique_records == 2u64 && full.reused_hits == 2u64);
+    assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32 && record_indices[3] == 1u32);
+    assert_true(record_indices[4] == 91u32);
 
-    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool_open(
-        @identities[..],
-        @mutable occupied[..],
-        @mutable slot_keys[..],
-        @mutable slot_records[..],
-        8u64,
-        @mutable out_indices[..]
-    );
-    assert_true(!summary.overflow && summary.unique_records == 3u64 && summary.reused_hits == 3u64);
-    assert_true(out_indices[0u64] == 0u32 && out_indices[1u64] == 1u32 && out_indices[2u64] == 0u32);
-    assert_true(out_indices[3u64] == 2u32 && out_indices[4u64] == 1u32 && out_indices[5u64] == 0u32);
+    let empty: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..0], @mutable slots[..0], @mutable record_indices[..0]);
+    assert_true(!empty.overflow && empty.unique_records == 0u64 && empty.reused_hits == 0u64);
+    let no_slots: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..0], @mutable record_indices[..]);
+    assert_true(no_slots.overflow && no_slots.unique_records == 0u64 && no_slots.reused_hits == 0u64);
 
-    // Undersized open-addressed table (2 slots for 3 distinct identities) must fail closed with overflow = true.
-    mutable small_occ: [bool; 2] = [false, false];
-    mutable small_keys: [u64; 2] = [0u64, 0u64];
-    mutable small_recs: [u32; 2] = [0u32, 0u32];
-    let full_summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool_open(
-        @identities[..],
-        @mutable small_occ[..],
-        @mutable small_keys[..],
-        @mutable small_recs[..],
-        2u64,
-        @mutable out_indices[..]
-    );
-    assert_true(full_summary.overflow);
+    // Match Rust's first-seen order even when a keyless record separates
+    // the colliding keys and the smaller key arrives second.
+    let missing: |ff|::IdentityKey = |ff|::IdentityKey { .. };
+    let second_prefix: |ff|::IdentityKey = |ff|::IdentityKey { start: 17u32, count: 1u32 };
+    let empty_key: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 0u32 };
+    let mixed: [|ff|::IdentityKey; 8] = [
+        first,
+        missing,
+        second,
+        prefix,
+        second_prefix,
+        empty_key,
+        second,
+        first
+    ];
+    mutable mixed_slots: [u32; 5];
+    mutable mixed_indices: [u32; 8];
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @mixed[..], @mutable mixed_slots[..], @mutable mixed_indices[..]);
+    assert_true(!summary.overflow && summary.unique_records == 6u64 && summary.reused_hits == 2u64);
+    assert_true(mixed_indices[0] == 0u32 && mixed_indices[1] == 1u32 && mixed_indices[2] == 2u32);
+    assert_true(mixed_indices[3] == 3u32 && mixed_indices[4] == 4u32 && mixed_indices[5] == 5u32);
+    assert_true(mixed_indices[6] == 2u32 && mixed_indices[7] == 0u32);
+}
+
+public machine test_missing_identities_are_distinct_from_empty_keys()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let pool: [u8; 0] = [];
+    let missing: |ff|::IdentityKey = |ff|::IdentityKey { .. };
+    let empty_key: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 0u32 };
+    let truncated: |ff|::IdentityKey = |ff|::IdentityKey { start: 1u32, count: 1u32 };
+    let identities: [|ff|::IdentityKey; 5] = [missing, empty_key, missing, empty_key, truncated];
+    mutable slots: [u32; 1];
+    mutable record_indices: [u32; 5];
+    record_indices[4] = 91u32;
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(summary.overflow && summary.unique_records == 3u64 && summary.reused_hits == 1u64);
+    assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 2u32 && record_indices[3] == 1u32);
+    assert_true(record_indices[4] == 91u32);
+}
+
+machine fill_repeated_keys(
+    keys: @mutable [|ff|::IdentityKey],
+    position: u64
+)
+    requires position <= keys.length
+    terminates by keys.length - position
+{
+    transition position < keys.length {
+        false -> {},
+        true -> {
+            keys[position] = |ff|::IdentityKey { start: 1u32, count: 1u32 };
+            fill_repeated_keys(keys, position + 1u64)
+        }
+    }
+}
+
+public machine test_identity_record_pool_accepts_many_repeated_contracts()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let pool: [u8; 2] = [0u8, 33u8];
+    mutable identities: [|ff|::IdentityKey; 4097];
+    fill_repeated_keys(@mutable identities[..], 0u64);
+    identities[4095] = |ff|::IdentityKey { start: 2u32, count: 1u32 };
+    mutable slots: [u32; 2];
+    mutable record_indices: [u32; 4097];
+    record_indices[4096] = 91u32;
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@pool[..], @identities[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(!summary.overflow && summary.unique_records == 2u64 && summary.reused_hits == 4095u64);
+    assert_true(record_indices[4095] == 1u32 && record_indices[4096] == 0u32);
 }

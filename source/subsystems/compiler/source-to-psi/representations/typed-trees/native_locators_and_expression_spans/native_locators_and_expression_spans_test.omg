@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -215,6 +214,23 @@ public machine test_native_locator_shapes_and_width_validation()
     require_true(!|loc|::validate_function_field_binding_shape(@ff_fields[..], 2u64, true, true, true));
 }
 
+public machine test_binding_snapshot_survives_in_place_replacement()
+    satisfies NativeLocatorsAndExpressionSpansTests::run
+    crashes? Trap
+{
+    mutable bindings: [u64; 7] = [11, 21, 22, 23, 0, 0, 0];
+    let source: |spans|::SpanSlice = |spans|::SpanSlice { start: 1, len: 3 };
+    let snapshot: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable bindings[..], 4, source);
+    require_true(snapshot.span.start == 4 && snapshot.span.len == 3 && snapshot.arena_len == 7);
+    let replacement: [u64; 3] = [31, 32, 33];
+    let updated: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable bindings[..], snapshot.arena_len, source, @replacement[..], 3);
+    require_true(updated.outcome == 1 && updated.arena_len == 7);
+    require_true(bindings[0] == 11 && bindings[1] == 31 && bindings[2] == 32 && bindings[3] == 33);
+    require_true(bindings[4] == 21 && bindings[5] == 22 && bindings[6] == 23);
+    let empty: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable bindings[..], updated.arena_len, |spans|::SpanSlice { start: 7, len: 0 });
+    require_true(empty.span.start == 0 && empty.span.len == 0 && empty.arena_len == 7);
+}
+
 public machine test_expression_span_in_place_reuse_and_saved_subject()
     satisfies NativeLocatorsAndExpressionSpansTests::run
     crashes? Trap
@@ -240,40 +256,52 @@ public machine test_expression_span_in_place_reuse_and_saved_subject()
     let empty_span: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 0u64 };
 
     // Empty snapshot fast path allocates nothing
-    let snap0: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable arena[..], 0u64, empty_span);
-    require_true(snap0.outcome == 0u64);
-    require_true(snap0.arena_len == 0u64);
+    let empty_snapshot: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable arena[..], 0u64, empty_span);
+    require_true(empty_snapshot.outcome == 0u64);
+    require_true(empty_snapshot.arena_len == 0u64);
 
     // Initial allocation (len 0 -> 3)
-    let v1: [u64; 3] = [11u64, 22u64, 33u64];
-    let u1: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 0u64, empty_span, @v1[..], 3u64);
-    require_true(u1.outcome == 2u64);
-    require_true(u1.span.start == 0u64);
-    require_true(u1.span.len == 3u64);
-    require_true(u1.arena_len == 3u64);
+    let original: [u64; 3] = [11u64, 22u64, 33u64];
+    let initial: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 0u64, empty_span, @original[..], 3u64);
+    require_true(initial.outcome == 2u64);
+    require_true(initial.span.start == 0u64);
+    require_true(initial.span.len == 3u64);
+    require_true(initial.arena_len == 3u64);
 
     // Equal content -> outcome 0 (no write, no growth)
-    let span1: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 3u64 };
-    let u2: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 3u64, span1, @v1[..], 3u64);
-    require_true(u2.outcome == 0u64);
-    require_true(u2.arena_len == 3u64);
+    let previous: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 3u64 };
+    let unchanged: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 3u64, previous, @original[..], 3u64);
+    require_true(unchanged.outcome == 0u64);
+    require_true(unchanged.arena_len == 3u64);
 
     // Same length, different content -> outcome 1 (in-place overwrite, no arena growth)
-    let v2: [u64; 3] = [11u64, 99u64, 33u64];
-    let u3: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 3u64, span1, @v2[..], 3u64);
-    require_true(u3.outcome == 1u64);
-    require_true(u3.arena_len == 3u64);
+    let changed: [u64; 3] = [11u64, 99u64, 33u64];
+    let overwritten: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 3u64, previous, @changed[..], 3u64);
+    require_true(overwritten.outcome == 1u64);
+    require_true(overwritten.arena_len == 3u64);
     require_true(arena[1u64] == 99u64);
 
     // Non-empty snapshot copies into arena[3..6]
-    let snap1: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable arena[..], 3u64, span1);
-    require_true(snap1.outcome == 2u64);
-    require_true(snap1.span.start == 3u64);
-    require_true(snap1.arena_len == 6u64);
+    let snapshot: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable arena[..], 3u64, previous);
+    require_true(snapshot.outcome == 2u64);
+    require_true(snapshot.span.start == 3u64);
+    require_true(snapshot.arena_len == 6u64);
     require_true(arena[4u64] == 99u64);
 
+    // Both halves of a full arena remain independently writable.
+    let replacement: [u64; 3] = [44, 55, 66];
+    let updated: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(
+        @mutable arena[..6],
+        6,
+        |spans|::SpanSlice { start: 3, len: 3 },
+        @replacement[..],
+        3
+    );
+    require_true(updated.outcome == 1 && updated.arena_len == 6);
+    require_true(arena[1] == 99 && arena[4] == 55);
+
     // Capture position lookup
-    let caps: [u64; 3] = [101u64, 202u64, 303u64];
-    require_true(|spans|::find_capture_position_loop(@caps[..], 0u64, 3u64, 202u64) == 1u64);
-    require_true(|spans|::find_capture_position_loop(@caps[..], 0u64, 3u64, 999u64) == 3u64);
+    let captures: [u64; 3] = [101u64, 202u64, 303u64];
+    require_true(|spans|::find_capture_position_loop(@captures[..], 0u64, 3u64, 202u64) == 1u64);
+    require_true(|spans|::find_capture_position_loop(@captures[..], 0u64, 3u64, 999u64) == 3u64);
 }

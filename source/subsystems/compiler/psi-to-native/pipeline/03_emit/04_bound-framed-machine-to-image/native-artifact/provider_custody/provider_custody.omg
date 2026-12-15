@@ -129,7 +129,8 @@ public machine rejoin_admitted_provider_execution(
     expected: ProviderExecutionRow,
     rows: @[ProviderExecutionRow]
 ) -> bool {
-    match expected.plan_report_id == selected_plan_report_id && expected.plan_report_id != 0u64 {
+    match expected.plan_report_id == selected_plan_report_id && expected.plan_report_id != 0u64 && selected_requirement != 0u64 && expected.requirement_id == selected_requirement
+            && expected.execution_report_id != 0u64 && expected.normalized_root_report_id != 0u64 {
         false -> false,
         true -> count_matching_executions_loop(selected_requirement, expected, rows, 0u64, 0u64) == 1u64
     }
@@ -394,15 +395,19 @@ public machine validate_floating_control_rejoin(
             match section_arch == ARCH_AARCH64 {
                 true ->
                     aarch64_control.present && !x86_control.present && aarch64_control.target_id == section_target_id && (aarch64_control.saved_slot_byte_offset & 7u64) == 0u64
+                        && aarch64_control.save_byte_count > 0u64 && aarch64_control.restore_byte_count > 0u64 && (aarch64_control.save_offset & 3u64) == 0u64
+                        && (aarch64_control.save_byte_count & 3u64) == 0u64 && (aarch64_control.restore_offset & 3u64) == 0u64 && (aarch64_control.restore_byte_count & 3u64) == 0u64
                         && aarch64_control.save_offset <= section_byte_len && aarch64_control.save_byte_count <= section_byte_len - aarch64_control.save_offset
                         && aarch64_control.restore_offset <= section_byte_len && aarch64_control.restore_byte_count <= section_byte_len - aarch64_control.restore_offset
-                        && decoded_slots_ok && decoded_save_slot == aarch64_control.saved_slot_byte_offset && decoded_restore_slot == aarch64_control.saved_slot_byte_offset,
+                        && aarch64_control.save_offset + aarch64_control.save_byte_count <= aarch64_control.restore_offset && decoded_slots_ok
+                        && decoded_save_slot == aarch64_control.saved_slot_byte_offset && decoded_restore_slot == aarch64_control.saved_slot_byte_offset,
                 false ->
                     match section_arch == ARCH_X86_64 {
                         true ->
                             x86_control.present && !aarch64_control.present && x86_control.target_id == section_target_id && (x86_control.saved_slot_byte_offset & 7u64) == 0u64
-                                && x86_control.save_offset <= section_byte_len && x86_control.save_byte_count <= section_byte_len - x86_control.save_offset
-                                && x86_control.restore_offset <= section_byte_len && x86_control.restore_byte_count <= section_byte_len - x86_control.restore_offset
+                                && x86_control.save_byte_count > 0u64 && x86_control.restore_byte_count > 0u64 && x86_control.save_offset <= section_byte_len
+                                && x86_control.save_byte_count <= section_byte_len - x86_control.save_offset && x86_control.restore_offset <= section_byte_len
+                                && x86_control.restore_byte_count <= section_byte_len - x86_control.restore_offset && x86_control.save_offset + x86_control.save_byte_count <= x86_control.restore_offset
                                 && decoded_slots_ok && decoded_save_slot == x86_control.saved_slot_byte_offset && decoded_restore_slot == x86_control.saved_slot_byte_offset,
                         false -> false
                     }

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -166,4 +165,116 @@ public machine test_scalar_reference_snapshot_and_store_emission()
     assert_true(snaps[1u64].source_extent == 4u64);
     assert_true(snaps[1u64].address_reg == 13u64);
     assert_true(snaps[1u64].codec_reg == 14u64);
+}
+
+public machine test_edge_transfer_fail_closed_soundness()
+    satisfies EdgeTransferAddressesAndRefsTests::run
+    crashes? Trap
+{
+    // 1. count_function_instructions does not clamp blocks > 65536.
+    let big_blocks: [u64; 2] = [70000u64, 5u64];
+    assert_true(|et|::count_function_instructions(@big_blocks[..]) == 70007u64);
+
+    let sentinel_op: |et|::AddressStoreOp = |et|::AddressStoreOp {
+        ptr_op: 99u64,
+        base_id: 777u64,
+        byte_offset: 0u64,
+        access_byte_count: 0u64,
+        has_local_access: false,
+        destination_slot: 888u64
+    };
+    mutable out_ops_1: [|et|::AddressStoreOp; 1] = [sentinel_op];
+    let ok_addr: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_ADDRESS,
+        base_kind: |et|::BASE_LOCAL,
+        base_id: 1u64,
+        byte_offset: 0u64,
+        byte_count: 8u64,
+        destination_slot: 10u64,
+        scalar_ref_source_kind: 0u64,
+        codec_byte_size: 0u64,
+        source_read_role_count: 0u64
+    };
+    // 2. plan_address_stores rejects capacity overflow, unknown base_kind, and unknown transport_kind without mutating out_ops.
+    let two_addrs: [|et|::StructuralBindingSpec; 2] = [ok_addr, ok_addr];
+    assert_true(|et|::plan_address_stores(@two_addrs[..], @mutable out_ops_1[..]) == 0u64);
+    assert_true(out_ops_1[0u64].base_id == 777u64);
+
+    let bad_base: [|et|::StructuralBindingSpec; 1] = [|et|::StructuralBindingSpec { transport_kind: |et|::TRANSPORT_ADDRESS, base_kind: 9u64, base_id: 1u64, byte_offset: 0u64, byte_count: 8u64, destination_slot: 10u64, scalar_ref_source_kind: 0u64, codec_byte_size: 0u64, source_read_role_count: 0u64 }];
+    assert_true(|et|::plan_address_stores(@bad_base[..], @mutable out_ops_1[..]) == 0u64);
+    assert_true(out_ops_1[0u64].base_id == 777u64);
+
+    let bad_transport: [|et|::StructuralBindingSpec; 2] = [
+        ok_addr,
+        |et|::StructuralBindingSpec {
+            transport_kind: 9u64,
+            base_kind: |et|::BASE_LOCAL,
+            base_id: 1u64,
+            byte_offset: 0u64,
+            byte_count: 8u64,
+            destination_slot: 10u64,
+            scalar_ref_source_kind: 0u64,
+            codec_byte_size: 0u64,
+            source_read_role_count: 0u64
+        }
+    ];
+    assert_true(|et|::plan_address_stores(@bad_transport[..], @mutable out_ops_1[..]) == 0u64);
+    assert_true(out_ops_1[0u64].base_id == 777u64);
+
+    // 3. plan_scalar_reference_transfer rejects capacity overflow, unknown base/transport,
+    //    source_read_role_count > 16, and partial failure without mutating out_snaps.
+    let init: |et|::EdgeEmissionState = |et|::EdgeEmissionState {
+        next_instruction: 10u64,
+        next_register: 1u64,
+        instruction_count: 0u64,
+        memory_count: 0u64,
+        inline_operand_emissions: 0u64,
+        heap_operand_emissions: 0u64
+    };
+    let ok_ref: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_SCALAR_REF,
+        base_kind: |et|::BASE_LOCAL,
+        base_id: 1u64,
+        byte_offset: 0u64,
+        byte_count: 16u64,
+        destination_slot: 20u64,
+        scalar_ref_source_kind: |et|::SCALAR_REF_DESCRIPTOR,
+        codec_byte_size: 0u64,
+        source_read_role_count: 1u64
+    };
+    let bad_roles_ref: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_SCALAR_REF,
+        base_kind: |et|::BASE_LOCAL,
+        base_id: 1u64,
+        byte_offset: 0u64,
+        byte_count: 16u64,
+        destination_slot: 21u64,
+        scalar_ref_source_kind: |et|::SCALAR_REF_DESCRIPTOR,
+        codec_byte_size: 0u64,
+        source_read_role_count: 17u64
+    };
+    let sentinel_snap: |et|::ScalarRefSnapshotOp = |et|::ScalarRefSnapshotOp {
+        destination_slot: 555u64,
+        ptr_op: 0u64,
+        source_extent: 0u64,
+        has_local_access: false,
+        is_descriptor: false,
+        codec_offset: 0u64,
+        address_reg: 0u64,
+        codec_reg: 0u64,
+        memory_reads_emitted: 0u64
+    };
+    mutable snaps_1: [|et|::ScalarRefSnapshotOp; 1] = [sentinel_snap];
+    let two_refs: [|et|::StructuralBindingSpec; 2] = [ok_ref, ok_ref];
+    let r_ovf: |et|::ScalarRefSnapshotSummary = |et|::plan_scalar_reference_transfer(@two_refs[..], init, @mutable snaps_1[..]);
+    assert_true(!r_ovf.valid && r_ovf.snapshot_count == 0u64 && snaps_1[0u64].destination_slot == 555u64);
+
+    mutable snaps_2: [|et|::ScalarRefSnapshotOp; 2] = [sentinel_snap, sentinel_snap];
+    let bad_roles_pair: [|et|::StructuralBindingSpec; 2] = [ok_ref, bad_roles_ref];
+    let r_roles: |et|::ScalarRefSnapshotSummary = |et|::plan_scalar_reference_transfer(@bad_roles_pair[..], init, @mutable snaps_2[..]);
+    assert_true(!r_roles.valid && r_roles.snapshot_count == 0u64 && snaps_2[0u64].destination_slot == 555u64);
+
+    let bad_ref_base: [|et|::StructuralBindingSpec; 1] = [|et|::StructuralBindingSpec { transport_kind: |et|::TRANSPORT_SCALAR_REF, base_kind: 2u64, base_id: 1u64, byte_offset: 0u64, byte_count: 16u64, destination_slot: 22u64, scalar_ref_source_kind: |et|::SCALAR_REF_DESCRIPTOR, codec_byte_size: 0u64, source_read_role_count: 1u64 }];
+    let r_base: |et|::ScalarRefSnapshotSummary = |et|::plan_scalar_reference_transfer(@bad_ref_base[..], init, @mutable snaps_2[..]);
+    assert_true(!r_base.valid && snaps_2[0u64].destination_slot == 555u64);
 }

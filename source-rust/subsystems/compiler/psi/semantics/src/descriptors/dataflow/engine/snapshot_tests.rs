@@ -3786,6 +3786,59 @@ fn indexed_opaque_array_write_exports_incoming_contents_and_refuses_mismatched_t
         DescriptorSlotKind::BorrowedStorage,
     );
     assert!(dataflow.summary(MachineId::new(1).unwrap(), 0).is_none());
+
+    // With no literal extent there are no inline slots to enumerate. Check
+    // both a formal selector and a local one which cannot leave this body.
+    let mut symbolic = types.clone();
+    symbolic[2].shape = StructuralTypeShape::FixedArray {
+        element: t1.id,
+        length: terminal_psi::ArrayExtent::Parameter {
+            owner: MachineId::new(1).unwrap(),
+            value: ValueId::new(2).unwrap(),
+        },
+    };
+    for selected in [selector.clone(), None] {
+        let mut body = build(PlaceId::new(1).unwrap(), t1.id);
+        let steps = vec![
+            DescriptorContentsStep::Element {
+                element: t1.id,
+                selector: selected,
+            },
+            DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents),
+        ];
+        let transfer = &mut body.contents_transfers.get_mut(&body.entry).unwrap()[0];
+        transfer.destination.steps.clone_from(&steps);
+        // Read another input of the same opaque type.
+        let mut inputs = symbolic.clone();
+        inputs[3].shape = StructuralTypeShape::FixedArray {
+            element: t1.id,
+            length: terminal_psi::ArrayExtent::Literal(2),
+        };
+        transfer.source.root = PlaceId::new(2).unwrap();
+        let bodies = [body];
+        let mut flow = DescriptorDataflow::with_slot_kind(
+            &inputs,
+            &bodies,
+            DescriptorSlotKind::BorrowedStorage,
+        );
+        let summary = flow.summary(bodies[0].id, 0).unwrap();
+        let [write] = summary.effects.observed().unwrap().as_slice() else {
+            panic!("expected a single selected write")
+        };
+        assert_eq!(write.parameter, 0);
+        assert_eq!(write.steps, steps);
+        assert!(write.origins.iter().any(|origin| matches!(
+            origin,
+            DescriptorStoredOrigin::IncomingSlot { position: 1, .. }
+                | DescriptorStoredOrigin::IncomingContents { position: 1, .. }
+        )));
+        if write.steps[0] == DescriptorContentsStep::any_element(t1.id) {
+            assert!(write.origins.iter().any(|origin| matches!(
+                origin,
+                DescriptorStoredOrigin::IncomingContents { position: 0, .. }
+            )));
+        }
+    }
 }
 
 #[test]

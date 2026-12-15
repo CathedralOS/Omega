@@ -1,0 +1,245 @@
+// declarations/constructor_applications/inference.rs. Collect value
+// arguments from the selected fields before checking their destinations.
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {stage03_constructor_applications}/constructor_inference.omg as inference;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/relocation.omg as rel;
+use type_declarations.omg;
+
+public data Arguments {
+    owner: u32;
+    parameters: |rel|::PageHandleSpan;
+    selected: [u32; |types|::MAX_TYPE_ARGS];
+    inferred: bool;
+}
+
+public machine begin(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    receiver: u32,
+    arguments: @mutable Arguments
+) {
+    let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
+    let index: u64 = owner as u64;
+    transition {
+        index == 0 || index > resolved.type_parameters.length || |types|::type_kind(@typed.pool, receiver) != |types|::TY_KIND_DATA -> {},
+        resolved.generic_binders[index - 1].plain_types -> {},
+        _ -> {
+            arguments.owner = owner;
+            arguments.parameters = resolved.type_parameters[index - 1];
+        }
+    }
+}
+
+public machine pair(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    expressions: @|expressions|::ExpressionTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    arguments: @mutable Arguments,
+    field: u32,
+    value: |rel|::PageHandle
+) {
+    let index: u64 = value.arena_index as u64;
+    transition {
+        arguments.owner == 0 || index == 0 || index > expressions.count || index > expressions.nodes.length || index > typed.expr_types.length -> {},
+        _ -> {
+            let formal: u32 = |type_declarations|::get_sym_type(typed, field);
+            let actual: u32 = typed.expr_types[index - 1];
+            transition |types|::array_length(@typed.pool, formal) {
+                |types|::FixedArrayLength::ConstParameter { symbol } -> {
+                    let extent: |types|::FixedArrayLength = match expressions.nodes[index - 1] {
+                        |expressions|::ExpressionNode::String { byte_start, byte_end } ->
+                            match byte_start <= byte_end && |types|::type_data_a(@typed.pool, formal) == |types|::TYPE_U8 {
+                                true -> |types|::FixedArrayLength::Literal { value: (byte_end - byte_start) as u64 },
+                                false -> |types|::FixedArrayLength::Missing
+                            },
+                        _ -> |types|::array_length(@typed.pool, actual)
+                    };
+                    transition extent {
+                        |types|::FixedArrayLength::Literal { value as width } -> {
+                            let id: u32 = |types|::intern_u64_argument(@mutable typed.pool, width);
+                            bind(resolved, typed, arguments, symbol, id)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {
+                    let count: u32 = |types|::type_data_c(@typed.pool, formal);
+                    transition |types|::type_kind(@typed.pool, formal) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_kind(@typed.pool, actual) == |types|::TY_KIND_GENERIC_INSTANCE
+                            && |types|::type_data_a(@typed.pool, formal) == |types|::type_data_a(@typed.pool, actual) && count == |types|::type_data_c(
+                            @typed.pool,
+                            actual
+                        ) {
+                        true ->
+                            pair_arguments(
+                                resolved,
+                                typed,
+                                arguments,
+                                |types|::type_data_b(@typed.pool, formal),
+                                |types|::type_data_b(@typed.pool, actual),
+                                count
+                            ),
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check the entire instantiated field below, including all repeated
+// occurrences of the same parameter. The first binding sets its width.
+machine bind(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    arguments: @mutable Arguments,
+    symbol: u32,
+    argument: u32
+) {
+    let first: u64 = arguments.parameters.start.arena_index as u64;
+    let id: u64 = symbol as u64;
+    transition {
+        first == 0 || id == 0 || id > |symbols|::MAX_SYMBOLS || argument == |types|::TYPE_NONE -> {},
+        resolved.symbol_parent[id - 1] != arguments.owner || resolved.symbol_kind[id - 1] != |symbols|::KIND_GENERIC_PARAM || |type_declarations|::get_sym_type(typed, symbol) != |types|::TYPE_U64 -> {},
+        _ -> {
+            let slot: u64 = (resolved.symbol_decl_index[id - 1] as u64) + 1;
+            transition slot >= first && slot - first < (arguments.parameters.count as u64) && slot - first < arguments.selected.length {
+                true -> {
+                    let offset: u64 = slot - first;
+                    match arguments.selected[offset] == 0 {
+                        true -> {
+                            arguments.selected[offset] = argument;
+                            arguments.inferred = true;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine pair_arguments(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    arguments: @mutable Arguments,
+    pattern: u32,
+    concrete: u32,
+    remaining: u32
+)
+    terminates by remaining
+{
+    transition remaining > 0 {
+        false -> {},
+        true -> {
+            let offset: u64 = (remaining - 1) as u64;
+            let p: u64 = (pattern as u64) + offset;
+            let c: u64 = (concrete as u64) + offset;
+            transition p < typed.pool.args.length && c < typed.pool.args.length && p < (typed.pool.args_count as u64) && c < (typed.pool.args_count as u64) {
+                false -> {},
+                true -> {
+                    let parameter: u32 = typed.pool.args[p];
+                    let value: u32 = typed.pool.args[c];
+                    match |types|::type_kind(@typed.pool, parameter) == |types|::TY_KIND_GENERIC_PARAM && |types|::argument_extent(@typed.pool, value) in |types|::FixedArrayLength::Literal {
+                        true -> bind(resolved, typed, arguments, |types|::type_data_a(@typed.pool, parameter), value),
+                        false -> {}
+                    };
+                    pair_arguments(resolved, typed, arguments, pattern, concrete, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine finish(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    arguments: @mutable Arguments,
+    receiver: u32,
+    start: u64,
+    end: u64
+) -> u32 {
+    let count: u64 = arguments.parameters.count as u64;
+    let id: u64 = arguments.owner as u64;
+    let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, arguments.owner);
+    let locator: bool = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
+    transition {
+        id == 0 || id > resolved.symbol_kind.length || count == 0 || !|types|::is_ok(typed) -> receiver,
+        !arguments.inferred && !locator -> receiver,
+        _ -> {
+            match locator && count == 3 {
+                true -> inactive(typed, arguments),
+                false -> {}
+            };
+            let first: u32 = typed.pool.args_count;
+            transition append(@mutable typed.pool, @arguments.selected[..], 0, count) {
+                true -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, arguments.owner, first, arguments.parameters.count),
+                false -> {
+                    typed.pool.args_count = first;
+                    |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, receiver, 0);
+                    |types|::TYPE_NONE
+                }
+            }
+        }
+    }
+
+    machine append(
+        pool: @mutable |types|::TypePool,
+        values: @[u32],
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= values.length || index >= |types|::MAX_TYPE_ARGS -> false,
+            values[index] == 0 || !|types|::append_type_arg(pool, values[index]) -> false,
+            _ -> append(pool, values, index + 1, remaining - 1)
+        }
+    }
+
+    machine inactive(
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        arguments: @mutable Arguments
+    ) {
+        mutable rows: [|inference|::LocatorParamRow; 3];
+        mutable slots: [u32; 3];
+        fill(@arguments.selected[..], @mutable rows, @mutable slots, 3);
+        let zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
+        _ = |inference|::fill_locator_inactive_const_defaults(true, @rows[..], @mutable slots[..], zero);
+        arguments.selected[0] = slots[0];
+        arguments.selected[1] = slots[1];
+        arguments.selected[2] = slots[2];
+    }
+
+    machine fill(
+        values: @[u32],
+        rows: @mutable [|inference|::LocatorParamRow; 3],
+        slots: @mutable [u32; 3],
+        remaining: u64
+    )
+        requires remaining <= 3 && values.length >= 3
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                let i: u64 = remaining - 1;
+                rows[i] = |inference|::LocatorParamRow {
+                    is_const_param: true,
+                    used_in_case_payload: values[i] != 0,
+                    ..
+                };
+                slots[i] = match values[i] != 0 {
+                    true -> values[i],
+                    false -> |inference|::CTOR_INFER_ABSENT
+                };
+                fill(values, rows, slots, i)
+            }
+        }
+    }
+}

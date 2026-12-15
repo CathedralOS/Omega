@@ -424,3 +424,92 @@ public machine linux_cmdline_read_slice(
         }
     }
 }
+
+// Hosted C-library process-identity admission (`msvcrt.dll::_getpid` on Windows,
+// `/usr/lib/libSystem.B.dylib::_getpid` on macOS) mirroring `host_imports/process.rs` (#16434).
+public const HOST_PROC_TARGET_OTHER: u8 = 0u8;
+public const HOST_PROC_TARGET_WINDOWS_X64: u8 = 1u8;
+public const HOST_PROC_TARGET_WINDOWS_ARM64: u8 = 2u8;
+public const HOST_PROC_TARGET_MACOS_ARM64: u8 = 3u8;
+public const HOST_PROC_TARGET_MACOS_X64: u8 = 4u8;
+
+public const HOST_PROC_LOCATOR_OTHER: u8 = 0u8;
+public const HOST_PROC_LOCATOR_PE_BY_NAME: u8 = 1u8;
+public const HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL: u8 = 2u8;
+
+public const HOST_PROC_RESULT_OTHER: u8 = 0u8;
+public const HOST_PROC_RESULT_UNIT: u8 = 1u8;
+public const HOST_PROC_RESULT_I32: u8 = 2u8;
+
+public const HOSTED_PID_NOT_MATCHED: u8 = 0u8;
+public const HOSTED_PID_ADMITTED: u8 = 1u8;
+public const HOSTED_PID_INVALID_SIGNATURE: u8 = 2u8;
+public const HOSTED_PID_HOST_MISMATCH: u8 = 3u8;
+public const HOSTED_PID_CONTAINED_REFUSED: u8 = 4u8;
+
+machine proc_bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length
+    requires index <= left.length
+    terminates by left.length - index
+{
+    match index >= left.length {
+        true -> true,
+        false ->
+            match left[index] == right[index] {
+                true -> proc_bytes_eq_loop(left, right, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine proc_bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        false -> false,
+        true -> proc_bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+// Mirrors `HostedProcessIdentityImport::target_from_binding` and `admit` (#16434).
+public machine admit_hosted_process_identity_import(
+    target_profile: u8,
+    locator_kind: u8,
+    library_or_install_name: @[u8],
+    symbol_or_export: @[u8],
+    scalar_param_count: u64,
+    structural_param_count: u64,
+    param_order_count: u64,
+    result_kind: u8,
+    host_supplies_target: bool,
+    contained_execution: bool
+) -> u8 {
+    let windows_match: bool = (target_profile == HOST_PROC_TARGET_WINDOWS_X64 || target_profile == HOST_PROC_TARGET_WINDOWS_ARM64) && locator_kind == HOST_PROC_LOCATOR_PE_BY_NAME
+        && proc_bytes_eq(library_or_install_name, "msvcrt.dll") && proc_bytes_eq(symbol_or_export, "_getpid");
+    let macos_match: bool = (target_profile == HOST_PROC_TARGET_MACOS_ARM64 || target_profile == HOST_PROC_TARGET_MACOS_X64) && locator_kind == HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL
+        && proc_bytes_eq(library_or_install_name, "/usr/lib/libSystem.B.dylib") && proc_bytes_eq(symbol_or_export, "_getpid");
+    match !windows_match && !macos_match {
+        true -> HOSTED_PID_NOT_MATCHED,
+        false ->
+            match contained_execution {
+                true -> HOSTED_PID_CONTAINED_REFUSED,
+                false -> {
+                    let sig_ok: bool = scalar_param_count == 0u64 && structural_param_count == 0u64 && param_order_count == 0u64 && (result_kind == HOST_PROC_RESULT_UNIT
+                        || result_kind == HOST_PROC_RESULT_I32);
+                    match !sig_ok {
+                        true -> HOSTED_PID_INVALID_SIGNATURE,
+                        false ->
+                            match !host_supplies_target {
+                                true -> HOSTED_PID_HOST_MISMATCH,
+                                false -> HOSTED_PID_ADMITTED
+                            }
+                    }
+                }
+            }
+    }
+}

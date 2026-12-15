@@ -20,6 +20,8 @@ Each invocation uses one evaluator with shared limits across operands and repeat
 
 A receiving verifier can turn a true builtin integer comparison into typed identity and vice versa. It checks the cited proof in scope, matches both operands and their computational type, and has the mathematical kernel verify the implication over two values of that type, depending on the exact values bound by the theorem. The [integer comparison rule](../../../../../../../wiki/spec/terminal-psi/integer_proof_evidence.md#same-type-integer-identity) requires both directions.
 
+For a symbolic dividend and a closed nonzero divisor, the [reconstruction matcher](kernel/quotient_remainder.rs) checks that the quotient, product and remainder have identical operands. [Elaboration](bounded_denotation/elaboration.rs) applies the checked division theorem `int_quot_rem_eq` and transports it by commutativity and symmetry to the written equality. Only the dividend inputs enter the assumption closure for this identity.
+
 ## Normalization is not authority
 
 [affine integer rules](integer_rules/affine/affine.rs), [integer_cast](integer_rules/integer_rules.rs), [integer_shift](integer_rules/integer_rules.rs), and [integer_forbidden_root](integer_rules/integer_rules.rs) each re-check exact proof coordinates themselves. A normalized form is not a valid bound by itself; only the specified proof rule, verified child proofs, and accepted premises establish the conclusion.

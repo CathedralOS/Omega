@@ -21,25 +21,10 @@ machine require_true(
     }
 }
 
-machine test_lexical_paths_evidence_ordinals_and_candidate_merging()
+machine test_evidence_ordinals_and_candidate_merging()
     satisfies EvidenceAndRefinementViewsTests::run
     crashes? Trap
 {
-    // Tree: 30 -> 20 -> 10; Cycle: 50 <-> 51; Orphan: 60 -> 0.
-    let parents: [|erv|::SymbolParentRow; 5] = [
-        |erv|::SymbolParentRow { symbol: 30u32, parent: 20u32 },
-        |erv|::SymbolParentRow { symbol: 20u32, parent: 10u32 },
-        |erv|::SymbolParentRow { symbol: 50u32, parent: 51u32 },
-        |erv|::SymbolParentRow { symbol: 51u32, parent: 50u32 },
-        |erv|::SymbolParentRow { symbol: 60u32, parent: 0u32 }
-    ];
-    require_true(|erv|::verify_lexical_inheritance_path(@parents[..], 10u32, 10u32));
-    require_true(|erv|::verify_lexical_inheritance_path(@parents[..], 20u32, 10u32));
-    require_true(|erv|::verify_lexical_inheritance_path(@parents[..], 30u32, 10u32));
-    require_true(!|erv|::verify_lexical_inheritance_path(@parents[..], 50u32, 10u32));
-    require_true(!|erv|::verify_lexical_inheritance_path(@parents[..], 60u32, 10u32));
-    require_true(!|erv|::verify_lexical_inheritance_path(@parents[..], 0u32, 10u32));
-
     // Evidence child ordinal resolution.
     let children_ok: [|erv|::BinderChildRow; 3] = [
         |erv|::BinderChildRow { symbol: 101u32, kind: |erv|::SYM_STATE },

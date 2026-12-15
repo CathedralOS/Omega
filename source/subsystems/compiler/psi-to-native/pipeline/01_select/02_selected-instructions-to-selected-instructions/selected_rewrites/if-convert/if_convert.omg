@@ -1,0 +1,1075 @@
+// Diamond and triangle if-conversion to `SelectI64` (`csel`):
+// arm safety/budget checks, local-frame store/load matching, condition
+// inversion, arm-chain following, and symmetric/asymmetric multi-def validation.
+// Mirrors `selected_rewrites/vector_promotion/if_convert.rs`.
+
+public const MAX_PER_ARM_INSTS: u64 = 6u64;
+public const MAX_PER_ARM_NON_COPY: u64 = 3u64;
+public const MAX_TOTAL_NON_COPY: u64 = 4u64;
+public const MAX_RETURN_PER_ARM_INSTS: u64 = 16u64;
+public const MAX_RETURN_PER_ARM_NON_COPY: u64 = 12u64;
+public const MAX_RETURN_TOTAL_NON_COPY: u64 = 14u64;
+public const MAX_SELECTS_PER_DIAMOND: u64 = 4u64;
+public const MAX_ARM_CHAIN_LEN: u64 = 4u64;
+
+public const COND_NE: u8 = 0u8;
+public const COND_EQ: u8 = 1u8;
+public const COND_LT: u8 = 2u8;
+public const COND_GE: u8 = 3u8;
+public const COND_LE: u8 = 4u8;
+public const COND_GT: u8 = 5u8;
+public const COND_LO: u8 = 6u8;
+public const COND_HS: u8 = 7u8;
+public const COND_LS: u8 = 8u8;
+public const COND_HI: u8 = 9u8;
+public const COND_INVALID: u8 = 255u8;
+
+public data ArmInst [copy] {
+    is_pure_gpr64: bool;
+    is_copy: bool;
+    has_mem_access: bool;
+    has_obligation: bool;
+    uses_flags: bool;
+    clobbers_flags: bool;
+    defines_flags: bool;
+}
+
+public data ChainBlock [copy] {
+    pred_count: u64;
+    is_plain_jump: bool;
+    jump_target: u64;
+    has_params: bool;
+    has_bindings: bool;
+    removed: bool;
+    touched: bool;
+}
+
+public data ChainResult [copy] {
+    end_idx: u64;
+    chain_len: u64;
+}
+
+public data MdefAudit [copy] {
+    admitted: bool;
+    shared_count: u64;
+    asymmetric_count: u64;
+}
+
+public data TrailingHeaderInstruction [copy] {
+    defines_all_condition_flags: bool;
+    can_step_past: bool;
+    defined_register_start: u64;
+    defined_register_count: u64;
+}
+
+public data TrailingFlagGroupResult [copy] {
+    found: bool;
+    start_index: u64;
+}
+
+// Mirrors `if_convert.rs::local_frame_load_matches`.
+public machine local_frame_load_matches(
+    store_slot: u32,
+    store_off: u32,
+    store_width: u8,
+    load_slot: u32,
+    load_off: u32,
+    load_width: u8,
+    stored_is_bool_01: bool
+) -> bool {
+    let same_addr: bool = store_slot == load_slot && store_off == load_off && store_width == load_width;
+    match !same_addr {
+        true -> false,
+        _ ->
+            match store_width == 8u8 {
+                true -> true,
+                _ -> (store_width == 4u8 || store_width == 2u8 || store_width == 1u8) && stored_is_bool_01
+            }
+    }
+}
+
+public machine invert_select_condition(
+    cond: u8
+) -> u8 {
+    match cond == COND_NE {
+        true -> COND_EQ,
+        _ ->
+            match cond == COND_EQ {
+                true -> COND_NE,
+                _ ->
+                    match cond == COND_LT {
+                        true -> COND_GE,
+                        _ ->
+                            match cond == COND_GE {
+                                true -> COND_LT,
+                                _ ->
+                                    match cond == COND_LE {
+                                        true -> COND_GT,
+                                        _ ->
+                                            match cond == COND_GT {
+                                                true -> COND_LE,
+                                                _ ->
+                                                    match cond == COND_LO {
+                                                        true -> COND_HS,
+                                                        _ ->
+                                                            match cond == COND_HS {
+                                                                true -> COND_LO,
+                                                                _ ->
+                                                                    match cond == COND_LS {
+                                                                        true -> COND_HI,
+                                                                        _ ->
+                                                                            match cond == COND_HI {
+                                                                                true -> COND_LS,
+                                                                                _ -> COND_INVALID
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Checks whether a slice of arm instructions is side-effect-free, within the
+// per-arm instruction/non-copy limits, and preserves live condition flags
+// unless `allow_flag_clobber` is true. Mirrors `arm_instructions_are_safe_with_limits`.
+public machine arm_instructions_are_safe(
+    insts: @[ArmInst],
+    count: u64,
+    allow_flag_clobber: bool,
+    max_insts: u64,
+    max_non_copy: u64
+) -> bool
+    requires count <= insts.length
+{
+    match count > max_insts {
+        true -> false,
+        _ -> scan(insts, 0u64, count, allow_flag_clobber, max_non_copy, 0u64, false)
+    }
+
+    machine scan(
+        insts: @[ArmInst],
+        i: u64,
+        n: u64,
+        allow_flag_clobber: bool,
+        max_non_copy: u64,
+        non_copy: u64,
+        local_flags_defined: bool
+    ) -> bool
+        requires n <= insts.length && i <= n && non_copy <= i
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let row: ArmInst = insts[i];
+                let bad_op: bool = !row.is_pure_gpr64 || row.has_mem_access || row.has_obligation;
+                let bad_flags: bool = (row.uses_flags && !local_flags_defined) || ((row.clobbers_flags || row.defines_flags) && !allow_flag_clobber);
+                match bad_op || bad_flags {
+                    true -> false,
+                    _ -> {
+                        let next_nc: u64 = match !row.is_copy {
+                            true -> non_copy + 1u64,
+                            _ -> non_copy
+                        };
+                        match next_nc > max_non_copy {
+                            true -> false,
+                            _ -> {
+                                let next_flags: bool = match row.defines_flags {
+                                    true -> true,
+                                    _ ->
+                                        match row.clobbers_flags {
+                                            true -> false,
+                                            _ -> local_flags_defined
+                                        }
+                                };
+                                scan(insts, i + 1u64, n, allow_flag_clobber, max_non_copy, next_nc, next_flags)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Follows a chain of single-predecessor plain-jump arm blocks up to `MAX_ARM_CHAIN_LEN`.
+// Mirrors `if_convert.rs::follow_arm_chain`.
+public machine follow_arm_chain(
+    blocks: @[ChainBlock],
+    count: u64,
+    start_idx: u64,
+    header_idx: u64,
+    entry_idx: u64,
+    out_chain: @mutable [u64]
+) -> ChainResult
+    requires count <=
+    blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length
+{
+    step(blocks, count, start_idx, header_idx, entry_idx, out_chain, 0u64, MAX_ARM_CHAIN_LEN)
+
+    machine in_chain(
+        chain: @[u64],
+        len: u64,
+        i: u64,
+        target: u64
+    ) -> bool
+        requires len <= chain.length && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match chain[i] == target {
+                    true -> true,
+                    _ -> in_chain(chain, len, i + 1u64, target)
+                },
+            _ -> false
+        }
+    }
+
+    machine step(
+        blocks: @[ChainBlock],
+        count: u64,
+        cur_idx: u64,
+        header_idx: u64,
+        entry_idx: u64,
+        out_chain: @mutable [u64],
+        len: u64,
+        rem: u64
+    ) -> ChainResult
+        requires count <=
+        blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length && len <= MAX_ARM_CHAIN_LEN && rem <= MAX_ARM_CHAIN_LEN && len + rem == MAX_ARM_CHAIN_LEN
+        terminates by rem
+    {
+        transition rem > 0u64 && cur_idx < count {
+            true -> {
+                let blk: ChainBlock = blocks[cur_idx];
+                let stop: bool = cur_idx == entry_idx || cur_idx == header_idx || blk.removed || blk.touched || blk.pred_count != 1u64 || blk.has_params
+                    || blk.has_bindings || !blk.is_plain_jump || blk.jump_target >= count || blk.jump_target == cur_idx || in_chain(
+                    out_chain,
+                    len,
+                    0u64,
+                    cur_idx
+                );
+                match stop {
+                    true -> ChainResult { end_idx: cur_idx, chain_len: len },
+                    _ -> {
+                        out_chain[len] = cur_idx;
+                        step(blocks, count, blk.jump_target, header_idx, entry_idx, out_chain, len + 1u64, rem - 1u64)
+                    }
+                }
+            },
+            _ -> ChainResult { end_idx: cur_idx, chain_len: len }
+        }
+    }
+}
+
+// Audits sorted multi-def destination sets of the `then` and `else` arms:
+// computes union size (`shared_count`) and symmetric difference (`asymmetric_count`),
+// verifying every asymmetric multi-def is in sorted `live_before_branch` and
+// `binding_selects + shared_count + sunk_store <= MAX_SELECTS_PER_DIAMOND`.
+public machine audit_diamond_mdefs(
+    then_mdefs: @[u32],
+    then_len: u64,
+    else_mdefs: @[u32],
+    else_len: u64,
+    live_before_branch: @[u32],
+    live_len: u64,
+    binding_selects: u64,
+    has_sunk_store: bool
+) -> MdefAudit
+    requires then_len <= then_mdefs.length && else_len <= else_mdefs.length && live_len <= live_before_branch.length
+{
+    let then_sorted: bool = match then_len > 1u64 {
+        true -> is_strictly_ascending(then_mdefs, then_len, 1u64),
+        _ -> true
+    };
+    let else_sorted: bool = match else_len > 1u64 {
+        true -> is_strictly_ascending(else_mdefs, else_len, 1u64),
+        _ -> true
+    };
+    let live_sorted: bool = match live_len > 1u64 {
+        true -> is_non_decreasing(live_before_branch, live_len, 1u64),
+        _ -> true
+    };
+    match !(then_sorted && else_sorted && live_sorted) {
+        true -> MdefAudit { admitted: false, shared_count: 0u64, asymmetric_count: 0u64 },
+        _ -> {
+            let sunk: u64 = match has_sunk_store {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let rem_init: u64 = match then_len <= 18446744073709551615u64 - else_len {
+                true -> then_len + else_len,
+                _ -> 18446744073709551615u64
+            };
+            merge_scan(then_mdefs, then_len, else_mdefs, else_len, live_before_branch, live_len, 0u64, 0u64, 0u64, 0u64, true, binding_selects, sunk, rem_init)
+        }
+    }
+
+    machine is_strictly_ascending(
+        arr: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= arr.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            true ->
+                match arr[idx - 1u64] < arr[idx] {
+                    true -> is_strictly_ascending(arr, len, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine is_non_decreasing(
+        arr: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= arr.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            true ->
+                match arr[idx - 1u64] <= arr[idx] {
+                    true -> is_non_decreasing(arr, len, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine contains_sorted(
+        arr: @[u32],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> bool
+        requires lo <= hi && hi <= arr.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u32 = arr[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> contains_sorted(arr, mid + 1u64, hi, rem - 1u64, target),
+                            _ -> contains_sorted(arr, lo, mid, rem - 1u64, target)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine merge_scan(
+        a: @[u32],
+        na: u64,
+        b: @[u32],
+        nb: u64,
+        live: @[u32],
+        nl: u64,
+        i: u64,
+        j: u64,
+        shared: u64,
+        asym: u64,
+        live_ok: bool,
+        binding_selects: u64,
+        sunk: u64,
+        rem: u64
+    ) -> MdefAudit
+        requires na <= a.length && nb <= b.length && nl <= live.length && i <= na && j <= nb
+        terminates by rem
+    {
+        transition (i < na || j < nb) && rem > 0u64 {
+            true -> {
+                let take_a: bool = i < na && (j >= nb || a[i] < b[j]);
+                let take_b: bool = j < nb && (i >= na || b[j] < a[i]);
+                let next_shared: u64 = match shared < 18446744073709551615u64 {
+                    true -> shared + 1u64,
+                    _ -> shared
+                };
+                match take_a {
+                    true -> {
+                        let ok: bool = live_ok && contains_sorted(live, 0u64, nl, nl, a[i]);
+                        let next_asym: u64 = match asym < 18446744073709551615u64 {
+                            true -> asym + 1u64,
+                            _ -> asym
+                        };
+                        merge_scan(a, na, b, nb, live, nl, i + 1u64, j, next_shared, next_asym, ok, binding_selects, sunk, rem - 1u64)
+                    },
+                    _ ->
+                        match take_b {
+                            true -> {
+                                let ok: bool = live_ok && contains_sorted(live, 0u64, nl, nl, b[j]);
+                                let next_asym: u64 = match asym < 18446744073709551615u64 {
+                                    true -> asym + 1u64,
+                                    _ -> asym
+                                };
+                                merge_scan(a, na, b, nb, live, nl, i, j + 1u64, next_shared, next_asym, ok, binding_selects, sunk, rem - 1u64)
+                            },
+                            _ -> merge_scan(a, na, b, nb, live, nl, i + 1u64, j + 1u64, next_shared, asym, live_ok, binding_selects, sunk, rem - 1u64)
+                        }
+                }
+            },
+            _ -> {
+                let complete: bool = i == na && j == nb;
+                let cap_ok: bool = binding_selects <= MAX_SELECTS_PER_DIAMOND && shared <= MAX_SELECTS_PER_DIAMOND - binding_selects && sunk <= (MAX_SELECTS_PER_DIAMOND - binding_selects) - shared;
+                MdefAudit {
+                    admitted: complete && live_ok && cap_ok,
+                    shared_count: shared,
+                    asymmetric_count: asym
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `if_convert.rs::find_trailing_flag_group_start`.
+// Walks backwards from the end of `header_instructions[0..header_count]` past
+// trailing pure, non-flag-clobbering instructions (`MaterializeBoolean*`,
+// `SelectI64`, `CopyI64`, `MaterializeI64`, `AddressOffset`) to locate the
+// defining pure condition-flag setter, rejecting if any arm read touches a
+// virtual register defined in that trailing tail.
+public machine find_trailing_flag_group_start(
+    header_instructions: @[TrailingHeaderInstruction],
+    header_count: u64,
+    header_defined_registers: @[u32],
+    arm_read_registers: @[u32],
+    arm_read_count: u64
+) -> TrailingFlagGroupResult
+    requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length
+{
+    scan_header(header_instructions, header_count, header_defined_registers, arm_read_registers, arm_read_count, header_count, false)
+
+    machine scan_header(
+        header_instructions: @[TrailingHeaderInstruction],
+        header_count: u64,
+        header_defined_registers: @[u32],
+        arm_read_registers: @[u32],
+        arm_read_count: u64,
+        remaining: u64,
+        tail_has_defs: bool
+    ) -> TrailingFlagGroupResult
+        requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length && remaining <= header_count
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let instruction_index: u64 = remaining - 1u64;
+                let row: TrailingHeaderInstruction = header_instructions[instruction_index];
+                transition row.defines_all_condition_flags {
+                    true -> {
+                        transition !tail_has_defs {
+                            true -> TrailingFlagGroupResult { found: true, start_index: instruction_index },
+                            _ -> {
+                                let conflict: bool = tail_conflicts_with_arms(
+                                    header_instructions,
+                                    instruction_index + 1u64,
+                                    header_count,
+                                    header_defined_registers,
+                                    arm_read_registers,
+                                    arm_read_count
+                                );
+                                match conflict {
+                                    true -> TrailingFlagGroupResult { found: false, start_index: 0u64 },
+                                    _ -> TrailingFlagGroupResult { found: true, start_index: instruction_index }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        transition !row.can_step_past {
+                            true -> TrailingFlagGroupResult { found: false, start_index: 0u64 },
+                            _ ->
+                                scan_header(
+                                    header_instructions,
+                                    header_count,
+                                    header_defined_registers,
+                                    arm_read_registers,
+                                    arm_read_count,
+                                    instruction_index,
+                                    tail_has_defs || row.defined_register_count > 0u64
+                                )
+                        }
+                    }
+                }
+            },
+            _ -> TrailingFlagGroupResult { found: false, start_index: 0u64 }
+        }
+    }
+
+    machine tail_conflicts_with_arms(
+        header_instructions: @[TrailingHeaderInstruction],
+        tail_index: u64,
+        header_count: u64,
+        header_defined_registers: @[u32],
+        arm_read_registers: @[u32],
+        arm_read_count: u64
+    ) -> bool
+        requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length && tail_index <= header_count
+        terminates by header_count - tail_index
+    {
+        transition tail_index < header_count {
+            true -> {
+                let row: TrailingHeaderInstruction = header_instructions[tail_index];
+                let range_valid: bool = row.defined_register_start <= header_defined_registers.length && row.defined_register_count <= header_defined_registers.length - row.defined_register_start;
+                let row_conflicts: bool = match range_valid {
+                    true ->
+                        instruction_defs_conflict(
+                            header_defined_registers,
+                            row.defined_register_start,
+                            row.defined_register_start + row.defined_register_count,
+                            arm_read_registers,
+                            arm_read_count
+                        ),
+                    _ -> true
+                };
+                transition row_conflicts {
+                    true -> true,
+                    _ ->
+                        tail_conflicts_with_arms(
+                            header_instructions,
+                            tail_index + 1u64,
+                            header_count,
+                            header_defined_registers,
+                            arm_read_registers,
+                            arm_read_count
+                        )
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine instruction_defs_conflict(
+        header_defined_registers: @[u32],
+        def_index: u64,
+        def_end: u64,
+        arm_read_registers: @[u32],
+        arm_read_count: u64
+    ) -> bool
+        requires def_end <= header_defined_registers.length && def_index <= def_end && arm_read_count <= arm_read_registers.length
+        terminates by def_end - def_index
+    {
+        transition def_index < def_end {
+            true -> {
+                transition arm_reads_register(arm_read_registers, 0u64, arm_read_count, header_defined_registers[def_index]) {
+                    true -> true,
+                    _ -> instruction_defs_conflict(header_defined_registers, def_index + 1u64, def_end, arm_read_registers, arm_read_count)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine arm_reads_register(
+        arm_read_registers: @[u32],
+        read_index: u64,
+        arm_read_count: u64,
+        target_register: u32
+    ) -> bool
+        requires arm_read_count <= arm_read_registers.length && read_index <= arm_read_count
+        terminates by arm_read_count - read_index
+    {
+        transition read_index < arm_read_count {
+            true -> {
+                transition arm_read_registers[read_index] == target_register {
+                    true -> true,
+                    _ -> arm_reads_register(arm_read_registers, read_index + 1u64, arm_read_count, target_register)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public const NO_SUBST_VREG: u32 = 4294967295u32;
+
+// 1:1 port of `if_convert.rs::resolve_subst_vreg`: follows up to 8 substitution hops.
+public machine resolve_subst_vreg(
+    subst_targets: @[u32],
+    start_vreg: u32
+) -> u32 {
+    step_chain(subst_targets, start_vreg, 8u64)
+
+    machine step_chain(
+        targets: @[u32],
+        cur_vreg: u32,
+        remaining_hops: u64
+    ) -> u32
+        terminates by remaining_hops
+    {
+        transition remaining_hops > 0u64 {
+            false -> cur_vreg,
+            true -> {
+                let idx: u64 = cur_vreg as u64;
+                match idx < targets.length {
+                    false -> cur_vreg,
+                    true -> {
+                        let next_vreg: u32 = targets[idx];
+                        match next_vreg != NO_SUBST_VREG {
+                            true -> step_chain(targets, next_vreg, remaining_hops - 1u64),
+                            false -> cur_vreg
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `if_convert.rs::collect_resolved_subst_targets`: precomputes resolved
+// substitution target bitmask in O(|subst|) so scratch-origin checks are O(1).
+public machine collect_resolved_subst_targets_mask(
+    subst_targets: @[u32],
+    vreg_count: u64
+) -> u64
+    requires vreg_count <= subst_targets.length
+{
+    scan_subst(subst_targets, vreg_count, 0u64, 0u64)
+
+    machine scan_subst(
+        targets: @[u32],
+        limit_count: u64,
+        vreg_index: u64,
+        acc_mask: u64
+    ) -> u64
+        requires limit_count <= targets.length && vreg_index <= limit_count
+        terminates by limit_count - vreg_index
+    {
+        transition vreg_index < limit_count {
+            false -> acc_mask,
+            true -> {
+                let raw_target: u32 = targets[vreg_index];
+                let next_mask: u64 = match raw_target != NO_SUBST_VREG {
+                    false -> acc_mask,
+                    true -> {
+                        let resolved: u32 = resolve_subst_vreg(targets, raw_target);
+                        match resolved < 64u32 {
+                            true -> acc_mask | (1u64 << (resolved as u64)),
+                            false -> 18446744073709551615u64
+                        }
+                    }
+                };
+                scan_subst(targets, limit_count, vreg_index + 1u64, next_mask)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Guarded Return-Input Simplification (#18160)
+// Mirrors `if_convert.rs::return_source_on_path` and
+// `if_convert_diamonds_with_ranges` return-select simplification.
+// ============================================================================
+
+public const RET_OP_OTHER: u8 = 0u8;
+public const RET_OP_COPY_I64: u8 = 1u8;
+public const RET_OP_BITWISE_OR_I64: u8 = 2u8;
+public const RET_OP_BITWISE_XOR_I64: u8 = 3u8;
+public const RET_OP_BITWISE_AND_I64: u8 = 4u8;
+public const RET_OP_SHIFTED_ALU_AND_LEFT: u8 = 5u8;
+public const RET_OP_SHL_I64_IMM: u8 = 6u8;
+public const RET_OP_SHR_U64_IMM: u8 = 7u8;
+public const RET_OP_BITWISE_AND_I64_IMM: u8 = 8u8;
+
+public data ReturnArmOp [copy] {
+    kind: u8;
+    operand_count: u8;
+    left_vreg: u32;
+    right_vreg: u32;
+    output_vreg: u32;
+    shift: u8;
+    mask: i64;
+}
+
+public data BlockRangeEntry [copy] {
+    block_id: u32;
+    vreg_id: u32;
+    has_range: bool;
+    min_v: i64;
+    max_v: i64;
+}
+
+public data VregCompatibility [copy] {
+    vreg_id: u32;
+    matches_gpr64_and_type: bool;
+    is_multi_def: bool;
+}
+
+public data GuardedReturnSelectResult [copy] {
+    has_common: bool;
+    common_source: u32;
+    selected_true: u32;
+    selected_false: u32;
+}
+
+machine trailing_zeros_u64(
+    value: u64
+) -> u64
+    requires value > 0u64
+    ensures result < 64u64
+{
+    scan(value, 0u64)
+
+    machine scan(
+        cur: u64,
+        tz: u64
+    ) -> u64
+        requires cur > 0u64 && tz < 64u64
+        ensures result < 64u64
+        terminates by 64u64 - tz
+    {
+        transition (cur & 1u64) == 1u64 {
+            true -> tz,
+            false -> {
+                transition tz + 1u64 < 64u64 && (cur >> 1u64) > 0u64 {
+                    true -> scan(cur >> 1u64, tz + 1u64),
+                    false -> tz
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `operation_evidence::ValueRange::masked_bits_are_zero`.
+public machine range_masked_bits_are_zero(
+    min_v: i64,
+    max_v: i64,
+    mask: i64
+) -> bool {
+    match min_v < 0i64 || max_v < min_v || mask < 0i64 {
+        true -> false,
+        false ->
+            match mask == 0i64 {
+                true -> true,
+                false -> {
+                    let mask_u: u64 = mask as u64;
+                    let min_u: u64 = min_v as u64;
+                    let max_u: u64 = max_v as u64;
+                    let shift: u64 = trailing_zeros_u64(mask_u);
+                    (max_u & mask_u) == 0u64 && (min_u >> shift) == (max_u >> shift)
+                }
+            }
+    }
+}
+
+machine find_arm_definition(
+    instructions: @[ReturnArmOp],
+    target_vreg: u32
+) -> u64
+    ensures result <= instructions.length
+{
+    scan_rev(instructions, instructions.length, target_vreg)
+
+    machine scan_rev(
+        instructions: @[ReturnArmOp],
+        remaining: u64,
+        target_vreg: u32
+    ) -> u64
+        requires remaining <= instructions.length
+        ensures result <= instructions.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let row: ReturnArmOp = instructions[idx];
+                match row.operand_count >= 2u8 && row.output_vreg == target_vreg {
+                    true -> idx,
+                    false -> scan_rev(instructions, idx, target_vreg)
+                }
+            },
+            false -> instructions.length
+        }
+    }
+}
+
+machine lookup_block_range(
+    block_ranges: @[BlockRangeEntry],
+    block_id: u32,
+    vreg_id: u32
+) -> BlockRangeEntry {
+    scan(block_ranges, 0u64, block_id, vreg_id)
+
+    machine scan(
+        block_ranges: @[BlockRangeEntry],
+        entry_index: u64,
+        block_id: u32,
+        vreg_id: u32
+    ) -> BlockRangeEntry
+        requires entry_index <= block_ranges.length
+        terminates by block_ranges.length - entry_index
+    {
+        transition entry_index < block_ranges.length {
+            true -> {
+                let entry: BlockRangeEntry = block_ranges[entry_index];
+                match entry.block_id == block_id && entry.vreg_id == vreg_id {
+                    true -> entry,
+                    false -> scan(block_ranges, entry_index + 1u64, block_id, vreg_id)
+                }
+            },
+            false -> BlockRangeEntry {
+                    block_id: block_id,
+                    vreg_id: vreg_id,
+                    has_range: false,
+                    min_v: 0i64,
+                    max_v: 0i64
+                }
+        }
+    }
+}
+
+machine live_in_fits_below_shift(
+    instructions: @[ReturnArmOp],
+    word_vreg: u32,
+    shift: u8,
+    path_block_id: u32,
+    block_ranges: @[BlockRangeEntry]
+) -> bool {
+    match shift < 64u8 && find_arm_definition(instructions, word_vreg) == instructions.length {
+        false -> false,
+        true -> {
+            let bound: BlockRangeEntry = lookup_block_range(block_ranges, path_block_id, word_vreg);
+            match bound.has_range && bound.min_v >= 0i64 && bound.max_v >= bound.min_v {
+                false -> false,
+                true ->
+                    match shift == 63u8 {
+                        true -> true,
+                        false -> (bound.max_v as u64) < (1u64 << (shift as u64))
+                    }
+            }
+        }
+    }
+}
+
+machine bitwise_and_side_is_disjoint_shift(
+    instructions: @[ReturnArmOp],
+    word_vreg: u32,
+    shifted_vreg: u32,
+    path_block_id: u32,
+    block_ranges: @[BlockRangeEntry]
+) -> bool {
+    let prod_idx: u64 = find_arm_definition(instructions, shifted_vreg);
+    match prod_idx < instructions.length {
+        false -> false,
+        true -> {
+            let producer: ReturnArmOp = instructions[prod_idx];
+            producer.kind == RET_OP_SHL_I64_IMM && producer.operand_count == 2u8 && live_in_fits_below_shift(
+                instructions,
+                word_vreg,
+                producer.shift,
+                path_block_id,
+                block_ranges
+            )
+        }
+    }
+}
+
+machine reg_is_zero_on_path(
+    instructions: @[ReturnArmOp],
+    register: u32,
+    path_block_id: u32,
+    block_ranges: @[BlockRangeEntry]
+) -> bool {
+    let def_idx: u64 = find_arm_definition(instructions, register);
+    match def_idx < instructions.length {
+        false -> {
+            let bound: BlockRangeEntry = lookup_block_range(block_ranges, path_block_id, register);
+            bound.has_range && bound.min_v == 0i64 && bound.max_v == 0i64
+        },
+        true -> {
+            let row: ReturnArmOp = instructions[def_idx];
+            match row.operand_count == 3u8 && row.output_vreg == register {
+                true ->
+                    match row.kind == RET_OP_SHIFTED_ALU_AND_LEFT {
+                        true -> live_in_fits_below_shift(instructions, row.left_vreg, row.shift, path_block_id, block_ranges),
+                        false ->
+                            match row.kind == RET_OP_BITWISE_AND_I64 {
+                                true ->
+                                    bitwise_and_side_is_disjoint_shift(instructions, row.left_vreg, row.right_vreg, path_block_id, block_ranges)
+                                        || bitwise_and_side_is_disjoint_shift(instructions, row.right_vreg, row.left_vreg, path_block_id, block_ranges),
+                                false -> false
+                            }
+                    },
+                false ->
+                    match row.operand_count == 2u8 && row.output_vreg == register && find_arm_definition(instructions, row.left_vreg) == instructions.length {
+                        false -> false,
+                        true ->
+                            match row.kind == RET_OP_SHR_U64_IMM {
+                                true -> live_in_fits_below_shift(instructions, row.left_vreg, row.shift, path_block_id, block_ranges),
+                                false ->
+                                    match row.kind == RET_OP_BITWISE_AND_I64_IMM {
+                                        true -> {
+                                            let bound: BlockRangeEntry = lookup_block_range(block_ranges, path_block_id, row.left_vreg);
+                                            bound.has_range && range_masked_bits_are_zero(bound.min_v, bound.max_v, row.mask)
+                                        },
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `if_convert.rs::return_source_on_path`: evaluates a speculatable
+// return arm under a given block's guard ranges, using block ranges only for
+// live-ins (never arm-local definitions).
+public machine return_source_on_path(
+    instructions: @[ReturnArmOp],
+    initial_result: u32,
+    path_block_id: u32,
+    block_ranges: @[BlockRangeEntry]
+) -> u32 {
+    walk_rev(instructions, instructions.length, initial_result, path_block_id, block_ranges)
+
+    machine walk_rev(
+        instructions: @[ReturnArmOp],
+        remaining: u64,
+        cur_result: u32,
+        path_block_id: u32,
+        block_ranges: @[BlockRangeEntry]
+    ) -> u32
+        requires remaining <= instructions.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                let row: ReturnArmOp = instructions[idx];
+                let next_result: u32 = match row.kind == RET_OP_COPY_I64 && row.operand_count == 2u8 && row.output_vreg == cur_result {
+                    true -> row.left_vreg,
+                    false ->
+                        match (row.kind == RET_OP_BITWISE_OR_I64 || row.kind == RET_OP_BITWISE_XOR_I64) && row.operand_count == 3u8 && row.output_vreg == cur_result {
+                            false -> cur_result,
+                            true ->
+                                match reg_is_zero_on_path(instructions, row.left_vreg, path_block_id, block_ranges) {
+                                    true -> row.right_vreg,
+                                    false ->
+                                        match reg_is_zero_on_path(instructions, row.right_vreg, path_block_id, block_ranges) {
+                                            true -> row.left_vreg,
+                                            false -> cur_result
+                                        }
+                                }
+                        }
+                };
+                walk_rev(instructions, idx, next_result, path_block_id, block_ranges)
+            },
+            false -> cur_result
+        }
+    }
+}
+
+machine vreg_is_select_input_compatible(
+    compat: @[VregCompatibility],
+    vreg_id: u32
+) -> bool {
+    scan(compat, 0u64, vreg_id)
+
+    machine scan(
+        compat: @[VregCompatibility],
+        idx: u64,
+        vreg_id: u32
+    ) -> bool
+        requires idx <= compat.length
+        terminates by compat.length - idx
+    {
+        transition idx < compat.length {
+            true -> {
+                let row: VregCompatibility = compat[idx];
+                match row.vreg_id == vreg_id {
+                    true -> row.matches_gpr64_and_type && !row.is_multi_def,
+                    false -> scan(compat, idx + 1u64, vreg_id)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+// Mirrors `if_convert_diamonds_with_ranges` guarded return-select simplification (#18160):
+// if the opposite result agrees on a path, eliminate the entire select; otherwise
+// simplify each select input under its own guard if type/class/single-def checks pass.
+public machine simplify_guarded_return_select(
+    changed: bool,
+    true_path: u32,
+    then_arm: @[ReturnArmOp],
+    true_arg: u32,
+    false_path: u32,
+    else_arm: @[ReturnArmOp],
+    false_arg: u32,
+    block_ranges: @[BlockRangeEntry],
+    vreg_compat: @[VregCompatibility]
+) -> GuardedReturnSelectResult {
+    match true_arg == false_arg {
+        true -> GuardedReturnSelectResult {
+                has_common: true,
+                common_source: true_arg,
+                selected_true: true_arg,
+                selected_false: false_arg
+            },
+        false ->
+            match changed || block_ranges.length == 0u64 {
+                true -> GuardedReturnSelectResult {
+                        has_common: false,
+                        common_source: 0u32,
+                        selected_true: true_arg,
+                        selected_false: false_arg
+                    },
+                false -> {
+                    let src_true: u32 = return_source_on_path(then_arm, true_arg, true_path, block_ranges);
+                    let other_on_true: u32 = return_source_on_path(else_arm, false_arg, true_path, block_ranges);
+                    match src_true == other_on_true {
+                        true -> GuardedReturnSelectResult {
+                                has_common: true,
+                                common_source: false_arg,
+                                selected_true: true_arg,
+                                selected_false: false_arg
+                            },
+                        false -> {
+                            let next_true: u32 = match vreg_is_select_input_compatible(vreg_compat, src_true) {
+                                true -> src_true,
+                                false -> true_arg
+                            };
+                            let src_false: u32 = return_source_on_path(else_arm, false_arg, false_path, block_ranges);
+                            let other_on_false: u32 = return_source_on_path(then_arm, true_arg, false_path, block_ranges);
+                            match src_false == other_on_false {
+                                true ->
+                                    GuardedReturnSelectResult {
+                                        has_common: true,
+                                        common_source: true_arg,
+                                        selected_true: next_true,
+                                        selected_false: false_arg
+                                    },
+                                false -> {
+                                    let next_false: u32 = match vreg_is_select_input_compatible(vreg_compat, src_false) {
+                                        true -> src_false,
+                                        false -> false_arg
+                                    };
+                                    GuardedReturnSelectResult {
+                                        has_common: false,
+                                        common_source: 0u32,
+                                        selected_true: next_true,
+                                        selected_false: next_false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

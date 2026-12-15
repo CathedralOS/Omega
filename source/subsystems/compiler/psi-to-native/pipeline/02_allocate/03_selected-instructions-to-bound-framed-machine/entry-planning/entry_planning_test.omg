@@ -29,10 +29,33 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
+        }
+    }
+}
+
+machine init_rev_pieces_loop(
+    out: @mutable [|bv|::ValuePiece],
+    i: u64
+)
+    requires out.length <= 1024u64 && i <= out.length
+    terminates by out.length - i
+{
+    match i < out.length {
+        false -> {},
+        true -> {
+            let rev: u64 = (out.length - 1u64) - i;
+            let off: u32 = (rev * 4u64) as u32;
+            out[i] = |bv|::ValuePiece {
+                loc_kind: |bv|::LOC_STACK,
+                reg_id: 0u16,
+                stack_offset: off,
+                value_byte_offset: off,
+                byte_size: 4u8
+            };
+            init_rev_pieces_loop(out, i + 1u64)
         }
     }
 }
@@ -84,6 +107,14 @@ public machine test_bridge_values_and_returning_job_homes(
     ];
     require_ok(|bv|::validate_contiguous_pieces(@ok_pieces[..], 12u32) == |bv|::BRIDGE_OK);
     require_ok(|bv|::validate_contiguous_pieces(@ok_pieces[..], 16u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    // Scratch-backed `validate_contiguous_pieces_with_scratch` lifts the 32-piece cap and fails closed on short scratch.
+    mutable many_pieces: [|bv|::ValuePiece; 36];
+    init_rev_pieces_loop(@mutable many_pieces[..], 0u64);
+    mutable many_sorted: [|bv|::ValuePiece; 36];
+    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@many_pieces[..], 144u32, @mutable many_sorted[..]) == |bv|::BRIDGE_OK);
+    mutable short_sorted: [|bv|::ValuePiece; 35];
+    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@many_pieces[..], 144u32, @mutable short_sorted[..]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
 
     // ReturningJobHomes packing: header 8B + 4B int arg @8 + 8B float res @16 = 24B, align 8.
     let arg_s: |bv|::ValueShape = |bv|::ValueShape {
@@ -261,4 +292,106 @@ public machine test_retained_import_locator_dedup_by_digest(
     require_ok(retained[1u64].symbol_tag == 200u64);
     require_ok(retained[2u64].symbol_tag == 201u64);
     require_ok(index[0u64].digest_hi == 10u64 && index[1u64].digest_hi == 10u64 && index[2u64].digest_hi == 20u64);
+}
+
+public machine test_entry_planning_fail_closed_guards(
+    bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+{
+    let _touch: u32 = bufs.alloc.cursor;
+
+    // 1. bridge_values: zero-byte piece, non-power-of-two width (3u8), and unknown loc_kind (99u8) refused.
+    let zero_piece: [|bv|::ValuePiece; 2] = [
+        |bv|::ValuePiece {
+            loc_kind: |bv|::LOC_REGISTER,
+            reg_id: 0u16,
+            stack_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 0u8
+        },
+        |bv|::ValuePiece {
+            loc_kind: |bv|::LOC_REGISTER,
+            reg_id: 1u16,
+            stack_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u8
+        }
+    ];
+    require_ok(|bv|::validate_contiguous_pieces(@zero_piece[..], 8u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    let bad_width_piece: [|bv|::ValuePiece; 1] = [|bv|::ValuePiece { loc_kind: |bv|::LOC_STACK, reg_id: 0u16, stack_offset: 0u32, value_byte_offset: 0u32, byte_size: 3u8 }];
+    require_ok(|bv|::validate_contiguous_pieces(@bad_width_piece[..], 3u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    let bad_loc_piece: [|bv|::ValuePiece; 1] = [|bv|::ValuePiece { loc_kind: 99u8, reg_id: 0u16, stack_offset: 0u32, value_byte_offset: 0u32, byte_size: 8u8 }];
+    require_ok(|bv|::validate_contiguous_pieces(@bad_loc_piece[..], 8u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    // returning_job_homes_fit rejects failed status or non-power-of-two alignment.
+    let bad_homes_status: |bv|::ReturningJobHomes = |bv|::ReturningJobHomes {
+        status: |bv|::BRIDGE_ERR_UNSUPPORTED,
+        argument_offset: 8u32,
+        result_offset: 16u32,
+        byte_size: 24u32,
+        alignment: 8u16
+    };
+    require_ok(!|bv|::returning_job_homes_fit(bad_homes_status, 4096u64, 64u64));
+    let bad_homes_align: |bv|::ReturningJobHomes = |bv|::ReturningJobHomes {
+        status: |bv|::BRIDGE_OK,
+        argument_offset: 8u32,
+        result_offset: 16u32,
+        byte_size: 24u32,
+        alignment: 6u16
+    };
+    require_ok(!|bv|::returning_job_homes_fit(bad_homes_align, 4098u64, 64u64));
+
+    // 2. activation_and_imports: unknown object_format/arch rejected even with has_imports == false.
+    require_ok(|ai|::select_import_recipe(99u8, |tp|::ARCH_X86_64, false) == |ai|::RECIPE_INVALID);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, 99u8, false) == |ai|::RECIPE_INVALID);
+    require_ok(|ai|::select_import_recipe(|ai|::FMT_WASM_MODULE, |tp|::ARCH_WASM32, false) == |ai|::RECIPE_EMPTY);
+
+    // Corrupt digest_index.retained_index (>= n) fails closed with IMPORT_ADMIT_CAPACITY.
+    mutable retained: [|ai|::ImportLocatorEntry; 4] = zero_value::<[|ai|::ImportLocatorEntry; 4]>();
+    mutable digest_idx: [|ai|::ImportDigestSlot; 4] = zero_value::<[|ai|::ImportDigestSlot; 4]>();
+    mutable cnt: u64 = 1u64;
+    retained[0u64] = |ai|::ImportLocatorEntry {
+        target_id: 1u8,
+        digest_hi: 10u64,
+        digest_lo: 20u64,
+        symbol_tag: 1u64
+    };
+    digest_idx[0u64] = |ai|::ImportDigestSlot { digest_hi: 10u64, digest_lo: 20u64, retained_index: 99u64 };
+    let probe_imp: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
+        target_id: 1u8,
+        digest_hi: 10u64,
+        digest_lo: 20u64,
+        symbol_tag: 2u64
+    };
+    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable digest_idx[..], @mutable cnt, probe_imp) == |ai|::IMPORT_ADMIT_CAPACITY);
+    require_ok(cnt == 1u64);
+
+    // Unknown ValueShape.class rejected with PLAN_ERR_UNADMITTED.
+    let bad_class_shape: |bv|::ValueShape = |bv|::ValueShape { present: true, class: 99u8, byte_size: 8u32, alignment: 8u16 };
+    let absent_shape: |bv|::ValueShape = |bv|::ValueShape { present: false, class: 0u8, byte_size: 0u32, alignment: 0u16 };
+    require_ok(|ai|::pack_fixed_activation_layout(32u32, bad_class_shape, absent_shape, 64u64, 16u64).status == |ai|::PLAN_ERR_UNADMITTED);
+
+    // fixed_activation_fits rejects non-OK status and inverted stack_bottom > stack_top.
+    let bad_layout_status: |ai|::FixedActivationLayout = |ai|::FixedActivationLayout {
+        status: |ai|::PLAN_ERR_OVERFLOW,
+        argument_offset: 32u64,
+        result_offset: 40u64,
+        stack_bottom: 48u64,
+        stack_top: 128u64,
+        alignment: 16u64
+    };
+    require_ok(!|ai|::fixed_activation_fits(bad_layout_status, 4096u64, 256u64));
+    let inverted_layout: |ai|::FixedActivationLayout = |ai|::FixedActivationLayout {
+        status: |ai|::PLAN_OK,
+        argument_offset: 32u64,
+        result_offset: 40u64,
+        stack_bottom: 200u64,
+        stack_top: 128u64,
+        alignment: 16u64
+    };
+    require_ok(!|ai|::fixed_activation_fits(inverted_layout, 4096u64, 256u64));
 }

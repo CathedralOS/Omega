@@ -35,6 +35,9 @@ public data SourceNamespace [copy] {
 }
 
 public data SourceRoots [copy] {
+    // Build owns its entry and shared prelude. Other machine bodies are
+    // completed from references to their indexed declarations.
+    demand_imported_bodies: bool;
     shared_count: u64;
     namespace_count: u64;
     namespaces: [SourceNamespace; SRC_MAX_FILES];

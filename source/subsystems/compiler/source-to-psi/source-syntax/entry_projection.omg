@@ -4,6 +4,7 @@
 use source-syntax/entry_candidates.omg as candidates;
 use source-syntax/entry_calling.omg as calling;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -11,7 +12,7 @@ use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
-use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
+use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 use {typed_trees_region_scopes_and_projection}/service_projection_correspondence.omg as scopes;
 
@@ -79,7 +80,7 @@ public machine project_owned_entry(
                 false -> Result::Refused,
                 true -> {
                     let source: @[u8] = file_bytes(input, files[index]);
-                    transition source.length > 0 && project(source, symbol, generation, @workspace.page.roots, @mutable workspace.symbols, surface) {
+                    transition source.length > 0 && project_boundary(source, symbol, generation, @workspace.page.roots, @mutable workspace.symbols, surface) {
                         false -> {
                             clear(surface);
                             Result::Refused
@@ -111,7 +112,7 @@ machine file_bytes(
     }
 }
 
-machine project(
+public machine project_boundary(
     source: @[u8],
     symbol: u32,
     generation: u32,
@@ -397,5 +398,82 @@ machine type_signatures(
                 }
             }
         }
+    }
+}
+
+// Entry projection has already resolved the domains on the two formals.
+// Resolve the data definition they actually use on this page as well.
+// Its fields must retain their types for the calling ABI storage pass.
+public machine type_arrival_record(
+    source: @[u8],
+    expected: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    surface: @mutable LocalSurface
+) -> bool {
+    let owner: u32 = match surface.requirement_count == 1 {
+        true -> storage_owner(@surface.types.pool, surface.requirements[0].machine_type),
+        false -> 0
+    };
+    let id: u64 = owner as u64;
+    transition {
+        id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length || id > table.symbol_kind.length -> false,
+        table.symbol_kind[id - 1] != |symbols|::KIND_DATA || id > table.symbol_name.length -> false,
+        !|symbols|::name_equals(@table.names, table.symbol_name[id - 1], expected) -> false,
+        _ -> {
+            let index: u64 = table.symbol_decl_index[id - 1] as u64;
+            transition index < roots.count && index < roots.items.length {
+                false -> false,
+                true -> {
+                    let root: |parser|::Root = roots.items[index];
+                    transition root {
+                        |parser|::Root::Data { item } -> type_record(source, roots, item, owner, table, @mutable surface.types),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine storage_owner(
+    pool: @|typed|::TypePool,
+    signature: u32
+) -> u32 {
+    let first: u64 = |typed|::type_data_a(pool, signature) as u64;
+    transition {
+        |typed|::type_kind(pool, signature) != |typed|::TY_KIND_MACHINE -> 0,
+        |typed|::type_data_b(pool, signature) != 2 || |typed|::type_data_c(pool, signature) != |typed|::TYPE_UNIT -> 0,
+        first + 1 >= pool.args_count as u64 || first + 1 >= pool.args.length -> 0,
+        _ -> {
+            let extent: u32 = pool.args[first];
+            match extent == pool.args[first + 1] && |typed|::type_kind(pool, extent) == |typed|::TY_KIND_DATA {
+                true -> |typed|::type_data_a(pool, extent),
+                false -> 0
+            }
+        }
+    }
+}
+
+machine type_record(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    item: |records|::DataItem,
+    owner: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    types: @mutable |typed|::TypedSyntaxSideTable
+) -> bool {
+    transition item {
+        |records|::DataItem::Definition { definition } -> {
+            |resolve|::resolve_data_types(source, @roots.tables, @roots.signatures, @roots.parameters, @roots.clauses, definition, owner, table);
+            transition |resolve|::is_ok(table) {
+                false -> false,
+                true -> {
+                    |typing|::type_data_definition(@roots.tables, table, definition, owner, types);
+                    |typed|::is_ok(types)
+                }
+            }
+        },
+        _ -> false
     }
 }

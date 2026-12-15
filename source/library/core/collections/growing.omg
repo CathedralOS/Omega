@@ -1,0 +1,72 @@
+use collections/dense.omg;
+use types/option.omg;
+
+// Start at zero with vacant slots. Extend only the last full page.
+// Keep earlier pages alive so their IDs continue to address the same rows.
+public data Page<'storage, Tag, Value> {
+    rows: @'storage mutable [|option|::Optional<Value>];
+    start: u64;
+    count: u64;
+}
+
+public machine extend<'s, 't, Tag, Value>(
+    previous: @Page<'s, Tag, Value>,
+    rows: @'t mutable [|option|::Optional<Value>]
+) -> Page<'t, Tag, Value>
+    reaches none
+    requires previous.count == previous.rows.length, previous.count <= 0xffffffffffffffffu64 - previous.start
+{
+    Page {
+        rows: rows,
+        start: previous.start + previous.count,
+        count: 0u64
+    }
+}
+
+machine exchange<Value>(
+    slot: @mutable |option|::Optional<Value>,
+    value: |option|::Optional<Value>
+) -> |option|::Optional<Value>
+    reaches none
+{
+    let old: |option|::Optional<Value> = move $slot;
+    $slot = move value;
+    move old
+}
+
+public machine append_row<'s, Tag, Value>(
+    page: @mutable Page<'s, Tag, Value>,
+    value: Value
+) -> |dense|::Id<Tag>
+    reaches none
+    requires page.count < page.rows.length, page.count < 0xffffffffffffffffu64 - page.start
+{
+    let index: u64 = page.count;
+    let id: u64 = page.start + page.count;
+    _ = exchange::<Value>(@mutable page.rows[index], |option|::Optional::<Value>::Some { value: move value });
+    page.count = index + 1u64;
+    |dense|::Id::<Tag> { index: id }
+}
+
+// Pass None to take a row. The ID stays reserved until a later exchange restores it.
+public machine exchange_at<'s, Tag, Value>(
+    page: @mutable Page<'s, Tag, Value>,
+    id: |dense|::Id<Tag>,
+    value: |option|::Optional<Value>
+) -> |option|::Optional<Value>
+    reaches none
+    requires page.start <= id.index, id.index - page.start < page.count, id.index - page.start < page.rows.length
+{
+    exchange::<Value>(@mutable page.rows[id.index - page.start], move value)
+}
+
+// Keep the inline prefix when a bounded table needs a second page.
+public machine extend_inline<'s, Tag, Value [copy], const Capacity: u64>(
+    previous: @|dense|::Table<Tag, Value, Capacity>,
+    rows: @'s mutable [|option|::Optional<Value>]
+) -> Page<'s, Tag, Value>
+    reaches none
+    requires previous.count == previous.rows.length
+{
+    Page { rows: rows, start: previous.count, count: 0u64 }
+}

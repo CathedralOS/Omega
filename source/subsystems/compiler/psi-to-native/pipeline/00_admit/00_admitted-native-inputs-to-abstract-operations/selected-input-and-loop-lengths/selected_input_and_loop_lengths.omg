@@ -68,7 +68,7 @@ public machine admit_executable_entry_boundary(
             match check.member_identity_preserved {
                 false -> ENTRY_REJECT_MEMBER_IDENTITY,
                 _ -> {
-                    match check.attachment_preserved && check.structural_parameters_preserved {
+                    match check.attachment_preserved && check.structural_parameters_preserved && check.entry_schema <= ENTRY_SCHEMA_LINUX_CLI {
                         false -> ENTRY_REJECT_RECEIVER_MISMATCH,
                         _ -> {
                             let requires_semantic_bridge: bool = check.entry_schema == ENTRY_SCHEMA_PROGRAM_STORAGE || check.entry_schema == ENTRY_SCHEMA_UEFI_IMAGE
@@ -98,16 +98,15 @@ public machine admit_executable_entry_boundary(
 
 // Single-pass validation of private entry RAM recipes (mirrors `native.rs::lower_with_private_entry_ram`).
 machine validate_private_ram_loop(
-    recipes: [PrivateEntryRamRecipeRow; 8],
-    recipe_count: u64,
+    recipes: @[PrivateEntryRamRecipeRow],
     expected_terminal_identity: u64,
     expected_layout_identity: u64,
     recipe_index: u64
 ) -> u8
-    requires recipe_count <= 8u64 && recipe_index <= recipe_count
-    terminates by recipe_count - recipe_index
+    requires recipe_index <= recipes.length
+    terminates by recipes.length - recipe_index
 {
-    transition recipe_index < recipe_count {
+    transition recipe_index < recipes.length {
         true -> {
             let row: PrivateEntryRamRecipeRow = recipes[recipe_index];
             transition row.terminal_identity != expected_terminal_identity {
@@ -120,7 +119,7 @@ machine validate_private_ram_loop(
                             PRIVATE_RAM_LAYOUT_MISMATCH
                         },
                         false -> {
-                            validate_private_ram_loop(recipes, recipe_count, expected_terminal_identity, expected_layout_identity, recipe_index + 1u64)
+                            validate_private_ram_loop(recipes, expected_terminal_identity, expected_layout_identity, recipe_index + 1u64)
                         }
                     }
                 }
@@ -133,80 +132,73 @@ machine validate_private_ram_loop(
 }
 
 public machine validate_private_entry_ram_recipes(
-    recipes: [PrivateEntryRamRecipeRow; 8],
-    recipe_count: u64,
+    recipes: @[PrivateEntryRamRecipeRow],
     expected_terminal_identity: u64,
     expected_layout_identity: u64
-) -> u8
-    requires recipe_count <= 8u64
-{
-    transition recipe_count == 0u64 {
+) -> u8 {
+    transition recipes.length == 0u64 {
         true -> {
             PRIVATE_RAM_OK
         },
         false -> {
-            validate_private_ram_loop(recipes, recipe_count, expected_terminal_identity, expected_layout_identity, 0u64)
+            validate_private_ram_loop(recipes, expected_terminal_identity, expected_layout_identity, 0u64)
         }
     }
 }
 
-// Mirrors `native.rs` O(1) direct-slot geometry overlay with linear fallback.
-machine find_structural_geometry_linear(
-    table: [StructuralGeometryRow; 8],
-    table_count: u64,
+// Unique structural geometry lookup rejecting zero or duplicated type identifiers.
+machine find_structural_geometry_unique(
+    table: @[StructuralGeometryRow],
     target_type_identifier: u64,
-    row_index: u64
+    row_index: u64,
+    hits: u64,
+    first_slot: u64
 ) -> u64
-    requires table_count <= 8u64 && row_index <= table_count
-    terminates by table_count - row_index
+    requires row_index <= table.length
+    terminates by table.length - row_index
 {
-    transition row_index < table_count {
+    transition row_index < table.length {
         true -> {
             let row: StructuralGeometryRow = table[row_index];
             transition row.type_identifier == target_type_identifier {
                 true -> {
-                    row_index
+                    transition hits == 0u64 {
+                        true -> {
+                            find_structural_geometry_unique(table, target_type_identifier, row_index + 1u64, 1u64, row_index)
+                        },
+                        false -> {
+                            PREHEADER_NONE
+                        }
+                    }
                 },
                 false -> {
-                    find_structural_geometry_linear(table, table_count, target_type_identifier, row_index + 1u64)
+                    find_structural_geometry_unique(table, target_type_identifier, row_index + 1u64, hits, first_slot)
                 }
             }
         },
         false -> {
-            PREHEADER_NONE
+            transition hits == 1u64 {
+                true -> {
+                    first_slot
+                },
+                false -> {
+                    PREHEADER_NONE
+                }
+            }
         }
     }
 }
 
 public machine resolve_geometry_overlay_slot(
-    table: [StructuralGeometryRow; 8],
-    table_count: u64,
+    table: @[StructuralGeometryRow],
     target_type_identifier: u64
-) -> u64
-    requires table_count <= 8u64
-{
-    transition target_type_identifier >= 1u64 {
+) -> u64 {
+    transition target_type_identifier == 0u64 {
         true -> {
-            let direct_slot: u64 = target_type_identifier - 1u64;
-            transition direct_slot < table_count {
-                true -> {
-                    let row: StructuralGeometryRow = table[direct_slot];
-                    transition row.type_identifier == target_type_identifier {
-                        true -> {
-                            direct_slot
-                        },
-                        false -> {
-                            find_structural_geometry_linear(table, table_count, target_type_identifier, 0u64)
-                        }
-                    }
-                },
-                false -> {
-                    find_structural_geometry_linear(table, table_count, target_type_identifier, 0u64)
-                }
-            }
+            PREHEADER_NONE
         },
         false -> {
-            find_structural_geometry_linear(table, table_count, target_type_identifier, 0u64)
+            find_structural_geometry_unique(table, target_type_identifier, 0u64, 0u64, PREHEADER_NONE)
         }
     }
 }
@@ -221,49 +213,81 @@ public machine is_hoistable_loop_length_read(
     parameter_is_shared_borrow && source_access_is_shared_borrow && all_path_segments_are_fields
 }
 
-machine find_block_summary_index(
-    blocks: [LoopBlockSummary; 8],
-    block_count: u64,
+machine find_block_summary_unique(
+    blocks: @[LoopBlockSummary],
     block_identifier: u64,
-    block_index: u64
+    block_index: u64,
+    hits: u64,
+    first_slot: u64
 ) -> u64
-    requires block_count <= 8u64 && block_index <= block_count
-    ensures result == PREHEADER_NONE || result < block_count
-    terminates by block_count - block_index
+    requires block_index <=
+    blocks.length && (hits == 0u64 || first_slot < blocks.length)
+    ensures result == PREHEADER_NONE || result <
+    blocks.length
+    terminates by
+    blocks.length - block_index
 {
-    transition block_index < block_count {
+    transition block_index < blocks.length {
         true -> {
             transition blocks[block_index].block_identifier == block_identifier {
                 true -> {
-                    block_index
+                    transition hits == 0u64 {
+                        true -> {
+                            find_block_summary_unique(blocks, block_identifier, block_index + 1u64, 1u64, block_index)
+                        },
+                        false -> {
+                            PREHEADER_NONE
+                        }
+                    }
                 },
                 false -> {
-                    find_block_summary_index(blocks, block_count, block_identifier, block_index + 1u64)
+                    find_block_summary_unique(blocks, block_identifier, block_index + 1u64, hits, first_slot)
                 }
             }
         },
         false -> {
-            PREHEADER_NONE
+            transition hits == 1u64 {
+                true -> {
+                    first_slot
+                },
+                false -> {
+                    PREHEADER_NONE
+                }
+            }
         }
     }
 }
 
-// Bounded backward DFS from `latch` to `header` verifying every path back from
-// the latch reaches `header` through read-only blocks without touching `entry`
-// or `incoming` (mirrors `loop_lengths.rs::preheader`).
+machine find_block_summary_index(
+    blocks: @[LoopBlockSummary],
+    block_identifier: u64,
+    block_index: u64
+) -> u64
+    requires block_index <=
+    blocks.length
+    ensures result == PREHEADER_NONE || result <
+    blocks.length
+{
+    find_block_summary_unique(blocks, block_identifier, block_index, 0u64, 0u64)
+}
+
+// Bounded backward DFS from `latch` to `header` using in-place mutable scratch,
+// verifying every path back from the latch reaches `header` through read-only
+// blocks without touching `entry` or `incoming` (mirrors `loop_lengths.rs::preheader`).
 machine verify_latch_paths_loop(
-    blocks: [LoopBlockSummary; 8],
-    block_count: u64,
+    blocks: @[LoopBlockSummary],
     entry_block_id: u64,
     header_block_id: u64,
     incoming_block_id: u64,
-    pending: [u64; 8],
+    pending: @mutable [u64],
     pending_count: u64,
-    visited: [bool; 8],
+    visited: @mutable [bool],
     reached_header: bool,
     step_budget: u64
 ) -> bool
-    requires block_count <= 8u64 && pending_count <= 8u64
+    requires pending_count <= pending.length
+    requires
+    blocks.length <= visited.length
     terminates by step_budget
 {
     transition pending_count == 0u64 {
@@ -282,7 +306,6 @@ machine verify_latch_paths_loop(
                         true -> {
                             verify_latch_paths_loop(
                                 blocks,
-                                block_count,
                                 entry_block_id,
                                 header_block_id,
                                 incoming_block_id,
@@ -294,8 +317,8 @@ machine verify_latch_paths_loop(
                             )
                         },
                         false -> {
-                            let current_slot: u64 = find_block_summary_index(blocks, block_count, current_id, 0u64);
-                            transition current_slot == PREHEADER_NONE {
+                            let current_slot: u64 = find_block_summary_index(blocks, current_id, 0u64);
+                            transition current_slot == PREHEADER_NONE || current_slot >= blocks.length || current_slot >= visited.length {
                                 true -> {
                                     false
                                 },
@@ -304,7 +327,6 @@ machine verify_latch_paths_loop(
                                         true -> {
                                             verify_latch_paths_loop(
                                                 blocks,
-                                                block_count,
                                                 entry_block_id,
                                                 header_block_id,
                                                 incoming_block_id,
@@ -322,64 +344,42 @@ machine verify_latch_paths_loop(
                                                     false
                                                 },
                                                 false -> {
-                                                    mutable next_visited: [bool; 8] = visited;
-                                                    next_visited[current_slot] = true;
-                                                    mutable next_pending: [u64; 8] = pending;
-                                                    mutable next_pending_count: u64 = top_index;
-                                                    transition summary.predecessor_count == 1u8 && next_pending_count < 8u64 {
+                                                    visited[current_slot] = true;
+                                                    transition summary.predecessor_count == 1u8 && top_index < pending.length {
                                                         true -> {
-                                                            next_pending[next_pending_count] = summary.predecessor_first;
+                                                            pending[top_index] = summary.predecessor_first;
                                                             verify_latch_paths_loop(
                                                                 blocks,
-                                                                block_count,
                                                                 entry_block_id,
                                                                 header_block_id,
                                                                 incoming_block_id,
-                                                                next_pending,
-                                                                next_pending_count + 1u64,
-                                                                next_visited,
+                                                                pending,
+                                                                top_index + 1u64,
+                                                                visited,
                                                                 reached_header,
                                                                 step_budget - 1u64
                                                             )
                                                         },
                                                         false -> {
-                                                            transition summary.predecessor_count == 2u8 && next_pending_count + 1u64 < 8u64 {
+                                                            let next_top: u64 = top_index + 1u64;
+                                                            transition summary.predecessor_count == 2u8 && next_top < pending.length {
                                                                 true -> {
-                                                                    next_pending[next_pending_count] = summary.predecessor_first;
-                                                                    next_pending[next_pending_count + 1u64] = summary.predecessor_second;
+                                                                    pending[top_index] = summary.predecessor_first;
+                                                                    pending[next_top] = summary.predecessor_second;
                                                                     verify_latch_paths_loop(
                                                                         blocks,
-                                                                        block_count,
                                                                         entry_block_id,
                                                                         header_block_id,
                                                                         incoming_block_id,
-                                                                        next_pending,
-                                                                        next_pending_count + 2u64,
-                                                                        next_visited,
+                                                                        pending,
+                                                                        next_top + 1u64,
+                                                                        visited,
                                                                         reached_header,
                                                                         step_budget - 1u64
                                                                     )
                                                                 },
                                                                 false -> {
-                                                                    transition summary.predecessor_count == 0u8 {
-                                                                        true -> {
-                                                                            verify_latch_paths_loop(
-                                                                                blocks,
-                                                                                block_count,
-                                                                                entry_block_id,
-                                                                                header_block_id,
-                                                                                incoming_block_id,
-                                                                                next_pending,
-                                                                                next_pending_count,
-                                                                                next_visited,
-                                                                                reached_header,
-                                                                                step_budget - 1u64
-                                                                            )
-                                                                        },
-                                                                        false -> {
-                                                                            false
-                                                                        }
-                                                                    }
+                                                                    false
                                                                 }
                                                             }
                                                         }
@@ -399,45 +399,49 @@ machine verify_latch_paths_loop(
 }
 
 machine candidate_preheader_valid(
-    blocks: [LoopBlockSummary; 8],
-    block_count: u64,
+    blocks: @[LoopBlockSummary],
     entry_block_id: u64,
     header_block_id: u64,
     incoming_block_id: u64,
     latch_block_id: u64
-) -> u64
-    requires block_count <= 8u64
-{
-    let incoming_slot: u64 = find_block_summary_index(blocks, block_count, incoming_block_id, 0u64);
-    transition incoming_slot == PREHEADER_NONE || incoming_block_id == header_block_id || incoming_block_id == latch_block_id {
+) -> u64 {
+    transition blocks.length > 64u64 {
         true -> {
             PREHEADER_NONE
         },
         false -> {
-            transition !blocks[incoming_slot].ends_with_read_only_jump_to_header {
+            let incoming_slot: u64 = find_block_summary_index(blocks, incoming_block_id, 0u64);
+            transition incoming_slot == PREHEADER_NONE || incoming_slot >= blocks.length || incoming_block_id == header_block_id || incoming_block_id == latch_block_id {
                 true -> {
                     PREHEADER_NONE
                 },
                 false -> {
-                    let pending: [u64; 8] = [latch_block_id, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                    let visited: [bool; 8] = [false, false, false, false, false, false, false, false];
-                    transition verify_latch_paths_loop(
-                            blocks,
-                            block_count,
-                            entry_block_id,
-                            header_block_id,
-                            incoming_block_id,
-                            pending,
-                            1u64,
-                            visited,
-                            false,
-                            16u64
-                        ) {
+                    transition !blocks[incoming_slot].ends_with_read_only_jump_to_header {
                         true -> {
-                            incoming_slot
+                            PREHEADER_NONE
                         },
                         false -> {
-                            PREHEADER_NONE
+                            mutable pending: [u64; 64] = zero_value::<[u64; 64]>();
+                            pending[0u64] = latch_block_id;
+                            mutable visited: [bool; 64] = zero_value::<[bool; 64]>();
+                            transition verify_latch_paths_loop(
+                                    blocks,
+                                    entry_block_id,
+                                    header_block_id,
+                                    incoming_block_id,
+                                    @mutable pending[..],
+                                    1u64,
+                                    @mutable visited[..],
+                                    false,
+                                    128u64
+                                ) {
+                                true -> {
+                                    incoming_slot
+                                },
+                                false -> {
+                                    PREHEADER_NONE
+                                }
+                            }
                         }
                     }
                 }
@@ -448,20 +452,17 @@ machine candidate_preheader_valid(
 
 // Mirrors `loop_lengths.rs::preheader` over a 2-predecessor loop header.
 public machine find_loop_preheader_slot(
-    blocks: [LoopBlockSummary; 8],
-    block_count: u64,
+    blocks: @[LoopBlockSummary],
     entry_block_id: u64,
     header_block_id: u64
-) -> u64
-    requires block_count <= 8u64
-{
-    transition block_count < 2u64 || header_block_id == entry_block_id {
+) -> u64 {
+    transition blocks.length < 2u64 || header_block_id == entry_block_id {
         true -> {
             PREHEADER_NONE
         },
         false -> {
-            let header_slot: u64 = find_block_summary_index(blocks, block_count, header_block_id, 0u64);
-            transition header_slot == PREHEADER_NONE {
+            let header_slot: u64 = find_block_summary_index(blocks, header_block_id, 0u64);
+            transition header_slot == PREHEADER_NONE || header_slot >= blocks.length {
                 true -> {
                     PREHEADER_NONE
                 },
@@ -474,7 +475,6 @@ public machine find_loop_preheader_slot(
                         false -> {
                             let first_candidate: u64 = candidate_preheader_valid(
                                 blocks,
-                                block_count,
                                 entry_block_id,
                                 header_block_id,
                                 header.predecessor_first,
@@ -485,14 +485,7 @@ public machine find_loop_preheader_slot(
                                     first_candidate
                                 },
                                 false -> {
-                                    candidate_preheader_valid(
-                                        blocks,
-                                        block_count,
-                                        entry_block_id,
-                                        header_block_id,
-                                        header.predecessor_second,
-                                        header.predecessor_first
-                                    )
+                                    candidate_preheader_valid(blocks, entry_block_id, header_block_id, header.predecessor_second, header.predecessor_first)
                                 }
                             }
                         }

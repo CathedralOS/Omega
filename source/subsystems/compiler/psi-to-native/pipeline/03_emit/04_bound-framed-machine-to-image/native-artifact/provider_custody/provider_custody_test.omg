@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -196,4 +195,100 @@ public machine test_direct_port_read_and_floating_control_custody()
 
     assert_true(|pc|::validate_claim_completion_only_custody(0u64, 0u64, 0u64, true, 0u64, true, true));
     assert_true(!|pc|::validate_claim_completion_only_custody(0u64, 0u64, 0u64, true, 1u64, true, true));
+}
+
+public machine test_provider_custody_fail_closed()
+    satisfies ProviderCustodyTests::run
+    crashes? Trap
+{
+    // 1. rejoin_admitted_provider_execution rejects requirement_id mismatch and zero IDs.
+    let expected: |pc|::ProviderExecutionRow = |pc|::ProviderExecutionRow {
+        requirement_id: 77u64,
+        plan_report_id: 11u64,
+        execution_report_id: 22u64,
+        execution_report_fingerprint: 33u64,
+        normalized_root_report_id: 44u64,
+        boundary_contract_fingerprint: 55u64
+    };
+    let wrong_req_expected: |pc|::ProviderExecutionRow = |pc|::ProviderExecutionRow {
+        requirement_id: 88u64,
+        plan_report_id: 11u64,
+        execution_report_id: 22u64,
+        execution_report_fingerprint: 33u64,
+        normalized_root_report_id: 44u64,
+        boundary_contract_fingerprint: 55u64
+    };
+    let zero_exec_id: |pc|::ProviderExecutionRow = |pc|::ProviderExecutionRow {
+        requirement_id: 77u64,
+        plan_report_id: 11u64,
+        execution_report_id: 0u64,
+        execution_report_fingerprint: 33u64,
+        normalized_root_report_id: 44u64,
+        boundary_contract_fingerprint: 55u64
+    };
+    let rows_ok: [|pc|::ProviderExecutionRow; 1] = [expected];
+    let rows_zero_exec: [|pc|::ProviderExecutionRow; 1] = [zero_exec_id];
+    assert_true(!|pc|::rejoin_admitted_provider_execution(11u64, 77u64, wrong_req_expected, @rows_ok[..]));
+    assert_true(!|pc|::rejoin_admitted_provider_execution(11u64, 77u64, zero_exec_id, @rows_zero_exec[..]));
+
+    // 2. validate_floating_control_rejoin rejects zero-byte save/restore, overlapping/inverted spans, and unaligned AArch64 offsets.
+    let absent_fc: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: false,
+        target_id: 0u64,
+        saved_slot_byte_offset: 0u64,
+        save_offset: 0u64,
+        save_byte_count: 0u64,
+        restore_offset: 0u64,
+        restore_byte_count: 0u64
+    };
+    let x86_ok: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: true,
+        target_id: 10u64,
+        saved_slot_byte_offset: 16u64,
+        save_offset: 5u64,
+        save_byte_count: 4u64,
+        restore_offset: 13u64,
+        restore_byte_count: 4u64
+    };
+    let x86_zero_save: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: true,
+        target_id: 10u64,
+        saved_slot_byte_offset: 16u64,
+        save_offset: 5u64,
+        save_byte_count: 0u64,
+        restore_offset: 13u64,
+        restore_byte_count: 4u64
+    };
+    let x86_overlap: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: true,
+        target_id: 10u64,
+        saved_slot_byte_offset: 16u64,
+        save_offset: 10u64,
+        save_byte_count: 8u64,
+        restore_offset: 14u64,
+        restore_byte_count: 4u64
+    };
+    let arm_unaligned_save: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: true,
+        target_id: 10u64,
+        saved_slot_byte_offset: 16u64,
+        save_offset: 6u64,
+        save_byte_count: 4u64,
+        restore_offset: 24u64,
+        restore_byte_count: 4u64
+    };
+    let arm_inverted: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: true,
+        target_id: 10u64,
+        saved_slot_byte_offset: 16u64,
+        save_offset: 28u64,
+        save_byte_count: 4u64,
+        restore_offset: 16u64,
+        restore_byte_count: 4u64
+    };
+    assert_true(|pc|::validate_floating_control_rejoin(true, true, |pc|::ARCH_X86_64, 10u64, 64u64, x86_ok, absent_fc, true, 16u64, 16u64));
+    assert_true(!|pc|::validate_floating_control_rejoin(true, true, |pc|::ARCH_X86_64, 10u64, 64u64, x86_zero_save, absent_fc, true, 16u64, 16u64));
+    assert_true(!|pc|::validate_floating_control_rejoin(true, true, |pc|::ARCH_X86_64, 10u64, 64u64, x86_overlap, absent_fc, true, 16u64, 16u64));
+    assert_true(!|pc|::validate_floating_control_rejoin(true, true, |pc|::ARCH_AARCH64, 10u64, 64u64, absent_fc, arm_unaligned_save, true, 16u64, 16u64));
+    assert_true(!|pc|::validate_floating_control_rejoin(true, true, |pc|::ARCH_AARCH64, 10u64, 64u64, absent_fc, arm_inverted, true, 16u64, 16u64));
 }

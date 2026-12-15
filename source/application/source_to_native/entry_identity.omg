@@ -1,0 +1,267 @@
+// service_declarations/catalog.rs::exact_identity, typed_trees_methods.rs::
+// normalized_hermetic_symbol_identity and regions.rs::portable_application_identity.
+// These three names have distinct consumers. The source revision is separate
+// from the entry contract digest, which commits to the manifest and route.
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use entry_policy.omg as policy;
+use entry_methods.omg as methods;
+use entry_surface.omg as service;
+use {compiler_source_to_psi}/source-syntax/entry_storage.omg as parent;
+use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
+use {compiler_source_to_psi}/source-syntax/entry_realization.omg as realized;
+use {compiler_source_to_psi}/source-syntax/entry_plan.omg as plans;
+use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
+use {compiler_source_to_psi}/source-syntax/entry_calling.omg as calling;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {psi_application_identity}/encoding.omg;
+use {wire}/digest_encoder.omg as digest;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+
+public data Text {
+    bytes: [u8; 256];
+    length: u64;
+}
+
+public data Names {
+    source_id: u64;
+    generation: u32;
+    exact: Text;
+    declaration: Text;
+    application: Text;
+    calling: |policy|::Receiver;
+    methods: |methods|::Entries;
+    service: |service|::Surface;
+    realization: |realized|::Realization;
+    plan: |plans|::Plan;
+    policy_machine: Text;
+    policy_entry: Text;
+}
+
+public machine clear(
+    names: @mutable Names
+) {
+    names.realization = |realized|::Realization { .. };
+    names.plan = |plans|::Plan { .. };
+    names.policy_machine.length = 0;
+    names.policy_entry.length = 0;
+    names.service.length = 0;
+    names.methods.count = 0;
+    names.source_id = 0;
+    names.generation = 0;
+    names.exact.length = 0;
+    names.declaration.length = 0;
+    names.application.length = 0;
+    |policy|::clear(@mutable names.calling);
+}
+
+// The caller has selected this closed, non-generic boundary in the exact
+// installed contract file. A package supplier uses another identity form.
+public machine retain(
+    input: @[u8],
+    file: |driver|::EntryContractSourceFile,
+    path: @[u8],
+    generation: u32,
+    workspace: @mutable |frontend|::Workspace,
+    calling_file: |driver|::EntryContractSourceFile,
+    imported: @|parser|::ParsedRootItems,
+    surface: @mutable |projection|::LocalSurface,
+    core: @[u8],
+    storage: @|parent|::Page,
+    binding: |vocabulary|::Binding,
+    names: @mutable Names
+) -> bool {
+    clear(names);
+    let route: u64 = file.relative_source.offset;
+    let length: u64 = file.relative_source.length;
+    let start: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    transition {
+        !file.is_selected || !file.relative_path_matches_root || file.has_package_identity || file.origin_kind != |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT ->
+            false,
+        file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE || generation == 0 || path.length == 0 ->
+            false,
+        route > input.length || length > input.length - route || length > 1048576 || start > input.length || size > input.length - start -> false,
+        _ -> {
+            let owner: |provenance|::DigestResult = revision(@input[route..route + length], @input[start..start + size]);
+            transition owner.ok && encode(path, @owner.digest, names) && |policy|::project(
+                    @input[start..start + size],
+                    file.source_id,
+                    generation,
+                    path,
+                    @workspace.page.roots,
+                    imported,
+                    binding,
+                    @mutable names.calling
+                ) {
+                true -> {
+                    |methods|::collect(
+                        @input[start..start + size],
+                        path,
+                        generation,
+                        @workspace.page.roots,
+                        @workspace.symbols,
+                        surface,
+                        core,
+                        storage,
+                        @mutable names.methods
+                    );
+                    let size_application: u64 = names.application.length;
+                    match size_application <= names.application.bytes.length {
+                        true -> {
+                            names.service.length = |service|::encode(
+                                path,
+                                @names.application.bytes[..size_application],
+                                @names.calling,
+                                @names.methods,
+                                @mutable names.service.bytes[..]
+                            );
+                        },
+                        false -> {}
+                    };
+                    names.realization = |realized|::lower(@input[start..start + size], file.source_id, generation, binding, workspace);
+                    names.plan = |plans|::check(input, file, calling_file, imported, binding, names.realization, workspace, @mutable surface.types);
+                    transition names.realization.generation == generation && names.plan.helper != 0 && bind_realization(
+                            path,
+                            @input[start..start + size],
+                            @owner.digest,
+                            @workspace.page.roots.tables.type_references.generated_names,
+                            names
+                        ) {
+                        true -> {
+                            names.source_id = file.source_id;
+                            names.generation = generation;
+                            true
+                        },
+                        false -> {
+                            clear(names);
+                            false
+                        }
+                    }
+                },
+                false -> {
+                    clear(names);
+                    false
+                }
+            }
+        }
+    }
+}
+
+// The selected inventory already carries a root-relative path. Use the
+// virtual namespace from entry_contract_seed.rs::target_contract_root.
+machine revision(
+    relative: @[u8],
+    source: @[u8]
+) -> |provenance|::DigestResult
+    requires relative.length <= 1048576
+{
+    mutable starts: [u64; 16];
+    mutable lengths: [u64; 16];
+    mutable entry: [u8; 512];
+    mutable encoder: |digest|::DomainDigestEncoder;
+    let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
+    let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, @mutable starts[..], @mutable lengths[..]);
+    transition parts.status == |custody|::CUSTODY_OK && parts.count <= starts.length && parts.count <= lengths.length {
+        false -> failed,
+        true -> {
+            let content: [u8; 32] = |provenance|::source_content_digest(@mutable encoder, source);
+            let encoded: |provenance|::ConsumedUnitEncodeResult = |provenance|::append_canonical_consumed_unit(
+                @mutable entry[..],
+                0,
+                |provenance|::UNIT_KIND_TOOLCHAIN_CONTRACT,
+                false,
+                |provenance|::package_key_zero(),
+                true,
+                ".target-entry-contracts",
+                relative,
+                @starts[..parts.count],
+                @lengths[..parts.count],
+                source.length,
+                content
+            );
+            transition encoded.status == |provenance|::UNIT_OK && encoded.written <= entry.length {
+                false -> failed,
+                true ->
+                    |provenance|::DigestResult {
+                        ok: true,
+                        digest: |provenance|::toolchain_source_revision_digest(@mutable encoder, @entry[..encoded.written])
+                    }
+            }
+        }
+    }
+}
+
+machine encode(
+    path: @[u8],
+    owner: @[u8; 32],
+    names: @mutable Names
+) -> bool {
+    mutable nominal: [u8; 256];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    |encoding|::append(@mutable nominal[..], @mutable writer, "nominal(toolchain-owner,");
+    |encoding|::atom(@mutable nominal[..], @mutable writer, "path", path);
+    |encoding|::append(@mutable nominal[..], @mutable writer, ")");
+    transition writer.ok && writer.length <= nominal.length {
+        false -> false,
+        true -> {
+            let declaration: @[u8] = @nominal[..writer.length];
+            mutable application: |encoding|::Writer = |encoding|::start();
+            |encoding|::append(@mutable names.application.bytes[..], @mutable application, "trait-application(");
+            |encoding|::atom(@mutable names.application.bytes[..], @mutable application, "declaration", declaration);
+            |encoding|::append(@mutable names.application.bytes[..], @mutable application, ",arguments(),lifetimes())");
+            names.application.length = application.length;
+            mutable symbol: |encoding|::Writer = |encoding|::start();
+            |encoding|::append(@mutable names.declaration.bytes[..], @mutable symbol, "toolchain-contract::");
+            |encoding|::append(@mutable names.declaration.bytes[..], @mutable symbol, path);
+            names.declaration.length = symbol.length;
+            application.ok && symbol.ok && exact_name(path, owner, @mutable names.exact)
+        }
+    }
+}
+
+machine exact_name(
+    path: @[u8],
+    owner: @[u8; 32],
+    out: @mutable Text
+) -> bool {
+    mutable exact: |encoding|::Writer = |encoding|::start();
+    |encoding|::append(@mutable out.bytes[..], @mutable exact, "nominal(");
+    |encoding|::byte_atom(@mutable out.bytes[..], @mutable exact, "toolchain-source-owner", @owner[..]);
+    |encoding|::append(@mutable out.bytes[..], @mutable exact, ",");
+    |encoding|::atom(@mutable out.bytes[..], @mutable exact, "path", path);
+    |encoding|::append(@mutable out.bytes[..], @mutable exact, ")");
+    out.length = exact.length;
+    exact.ok
+}
+
+// The realization's source-owned machine name is Alias::plan. Its
+// entry state keeps the authored final component, giving Alias::plan::plan.
+machine bind_realization(
+    path: @[u8],
+    source: @[u8],
+    owner: @[u8; 32],
+    arena: @|ids|::IdentifierTextArena,
+    names: @mutable Names
+) -> bool {
+    let name: |ids|::Identifier = names.realization.name;
+    let start: u64 = name.owned_start;
+    let len: u64 = name.owned_len;
+    let prefix: u64 = |policy|::module_end(path, path.length);
+    let entry: @[u8] = |calling|::text(source, names.realization.entry);
+    transition {
+        prefix == 0 || prefix >= path.length || entry.length == 0 || name.kind != |ids|::IDENT_KIND_OWNED -> false,
+        arena.owned_len > arena.owned_bytes.length || start > arena.owned_len || len > arena.owned_len - start || len == 0 -> false,
+        _ -> {
+            mutable qualified: |policy|::Text;
+            |policy|::start(@mutable qualified, @path[..prefix]);
+            |policy|::append(@mutable qualified, @arena.owned_bytes[start..start + len]);
+            let valid: bool = qualified.writer.ok && exact_name(|policy|::text(@qualified), owner, @mutable names.policy_machine);
+            |policy|::append(@mutable qualified, "::");
+            |policy|::append(@mutable qualified, entry);
+            valid && qualified.writer.ok && exact_name(|policy|::text(@qualified), owner, @mutable names.policy_entry)
+        }
+    }
+}

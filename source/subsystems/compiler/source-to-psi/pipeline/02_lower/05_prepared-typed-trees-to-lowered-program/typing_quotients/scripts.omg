@@ -205,3 +205,36 @@ public machine plan_split_case_scopes(
             }
     }
 }
+
+// AppliedHead kinds mirroring `body/expressions.rs::AppliedHead` for law script checks.
+public const APPLIED_HEAD_DEFINITION: u64 = 0u64;
+public const APPLIED_HEAD_TYPE: u64 = 1u64;
+public const APPLIED_HEAD_PROJECT: u64 = 2u64;
+public const APPLIED_HEAD_PARAMETER: u64 = 3u64;
+public const APPLIED_HEAD_MACHINE: u64 = 4u64;
+
+// Mirrors `AppliedHead` statement vs nested/return admissibility in
+// `read/typing/signature/laws/scripts.rs`:
+// `Definition`, `Project`, `Type`, and `Parameter` form mathematical terms and are
+// accepted in nested or returning positions, but rejected as standalone statements.
+public machine check_law_script_applied_head(
+    head_kind: u64,
+    nested: bool,
+    returns: bool
+) -> u64 {
+    match head_kind == APPLIED_HEAD_MACHINE {
+        true -> STATUS_OK,
+        false -> {
+            let is_math_term_head: bool = head_kind == APPLIED_HEAD_DEFINITION || head_kind == APPLIED_HEAD_PROJECT || head_kind == APPLIED_HEAD_TYPE
+                || head_kind == APPLIED_HEAD_PARAMETER;
+            match is_math_term_head {
+                false -> STATUS_FOREIGN_IDENTITY,
+                true ->
+                    match nested || returns {
+                        true -> STATUS_OK,
+                        false -> STATUS_VIOLATION
+                    }
+            }
+        }
+    }
+}

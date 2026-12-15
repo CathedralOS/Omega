@@ -1,2 +1,0 @@
-emit-and-reject	exit	42
-subject-needs-console	refuse	2	3	boundary trait Console

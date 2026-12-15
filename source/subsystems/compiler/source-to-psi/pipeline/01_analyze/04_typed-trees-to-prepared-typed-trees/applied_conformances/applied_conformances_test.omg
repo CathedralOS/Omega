@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 use applied_conformances.omg as ac;
 
 public data Trap {}
@@ -80,13 +81,27 @@ public machine test_collect_declared_application_roots_and_eligibility()
         |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
         |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 }
     ];
-    let root_count: u64 = |ac|::collect_declared_application_roots(
+    let root_count_1: |output|::OutputCounts = |ac|::collect_declared_application_roots(
         @spans[0u64..2u64],
         @argument_indices[0u64..5u64],
         @type_refs[0u64..5u64],
-        @mutable roots[0u64..4u64]
+        @mutable roots[0u64..1u64]
     );
-    assert_true(root_count == 2u64);
+    assert_true(root_count_1.written_count == 1u64 && root_count_1.required_count == 2u64 && !root_count_1.count_overflow);
+    let root_count_2: |output|::OutputCounts = |ac|::collect_declared_application_roots(
+        @spans[0u64..2u64],
+        @argument_indices[0u64..5u64],
+        @type_refs[0u64..5u64],
+        @mutable roots[0u64..2u64]
+    );
+    assert_true(root_count_2.written_count == 2u64 && root_count_2.required_count == 2u64 && !root_count_2.count_overflow);
+    let root_count_3: |output|::OutputCounts = |ac|::collect_declared_application_roots(
+        @spans[0u64..2u64],
+        @argument_indices[0u64..5u64],
+        @type_refs[0u64..5u64],
+        @mutable roots[0u64..3u64]
+    );
+    assert_true(root_count_3.written_count == 2u64 && root_count_3.required_count == 2u64 && !root_count_3.count_overflow);
     assert_true(roots[0u64].owner_symbol == 10u64);
     assert_true(roots[0u64].occurrence_index == 1u64);
     assert_true(roots[1u64].owner_symbol == 20u64);
@@ -226,24 +241,25 @@ public machine test_declared_application_gate_and_receiver_kind_dispatch()
     ];
 
     // Without a lifetime-free generic conformance, gated root collection returns 0 immediately.
-    let gated_skip: u64 = |ac|::collect_declared_application_roots_gated(
+    let gated_skip: |output|::OutputCounts = |ac|::collect_declared_application_roots_gated(
         @non_generic_conformances[..],
         @spans[..],
         @arg_indices[..],
         @type_refs[..],
         @mutable roots[..]
     );
-    assert_true(gated_skip == 0u64);
+    assert_true(gated_skip.written_count == 0u64 && gated_skip.required_count == 0u64 && !gated_skip.count_overflow);
 
     // With a lifetime-free generic conformance, gated root collection collects matching roots.
-    let gated_found: u64 = |ac|::collect_declared_application_roots_gated(
+    let gated_found: |output|::OutputCounts = |ac|::collect_declared_application_roots_gated(
         @generic_conformances[..],
         @spans[..],
         @arg_indices[..],
         @type_refs[..],
         @mutable roots[..]
     );
-    assert_true(gated_found == 1u64 && roots[0u64].owner_symbol == 77u64);
+    assert_true(gated_found.written_count == 1u64 && gated_found.required_count == 1u64 && !gated_found.count_overflow);
+    assert_true(roots[0u64].owner_symbol == 77u64);
 
     // Single SymbolKind dispatch for record receivers.
     assert_true(|ac|::classify_record_receiver_symbol_kind(false, |ac|::RECEIVER_KIND_CONFORMANCE, false) == |ac|::RECEIVER_ROUTE_SKIP);

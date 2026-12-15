@@ -1,0 +1,114 @@
+// A stored shared slice needs both its source lifetime and its typed
+// element. Carrier declarations are shared across fields. Check the binding
+// to the owner's lifetime on every field, even on a cache hit.
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_declaration_encoding}/tags.omg as declaration;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
+
+public machine is_record(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    let kind: u8 = |types|::type_kind(@typed.pool, ty);
+    let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
+    transition {
+        owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > typed.data_parameters.length -> false,
+        resolved.type_parameters[owner - 1].count != 0 -> false,
+        resolved.data_lifetime_count[owner - 1] == 0 -> kind == |types|::TY_KIND_DATA,
+        _ ->
+            resolved.data_lifetime_count[owner - 1] == 1 && typed.data_parameters[owner - 1].lifetimes == 1 && |types|::valid_data_application(typed, ty)
+                && |types|::type_data_c(@typed.pool, ty) == 0
+    }
+}
+
+machine shared_element(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> u32 {
+    let slice: u32 = |types|::type_data_a(pool, ty);
+    transition {
+        |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(pool, ty) != |types|::REF_ACCESS_SHARED -> |types|::TYPE_NONE,
+        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE -> |types|::TYPE_NONE,
+        _ -> |types|::type_data_a(pool, slice)
+    }
+}
+
+public machine shared_bytes(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool {
+    shared_element(pool, ty) == |types|::TYPE_U8
+}
+
+// A list names its byte descriptor, never a flattened array.
+public machine declare(
+    pool: @|types|::TypePool,
+    ty: u32,
+    ids: @mutable [u64],
+    input: @mutable |codec|::CanonicalPublishInput
+) -> u64 {
+    let element: u32 = shared_element(pool, ty);
+    let bytes: u32 = match element == |types|::TYPE_U8 {
+        true -> ty,
+        false -> element
+    };
+    let key: u64 = (bytes as u64) -| 1;
+    transition {
+        bytes == 0 || key >= ids.length || shared_element(pool, bytes) != |types|::TYPE_U8 -> 0,
+        _ -> {
+            match ids[key] == 0 {
+                true -> {
+                    ids[key] = append(input, 0, "ref(slice(named(name(u8))))");
+                },
+                false -> {}
+            };
+            let id: u64 = ids[key];
+            transition {
+                id == 0 || id > input.structural_type_count || id > input.structural_types.length -> 0,
+                input.structural_types[id - 1].shape_tag != |wire|::TAG_BYTE_SEQUENCE -> 0,
+                bytes == ty -> id,
+                _ -> append(input, id, "ref(slice(ref(slice(named(name(u8))))))")
+            }
+        }
+    }
+}
+
+machine append(
+    input: @mutable |codec|::CanonicalPublishInput,
+    element: u64,
+    name: @[u8]
+) -> u64 {
+    let slot: u64 = input.structural_type_count;
+    transition slot < input.structural_types.length {
+        false -> 0,
+        true -> {
+            let start: u64 = |codec|::push_name_bytes(input, name);
+            transition start < |codec|::CANONICAL_MAX_NAMES {
+                false -> 0,
+                true -> {
+                    input.structural_types[slot] = |codec|::PublishedStructuralTypeSpec {
+                        id: slot + 1,
+                        name_start: start,
+                        name_len: name.length,
+                        shape_tag: match element == 0 {
+                            true -> |wire|::TAG_BYTE_SEQUENCE,
+                            false -> |wire|::TAG_ELEMENT_VIEW
+                        },
+                        target_type: element,
+                        target_access: |declaration|::ACCESS_SHARED_BORROW,
+                        has_target_access: true,
+                        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+                        no_code_affine_cleanup: true,
+                        descriptor_cleanup: true,
+                        ..
+                    };
+                    input.structural_type_count = slot + 1;
+                    slot + 1
+                }
+            }
+        }
+    }
+}

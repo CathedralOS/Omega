@@ -32,8 +32,12 @@ that Delta program. The Epsilon program still runs in the Epsilon evaluator;
 Alpha serialization belongs to the Omega target. Other variants may compile
 intermediate languages, change stages, or use different execution targets.
 
-The bootstrap compiler and the Omega compiler own the Alpha backend; a Rust
-Alpha backend is not required. Rust may remain a development comparator and
+The bootstrap compiler emits Alpha for the first generation. The Omega
+compiler must then emit Alpha from its shared Psi pipeline. The product
+is [the ordinary CLI](../source/application/build.omg) selected by
+[product.omg](../source/application/product.omg). Its source checks and
+lowering are shared across targets. Rebuilding a separate application cannot
+establish product self-hosting. A Rust Alpha backend is optional. Rust may remain a development comparator and
 report a selected Alpha operation as unimplemented. Native compilation must
 still handle an inactive Alpha Build binding under ordinary target-selection
 rules.

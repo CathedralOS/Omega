@@ -360,42 +360,46 @@ machine validate_and_copy_facts(
             let f: AcceptedObligationFactRecord = facts[i];
             match !psi_identity_eq(f.psi, unit_psi) {
                 true -> ATTACH_PSI_MISMATCH,
-                _ -> {
-                    let prop_ok: bool = f.prop_offset <= prop_arena.length && f.prop_len <= prop_arena.length - f.prop_offset && f.prop_len <= 1048576u64;
-                    let recv_ok: bool = match f.has_scalar_receiving {
-                        true -> f.recv_offset <= recv_arena.length && f.recv_len <= recv_arena.length - f.recv_offset && f.recv_len <= 1048576u64,
-                        _ -> true
-                    };
-                    match prop_ok && recv_ok {
-                        true -> {
-                            let prop_slice: @[u8] = prop_arena[f.prop_offset..f.prop_offset + f.prop_len];
-                            let recv_slice: @[u8] = match f.has_scalar_receiving {
-                                true -> recv_arena[f.recv_offset..f.recv_offset + f.recv_len],
-                                _ -> recv_arena[0u64..0u64]
+                _ ->
+                    match f.owner_kind > OWNER_TERMINATOR {
+                        true -> ATTACH_INVALID_IDENTITY,
+                        _ -> {
+                            let prop_ok: bool = f.prop_offset <= prop_arena.length && f.prop_len <= prop_arena.length - f.prop_offset && f.prop_len <= 1048576u64;
+                            let recv_ok: bool = match f.has_scalar_receiving {
+                                true -> f.recv_offset <= recv_arena.length && f.recv_len <= recv_arena.length - f.recv_offset && f.recv_len <= 1048576u64,
+                                _ -> true
                             };
-                            let expected_id: [u8; 32] = accepted_obligation_fact_identity(
-                                enc,
-                                f.psi,
-                                f.proof_bundle_fp,
-                                f.machine,
-                                f.owner_kind,
-                                f.owner_id,
-                                f.obligation,
-                                prop_slice,
-                                f.has_scalar_receiving,
-                                recv_slice
-                            );
-                            match bytes32_eq(f.identity, expected_id) {
+                            match prop_ok && recv_ok {
                                 true -> {
-                                    out_sorted[i] = f;
-                                    validate_and_copy_facts(enc, unit_psi, facts, prop_arena, recv_arena, i + 1u64, n, out_sorted)
+                                    let prop_slice: @[u8] = prop_arena[f.prop_offset..f.prop_offset + f.prop_len];
+                                    let recv_slice: @[u8] = match f.has_scalar_receiving {
+                                        true -> recv_arena[f.recv_offset..f.recv_offset + f.recv_len],
+                                        _ -> recv_arena[0u64..0u64]
+                                    };
+                                    let expected_id: [u8; 32] = accepted_obligation_fact_identity(
+                                        enc,
+                                        f.psi,
+                                        f.proof_bundle_fp,
+                                        f.machine,
+                                        f.owner_kind,
+                                        f.owner_id,
+                                        f.obligation,
+                                        prop_slice,
+                                        f.has_scalar_receiving,
+                                        recv_slice
+                                    );
+                                    match bytes32_eq(f.identity, expected_id) {
+                                        true -> {
+                                            out_sorted[i] = f;
+                                            validate_and_copy_facts(enc, unit_psi, facts, prop_arena, recv_arena, i + 1u64, n, out_sorted)
+                                        },
+                                        _ -> ATTACH_INVALID_IDENTITY
+                                    }
                                 },
                                 _ -> ATTACH_INVALID_IDENTITY
                             }
-                        },
-                        _ -> ATTACH_INVALID_IDENTITY
+                        }
                     }
-                }
             }
         },
         _ -> ATTACH_OK
@@ -900,7 +904,7 @@ machine descend_path_loop(
                             let ty: StructuralTypeEntry = types[t_idx];
                             match seg.kind == SEG_REFERENT {
                                 true ->
-                                    match ty.shape_kind == SHAPE_REFERENCE && ty.access != ACCESS_WRITE_ONLY_BORROW {
+                                    match ty.shape_kind == SHAPE_REFERENCE && (ty.access == ACCESS_READ || ty.access == ACCESS_MUTABLE) {
                                         true -> descend_path_loop(POS_TYPE, ty.referent_or_element, path, s + 1u64, types, fields, cases),
                                         _ -> DescentResult { found: false, pos_kind: 0u8, id_or_case_idx: 0u64 }
                                     },

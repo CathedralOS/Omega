@@ -51,4 +51,7 @@ public machine test_boolean_value_signedness_imm_and_mixed_int()
     assert_true(|bvc|::eval_mixed_integer_compare(100u64, true, 100u64, false, |bvc|::PRED_EQUAL));
     assert_true(!|bvc|::eval_mixed_integer_compare(200u64, false, 100u64, true, |bvc|::PRED_LESS_THAN));
     assert_true(|bvc|::eval_mixed_integer_compare(100u64, true, max_u64, false, |bvc|::PRED_LESS_THAN));
+    // Unknown predicates fail closed.
+    assert_true(!|bvc|::comparison_signedness(|bvc|::SCALAR_INT, true, true, 99u64).ok);
+    assert_true(!|bvc|::eval_mixed_integer_compare(100u64, true, 100u64, true, 99u64));
 }

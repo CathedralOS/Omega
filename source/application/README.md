@@ -24,10 +24,10 @@ saved-Psi execution via `omega_interpreter`. Each argument has 4096 bytes of sto
 
 For a standalone source file, `build [--target <name>]... [--build-dir <dir>] <source.omg>`
 parses and checks the file once. Each target gets its own entry slot and
-Psi publication. The native driver reads those bytes and the CLI verifies
-the selected entry, target and fingerprint before installing the executable.
-The driver currently requires a single-block entry with supported scalar
-operations. An unsupported target or body fails that target. Explicit Build
+Psi publication. The [application dispatcher](source_to_native/application_image.omg)
+sends those bytes to the selected backend. The CLI checks entry and program
+identity before installing a native executable or an [Alpha tape](../subsystems/compiler/psi-to-alpha/README.md).
+An unsupported target or body fails that target. Explicit Build
 execution and registered test builds remain unavailable in the hosted CLI.
 
 Source `run` and `build` share manifest extraction and target planning for
@@ -88,5 +88,12 @@ omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/
 omega build --compare-tests --target linux_x86_64 source/application/cli_subcommand_arguments/build.omg
 ```
 
-[construction/](construction/README.md) contains the separate Alpha
-bootstrap constructor.
+The [bootstrap compiler](../../bootstrap/omega/README.md) must build this
+same application. The hosted CLI can compile standalone scalar programs to
+[Alpha tape](../subsystems/compiler/psi-to-alpha/README.md) using the shared
+frontend and Psi publication path.
+
+```sh
+/tmp/omega-app/omega-program build --target alpha_bootstrap --build-dir /tmp/omega-alpha example.omg
+python3 tests/bootstrap/interpreted/alpha/reference/alpha_ref.py /tmp/omega-alpha/omega-program.tape
+```

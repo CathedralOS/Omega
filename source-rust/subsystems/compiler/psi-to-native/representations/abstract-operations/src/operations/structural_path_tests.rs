@@ -1,7 +1,8 @@
 use super::AbstractOperation;
-use crate::{AbstractStructuralBinding, AbstractStructuralCaseSuccessor};
+use crate::{AbstractResult, AbstractStructuralBinding, AbstractStructuralCaseSuccessor};
 use semantic_vocabulary::{
-    BlockId, EdgeId, ObligationId, PlaceId, StructuralCaseId, StructuralTypeId, ValueId,
+    BlockId, EdgeId, IntegerSign, IntegerType, ObligationId, OperationId, PlaceId, ScalarType,
+    StructuralCaseId, StructuralTypeId, ValueId,
 };
 use terminal_psi::{
     StructuralAccess, StructuralAffineDiscard, StructuralArgument, StructuralPathSegment,
@@ -12,6 +13,61 @@ fn index(value: u64) -> StructuralPathSegment {
     StructuralPathSegment::RuntimeIndex {
         index: ValueId::new(value).unwrap(),
         obligation: ObligationId::new(value).unwrap(),
+    }
+}
+
+// In arguments[outer][byte], the obligation for selecting the byte view
+// belongs to the path. The separate byte bound belongs to the operation.
+#[test]
+fn byte_accesses_visit_the_descriptor_index_without_substituting_the_byte_index() {
+    let descriptor = |access| StructuralArgument {
+        place: PlaceId::new(1).unwrap(),
+        path: vec![StructuralPathSegment::FixedIndex(0), index(2)],
+        access,
+    };
+    let byte = ValueId::new(3).unwrap();
+    let length = ValueId::new(4).unwrap();
+    let bound = ObligationId::new(5).unwrap();
+    let value = ValueId::new(6).unwrap();
+    let read = AbstractOperation::ByteSequenceRead {
+        psi_operation: OperationId::new(1).unwrap(),
+        result: AbstractResult {
+            value,
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap()),
+        },
+        source: descriptor(StructuralAccess::SharedBorrow),
+        index: byte,
+        length,
+        obligation: bound,
+    };
+    let write = AbstractOperation::ByteSequenceWrite {
+        psi_operation: OperationId::new(2).unwrap(),
+        destination: descriptor(StructuralAccess::MutableBorrow),
+        index: byte,
+        value,
+        length,
+        obligation: bound,
+    };
+    for mut operation in [read, write] {
+        let outer = ObligationId::new(2).unwrap();
+        let replacement = ValueId::new(7).unwrap();
+        assert_eq!(
+            operation.runtime_indices(),
+            [(ValueId::new(2).unwrap(), outer)]
+        );
+        operation.for_each_runtime_index_mut(|selector| *selector = replacement);
+        assert_eq!(operation.runtime_indices(), [(replacement, outer)]);
+        match operation {
+            AbstractOperation::ByteSequenceRead {
+                index, obligation, ..
+            }
+            | AbstractOperation::ByteSequenceWrite {
+                index, obligation, ..
+            } => {
+                assert_eq!((index, obligation), (byte, bound));
+            }
+            _ => unreachable!(),
+        }
     }
 }
 

@@ -139,20 +139,9 @@ public machine test_bitwise_relation_identities_and_early_exit()
     require_true(r_oob_atom.rows_evaluated == 0u64);
 }
 
-public machine test_additive_automaton_wrapping_implications()
-    satisfies KernelWordDecidersTests::run
-    crashes? Trap
-{
-    // Unsigned u8:
-    // Terms:
-    // 0: Atom x (mask 1)
-    // 1: Literal 1 (slot 0)
-    // 2: Add(0, 1) with carry_bit = 1 (bit 0) -> x +_wrap 1
-    // 3: Literal 254 (slot 1)
-    // Comparisons:
-    // 0: goal: x < (x +_wrap 1), bit = 2 (Strict -> initial 0)
-    // 1: guard: x <= 254, bit = 4 (NonStrict -> initial 4)
-    let terms: [|aa|::AddTerm; 4] = [
+machine increment_terms(
+) -> [|aa|::AddTerm; 4] {
+    [
         |aa|::AddTerm {
             kind: |aa|::AddOpKind::Atom,
             arg_a: 1u64,
@@ -177,8 +166,12 @@ public machine test_additive_automaton_wrapping_implications()
             arg_b: 0u64,
             carry_bit: 0u16
         }
-    ];
-    let comparisons: [|aa|::AddComparison; 2] = [
+    ]
+}
+
+machine increment_comparisons(
+) -> [|aa|::AddComparison; 2] {
+    [
         |aa|::AddComparison {
             left: 0u64,
             right: 2u64,
@@ -191,7 +184,24 @@ public machine test_additive_automaton_wrapping_implications()
             bit: 4u16,
             test: |aa|::OrderTest::NonStrict
         }
-    ];
+    ]
+}
+
+public machine test_additive_automaton_wrapping_implications()
+    satisfies KernelWordDecidersTests::run
+    crashes? Trap
+{
+    // Unsigned u8:
+    // Terms:
+    // 0: Atom x (mask 1)
+    // 1: Literal 1 (slot 0)
+    // 2: Add(0, 1) with carry_bit = 1 (bit 0) -> x +_wrap 1
+    // 3: Literal 254 (slot 1)
+    // Comparisons:
+    // 0: goal: x < (x +_wrap 1), bit = 2 (Strict -> initial 0)
+    // 1: guard: x <= 254, bit = 4 (NonStrict -> initial 4)
+    let terms: [|aa|::AddTerm; 4] = increment_terms();
+    let comparisons: [|aa|::AddComparison; 2] = increment_comparisons();
     let literals: [u64; 2] = [1u64, 254u64];
 
     mutable values: [bool; 8] = zero_value::<[bool; 8]>();
@@ -205,7 +215,7 @@ public machine test_additive_automaton_wrapping_implications()
         @comparisons[..],
         @literals[..],
         1u8,
-        8u8,
+        8u16,
         false,
         4u16,
         4u16,
@@ -227,7 +237,7 @@ public machine test_additive_automaton_wrapping_implications()
         @comparisons[..],
         @literals[..],
         1u8,
-        8u8,
+        8u16,
         false,
         4u16,
         0u16,
@@ -248,7 +258,7 @@ public machine test_additive_automaton_wrapping_implications()
         @comparisons[..],
         @literals[..],
         1u8,
-        8u8,
+        8u16,
         false,
         4u16,
         0u16,
@@ -267,7 +277,7 @@ public machine test_additive_automaton_wrapping_implications()
         @bad_cmp[..],
         @literals[..],
         1u8,
-        8u8,
+        8u16,
         false,
         0u16,
         0u16,
@@ -286,7 +296,7 @@ public machine test_additive_automaton_wrapping_implications()
         @oob_cmp[..],
         @literals[..],
         1u8,
-        8u8,
+        8u16,
         false,
         0u16,
         0u16,
@@ -297,4 +307,107 @@ public machine test_additive_automaton_wrapping_implications()
         @mutable next_states[..]
     );
     require_true(!res_oob_cmp.ok && !res_oob_cmp.holds);
+}
+
+public machine test_wide_additive_implications_keep_carries_and_the_sign_bit()
+    satisfies KernelWordDecidersTests::run
+    crashes? Trap
+{
+    // Each row holds one word of both literals, least significant first.
+    // x <= MAX - 1 implies x < x +% 1. Allowing MAX admits a counterexample.
+    let full: u64 = 0xffffffffffffffffu64;
+    let unsigned_guard: [u64; 4] = [1u64, full - 1u64, 0u64, 1u64];
+    let unsigned_limit: [u64; 4] = [1u64, full, 0u64, 1u64];
+    let signed_guard: [u64; 4] = [1u64, full - 1u64, 0u64, 0u64];
+    let signed_limit: [u64; 4] = [1u64, full, 0u64, 0u64];
+    let unsigned: |aa|::AdditiveResult = increment_under_guard(@unsigned_guard[..], 65u16, false);
+    let unsigned_wrap: |aa|::AdditiveResult = increment_under_guard(@unsigned_limit[..], 65u16, false);
+    let signed: |aa|::AdditiveResult = increment_under_guard(@signed_guard[..], 65u16, true);
+    let signed_wrap: |aa|::AdditiveResult = increment_under_guard(@signed_limit[..], 65u16, true);
+    require_true(unsigned.ok && unsigned.holds);
+    require_true(unsigned_wrap.ok && !unsigned_wrap.holds);
+    require_true(signed.ok && signed.holds);
+    require_true(signed_wrap.ok && !signed_wrap.holds);
+}
+
+public machine test_wide_additive_literal_rows_and_work_limits()
+    satisfies KernelWordDecidersTests::run
+    crashes? Trap
+{
+    let full: u64 = 0xffffffffffffffffu64;
+    let guard: [u64; 6] = [1u64, full - 1u64, 0u64, full, 0u64, 1u64];
+    let valid: |aa|::AdditiveResult = increment_under_guard(@guard[..], 129u16, false);
+    require_true(valid.ok && valid.holds);
+    let partial: |aa|::AdditiveResult = increment_under_guard(@guard[0u64..5u64], 129u16, false);
+    require_true(!partial.ok && !partial.holds);
+    let missing_slot: |aa|::AdditiveResult = increment_under_guard(@guard[0u64..3u64], 129u16, false);
+    require_true(!missing_slot.ok && !missing_slot.holds);
+    let oversized: |aa|::AdditiveResult = increment_under_guard(@guard[..], 4097u16, false);
+    require_true(!oversized.ok && !oversized.holds);
+
+    mutable literals: [u64; 128];
+    fill_guard(@mutable literals, 0u64);
+    literals[0u64] = 1u64;
+    literals[1u64] = full - 1u64;
+    let largest: |aa|::AdditiveResult = increment_under_guard(@literals[..], 4096u16, false);
+    require_true(largest.ok && largest.holds);
+    // Enumerating two more input bits exceeds the transition budget.
+    let exhausted: |aa|::AdditiveResult = decide_increment(@literals[..], 4096u16, false, 3u8);
+    require_true(!exhausted.ok && !exhausted.holds);
+
+    machine fill_guard(
+        literals: @mutable [u64; 128],
+        position: u64
+    )
+        requires position <= 128u64
+        terminates by 128u64 - position
+    {
+        match position < 128u64 {
+            true -> {
+                literals[position] = match position % 2u64 == 0u64 {
+                    true -> 0u64,
+                    false -> 0xffffffffffffffffu64
+                };
+                fill_guard(literals, position + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine increment_under_guard(
+    literals: @[u64],
+    width: u16,
+    signed: bool
+) -> |aa|::AdditiveResult {
+    decide_increment(literals, width, signed, 1u8)
+}
+
+machine decide_increment(
+    literals: @[u64],
+    width: u16,
+    signed: bool,
+    atom_count: u8
+) -> |aa|::AdditiveResult {
+    let terms: [|aa|::AddTerm; 4] = increment_terms();
+    let comparisons: [|aa|::AddComparison; 2] = increment_comparisons();
+    mutable values: [bool; 4];
+    mutable seen: [u64; 16];
+    mutable current: [u16; 8];
+    mutable next: [u16; 8];
+    |aa|::decide_additive_implication(
+        @terms[..],
+        @comparisons[..],
+        literals,
+        atom_count,
+        width,
+        signed,
+        4u16,
+        4u16,
+        2u16,
+        @mutable values[..],
+        @mutable seen[..],
+        @mutable current[..],
+        @mutable next[..]
+    )
 }

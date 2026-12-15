@@ -1,6 +1,7 @@
 // The structural type list immediately follows named declarations. Index
 // immutable rows without admitting the graph or discharging any obligations.
 use semantic_prefix.omg as prefix;
+use {wire}/record_views.omg as views;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as foundation;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
@@ -19,6 +20,7 @@ public data StructuralRow [copy] {
     payload_end: u64;
     end: u64;
     field_count: u64;
+    cases_start: u64;
     case_count: u64;
     clause_count: u64;
     // Reference referent or array/view element. Zero means no link.
@@ -35,6 +37,225 @@ public data CatalogResult [copy] {
     status: u8;
     type_count: u64;
     next: u64;
+}
+
+// Resolve a field by its spelling on one record of the admitted program.
+// The identity selects the name. The declaration keeps its own field ID.
+public data NamedField [copy] {
+    case MissingRecord;
+    case Absent;
+    case Found(value: |fields|::FieldDeclaration);
+    case Invalid;
+}
+
+public machine find_field(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[StructuralRow],
+    owner: u64,
+    name: @[u8]
+) -> NamedField {
+    lookup_field(semantic, identities, records, owner, name, 0)
+}
+
+machine lookup_field(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[StructuralRow],
+    owner: u64,
+    name: @[u8],
+    index: u64
+) -> NamedField
+    requires index <= records.length
+    terminates by records.length - index
+{
+    transition {
+        index == records.length -> NamedField::MissingRecord,
+        records[index].header.type_id == owner -> in_record_fields(semantic, identities, records[index], name),
+        _ -> lookup_field(semantic, identities, records, owner, name, index + 1)
+    }
+}
+
+machine in_record_fields(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    row: StructuralRow,
+    name: @[u8]
+) -> NamedField {
+    let shape: u8 = row.header.shape.shape_tag;
+    let start: u64 = row.header.shape.offset;
+    // Packed fields follow the tag. Authored layout first carries two
+    // u64s (size and alignment). Target layout carries its target index.
+    let skip: u64 = match shape {
+        |types|::TAG_RECORD_PACKED -> 0,
+        |types|::TAG_RECORD_TARGET_LAYOUT -> 4,
+        _ -> 16
+    };
+    let offset: u64 = start +| skip;
+    transition {
+        !|types|::is_ordinary_record_storage_tag(shape) -> NamedField::MissingRecord,
+        row.payload_end > semantic.length || offset > row.payload_end -> NamedField::Invalid,
+        _ -> {
+            let bytes: @[u8] = @semantic[..row.payload_end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+            transition count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count {
+                true -> named_field_list(semantic, identities, bytes, name, reader.offset, row.field_count),
+                false -> NamedField::Invalid
+            }
+        }
+    }
+}
+
+machine named_field_list(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    bytes: @[u8],
+    name: @[u8],
+    offset: u64,
+    remaining: u64
+) -> NamedField
+    terminates by remaining
+{
+    mutable field: |fields|::FieldDeclaration;
+    transition {
+        remaining == 0 -> NamedField::Absent,
+        |fields|::decode_field(bytes, offset, @mutable field) != |codec|::CODEC_OK -> NamedField::Invalid,
+        _ -> {
+            let index: u64 = field.header.identity as u64;
+            let next: u64 = field.end;
+            transition index > 0 && index < identities.length {
+                false -> NamedField::Invalid,
+                true -> {
+                    let span: |prefix|::IdentitySlot = identities[index];
+                    let text: |views|::FieldSpan = |views|::FieldSpan { offset: span.start, length: span.end -| span.start };
+                    transition {
+                        span.start >= span.end || span.end > semantic.length -> NamedField::Invalid,
+                        |views|::view_bytes_equal(semantic, text, name) -> NamedField::Found { value: field },
+                        _ -> named_field_list(semantic, identities, bytes, name, next, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Case IDs belong to one structural type. Payload field IDs are even
+// narrower: each alternative starts a new field list. Keep a borrowed
+// range of the selected payload instead of flattening all fields.
+public data CaseLookup [copy] {
+    case MissingType;
+    case Absent;
+    case Found(identity: u32, field_count: u64, fields_start: u64, fields_end: u64);
+    case Invalid;
+}
+
+public machine find_case(
+    semantic: @[u8],
+    records: @[StructuralRow],
+    owner: u64,
+    case_id: u64
+) -> CaseLookup {
+    lookup(semantic, records, owner, case_id, 0)
+
+    machine lookup(
+        bytes: @[u8],
+        rows: @[StructuralRow],
+        type_id: u64,
+        selected: u64,
+        index: u64
+    ) -> CaseLookup
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> CaseLookup::MissingType,
+            rows[index].header.type_id != type_id -> lookup(bytes, rows, type_id, selected, index + 1),
+            rows[index].case_count == 0 -> CaseLookup::Absent,
+            _ -> {
+                let start: u64 = rows[index].cases_start;
+                let end: u64 = rows[index].payload_end;
+                transition {
+                    start < rows[index].header.shape.offset || start >= end || end > bytes.length -> CaseLookup::Invalid,
+                    _ -> {
+                        let payload: @[u8] = @bytes[..end];
+                        mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+                        let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, payload, 1);
+                        transition count.status == |codec|::CODEC_OK && count.value == rows[index].case_count {
+                            true -> select_case(@mutable reader, payload, selected, count.value),
+                            false -> CaseLookup::Invalid
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_case(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    selected: u64,
+    remaining: u64
+) -> CaseLookup
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> CaseLookup::Absent,
+        false -> {
+            let header: CaseHeader = read_case_header(reader, bytes);
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+            let start: u64 = reader.offset;
+            transition {
+                header.status != |codec|::CODEC_OK || header.identity == 0 || count.status != |codec|::CODEC_OK -> CaseLookup::Invalid,
+                header.case_id > selected -> CaseLookup::Absent,
+                !skip_payload(reader, bytes, count.value) -> CaseLookup::Invalid,
+                remaining == 1 && reader.offset != bytes.length -> CaseLookup::Invalid,
+                header.case_id == selected ->
+                    CaseLookup::Found {
+                        identity: header.identity,
+                        field_count: count.value,
+                        fields_start: start,
+                        fields_end: reader.offset
+                    },
+                _ -> select_case(reader, bytes, selected, remaining - 1)
+            }
+        }
+    }
+
+    machine skip_payload(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        mutable field: |fields|::FieldDeclaration;
+        transition {
+            remaining == 0 -> true,
+            |fields|::decode_field(bytes, reader.offset, @mutable field) != |codec|::CODEC_OK -> false,
+            _ -> {
+                reader.offset = field.end;
+                skip_payload(reader, bytes, remaining - 1)
+            }
+        }
+    }
+}
+
+public machine find_case_field(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    selected: CaseLookup,
+    name: @[u8]
+) -> NamedField {
+    transition selected {
+        CaseLookup::Found { field_count, fields_start, fields_end,.. } ->
+            match fields_start <= fields_end && fields_end <= semantic.length {
+                true -> named_field_list(semantic, identities, @semantic[..fields_end], name, fields_start, field_count),
+                false -> NamedField::Invalid
+            },
+        _ -> NamedField::Invalid
+    }
 }
 
 // Only a successful result publishes rows. Supply one scratch slot per
@@ -180,6 +401,7 @@ machine read_row(
         _ -> {
             reader.offset = row.header.shape.offset;
             row.field_count = 0;
+            row.cases_start = 0;
             row.case_count = 0;
             row.clause_count = 0;
             row.target_type = 0;
@@ -631,6 +853,7 @@ machine case_list(
     names: @mutable [|prefix|::IdentitySlot],
     type_ids: @mutable [u64]
 ) -> u8 {
+    row.cases_start = reader.offset;
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
     transition {
         count.status != |codec|::CODEC_OK -> count.status,
@@ -640,6 +863,33 @@ machine case_list(
             let list_start: u64 = reader.offset;
             read_cases(reader, bytes, row, names, type_ids, list_start, count.value, 0)
         }
+    }
+}
+
+data CaseHeader [copy] {
+    status: u8;
+    declaration: u32;
+    case_id: u64;
+    identity: u32;
+}
+
+machine read_case_header(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> CaseHeader {
+    let declaration: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    let case_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    let status: u8 = match {
+        declaration.status != |codec|::CODEC_OK -> declaration.status,
+        case_id.status != |codec|::CODEC_OK -> case_id.status,
+        _ -> identity.status
+    };
+    CaseHeader {
+        status: status,
+        declaration: declaration.value,
+        case_id: case_id.value,
+        identity: identity.value
     }
 }
 
@@ -658,23 +908,19 @@ machine read_cases(
     match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let declaration: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            let case_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            let identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            let header: CaseHeader = read_case_header(reader, bytes);
             transition {
-                declaration.status != |codec|::CODEC_OK -> declaration.status,
-                case_id.status != |codec|::CODEC_OK -> case_id.status,
-                identity.status != |codec|::CODEC_OK -> identity.status,
-                case_id.value <= previous_case -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                identity.value == 0 || (identity.value as u64) >= names.length || (declaration.value as u64) >= names.length ->
+                header.status != |codec|::CODEC_OK -> header.status,
+                header.case_id <= previous_case -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                header.identity == 0 || (header.identity as u64) >= names.length || (header.declaration as u64) >= names.length ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                names[identity.value as u64].end == list_start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                names[header.identity as u64].end == list_start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
-                    names[identity.value as u64].end = list_start;
+                    names[header.identity as u64].end = list_start;
                     let status: u8 = field_list(reader, bytes, row, names, type_ids);
                     match status == |codec|::CODEC_OK {
                         false -> status,
-                        true -> read_cases(reader, bytes, row, names, type_ids, list_start, remaining - 1, case_id.value)
+                        true -> read_cases(reader, bytes, row, names, type_ids, list_start, remaining - 1, header.case_id)
                     }
                 }
             }

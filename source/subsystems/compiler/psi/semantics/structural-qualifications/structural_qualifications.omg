@@ -182,13 +182,13 @@ public machine default_requirement_domain(
 public machine writes_default_storage(
     effect: u8
 ) -> bool {
-    effect == ACCESS_OP_WRITE || effect == ACCESS_OP_ATOMIC_WRITE || effect == ACCESS_OP_ATOMIC_READ_WRITE
+    effect == ACCESS_OP_WRITE || effect == ACCESS_OP_ATOMIC_WRITE || effect == ACCESS_OP_ATOMIC_READ_WRITE || effect > ACCESS_OP_ATOMIC_READ_WRITE
 }
 
 public machine is_exclusive_borrow(
     access: u8
 ) -> bool {
-    access == STRUCT_ACCESS_MUTABLE_BORROW || access == STRUCT_ACCESS_WRITE_ONLY_BORROW
+    access == STRUCT_ACCESS_MUTABLE_BORROW || access == STRUCT_ACCESS_WRITE_ONLY_BORROW || access > STRUCT_ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine any_writes_default_storage_loop(
@@ -291,67 +291,44 @@ public machine declared_find_row_loop(
     }
 }
 
+machine declared_find_row_unique_scan(
+    rows: @[DeclaredRootRow],
+    count: u64,
+    place: u64,
+    idx: u64,
+    found_idx: u64,
+    match_count: u64
+) -> u64
+    requires count <= rows.length && idx <= count && found_idx <= count && match_count <= count
+    terminates by count - idx
+{
+    transition (idx == count) {
+        true ->
+            match match_count == 1u64 {
+                true -> found_idx,
+                false -> count
+            },
+        false -> {
+            transition (rows[idx].place == place) {
+                true ->
+                    match match_count >= 1u64 {
+                        true -> count,
+                        false -> declared_find_row_unique_scan(rows, count, place, idx + 1u64, idx, match_count + 1u64)
+                    },
+                false -> declared_find_row_unique_scan(rows, count, place, idx + 1u64, found_idx, match_count)
+            }
+        }
+    }
+}
+
 public machine declared_find_row(
     rows: @[DeclaredRootRow],
     count: u64,
     place: u64
 ) -> u64 {
-    let eff: u64 = match count < rows.length {
+    match count == 0u64 || count > rows.length {
         true -> count,
-        false -> rows.length
-    };
-    match eff == 0u64 {
-        true -> count,
-        false ->
-            match rows[0u64].place == place {
-                true -> 0u64,
-                false -> {
-                    let last_index: u64 = eff - 1u64;
-                    match last_index == 0u64 {
-                        true -> count,
-                        false ->
-                            match rows[last_index].place == place {
-                                true -> last_index,
-                                false ->
-                                    match last_index <= 1u64 {
-                                        true -> count,
-                                        false -> {
-                                            let dense_hit: bool = match place >= 1u64 {
-                                                true -> {
-                                                    let slot: u64 = place - 1u64;
-                                                    match slot < last_index && slot < rows.length {
-                                                        true -> rows[slot].place == place,
-                                                        false -> false
-                                                    }
-                                                },
-                                                false -> false
-                                            };
-                                            match dense_hit && place >= 1u64 {
-                                                true -> place - 1u64,
-                                                false -> {
-                                                    let first_place: u64 = rows[0u64].place;
-                                                    let base_hit: bool = match place > first_place {
-                                                        true -> {
-                                                            let offset: u64 = place - first_place;
-                                                            match offset < last_index && offset < rows.length {
-                                                                true -> rows[offset].place == place,
-                                                                false -> false
-                                                            }
-                                                        },
-                                                        false -> false
-                                                    };
-                                                    match base_hit && place > first_place {
-                                                        true -> place - first_place,
-                                                        false -> declared_find_row_loop(rows, count, place, 1u64)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
+        false -> declared_find_row_unique_scan(rows, count, place, 0u64, count, 0u64)
     }
 }
 

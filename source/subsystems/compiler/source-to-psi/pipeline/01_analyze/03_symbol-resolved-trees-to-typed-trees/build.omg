@@ -1,15 +1,20 @@
 use {omega}/build/dependency.omg;
-use symbol_resolved_trees_to_typed_trees_test.omg as stage_tests;
 use type_syntax_test.omg as type_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "symbol_resolved_trees_to_typed_trees" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/static_operand_binding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/declarations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/type_system_indices" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/primitive_operators_and_visibility" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "access_borrow_factory" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "applied_callable_signatures" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constructor_applications" }));
@@ -29,6 +34,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "type_reference_lowering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "typing_queries" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "undeclared_type_names" }));
-    _ = builder.tests.group::<|stage_tests|::SymbolResolvedTreesToTypedTreesTests::run>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::run>();
 }

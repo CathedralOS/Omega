@@ -1,6 +1,10 @@
 //! Reconcile stack formals with call contracts and both selected streams.
 use super::super::visits::{field, list};
 use super::Input;
+mod forwarded;
+mod inlined;
+pub(in crate::aegraph::byte_site_replay) use forwarded::Route;
+pub(in crate::aegraph::byte_site_replay) use inlined::Call;
 
 #[derive(Debug, PartialEq)]
 struct Formal {
@@ -85,6 +89,7 @@ struct Function {
     parameters: Vec<Formal>,
     places: Option<Vec<u64>>,
     published: bool,
+    inlined: bool,
 }
 
 #[derive(Default)]
@@ -92,6 +97,8 @@ pub(in crate::aegraph::byte_site_replay) struct Incoming {
     functions: Vec<Function>,
     matched: usize,
     matched_pointers: usize,
+    copies: Vec<inlined::Transfer>,
+    chains: Vec<forwarded::Chain>,
 }
 
 impl Incoming {
@@ -151,6 +158,7 @@ impl Incoming {
                 parameters,
                 places: None,
                 published: false,
+                inlined: false,
             });
         }
     }
@@ -221,6 +229,19 @@ impl Incoming {
         stream: &str,
         output: Option<&str>,
     ) {
+        if stream.contains("Local(Inlined{") {
+            inlined::observe(
+                &mut self.copies,
+                owner,
+                machine,
+                input,
+                stream,
+                output.is_some(),
+            );
+        }
+        if self.required(owner, machine) {
+            forwarded::observe(&mut self.chains, machine, input, stream);
+        }
         let parameters = output.map(formals);
         let Some(function) = self.function(owner, machine) else {
             assert!(
@@ -257,9 +278,14 @@ impl Incoming {
         let mut loads = 0;
         let mut pointers = 0;
         for function in self.functions {
+            if function.inlined {
+                continue;
+            }
             assert!(
                 function.places.is_some() && function.published,
-                "missing incoming stack evidence"
+                "missing incoming stack evidence for owner {} machine {}",
+                function.owner,
+                function.machine
             );
             let count = function.places.unwrap().len();
             pointers += count;
@@ -275,7 +301,7 @@ impl Incoming {
 }
 
 impl Formal {
-    fn check(&self, input: &Input, declarations: &[&str]) -> Option<u64> {
+    fn shape(&self) -> (usize, usize, String, bool) {
         let mut locations = list(field(&self.placement, "locations: "));
         let location = locations.next().unwrap();
         assert!(locations.next().is_none());
@@ -324,6 +350,10 @@ impl Formal {
             assert_eq!(offset % 8, 0);
             (offset, 64, String::new(), false)
         };
+        (offset, width, kind, signed)
+    }
+    fn check(&self, input: &Input, declarations: &[&str]) -> Option<u64> {
+        let (offset, width, kind, signed) = self.shape();
         let index = self.index;
         let slot = format!("Incoming{{parameter_index:{index},");
         let mut candidates = input
@@ -331,7 +361,24 @@ impl Formal {
             .iter()
             .enumerate()
             .filter(|(_, site)| site.kind.contains(&slot));
-        let (position, load) = candidates.next().expect("missing incoming load");
+        let first = candidates.next().expect("missing incoming load");
+        // Selection can emit an unused address before the direct frame load.
+        // Only this exact, adjacent pair may name the same incoming slot.
+        let address = first.1.kind.starts_with("FrameAddress{").then_some(first);
+        let (position, load) = if let Some((prior, row)) = address {
+            assert!(self.scalar.is_none() && row.reads.is_empty());
+            assert_eq!(
+                row.kind,
+                format!(
+                    "FrameAddress{{slot:Incoming{{parameter_index:{index},abi_stack_byte_offset:{offset}}},byte_offset:0}}"
+                )
+            );
+            let next = candidates.next().expect("missing load after address");
+            assert_eq!(next.0, prior + 1, "separated address and load");
+            next
+        } else {
+            first
+        };
         assert!(candidates.next().is_none(), "duplicate incoming load");
         assert_eq!(
             load.kind,
@@ -390,6 +437,14 @@ impl Formal {
             (*destination, None)
         };
         let (raw, place) = writer(position);
+        if let Some((prior, _)) = address {
+            let (temporary, home) = writer(prior);
+            assert_eq!(home, place, "wrong incoming address place");
+            assert_eq!(
+                input.registers[temporary].uses, 0,
+                "incoming address escaped"
+            );
+        }
         if signed && width < 64 {
             let extension = &input.rows[position + 1];
             assert_eq!(
@@ -414,6 +469,88 @@ mod tests {
 
     const KIND: &str = "Integer(IntegerType { kind: Fixed(Bits(32)), sign: Signed })";
     const PLACE: &str = "ValuePlacement { shape: ValueShape { class: Integer, byte_size: 4, alignment: 4 }, locations: [Stack { stack_byte_offset: 0, value_byte_offset: 0, byte_size: 4, alignment: 4 }] }";
+
+    #[test]
+    fn require_private_stack_transfer_in_each_stream() {
+        let abi = format!(
+            "0 0\tSome([ScalarAbiValue {{ value: ValueId(7), scalar_type: {KIND}, placement: {PLACE} }}])\tSome([{PLACE}])"
+        );
+        let arguments = format!(
+            "[Scalar {{ source: AbstractResult {{ value: ValueId(12), scalar_type: {KIND} }}, placement: {PLACE} }}]"
+        );
+        let kind = KIND.replace(' ', "");
+        let slot = "Local(Inlined{call_site:3,slot_index:0})";
+        let stream = format!(
+            concat!(
+                "0~0~{kind}~InstructionResult{{instruction:SelectedInstructionId(0),source_value:ValueId(11)}}~Some(Node{{block:BlockId(1),node:0}})~None~;",
+                "1~0~{kind}~InstructionResult{{instruction:SelectedInstructionId(1),source_value:ValueId(12)}}~Some(BlockParameter{{block:BlockId(2),position:0}})~None~;",
+                "2~0~Integer(IntegerType{{kind:Fixed(Bits(64)),sign:Unsigned}})~InstructionScratch{{instruction:SelectedInstructionId(2),operand:1}}~None~None~;",
+                "3~0~{kind}~InstructionResult{{instruction:SelectedInstructionId(3),source_value:ValueId(7)}}~Some(FunctionParameter(0))~None~;",
+                "4~0~{kind}~InstructionResult{{instruction:SelectedInstructionId(4),source_value:ValueId(7)}}~Some(FunctionParameter(0))~None~;!",
+                "MaterializeI64{{value:Signed(0)}}~~0,~;CopyI64~0,~1,~;Store32Frame{{slot:{slot},byte_offset:0}}#4:4~1,~2,~;",
+                "Load32Frame{{slot:{slot},byte_offset:0}}#4:4~~3,~;SignExtendI32~3,~4,~;~4,~~;!!flow2~0;5~stop~~4~[]~[]~[]~[]~[]~[];"
+            ),
+            kind = kind,
+            slot = slot
+        );
+        let check = |visit: &str, output: &str, arguments: &str| {
+            let mut incoming = Incoming::default();
+            incoming.declare(0, 3, &abi);
+            for (text, published) in [(visit, None), (output, Some("0 0\tNone\tNone"))] {
+                let input = Input::new(1, 0, "i0.8,i1.8,i2.8,i3.8,i4.8,t5,", text);
+                incoming.check(0, 1, &input, text, published);
+            }
+            incoming.inlined(
+                0,
+                &[2, 3],
+                &[
+                    Call {
+                        caller: 1,
+                        target: 2,
+                        site: "Operation(OperationId(8))",
+                        arguments: None,
+                    },
+                    Call {
+                        caller: 2,
+                        target: 3,
+                        site: "Operation(OperationId(9))",
+                        arguments: Some(arguments),
+                    },
+                ],
+            );
+            incoming.finish();
+        };
+        check(&stream, &stream, &arguments);
+        for (from, to) in [
+            ("Store32Frame", "Store16Frame"),
+            ("#4:4", "#4:8"),
+            ("slot_index:0", "slot_index:1"),
+            ("~1,~2,", "~0,~2,"),
+            ("~0,~1,", "~0,~"),
+            ("SignExtendI32", "ZeroExtendU32"),
+            ("FunctionParameter(0)", "FunctionParameter(1)"),
+            ("Signed(0)", "Signed(1)"),
+            ("~4,~~", "~3,~~"),
+        ] {
+            let changed = stream.replacen(from, to, 1);
+            assert!(
+                std::panic::catch_unwind(|| check(&stream, &changed, &arguments)).is_err(),
+                "{from}"
+            );
+            assert!(
+                std::panic::catch_unwind(|| check(&changed, &stream, &arguments)).is_err(),
+                "{from}"
+            );
+        }
+        assert!(
+            std::panic::catch_unwind(|| check(
+                &stream,
+                &stream,
+                &arguments.replace("ValueId(12)", "ValueId(13)")
+            ))
+            .is_err()
+        );
+    }
     const STREAM: &str = concat!(
         "0~0~Integer(IntegerType{kind:Fixed(Bits(32)),sign:Signed})~InstructionResult{instruction:SelectedInstructionId(10),source_value:ValueId(7)}~Some(FunctionParameter(6))~None~;",
         "1~0~Integer(IntegerType{kind:Fixed(Bits(32)),sign:Signed})~InstructionResult{instruction:SelectedInstructionId(11),source_value:ValueId(7)}~Some(FunctionParameter(6))~None~;!",
@@ -485,7 +622,7 @@ mod tests {
         );
         let abi = format!("0 0\tSome([])\tSome([{placement}])");
         let arguments = format!(
-            "[Structural {{ target: TargetStructuralArgument {{ destination: {placement} }} }}]"
+            "[Structural {{ target: TargetStructuralArgument {{ source: StructuralHome {{ psi_operation: OperationId(3) }}, destination: {placement} }} }}]"
         );
         let site = "Operation(OperationId(9))";
         let word = "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})";
@@ -493,7 +630,7 @@ mod tests {
             "0~0~{word}~AbiTransport{{instruction:SelectedInstructionId(1),place:PlaceId(5),byte_offset:0}}~None~None~;"
         );
         let caller = format!(
-            "{pointer}1~0~{word}~InstructionScratch{{instruction:SelectedInstructionId(2),operand:1}}~None~None~;!~~0,~;Store64{{slot:Outgoing(OutgoingArgumentSlotId{{invocation_site:{site},argument_index:0,role:Argument}}),byte_offset:0}}#0:8:8~0,~1,~;CallUnit~~~;~~~;!"
+            "{pointer}1~0~{word}~InstructionScratch{{instruction:SelectedInstructionId(2),operand:1}}~None~None~;!FrameAddress{{slot:Local(Structural{{operation:OperationId(3),place:PlaceId(5)}}),byte_offset:0}}#24:8~~0,~;Store64{{slot:Outgoing(OutgoingArgumentSlotId{{invocation_site:{site},argument_index:0,role:Argument}}),byte_offset:0}}#0:8:8~0,~1,~;CallUnit~~~;~~~;!"
         );
         let callee = format!(
             "{pointer}!Load64Frame{{slot:Incoming{{parameter_index:0,abi_stack_byte_offset:0}},byte_offset:0}}~~0,~;~0,~~;!!flow2~0;2~stop~~1~[]~[]~[]~[]~[]~[];"
@@ -505,7 +642,9 @@ mod tests {
                 input.check_stack(outgoing, 2, site, contract, &mut places),
                 0
             );
-            assert_eq!(places, [5]);
+            assert_eq!(places.len(), 1);
+            assert_eq!(places[0].place, 5);
+            places[0].check_origin(0, None, "");
             let mut audit = Incoming::default();
             audit.declare(1, 2, &abi);
             audit.call(1, "Machine(MachineId(2))", contract, 0, 1);
@@ -516,7 +655,33 @@ mod tests {
             audit.finish();
         };
         check(&caller, &callee, &arguments);
+        let temporary = pointer
+            .replace("0~0~", "1~0~")
+            .replace("InstructionId(1)", "InstructionId(0)");
+        let paired = callee.replace(";!Load", &format!(
+            ";{temporary}!FrameAddress{{slot:Incoming{{parameter_index:0,abi_stack_byte_offset:0}},byte_offset:0}}~~1,~;Load"
+        ));
+        let paired_check = |stream: &str| {
+            let input = Input::new(2, 0, "i0,i1,t2,", stream);
+            let mut audit = Incoming::default();
+            audit.declare(1, 2, &abi);
+            audit.check(1, 2, &input, stream, None);
+        };
+        paired_check(&paired);
         for mutation in [
+            paired.replace("FrameAddress", "Load64Frame"),
+            paired.replacen("abi_stack_byte_offset:0", "abi_stack_byte_offset:8", 1),
+            paired.replacen("PlaceId(5)", "PlaceId(6)", 1),
+            paired.replace(";~0,~~;", ";~1,~~;"),
+        ] {
+            assert!(std::panic::catch_unwind(|| paired_check(&mutation)).is_err());
+        }
+        for mutation in [
+            caller.replace("OperationId(3)", "OperationId(4)"),
+            caller.replace("#24:8", "#16:8"),
+            caller.replace("#24:8", "#24:4"),
+            caller.replace("FrameAddress", "Load64Frame"),
+            caller.replace("place:PlaceId(5)})", "place:PlaceId(6)})"),
             caller.replace("#0:8:8", "#8:8:8"),
             caller.replace("~0,~1,", "~1,~1,"),
             caller.replace("Store64", "Store32Frame"),

@@ -17,7 +17,7 @@ from replay_hosted_build import check_deployment, missing_import, selected_produ
 class ConstructionInputTests(unittest.TestCase):
     def test_deployment_purposes_keep_the_same_guest_and_roots(self):
         import whole_request
-        from independent.process_domain import epsilon_literal
+        from independent.services.process_domain import epsilon_literal
 
         wire, manifest = construct.compiler_input(with_build_sources=True)
         roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
@@ -83,7 +83,7 @@ class ConstructionInputTests(unittest.TestCase):
 
     def test_space_runs_encode_only_the_approved_packet(self):
         import whole_request
-        from independent.process_domain import epsilon_literal
+        from independent.services.process_domain import epsilon_literal
 
         packet = b'    ~\0\xff' + b' ' * 189
         roots = b'pkg/    ~\0'
@@ -153,52 +153,48 @@ class ConstructionInputTests(unittest.TestCase):
         short = b'\0' + struct.pack('<I', 3)
         self.assertEqual(construct.construction_observation(short, wire, manifest), (b'', {'epsilon_exit': 3}))
 
-    def test_each_entry_receives_its_own_sources_and_builds(self):
-        for product_cli, root in ((False, 'source/application/construction'),
-                                  (True, 'source/application')):
-            with self.subTest(root=root):
-                packet, manifest = construct.compiler_input(True, product_cli=product_cli)
-                header = struct.unpack_from('<10I', packet)
-                self.assertEqual(header[:2], (0, 2))
-                _, _, packages, edges, units, entry, name_start, name_end, size, builds = header
-                buffer = packet[len(packet) - size:]
-                self.assertEqual(buffer[name_start:name_end], b'entry_start')
-                self.assertEqual(manifest['units'][entry]['path'], root + '/main.omg')
-                self.assertEqual(len(manifest['units']), units)
-                members = {item['path'] for item in manifest['units']}
-                self.assertEqual(len(members), units, 'each Product source must have one package owner')
-                self.assertIn(root + '/main.omg', members)
-                self.assertEqual('source/application/construction/main.omg' in members, not product_cli)
-                self.assertNotIn('source/application/ocreq/main.omg', members)
-                self.assertEqual('source/foundation/wire/codec.omg' in members, product_cli)
-                if product_cli:
-                    self.check_hosted_path_edges(packet, manifest, buffer)
-                    self.assertNotIn('source/application/product.omg', members)
-                    # A nested build.omg would hide the command handlers from the CLI package.
-                    self.assertIn('source/application/commands/build_command.omg', members)
-                    self.assertIn('source/application/commands/source.omg', members)
-                    self.assertIn((0, 'product.omg'), {
-                        (row['supplier'], row['path']) for row in manifest['build_units']
-                    })
+    def test_compiler_input_uses_the_hosted_application_and_its_build(self):
+        root = 'source/application'
+        packet, manifest = construct.compiler_input(True)
+        header = struct.unpack_from('<10I', packet)
+        self.assertEqual(header[:2], (0, 2))
+        _, _, packages, edges, units, entry, name_start, name_end, size, builds = header
+        buffer = packet[len(packet) - size:]
+        self.assertEqual(buffer[name_start:name_end], b'entry_start')
+        self.assertEqual(manifest['units'][entry]['path'], root + '/main.omg')
+        self.assertEqual(len(manifest['units']), units)
+        members = {item['path'] for item in manifest['units']}
+        self.assertEqual(len(members), units, 'each Product source must have one package owner')
+        self.assertIn(root + '/main.omg', members)
+        self.assertNotIn('source/application/ocreq/main.omg', members)
+        self.assertIn('source/foundation/wire/codec.omg', members)
+        self.check_hosted_path_edges(packet, manifest, buffer)
+        self.assertNotIn('source/application/product.omg', members)
+        # A nested build.omg would hide the command handlers from the CLI package.
+        self.assertIn('source/application/commands/build_command.omg', members)
+        self.assertIn('source/application/commands/source.omg', members)
+        self.assertIn((0, 'product.omg'), {
+            (row['supplier'], row['path']) for row in manifest['build_units']
+        })
 
-                # Decode the wire rows independently of the metadata writer.
-                offset = 40 + 4 * (3 * packages + 4 * edges)
-                for i, item in enumerate(manifest['units']):
-                    owner, start, end, ps, pe = struct.unpack_from('<5I', packet, offset + 20 * i)
-                    package_root = manifest['packages'][owner]['root']
-                    path = construct.ROOT / package_root / buffer[ps:pe].decode()
-                    self.assertEqual(path, construct.ROOT / item['path'])
-                    self.assertEqual(buffer[start:end], path.read_bytes())
-                self.assertEqual(builds, len(manifest['build_units']))
-                self.assertEqual(len(manifest['build_entries']), packages)
-                for requester, selection in manifest['build_entries']:
-                    row = manifest['build_units'][selection]
-                    path = row['path']
-                    supplier = manifest['packages'][row['supplier']]
-                    self.assertEqual(row['sha256'], hashlib.sha256(
-                        (construct.ROOT / supplier['root'] / path).read_bytes()).hexdigest())
-                    self.assertTrue((row['supplier'] == requester and path == 'build.omg') or
-                                    (supplier['role'] == 1 and path == 'defaults/build.omg'))
+        # Decode the wire rows independently of the metadata writer.
+        offset = 40 + 4 * (3 * packages + 4 * edges)
+        for i, item in enumerate(manifest['units']):
+            owner, start, end, ps, pe = struct.unpack_from('<5I', packet, offset + 20 * i)
+            package_root = manifest['packages'][owner]['root']
+            path = construct.ROOT / package_root / buffer[ps:pe].decode()
+            self.assertEqual(path, construct.ROOT / item['path'])
+            self.assertEqual(buffer[start:end], path.read_bytes())
+        self.assertEqual(builds, len(manifest['build_units']))
+        self.assertEqual(len(manifest['build_entries']), packages)
+        for requester, selection in manifest['build_entries']:
+            row = manifest['build_units'][selection]
+            path = row['path']
+            supplier = manifest['packages'][row['supplier']]
+            self.assertEqual(row['sha256'], hashlib.sha256(
+                (construct.ROOT / supplier['root'] / path).read_bytes()).hexdigest())
+            self.assertTrue((row['supplier'] == requester and path == 'build.omg') or
+                            (supplier['role'] == 1 and path == 'defaults/build.omg'))
 
     def check_hosted_path_edges(self, packet, manifest, buffer):
         # The hosted graph is explicit. Check the literal registrations in
@@ -227,7 +223,7 @@ class ConstructionInputTests(unittest.TestCase):
 
     def test_replay_checks_the_encoded_package_and_edge_rows(self):
         packet, manifest = construct.compiler_input(True)
-        packages, edges = construct.package_graph(False)
+        packages, edges = construct.package_graph()
         plan = [('package', name, 'installed/system' if role == 2 else root)
                 for name, root, role in packages if role != 1]
         plan.extend(('edge', packages[owner][0], alias, packages[target][0])
@@ -245,7 +241,7 @@ class ConstructionInputTests(unittest.TestCase):
                     check_deployment(plan, changed, manifest)
 
     def test_selected_product_preserves_source_identity_and_remaps_entry(self):
-        packet, manifest = construct.compiler_input(True, product_cli=True)
+        packet, manifest = construct.compiler_input(True)
         entry = manifest['units'][manifest['entry_unit']]
         self.assertGreater(entry['id'], 0)
         package = manifest['packages'][entry['package']]['name']
@@ -287,7 +283,7 @@ class ConstructionInputTests(unittest.TestCase):
                              ['main.omg'])
 
     def test_hosted_packages_are_reachable_from_the_application(self):
-        packages, edges = construct.package_graph(True)
+        packages, edges = construct.package_graph()
         application = next(index for index, (name, _, _) in enumerate(packages) if name == 'omega')
         reached = set()
         pending = [application]
@@ -321,13 +317,13 @@ class ConstructionInputTests(unittest.TestCase):
             first = commit(declarations + "CLI_PACKAGES = (('app','app',0),)\nCLI_DEPENDENCIES = {}\n")
             second = commit(declarations + "CLI_PACKAGES = (('app','app',0),('psi','psi',0))\n"
                             "CLI_DEPENDENCIES = {'app': ('psi',)}\n")
-            self.assertEqual(construct.package_graph(True, snapshot=repo, revision=first),
+            self.assertEqual(construct.package_graph(snapshot=repo, revision=first),
                              ((('app', 'app', 0),), []))
-            self.assertEqual(construct.package_graph(True, snapshot=repo, revision=second),
+            self.assertEqual(construct.package_graph(snapshot=repo, revision=second),
                              ((('app', 'app', 0), ('psi', 'psi', 0)), [(0, 1, 'psi')]))
             dynamic = commit("CLI_PACKAGES = list()\nCLI_DEPENDENCIES = {}\n")
             with self.assertRaises(ValueError):
-                construct.package_graph(True, snapshot=repo, revision=dynamic)
+                construct.package_graph(snapshot=repo, revision=dynamic)
 
     def test_deployment_uses_immutable_package_sources(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -336,7 +332,11 @@ class ConstructionInputTests(unittest.TestCase):
                 return subprocess.check_output(['git', '-C', str(repo), *args], input=data)
 
             git('init', '-q')
-            for _, root, role in construct.CONSTRUCTION_PACKAGES:
+            packages = (('omega', 'source/application', 0), ('omega_language_core', 'source/library/core', 1))
+            graph = repo / 'tests/bootstrap/independent/construct.py'
+            graph.parent.mkdir(parents=True)
+            graph.write_text(f'CLI_PACKAGES = {packages!r}\nCLI_DEPENDENCIES = {{}}\n')
+            for _, root, role in packages:
                 package = repo / root
                 package.mkdir(parents=True)
                 (package / 'main.omg').write_bytes(b'machine entry_start() {}')
@@ -344,194 +344,40 @@ class ConstructionInputTests(unittest.TestCase):
                 build.parent.mkdir(exist_ok=True)
                 build.write_bytes(b'machine build() {}')
 
-            root = repo / construct.CONSTRUCTION_PACKAGES[0][1]
+            root = repo / packages[0][1]
             for subdir in ('independent', 'build'):
                 nested = root / subdir
                 nested.mkdir()
                 (nested / 'main.omg').write_bytes(b'not an input')
             (root / 'independent/build.omg').write_bytes(b'')
+            (root / 'product.omg').write_bytes(b'machine build() {}')
             git('add', '.')
             git('-c', 'user.name=Bootstrap', '-c', 'user.email=bootstrap@example.invalid',
                 'commit', '-qm', 'frozen source')
             revision = git('rev-parse', 'HEAD').decode().strip()
             canonical, manifest = construct.compiler_input(True, snapshot=repo, revision=revision)
-            self.assertEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
-            self.assertEqual(len(manifest['units']), 4)
-            self.assertEqual(len(manifest['build_units']), 4)
+            self.assertEqual(manifest['packages'][0]['root'], 'source/application')
+            self.assertEqual(len(manifest['units']), 2)
+            self.assertEqual(len(manifest['build_units']), 3)
             self.assertNotIn(b'not an input', canonical)
-
-            graph = repo / construct.CONSTRUCTION_DEPENDENCIES
-            graph.parent.mkdir(parents=True)
-            graph.write_bytes((construct.ROOT / construct.CONSTRUCTION_DEPENDENCIES).read_bytes())
-            changed, current = construct.compiler_input(True, snapshot=repo)
-            self.assertEqual([row['name'] for row in current['packages']],
-                             ['omega_construction', 'system', 'omega_language_core'])
-            self.assertNotEqual(changed, canonical)
+            with patch.object(construct, 'CLI_PACKAGES', packages), patch.object(construct, 'CLI_DEPENDENCIES', {}):
+                self.assertEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
 
             (root / 'main.omg').write_bytes(b'changed after approval')
             (root / 'extra.omg').touch()
             self.assertEqual(canonical, construct.compiler_input(True, snapshot=repo, revision=revision)[0])
-            self.assertNotEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
+            with patch.object(construct, 'CLI_PACKAGES', packages), patch.object(construct, 'CLI_DEPENDENCIES', {}):
+                self.assertNotEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
             with self.assertRaises(ValueError):
                 construct.compiler_input(True, snapshot=repo, revision='HEAD')
 
             blob = git('hash-object', '-w', '--stdin', data=b'../outside').decode().strip()
-            git('update-index', '--add', '--cacheinfo', f'120000,{blob},{construct.CONSTRUCTION_PACKAGES[0][1]}/link.omg')
+            git('update-index', '--add', '--cacheinfo', f'120000,{blob},{packages[0][1]}/link.omg')
             git('-c', 'user.name=Bootstrap', '-c', 'user.email=bootstrap@example.invalid',
                 'commit', '-qm', 'linked file')
             with self.assertRaisesRegex(ValueError, 'unsupported package entry mode'):
                 construct.compiler_input(True, snapshot=repo, revision=git('rev-parse', 'HEAD').decode().strip())
 
 
-class GenerationBehaviorTests(unittest.TestCase):
-    def test_previous_compiler_requires_a_reproduced_tape_and_both_self_builds(self):
-        import whole_rebuild as rebuild
-
-        first, fixed = b'first tape', b'reproduced tape'
-        packet = construct.digest(b'earlier packet')
-
-        def signed(name, tape):
-            return b'seed:' + name.encode() + b':' + tape
-
-        builds = [
-            dict(stage=f'omega-{number}-self-build', runner_sha256=construct.digest(signed(f'omega-{number}', tape)),
-                 input_sha256=packet, exit=0, stdout_bytes=len(fixed), stdout_sha256=construct.digest(fixed),
-                 stderr_bytes=0, stderr_sha256=construct.digest(b''))
-            for number, tape in enumerate((first, fixed), 1)
-        ]
-        prior = dict(verified=True, input_sha256=packet, first_tape_sha256=construct.digest(first),
-                     reproduced_tape_sha256=construct.digest(fixed), stages=builds)
-
-        def stamp(tape, path):
-            path.write_bytes(signed(path.name, tape.read_bytes()))
-
-        with tempfile.TemporaryDirectory() as temp, patch.dict(rebuild.constructor, stamp_constructor=stamp):
-            root = Path(temp)
-            previous = root / 'previous'
-            previous.mkdir()
-
-            def load(report, tapes=(first, fixed, fixed)):
-                (previous / 'result.json').write_text(json.dumps(report))
-                for number, tape in enumerate(tapes, 1):
-                    (previous / f'omega-{number}.tape').write_bytes(tape)
-                return rebuild.previous_compiler(previous, root)
-
-            runner, identity = load(prior)
-            self.assertEqual(runner.read_bytes(), signed('omega-2', fixed))
-            self.assertEqual(runner.with_suffix('.tape').read_bytes(), fixed)
-            for name in ('omega-1', 'omega-2'):
-                self.assertFalse((root / name).exists())
-                self.assertFalse((root / (name + '.tape')).exists())
-            self.assertEqual(identity['runner_sha256'], builds[1]['runner_sha256'])
-            self.assertEqual(identity['previous_report_sha256'], construct.digest((previous / 'result.json').read_bytes()))
-            self.assertEqual(identity['previous_input_sha256'], packet)
-            self.assertEqual(identity['previous_tape_sha256'], construct.digest(fixed))
-
-            for field, value in (
-                ('verified', 1), ('verified', False), ('first_tape_sha256', packet),
-                ('reproduced_tape_sha256', packet), ('input_sha256', None), ('input_sha256', 'g' * 64),
-                ('stages', [None]), ('stages', builds[1:]), ('stages', builds[::-1]),
-                ('stages', builds + [builds[1]]), ('stages', builds + [dict(stage='extra')]),
-            ):
-                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
-                    load({**prior, field: value})
-            for number in (0, 1):
-                for field, value in (
-                    ('runner_sha256', packet), ('input_sha256', construct.digest(b'other')),
-                    ('exit', 1), ('exit', False), ('stdout_bytes', 0), ('stdout_sha256', packet),
-                    ('stderr_bytes', 1), ('stderr_sha256', packet),
-                ):
-                    changed = builds.copy()
-                    changed[number] = {**changed[number], field: value}
-                    with self.subTest(number=number, field=field), self.assertRaises(ValueError):
-                        load({**prior, 'stages': changed})
-            for tapes in ((fixed, fixed, fixed), (first, first, fixed), (first, fixed, first),
-                          (first, first, first), (b'', fixed, fixed), (first, b'', b'')):
-                with self.subTest(tapes=tapes), self.assertRaises(ValueError):
-                    load(prior, tapes)
-
-    def test_replay_binds_the_original_native_constructor_observation(self):
-        import whole_rebuild as rebuild
-
-        tape = b'first tape'
-        packet = construct.digest(b'input')
-        runner = construct.digest(b'constructor')
-        report = dict(input_sha256=packet, source_revision='a' * 40, closed_set_version=2,
-                      units=3, build_units=1, epsilon_compiler_sha256=runner,
-                      first_generation=dict(route='constructor', runner_sha256=runner))
-        stage = dict(stage='build-omega-1', runner_sha256=runner, input_sha256=packet,
-                     exit=0, epsilon_exit=0, stdout_bytes=5 + len(tape),
-                     stdout_sha256=construct.digest(bytes(5) + tape),
-                     stderr_bytes=0, stderr_sha256=construct.digest(b''))
-        prior = dict(report, verified=True, first_tape_sha256=construct.digest(tape), stages=[stage])
-        rebuild.verify_rebuild(prior, report, tape)
-        for field, replacement in (
-            ('verified', 1), ('verified', False), ('input_sha256', runner),
-            ('first_generation', dict(route='direct-delta', runner_sha256=runner)),
-            ('epsilon_compiler_sha256', packet), ('source_revision', 'b' * 40),
-            ('units', 4), ('build_units', True), ('closed_set_version', 1),
-            ('first_tape_sha256', packet), ('stages', []), ('stages', [None]),
-        ):
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                rebuild.verify_rebuild({**prior, field: replacement}, report, tape)
-        for field, replacement in (
-            ('stage', 'omega-1-return-42'), ('runner_sha256', packet), ('input_sha256', runner),
-            ('exit', False), ('exit', 1), ('epsilon_exit', 2), ('stdout_bytes', len(tape)),
-            ('stdout_sha256', construct.digest(tape)), ('stderr_bytes', 1), ('stderr_sha256', runner),
-        ):
-            with self.subTest(stage=field), self.assertRaises(ValueError):
-                changed = dict(prior, stages=[{**stage, field: replacement}])
-                rebuild.verify_rebuild(changed, report, tape)
-        with self.assertRaises(ValueError):
-            rebuild.verify_rebuild(prior, report, tape + b'changed')
-
-    def test_individually_valid_refusals_must_agree(self):
-        import whole_rebuild as rebuild
-
-        cases = [case for case in rebuild.compiler_cases([]) if case[0] == 'wrong-return-type']
-        self.assertEqual(len(cases), 1)
-        first = rebuild.check_compiler(None, Path('omega-1'), lambda *_: (247, b''), cases)
-        for status, output, message in (
-            (249, b'', 'differs from generation one'),
-            (247, b'partial', 'wrote 7 bytes'),
-            (253, b'', 'exited 253'),
-        ):
-            with self.subTest(status=status, output=output), self.assertRaisesRegex(ValueError, message):
-                rebuild.check_compiler(None, Path('omega-2'), lambda *_: (status, output), cases, first)
-
-    def test_equal_program_results_do_not_hide_different_compiler_outputs(self):
-        from unittest.mock import patch
-        import whole_rebuild as rebuild
-
-        cases = rebuild.compiler_cases([])[:1]
-
-        def run(runner, packet, label):
-            return (42, b'') if label.endswith('-run') else (0, runner.name.encode())
-
-        with patch.object(rebuild, 'executable', return_value=Path('program')):
-            first = rebuild.check_compiler(None, Path('omega-1'), run, cases)
-            with self.assertRaisesRegex(ValueError, 'return-42.*differs from generation one'):
-                rebuild.check_compiler(None, Path('omega-2'), run, cases, first)
-
-    def test_shared_cases_require_construction_status_and_execution(self):
-        from unittest.mock import patch
-        import whole_rebuild as rebuild
-
-        cases = rebuild.compiler_cases(list(rebuild.CONSTRUCTION_REFUSALS))
-        entries = {row[0]: row for row in cases}
-        self.assertEqual(len(entries), len(cases))
-        self.assertEqual(entries['cast_operands-unit'][3], (249,))
-        self.assertEqual(entries['boolean_values-zero'][3], (249,))
-        self.assertEqual(entries['boolean_arguments-zero'][3], (249,))
-        self.assertEqual(entries['byte_arguments-literal-over'][3], (249,))
-        self.assertEqual(entries['scalar_constants-word-byte-cast'][3], (249,))
-        self.assertEqual(entries['byte_literals-over-local'][3], (249,))
-        self.assertEqual(entries['word_literal_overflow-over-word'][3], (246,))
-        program = next(row for row in cases if row[0].startswith('byte_literals-') and row[2] is not None)
-
-        def run(runner, packet, label):
-            return (program[2], b'extra') if label.endswith('-run') else (0, b'tape')
-
-        with patch.object(rebuild, 'executable', return_value=Path('program')):
-            with self.assertRaisesRegex(ValueError, 'silently'):
-                rebuild.check_compiler(None, Path('omega-1'), run, [program])
+if __name__ == "__main__":
+    unittest.main()

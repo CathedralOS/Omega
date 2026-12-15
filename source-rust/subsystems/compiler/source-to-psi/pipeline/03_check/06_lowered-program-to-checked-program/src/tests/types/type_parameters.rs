@@ -356,6 +356,69 @@ fn a_copy_bound_permits_replacing_the_selected_array_element() {
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }
 
+#[test]
+fn symbolic_copy_array_writes_require_a_live_index() {
+    // A formal index can travel to the caller. A field read may be local
+    // to the callee and must retain every potentially affected loan.
+    for selector in ["index", "buffer.next"] {
+        let source = format!(
+            "data Buffer<Value [copy], const Count: u64> {{
+                rows: [Value; Count];
+                next: u64;
+            }}
+            machine entry<Value [copy], const Count: u64>(
+                buffer: @mutable Buffer<Value, Count>, index: u64, value: Value
+            ) reaches none requires {selector} < buffer.rows.length {{
+                buffer.rows[{selector}] = value;
+            }}"
+        );
+        let valid = judge(Ok(parameter_form(&source))).unwrap();
+        assert!(matches!(valid, RouteVerdict::Accepted(_)), "{valid:?}");
+        let invalid = source.replace(&format!("rows[{selector}]"), "rows[Count]");
+        let rejected = judge(Ok(parameter_form(&invalid))).unwrap();
+        assert!(
+            matches!(rejected, RouteVerdict::Rejected { .. }),
+            "{rejected:?}"
+        );
+    }
+}
+
+#[test]
+fn symbolic_copy_array_writes_preserve_borrowed_rows() {
+    let source = r#"
+        data File { byte: u8; }
+        data Reader<'a> [copy] { state: @'a File; }
+        machine replace<Value [copy], const Count: u64>(
+            rows: @mutable [Value; Count], index: u64
+        ) reaches none requires index < rows.length {
+            rows[index] = rows[0];
+        }
+        machine build_entry() -> u8 {
+            mutable old: File = File { byte: 1u8 };
+            mutable fresh: File = File { byte: 2u8 };
+            let original: Reader = Reader { state: @old };
+            let replacement: Reader = Reader { state: @fresh };
+            mutable rows: [Reader; 3] = [original, replacement, replacement];
+            replace(@mutable rows, 1u64);
+            rows[1].state.byte
+        }
+    "#;
+    let valid = crate::tests::build_purpose::judge_build(source).unwrap();
+    assert!(matches!(valid, RouteVerdict::Accepted(_)), "{valid:?}");
+    for (owner, index) in [("old", 1), ("fresh", 2)] {
+        let conflicting = source.replace(
+            "rows[1].state.byte",
+            &format!("{owner}.byte = 3u8; rows[{index}].state.byte"),
+        );
+        let rejected = crate::tests::build_purpose::judge_build(&conflicting).unwrap();
+        assert!(
+            matches!(&rejected, RouteVerdict::Rejected { conflicts, .. }
+                if conflicts.iter().any(|row| row.conflict == crate::LoanConflict::ChangeWhileBorrowed)),
+            "{rejected:?}"
+        );
+    }
+}
+
 /// One machine with a `u32` result: its formals, contract and statements.
 struct Shape {
     parameters: Vec<ValueType>,

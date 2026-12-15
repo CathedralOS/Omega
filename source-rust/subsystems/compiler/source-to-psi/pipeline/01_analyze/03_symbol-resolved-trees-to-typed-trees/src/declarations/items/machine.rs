@@ -1,11 +1,13 @@
 use crate::contracts::invocations::lower_authored_invocations;
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
 use crate::declaration_selection::AuthoredDeclarationSelectionKind;
+use crate::declarations::items::conformance::{LifetimeOrdinalError, bind_trait_lifetimes};
 use crate::declarations::items::state::{complete_state_body, lower_state_declaration};
 use crate::expressions::expression::lower_expression_handle;
 use crate::lowerer::Lowerer;
 use crate::lowerer::name::{lower_name, lower_names};
-use crate::signatures::type_parameters::lower_type_parameters;
+use crate::signatures::lexical_context::enclosing_declarations;
+use crate::signatures::type_parameters::lower_machine_type_parameters;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::resolved_expressions;
@@ -245,56 +247,9 @@ fn lower_machine_contents(
         states: HandleSpan::empty(),
     };
 
-    typed_machine.type_parameters = lower_type_parameters(lowerer, machine.type_parameters)?;
-    if machine.lexical_parent.is_valid() {
-        let inherited =
-            crate::signatures::lexical_context::enclosing_parameters(lowerer.source_trees, machine);
-        if !inherited.is_empty() {
-            // These are occurrences of their enclosing declaration's binders,
-            // not new declarations. Reuse that owner's exact typed row, including
-            // its schema/lifetime payload and original selection exposure.
-            let mut parameters = inherited
-                .into_iter()
-                .map(|parameter| {
-                    let trees = &lowerer.typed_trees;
-                    let owner = trees
-                        .symbols
-                        .symbols()
-                        .nodes()
-                        .is_valid(parameter.symbol)
-                        .then(|| trees.symbols.get(parameter.symbol).parent);
-                    owner
-                        .and_then(|owner| trees.machine_by_symbol(owner))
-                        .and_then(|owner| {
-                            trees
-                                .machine_type_parameters(owner)
-                                .iter()
-                                .find(|declared| declared.symbol == parameter.symbol)
-                        })
-                        .cloned()
-                        .ok_or_else(|| {
-                            Diagnostic::error(
-                                "an inherited static parameter lost its declaring machine's typed binder",
-                            )
-                            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
-                            .with_source_span(parameter.name.source_span())
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            parameters.extend(
-                lowerer
-                    .typed_trees
-                    .data_type_parameters
-                    .span_or_empty(typed_machine.type_parameters)
-                    .iter()
-                    .cloned(),
-            );
-            typed_machine.type_parameters = lowerer
-                .typed_trees
-                .data_type_parameters
-                .insert_many(parameters);
-        }
-    }
+    let source = lowerer.source_trees;
+    let enclosing = enclosing_declarations(source, machine);
+    typed_machine.type_parameters = lower_machine_type_parameters(lowerer, machine, &enclosing)?;
     if !machine.declared_type_equations.is_empty() {
         let mut equations = Vec::with_capacity(machine.declared_type_equations.len());
         for equation in lowerer
@@ -382,38 +337,25 @@ fn lower_machine_contents(
             .typed_trees
             .type_reference_table
             .insert_type_reference_handles(operands);
-        let trait_lifetime_arguments = if conformance.lifetime_arguments.is_empty() {
-            Vec::new()
-        } else {
-            conformance
-                .lifetime_arguments
-                .iter()
-                .map(|argument| {
-                    machine
-                        .lifetime_parameters
-                        .iter()
-                        .position(|parameter| parameter.as_str() == argument.as_str())
-                        .ok_or_else(|| {
-                            Diagnostic::error(format!(
-                                "machine `{}` satisfies `{}` with lifetime `'{}'` outside its lifetime telescope",
-                                machine.name, conformance.name, argument,
-                            ))
-                            .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-                            .with_source_span(argument.source_span())
-                        })
-                        .and_then(|ordinal| {
-                            u32::try_from(ordinal).map_err(|_| {
-                                Diagnostic::error(format!(
-                                    "machine `{}` lifetime telescope exceeds the supported ordinal range",
-                                    machine.name,
-                                ))
-                                .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-                                .with_source_span(argument.source_span())
-                            })
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
+        let trait_lifetime_arguments = bind_trait_lifetimes(
+            &machine.lifetime_parameters,
+            &conformance.lifetime_arguments,
+        )
+        .map_err(|error| {
+            let (argument, message) = match error {
+                LifetimeOrdinalError::Unbound(argument) => (argument, format!(
+                    "machine `{}` satisfies `{}` with lifetime `'{}'` outside its lifetime telescope",
+                    machine.name, conformance.name, argument,
+                )),
+                LifetimeOrdinalError::Overflow(argument) => (argument, format!(
+                    "machine `{}` lifetime telescope exceeds the supported ordinal range",
+                    machine.name,
+                )),
+            };
+            Diagnostic::error(message)
+                .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
+                .with_source_span(argument.source_span())
+        })?;
         let via_expression = typed::expression::ExpressionHandle::invalid();
         lowerer.typed_trees.push_machine_trait_conformance(
             &mut typed_machine,
@@ -437,12 +379,10 @@ fn lower_machine_contents(
         );
     }
 
-    if !machine.conformance_bounds.is_empty() || machine.lexical_parent.is_valid() {
-        let source = lowerer.source_trees;
+    if !machine.conformance_bounds.is_empty() || enclosing.bound_count != 0 {
         typed_machine.conformance_bounds = crate::signatures::evidence::lower_conformance_bounds(
             lowerer,
-            crate::signatures::lexical_context::enclosing_bounds(source, machine)
-                .chain(&machine.conformance_bounds),
+            enclosing.bounds(source).chain(&machine.conformance_bounds),
         )?;
     }
 
@@ -874,6 +814,7 @@ mod conformance_storage_tests {
             type_reference_exposure: None,
             admits_contract_policy_operators: false,
             local_types: Default::default(),
+            pending_type_parameters: Vec::new(),
             pending_blocks: Vec::new(),
             block_captures: Vec::new(),
             pending_case_pattern_fields: std::collections::VecDeque::new(),

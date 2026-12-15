@@ -536,14 +536,14 @@ public machine compute_shared_component_identity(
 ) -> ComponentIdentityResult
     ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length
 {
-    match isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64 {
+    match isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64 || exports.length == 0u64 {
         true -> ComponentIdentityResult {
                 status: SC_ERR_INVALID,
                 label_len: 0u64,
                 install_name_len: 0u64
             },
         false ->
-            match exports.length == 0u64 || exports.length > order_scratch.length || out_label.length < 80u64 || out_install_name.length < 96u64 {
+            match exports.length > order_scratch.length || out_label.length < 80u64 || out_install_name.length < 96u64 {
                 true -> ComponentIdentityResult {
                         status: SC_ERR_BUFFER_TOO_SMALL,
                         label_len: 0u64,
@@ -605,7 +605,7 @@ public machine compute_shared_component_identity(
             false -> true,
             true -> {
                 let sp: |mimp|::TextSpan = exports[i].name;
-                match sp.len <= pool.length && sp.start <= pool.length - sp.len {
+                match sp.len > 0u64 && !span_contains_zero(pool, sp) {
                     true -> all_export_spans_valid(pool, exports, i + 1u64),
                     false -> false
                 }
@@ -817,6 +817,8 @@ public machine emit_macho_dylib_image(
         && code_sig_identifier.length <= 4096u64
     ensures result.bytes_written <= out.length
 {
+    let dylibs_valid: bool = all_dylib_spans_valid(dylib_pool, dylibs, 0u64);
+    let names_valid: bool = !slice_contains_zero(install_name, 0u64) && !slice_contains_zero(code_sig_identifier, 0u64);
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
     let id_cmd_sz_raw: u64 = |mplan|::macho_dylib_command_size(install_name.length);
     let id_cmd_sz: u64 = match id_cmd_sz_raw <= 4096u64 {
@@ -843,7 +845,7 @@ public machine emit_macho_dylib_image(
     };
     let p: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > 4096u64 {
+    match !dylibs_valid || !names_valid || !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > 4096u64 {
         true -> |memit|::MachoEmitResult {
                 status: |memit|::EMIT_ERR_INVALID_INPUT,
                 bytes_written: 0u64,
@@ -914,10 +916,10 @@ public machine emit_macho_dylib_image(
                             let h10: u64 = |mlc|::write_macho_symtab_command(out, h9, 0u32, 0u32, 0u32, 0u32);
                             let h11: u64 = |mlc|::write_macho_dysymtab_command(out, h10, 0u32);
                             let h12: u64 = |mlc|::write_macho_code_signature_command(out, h11, p.code_signature_offset as u32, p.code_signature_size as u32);
-                            match h12 > p.text_offset || text_bytes.length > out.length || p.text_offset > out.length - text_bytes.length || data_bytes.length > out.length
-                                    || p.data_offset > out.length - data_bytes.length || rebase_bytes.length > out.length || p.rebase_offset > out.length - rebase_bytes.length
-                                    || bind_bytes.length > out.length || p.bind_offset > out.length - bind_bytes.length || export_bytes.length > out.length
-                                    || p.export_offset > out.length - export_bytes.length {
+                            match h12 != 32u64 + p.sizeofcmds || h12 > p.text_offset || text_bytes.length > out.length || p.text_offset > out.length - text_bytes.length
+                                    || data_bytes.length > out.length || p.data_offset > out.length - data_bytes.length || rebase_bytes.length > out.length
+                                    || p.rebase_offset > out.length - rebase_bytes.length || bind_bytes.length > out.length || p.bind_offset > out.length - bind_bytes.length
+                                    || export_bytes.length > out.length || p.export_offset > out.length - export_bytes.length {
                                 true -> |memit|::MachoEmitResult {
                                         status: |memit|::EMIT_ERR_BUFFER_TOO_SMALL,
                                         bytes_written: 0u64,
@@ -969,6 +971,45 @@ public machine emit_macho_dylib_image(
                     }
                 }
             }
+    }
+
+    machine slice_contains_zero(
+        bytes: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= bytes.length
+        reaches none
+        terminates by bytes.length - i
+    {
+        transition i < bytes.length {
+            false -> false,
+            true ->
+                match bytes[i] == 0u8 {
+                    true -> true,
+                    false -> slice_contains_zero(bytes, i + 1u64)
+                }
+        }
+    }
+
+    machine all_dylib_spans_valid(
+        pool: @[u8],
+        dylibs: @[|mimp|::TextSpan],
+        idx: u64
+    ) -> bool
+        requires idx <= dylibs.length
+        reaches none
+        terminates by dylibs.length - idx
+    {
+        transition idx < dylibs.length {
+            false -> true,
+            true -> {
+                let sp: |mimp|::TextSpan = dylibs[idx];
+                match sp.len >= 1u64 && sp.len <= 4096u64 && !span_contains_zero(pool, sp) {
+                    true -> all_dylib_spans_valid(pool, dylibs, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
     }
 
     machine sum_dylib_cmd_sizes(
@@ -1038,6 +1079,7 @@ data TrieIntervalScan [copy] {
     fixup_end: u64;
     has_linkedit: bool;
     linkedit_off: u64;
+    linkedit_end: u64;
     has_sig: bool;
     sig_off: u64;
 }
@@ -1051,7 +1093,7 @@ public machine validate_macho_export_trie_interval(
     bytes: @[u8],
     val_scratch: @mutable |mexp|::ExportValidateScratch
 ) -> ExportIntervalResult {
-    match bytes.length < 32u64 {
+    match bytes.length < 32u64 || read_le_u32(bytes, 0u64) != 0xfeedfacfu32 || read_le_u32(bytes, 12u64) != |mlc|::MH_DYLIB {
         true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
         false -> {
             let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
@@ -1068,11 +1110,12 @@ public machine validate_macho_export_trie_interval(
                         fixup_end: 0u64,
                         has_linkedit: false,
                         linkedit_off: 0u64,
+                        linkedit_end: 0u64,
                         has_sig: false,
                         sig_off: 0u64
                     };
                     let scanned: TrieIntervalScan = scan(bytes, cmd_count, 0u64, 32u64, 32u64 + cmds_size, init);
-                    match !scanned.ok || !scanned.has_trie || !scanned.has_sig || (!scanned.has_fixup_end && !scanned.has_linkedit) {
+                    match !scanned.ok || !scanned.has_trie || !scanned.has_sig || !scanned.has_linkedit {
                         true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
                         false -> {
                             let start: u64 = match scanned.has_fixup_end {
@@ -1082,8 +1125,8 @@ public machine validate_macho_export_trie_interval(
                             let off: u64 = scanned.trie_off;
                             let count: u64 = scanned.trie_len;
                             let sig_end: u64 = scanned.sig_off;
-                            match off < start || off - start >= 8u64 || (off & 7u64) != 0u64 || count > bytes.length || off > bytes.length - count
-                                    || sig_end > bytes.length {
+                            match count == 0u64 || start < scanned.linkedit_off || off < start || off - start >= 8u64 || (off & 7u64) != 0u64
+                                    || count > bytes.length || off > bytes.length - count || sig_end > bytes.length || sig_end > scanned.linkedit_end {
                                 true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
                                 false -> {
                                     let end: u64 = off + count;
@@ -1119,6 +1162,7 @@ public machine validate_macho_export_trie_interval(
             fixup_end: 0u64,
             has_linkedit: false,
             linkedit_off: 0u64,
+            linkedit_end: 0u64,
             has_sig: false,
             sig_off: 0u64
         }
@@ -1172,17 +1216,33 @@ public machine validate_macho_export_trie_interval(
                                                         fixup_end: st.fixup_end,
                                                         has_linkedit: st.has_linkedit,
                                                         linkedit_off: st.linkedit_off,
+                                                        linkedit_end: st.linkedit_end,
                                                         has_sig: st.has_sig,
                                                         sig_off: st.sig_off
                                                     }
                                                 )
                                         },
                                     0x80000022u32 ->
-                                        match sz < 24u64 || st.has_fixup_end || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
+                                        match sz != 48u64 || st.has_fixup_end || bytes.length < 48u64 || cursor > bytes.length - 48u64 {
                                             true -> fail_scan(),
                                             false -> {
+                                                let reb_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                                let reb_sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
                                                 let bind_off: u64 = read_le_u32(bytes, cursor + 16u64) as u64;
                                                 let bind_sz: u64 = read_le_u32(bytes, cursor + 20u64) as u64;
+                                                let reb_end: u64 = match reb_sz > 0u64 {
+                                                    true -> reb_off + reb_sz,
+                                                    false -> 0u64
+                                                };
+                                                let bind_end: u64 = match bind_sz > 0u64 {
+                                                    true -> bind_off + bind_sz,
+                                                    false -> 0u64
+                                                };
+                                                let fixup_end: u64 = match bind_end >= reb_end {
+                                                    true -> bind_end,
+                                                    false -> reb_end
+                                                };
+                                                let has_fix: bool = reb_sz > 0u64 || bind_sz > 0u64;
                                                 scan(
                                                     bytes,
                                                     cmd_count,
@@ -1194,10 +1254,11 @@ public machine validate_macho_export_trie_interval(
                                                         has_trie: st.has_trie,
                                                         trie_off: st.trie_off,
                                                         trie_len: st.trie_len,
-                                                        has_fixup_end: true,
-                                                        fixup_end: bind_off + bind_sz,
+                                                        has_fixup_end: has_fix,
+                                                        fixup_end: fixup_end,
                                                         has_linkedit: st.has_linkedit,
                                                         linkedit_off: st.linkedit_off,
+                                                        linkedit_end: st.linkedit_end,
                                                         has_sig: st.has_sig,
                                                         sig_off: st.sig_off
                                                     }
@@ -1208,7 +1269,45 @@ public machine validate_macho_export_trie_interval(
                                         match bytes_eq_at(bytes, cursor + 8u64, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64) {
                                             false -> scan(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, st),
                                             true ->
-                                                match sz < 48u64 || st.has_linkedit || bytes.length < 48u64 || cursor > bytes.length - 48u64 {
+                                                match sz < 72u64 || st.has_linkedit || bytes.length < 72u64 || cursor > bytes.length - 72u64 {
+                                                    true -> fail_scan(),
+                                                    false -> {
+                                                        let le_off: u64 = read_le_u64(bytes, cursor + 40u64);
+                                                        let le_sz: u64 = read_le_u64(bytes, cursor + 48u64);
+                                                        match le_sz > bytes.length || le_off > bytes.length - le_sz {
+                                                            true -> fail_scan(),
+                                                            false ->
+                                                                scan(
+                                                                    bytes,
+                                                                    cmd_count,
+                                                                    idx + 1u64,
+                                                                    next_cur,
+                                                                    cmds_end,
+                                                                    TrieIntervalScan {
+                                                                        ok: true,
+                                                                        has_trie: st.has_trie,
+                                                                        trie_off: st.trie_off,
+                                                                        trie_len: st.trie_len,
+                                                                        has_fixup_end: st.has_fixup_end,
+                                                                        fixup_end: st.fixup_end,
+                                                                        has_linkedit: true,
+                                                                        linkedit_off: le_off,
+                                                                        linkedit_end: le_off + le_sz,
+                                                                        has_sig: st.has_sig,
+                                                                        sig_off: st.sig_off
+                                                                    }
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                        },
+                                    0x1du32 ->
+                                        match sz != 16u64 || st.has_sig || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
+                                            true -> fail_scan(),
+                                            false -> {
+                                                let sig_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
+                                                let sig_sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
+                                                match sig_sz == 0u64 || sig_sz > bytes.length || sig_off > bytes.length - sig_sz {
                                                     true -> fail_scan(),
                                                     false ->
                                                         scan(
@@ -1224,37 +1323,15 @@ public machine validate_macho_export_trie_interval(
                                                                 trie_len: st.trie_len,
                                                                 has_fixup_end: st.has_fixup_end,
                                                                 fixup_end: st.fixup_end,
-                                                                has_linkedit: true,
-                                                                linkedit_off: read_le_u64(bytes, cursor + 40u64),
-                                                                has_sig: st.has_sig,
-                                                                sig_off: st.sig_off
+                                                                has_linkedit: st.has_linkedit,
+                                                                linkedit_off: st.linkedit_off,
+                                                                linkedit_end: st.linkedit_end,
+                                                                has_sig: true,
+                                                                sig_off: sig_off
                                                             }
                                                         )
                                                 }
-                                        },
-                                    0x1du32 ->
-                                        match sz < 12u64 || st.has_sig || bytes.length < 12u64 || cursor > bytes.length - 12u64 {
-                                            true -> fail_scan(),
-                                            false ->
-                                                scan(
-                                                    bytes,
-                                                    cmd_count,
-                                                    idx + 1u64,
-                                                    next_cur,
-                                                    cmds_end,
-                                                    TrieIntervalScan {
-                                                        ok: true,
-                                                        has_trie: st.has_trie,
-                                                        trie_off: st.trie_off,
-                                                        trie_len: st.trie_len,
-                                                        has_fixup_end: st.has_fixup_end,
-                                                        fixup_end: st.fixup_end,
-                                                        has_linkedit: st.has_linkedit,
-                                                        linkedit_off: st.linkedit_off,
-                                                        has_sig: true,
-                                                        sig_off: read_le_u32(bytes, cursor + 8u64) as u64
-                                                    }
-                                                )
+                                            }
                                         },
                                     _ -> scan(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, st)
                                 }

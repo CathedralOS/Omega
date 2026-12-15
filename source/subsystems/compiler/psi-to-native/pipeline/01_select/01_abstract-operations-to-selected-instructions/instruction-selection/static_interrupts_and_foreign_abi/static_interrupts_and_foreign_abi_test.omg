@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -75,6 +74,19 @@ public machine test_static_interrupts_and_installation_calls()
     );
     assert_true(!arm_rej.valid);
 
+    let fin_bad_res: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
+        |sifa|::StaticInterruptOpKind::FinishCompletion,
+        true,
+        false,
+        true,
+        24u64,
+        8u64,
+        false,
+        8u64,
+        0u64
+    );
+    assert_true(!fin_bad_res.valid && fin_bad_res.expected_token_bytes == 0u64 && fin_bad_res.word_checks == 0u64 && !fin_bad_res.clears_debt_and_frame);
+
     assert_true(|sifa|::is_shared_arrival_frame_reference(true, true, 21u64, true));
     assert_true(!|sifa|::is_shared_arrival_frame_reference(true, true, 20u64, true));
     assert_true(!|sifa|::is_shared_arrival_frame_reference(false, true, 21u64, true));
@@ -91,16 +103,14 @@ public machine test_normalized_foreign_abi_and_argument_order()
 {
     let f_sys: |sifa|::ConstraintFamilyKind = |sifa|::foreign_entry_family(|sifa|::ForeignMechanismKind::SystemCall);
     match f_sys {
-        |sifa|::ConstraintFamilyKind::SystemCall -> {
-        },
+        |sifa|::ConstraintFamilyKind::SystemCall -> {},
         _ -> {
             crash Trap;
         }
     };
     let f_imp: |sifa|::ConstraintFamilyKind = |sifa|::foreign_entry_family(|sifa|::ForeignMechanismKind::Import);
     match f_imp {
-        |sifa|::ConstraintFamilyKind::Call -> {
-        },
+        |sifa|::ConstraintFamilyKind::Call -> {},
         _ -> {
             crash Trap;
         }
@@ -110,6 +120,8 @@ public machine test_normalized_foreign_abi_and_argument_order()
     assert_true(!|sifa|::validate_foreign_call_arity(true, false, true, 6u64, 2u64, 2u64, 1u64, 1u64));
     assert_true(|sifa|::validate_foreign_call_arity(false, true, false, 2u64, 2u64, 0u64, 0u64, 0u64));
     assert_true(!|sifa|::validate_foreign_call_arity(false, true, false, 3u64, 2u64, 1u64, 0u64, 0u64));
+    assert_true(!|sifa|::validate_foreign_call_arity(true, true, true, 2u64, 2u64, 0u64, 0u64, 0u64));
+    assert_true(!|sifa|::validate_foreign_call_arity(true, false, true, 3u64, 1u64, 0u64, 1u64, 2u64));
 
     let scalars_ok: [u64; 3] = [0u64, 2u64, 4u64];
     let priv_cb: [u64; 2] = [1u64, 3u64];
@@ -120,4 +132,10 @@ public machine test_normalized_foreign_abi_and_argument_order()
 
     let scalars_unsorted: [u64; 2] = [2u64, 2u64];
     assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_unsorted[..], @priv_cb[..], 5u64));
+
+    // Unsorted or out-of-bounds private_ordinals fail closed.
+    let priv_unsorted: [u64; 2] = [3u64, 1u64];
+    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_unsorted[..], 5u64));
+    let priv_oob: [u64; 1] = [5u64];
+    assert_true(!|sifa|::validate_foreign_scalar_arguments(@scalars_ok[..], @priv_oob[..], 5u64));
 }

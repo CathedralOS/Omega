@@ -1,0 +1,252 @@
+// service_declarations/projection.rs::from_typed_application_with_regions
+// and receiver_applications. Collect method identities before receivers.
+// The enclosing publication assigns its own declaration and application
+// keys; the surface below only contains the local provider table.
+use entry_methods.omg as methods;
+use entry_policy.omg as text;
+use {psi_service_surface}/identities.omg as ids;
+use {psi_service_surface}/service_surface.omg as service;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {psi_wire_service_schema_wire}/schema_header.omg as schema;
+use {psi_wire_service_schema_wire}/receiver.omg;
+use {psi_wire_service_schema_wire}/service_method.omg as method;
+use {psi_wire_service_schema_wire}/method_body.omg as body;
+use {backend_target}/target_profile.omg as targets;
+
+public data Surface {
+    bytes: [u8; 8192];
+    length: u64;
+}
+
+data Method [copy] {
+    requirement: u32;
+    parameters: [u32; |methods|::MAX_ENTRY_PARAMETERS];
+    result: u32;
+    ok: bool;
+}
+
+machine intern(
+    table: @mutable |ids|::ProviderIdentityTable,
+    value: @[u8]
+) -> u32 {
+    transition value.length == 0 {
+        true -> 0,
+        false -> {
+            let id: |ids|::ProviderIdentityId = |ids|::provider_table_intern(table, value);
+            id.raw
+        }
+    }
+}
+
+machine collect(
+    table: @mutable |ids|::ProviderIdentityTable,
+    row: @|methods|::Method
+) -> Method {
+    mutable item: Method = Method { .. };
+    item.requirement = intern(table, |text|::text(@row.requirement));
+    let complete: bool = collect_parameters(table, row, @mutable item, 0);
+    let result: @[u8] = |text|::text(@row.result);
+    item.result = intern(table, result);
+    item.ok = row.closed && |targets|::bytes_eq(|text|::text(@row.name), "enter") && item.requirement != 0 && complete && (result.length == 0
+        || item.result != 0);
+    item
+}
+
+machine collect_parameters(
+    table: @mutable |ids|::ProviderIdentityTable,
+    row: @|methods|::Method,
+    item: @mutable Method,
+    index: u64
+) -> bool
+    requires index <= |methods|::MAX_ENTRY_PARAMETERS
+    terminates by |methods|::MAX_ENTRY_PARAMETERS - index
+{
+    transition {
+        index == row.parameter_count -> true,
+        index >= |methods|::MAX_ENTRY_PARAMETERS -> false,
+        _ -> {
+            let parameter: u32 = intern(table, |text|::text(@row.parameters[index]));
+            item.parameters[index] = parameter;
+            transition parameter == 0 {
+                true -> false,
+                false -> collect_parameters(table, row, item, index + 1)
+            }
+        }
+    }
+}
+
+machine parent(
+    table: @mutable |ids|::ProviderIdentityTable,
+    owner: @[u8]
+) -> |receiver|::Receiver {
+    mutable application: |text|::Text;
+    |text|::application(@mutable application, owner, "");
+    register(table, |text|::text(@application), owner)
+}
+
+machine register(
+    table: @mutable |ids|::ProviderIdentityTable,
+    application: @[u8],
+    owner: @[u8]
+) -> |receiver|::Receiver {
+    let applied: u32 = intern(table, application);
+    let name: u32 = intern(table, owner);
+    |receiver|::Receiver { application: applied, trait_name: name, .. }
+}
+
+// Rust sorts the inherited requirements and ancestor applications by
+// text after interning. Verify the order of these closed entry pairs
+// without relying on the allocation order of their numeric identities.
+machine before(
+    table: @|ids|::ProviderIdentityTable,
+    left: u32,
+    right: u32
+) -> bool {
+    let a: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: left });
+    let b: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: right });
+    transition {
+        a.len == 0 || b.len == 0 || a.start > table.pool.length || a.len > table.pool.length - a.start -> false,
+        b.start > table.pool.length || b.len > table.pool.length - b.start -> false,
+        _ -> |service|::cmp_bytes(@table.pool[..], a.start, a.len, b.start, b.len) == |service|::ORD_LESS
+    }
+}
+
+public machine encode(
+    path: @[u8],
+    application: @[u8],
+    calling: @|text|::Receiver,
+    entries: @|methods|::Entries,
+    output: @mutable [u8]
+) -> u64 {
+    transition entries.count == 2 {
+        false -> 0,
+        true -> {
+            mutable table: |ids|::ProviderIdentityTable;
+            |ids|::provider_table_init(@mutable table);
+            let physical: Method = collect(@mutable table, @entries.items[0]);
+            let semantic: Method = collect(@mutable table, @entries.items[1]);
+            let root: |receiver|::Receiver = register(@mutable table, application, path);
+            let first: |receiver|::Receiver = parent(@mutable table, |text|::text(@entries.items[1].owner));
+            let second: |receiver|::Receiver = parent(@mutable table, |text|::text(@entries.items[0].owner));
+            let argument: u32 = intern(@mutable table, |text|::text(@calling.argument));
+            let policy: |receiver|::Receiver = register(@mutable table, |text|::text(@calling.application), "Calling");
+            transition {
+                !physical.ok || !semantic.ok || argument == 0 || root.trait_name == 0 -> 0,
+                root.application == 0 || policy.application == 0 || first.application == 0 || second.application == 0 -> 0,
+                !before(@table, policy.trait_name, first.trait_name) || !before(@table, first.trait_name, second.trait_name) -> 0,
+                !before(@table, semantic.requirement, physical.requirement) -> 0,
+                _ -> {
+                    let header: |wire|::WireCursor = write_header(output, @table, root.trait_name);
+                    let requirements: [u32; 2] = [semantic.requirement, physical.requirement];
+                    let args: [u32; 1] = [argument];
+                    let none: @[u32] = @args[..0];
+                    mutable cursor: |wire|::WireCursor = header;
+                    transition {
+                        header.code != |wire|::OK -> 0,
+                        !write_receiver(output, @mutable cursor, @root, none, @requirements[..]) -> 0,
+                        !write_receiver(output, @mutable cursor, @policy, @args[..], none) -> 0,
+                        !write_receiver(output, @mutable cursor, @first, none, @requirements[..1]) -> 0,
+                        !write_receiver(output, @mutable cursor, @second, none, @requirements[1..]) -> 0,
+                        _ -> {
+                            cursor = |wire|::write_u32_le(output, cursor.offset, entries.count as u32);
+                            transition {
+                                cursor.code != |wire|::OK -> 0,
+                                !write_method(output, @mutable cursor, @entries.items[0], physical) -> 0,
+                                !write_method(output, @mutable cursor, @entries.items[1], semantic) -> 0,
+                                _ -> cursor.offset
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_header(
+    output: @mutable [u8],
+    table: @|ids|::ProviderIdentityTable,
+    name: u32
+) -> |wire|::WireCursor {
+    let header: |schema|::Header = |schema|::Header { trait_name: name, receiver_count: 4, .. };
+    mutable spans: [|wire|::ByteSpan; |ids|::MAX_PROVIDER_IDENTITIES];
+    transition table.count <= spans.length && table.pool_len <= table.pool.length && fill(table, @mutable spans[..table.count], 0) {
+        true -> |schema|::encode_surface(output, 0, @header, @table.pool[..table.pool_len], @spans[..table.count]),
+        false -> |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, .. }
+    }
+
+    machine fill(
+        table: @|ids|::ProviderIdentityTable,
+        spans: @mutable [|wire|::ByteSpan],
+        index: u64
+    ) -> bool
+        requires index <= spans.length
+        terminates by spans.length - index
+    {
+        transition {
+            index == spans.length -> true,
+            index >= table.starts.length || index >= table.lens.length -> false,
+            _ -> {
+                spans[index] = |wire|::ByteSpan { start: table.starts[index], len: table.lens[index] };
+                fill(table, spans, index + 1)
+            }
+        }
+    }
+}
+
+machine write_receiver(
+    output: @mutable [u8],
+    cursor: @mutable |wire|::WireCursor,
+    row: @|receiver|::Receiver,
+    arguments: @[u32],
+    requirements: @[u32]
+) -> bool {
+    let next: |wire|::WireCursor = |receiver|::encode(output, cursor.offset, row, arguments, @arguments[..0], requirements);
+    cursor.offset = next.offset;
+    next.code == |wire|::OK
+}
+
+machine write_method(
+    output: @mutable [u8],
+    cursor: @mutable |wire|::WireCursor,
+    row: @|methods|::Method,
+    item: Method
+) -> bool {
+    let count: u64 = row.parameter_count;
+    transition count <= item.parameters.length {
+        false -> false,
+        true -> {
+            let header: |method|::Header = |method|::Header {
+                completion: |method|::COMPLETION_NORMAL_RETURN,
+                requirement_identity: item.requirement,
+                parameter_count: count as u32,
+                declared_type_signature: row.declared_type_signature,
+                ..
+            };
+            let start: |wire|::WireCursor = |method|::encode_header(
+                output,
+                cursor.offset,
+                @header,
+                |text|::text(@row.name),
+                |text|::text(@row.owner),
+                @item.parameters[..count]
+            );
+            transition start.code == |wire|::OK {
+                false -> false,
+                true -> {
+                    let next: |wire|::WireCursor = |body|::encode_closed_fields(
+                        output,
+                        start.offset,
+                        item.result,
+                        false,
+                        false,
+                        row.same_stack_bytes,
+                        row.terminates
+                    );
+                    cursor.offset = next.offset;
+                    next.code == |wire|::OK
+                }
+            }
+        }
+    }
+}

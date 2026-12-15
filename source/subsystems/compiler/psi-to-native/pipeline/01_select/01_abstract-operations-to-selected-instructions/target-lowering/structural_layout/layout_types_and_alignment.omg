@@ -506,7 +506,7 @@ public machine scalar_storage_codec_byte_size(
                 false -> CheckedU32Result { valid: false, value: 0u32 }
             },
         scalar.kind == SCALAR_KIND_ADDRESS_INTEGER ->
-            match scalar.sign <= SCALAR_SIGN_SIGNED {
+            match scalar.sign == SCALAR_SIGN_UNSIGNED {
                 false -> CheckedU32Result { valid: false, value: 0u32 },
                 true ->
                     match scalar.bit_width {

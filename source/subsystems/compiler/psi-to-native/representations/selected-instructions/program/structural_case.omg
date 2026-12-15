@@ -87,7 +87,7 @@ public machine dispatch_source_place(
     match source.kind == DISPATCH_BORROWED {
         true -> OptionalU64 { present: true, value: source.place_id },
         _ ->
-            match source.has_local_place {
+            match source.kind == DISPATCH_LOCAL && source.has_local_place {
                 true -> OptionalU64 { present: true, value: source.place_id },
                 _ -> OptionalU64 { present: false, value: 0u64 }
             }
@@ -130,7 +130,7 @@ public machine case_edge_push_payload(
     binding: SelectedCasePayloadBinding
 ) -> bool {
     let n: u64 = edge.payload_len;
-    match n < CASE_MAX_PAYLOADS {
+    match n < CASE_MAX_PAYLOADS && binding.transport.kind <= TRANSPORT_REGISTERS {
         true -> {
             edge.payloads[n] = binding;
             edge.payload_len = n + 1u64;

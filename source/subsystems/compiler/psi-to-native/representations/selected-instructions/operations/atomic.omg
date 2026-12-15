@@ -5,6 +5,7 @@ public const ATOMIC_WIDTH_BITS8: u8 = 0u8;
 public const ATOMIC_WIDTH_BITS16: u8 = 1u8;
 public const ATOMIC_WIDTH_BITS32: u8 = 2u8;
 public const ATOMIC_WIDTH_BITS64: u8 = 3u8;
+public const ATOMIC_WIDTH_BITS128: u8 = 4u8;
 public const ATOMIC_WIDTH_COUNT: u8 = 4u8;
 
 public const ATOMIC_OP_LOAD: u8 = 0u8;
@@ -19,8 +20,10 @@ public const ATOMIC_OP_COMPARE_EXCHANGE: u8 = 8u8;
 public const ATOMIC_OP_COMPARE_EXCHANGE_ONCE: u8 = 9u8;
 public const ATOMIC_OP_COUNT: u8 = 10u8;
 
-public const ATOMIC_FORM_COUNT: u8 = 40u8;
+public const ATOMIC_FORM_COUNT: u8 = 41u8;
+public const ATOMIC_WIDE_COMPARE_EXCHANGE_ORDINAL: u8 = 40u8;
 public const ATOMIC_ONCE_FAMILY_TAG: u8 = 240u8;
+public const ATOMIC_WIDE_COMPARE_EXCHANGE_TAG: u8 = 246u8;
 public const ATOMIC_TAG_BASE: u8 = 194u8;
 public const ATOMIC_TAG_NON_ONCE_COUNT: u8 = 36u8;
 
@@ -55,7 +58,7 @@ public data OperandRange [copy] {
 public machine atomic_width_bytes(
     width: u8
 ) -> u8 {
-    match width < ATOMIC_WIDTH_COUNT {
+    match width <= ATOMIC_WIDTH_BITS128 {
         true -> 1u8 << width,
         _ -> 0u8
     }
@@ -69,6 +72,7 @@ public machine atomic_width_from_bits(
         16u16 -> OptionalU8 { present: true, value: ATOMIC_WIDTH_BITS16 },
         32u16 -> OptionalU8 { present: true, value: ATOMIC_WIDTH_BITS32 },
         64u16 -> OptionalU8 { present: true, value: ATOMIC_WIDTH_BITS64 },
+        128u16 -> OptionalU8 { present: true, value: ATOMIC_WIDTH_BITS128 },
         _ -> OptionalU8 { present: false, value: 0u8 }
     }
 }
@@ -82,20 +86,24 @@ public machine atomic_op_input_count(
         0u8 -> 1u16,
         8u8 -> 3u16,
         9u8 -> 3u16,
-        _ -> 2u16
+        _ ->
+            match op < ATOMIC_OP_COUNT {
+                true -> 2u16,
+                _ -> 0u16
+            }
     }
 }
 
 public machine atomic_op_observes_resident(
     op: u8
 ) -> bool {
-    op != ATOMIC_OP_STORE
+    op < ATOMIC_OP_COUNT && op != ATOMIC_OP_STORE
 }
 
 public machine atomic_op_modifies_resident(
     op: u8
 ) -> bool {
-    op != ATOMIC_OP_LOAD
+    op < ATOMIC_OP_COUNT && op != ATOMIC_OP_LOAD
 }
 
 public machine atomic_op_is_bitwise_fetch(
@@ -112,29 +120,55 @@ public machine atomic_op_retries_until_commit(
         || op == ATOMIC_OP_COMPARE_EXCHANGE))
 }
 
+public machine atomic_form_is_wide_cmpxchg(
+    form: AtomicForm
+) -> bool {
+    form.operation == ATOMIC_OP_COMPARE_EXCHANGE && form.width == ATOMIC_WIDTH_BITS128
+}
+
+public machine atomic_form_is_valid(
+    form: AtomicForm
+) -> bool {
+    (form.operation < ATOMIC_OP_COUNT && form.width < ATOMIC_WIDTH_COUNT) || atomic_form_is_wide_cmpxchg(form)
+}
+
 public machine atomic_form_ordinal(
     form: AtomicForm
 ) -> u8 {
-    match form.operation < ATOMIC_OP_COUNT && form.width < ATOMIC_WIDTH_COUNT {
-        true -> form.operation * ATOMIC_WIDTH_COUNT + form.width,
-        _ -> 255u8
+    match atomic_form_is_wide_cmpxchg(form) {
+        true -> ATOMIC_WIDE_COMPARE_EXCHANGE_ORDINAL,
+        _ ->
+            match form.operation < ATOMIC_OP_COUNT && form.width < ATOMIC_WIDTH_COUNT {
+                true -> form.operation * ATOMIC_WIDTH_COUNT + form.width,
+                _ -> 255u8
+            }
     }
 }
 
 public machine atomic_form_from_ordinal(
     ordinal: u8
 ) -> OptionalAtomicForm {
-    match ordinal < ATOMIC_FORM_COUNT {
+    match ordinal == ATOMIC_WIDE_COMPARE_EXCHANGE_ORDINAL {
         true -> OptionalAtomicForm {
                 present: true,
                 form: AtomicForm {
-                    operation: ordinal / ATOMIC_WIDTH_COUNT,
-                    width: ordinal % ATOMIC_WIDTH_COUNT
+                    operation: ATOMIC_OP_COMPARE_EXCHANGE,
+                    width: ATOMIC_WIDTH_BITS128
                 }
             },
-        _ -> OptionalAtomicForm {
-                present: false,
-                form: AtomicForm { operation: 0u8, width: 0u8 }
+        _ ->
+            match ordinal < ATOMIC_WIDE_COMPARE_EXCHANGE_ORDINAL {
+                true -> OptionalAtomicForm {
+                        present: true,
+                        form: AtomicForm {
+                            operation: ordinal / ATOMIC_WIDTH_COUNT,
+                            width: ordinal % ATOMIC_WIDTH_COUNT
+                        }
+                    },
+                _ -> OptionalAtomicForm {
+                        present: false,
+                        form: AtomicForm { operation: 0u8, width: 0u8 }
+                    }
             }
     }
 }
@@ -142,26 +176,40 @@ public machine atomic_form_from_ordinal(
 public machine atomic_form_machine_tag(
     form: AtomicForm
 ) -> u8 {
-    match form.operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
-        true -> ATOMIC_ONCE_FAMILY_TAG,
-        _ -> {
-            let ord: u8 = atomic_form_ordinal(form);
-            match ord < ATOMIC_TAG_NON_ONCE_COUNT {
-                true -> ATOMIC_TAG_BASE + ord,
-                _ -> 255u8
+    match atomic_form_is_wide_cmpxchg(form) {
+        true -> ATOMIC_WIDE_COMPARE_EXCHANGE_TAG,
+        _ ->
+            match form.operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE && form.width < ATOMIC_WIDTH_COUNT {
+                true -> ATOMIC_ONCE_FAMILY_TAG,
+                _ -> {
+                    let ord: u8 = atomic_form_ordinal(form);
+                    match ord < ATOMIC_TAG_NON_ONCE_COUNT {
+                        true -> ATOMIC_TAG_BASE + ord,
+                        _ -> 255u8
+                    }
+                }
             }
-        }
     }
 }
 
 public machine atomic_form_from_machine_tag(
     tag: u8
 ) -> OptionalAtomicForm {
-    match tag >= ATOMIC_TAG_BASE && tag - ATOMIC_TAG_BASE < ATOMIC_TAG_NON_ONCE_COUNT {
-        true -> atomic_form_from_ordinal(tag - ATOMIC_TAG_BASE),
-        _ -> OptionalAtomicForm {
-                present: false,
-                form: AtomicForm { operation: 0u8, width: 0u8 }
+    match tag == ATOMIC_WIDE_COMPARE_EXCHANGE_TAG {
+        true -> OptionalAtomicForm {
+                present: true,
+                form: AtomicForm {
+                    operation: ATOMIC_OP_COMPARE_EXCHANGE,
+                    width: ATOMIC_WIDTH_BITS128
+                }
+            },
+        _ ->
+            match tag >= ATOMIC_TAG_BASE && tag - ATOMIC_TAG_BASE < ATOMIC_TAG_NON_ONCE_COUNT {
+                true -> atomic_form_from_ordinal(tag - ATOMIC_TAG_BASE),
+                _ -> OptionalAtomicForm {
+                        present: false,
+                        form: AtomicForm { operation: 0u8, width: 0u8 }
+                    }
             }
     }
 }
@@ -190,11 +238,26 @@ public machine atomic_form_from_once_payload(
     }
 }
 
+public machine atomic_form_input_count(
+    form: AtomicForm
+) -> u16
+    ensures result <= 5u16
+{
+    match atomic_form_is_wide_cmpxchg(form) {
+        true -> 5u16,
+        _ ->
+            match atomic_form_is_valid(form) {
+                true -> atomic_op_input_count(form.operation),
+                _ -> 0u16
+            }
+    }
+}
+
 public machine atomic_form_observed_operand(
     form: AtomicForm
 ) -> OptionalU16 {
-    match atomic_op_observes_resident(form.operation) {
-        true -> OptionalU16 { present: true, value: atomic_op_input_count(form.operation) },
+    match atomic_form_is_valid(form) && atomic_op_observes_resident(form.operation) {
+        true -> OptionalU16 { present: true, value: atomic_form_input_count(form) },
         _ -> OptionalU16 { present: false, value: 0u16 }
     }
 }
@@ -202,22 +265,31 @@ public machine atomic_form_observed_operand(
 public machine atomic_form_operand_count(
     form: AtomicForm
 ) -> u16 {
-    let inputs: u16 = atomic_op_input_count(form.operation);
-    let obs: u16 = match atomic_op_observes_resident(form.operation) {
-        true -> 1u16,
-        _ -> 0u16
-    };
-    let once_out: u16 = match form.operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
-        true -> 1u16,
-        _ -> 0u16
-    };
-    inputs + obs + once_out
+    match atomic_form_is_valid(form) {
+        false -> 0u16,
+        true -> {
+            let inputs: u16 = atomic_form_input_count(form);
+            let obs: u16 = match atomic_op_observes_resident(form.operation) {
+                true -> 1u16,
+                _ -> 0u16
+            };
+            let wide_extra: u16 = match atomic_form_is_wide_cmpxchg(form) {
+                true -> 1u16,
+                _ -> 0u16
+            };
+            let once_out: u16 = match form.operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+                true -> 1u16,
+                _ -> 0u16
+            };
+            inputs + obs + wide_extra + once_out
+        }
+    }
 }
 
 public machine atomic_form_outcome_operand(
     form: AtomicForm
 ) -> OptionalU16 {
-    match form.operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+    match form.operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE && form.width < ATOMIC_WIDTH_COUNT {
         true -> OptionalU16 {
                 present: true,
                 value: atomic_op_input_count(form.operation) + 1u16
@@ -230,7 +302,7 @@ public machine atomic_form_output_operands(
     form: AtomicForm
 ) -> OperandRange {
     OperandRange {
-        start: atomic_op_input_count(form.operation),
+        start: atomic_form_input_count(form),
         end: atomic_form_operand_count(form)
     }
 }

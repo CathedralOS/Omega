@@ -1,0 +1,316 @@
+// Checked signatures select the lanes. Never recover argument types from wire widths.
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use field_projection.omg as projection;
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/structural_operation_encode.omg as wire;
+use {psi_declaration_encoding}/tags.omg;
+use storage_types.omg as storage;
+
+public data Formals [copy] {
+    case Parameters(first: u64);
+    case Requirement(first: u64, declare: bool);
+}
+
+public data Arguments [copy] {
+    start: u64;
+    formals: Formals;
+    count: u64;
+    first_struct: u64;
+    first_param: u64;
+    instruction: u64;
+}
+
+machine parameter_type(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    formals: Formals,
+    index: u64
+) -> u32 {
+    match formals {
+        Formals::Requirement { first, declare as _ } -> {
+            let slot: u64 = first +| index;
+            match slot < typed.pool.args.length && slot < (typed.pool.args_count as u64) {
+                true -> typed.pool.args[slot],
+                false -> |types|::TYPE_NONE
+            }
+        },
+        Formals::Parameters { first } -> {
+            let slot: u64 = first +| index;
+            match slot < program.locals.length && slot < (program.local_count as u64) && program.locals[slot].is_param {
+                true -> program.locals[slot].type_id,
+                false -> |types|::TYPE_NONE
+            }
+        }
+    }
+}
+
+// The signature retains the written order while the wire stores values
+// and structural arguments in distinct slices.
+public machine append(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    values: @[u64],
+    carriers: @[|scalar|::ScalarType],
+    places: @[|projection|::Place],
+    moves: @[u32],
+    input: @mutable |codec|::CanonicalPublishInput,
+    rows: Arguments,
+    index: u64
+) -> bool
+    requires index <= rows.count
+    terminates by rows.count - index
+{
+    let source: u64 = rows.start +| index;
+    let declare: bool = match rows.formals {
+        Formals::Requirement { first as _, declare as fresh } -> fresh,
+        Formals::Parameters { first as _ } -> false
+    };
+    let order: u64 = input.boundary_param_order_count;
+    transition {
+        index == rows.count -> true,
+        source >= program.args.length || source >= (program.arg_count as u64) -> false,
+        _ -> {
+            let value: u64 = program.args[source] as u64;
+            let slot: u64 = value -| 1;
+            let ty: u32 = parameter_type(typed, program, rows.formals, index);
+            let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
+            let primitive: bool = |scalar|::is_boolean(carrier) || (carrier.tag == |scalar|::unsigned_type(64).tag && carrier.width > 0 && carrier.width <= 64);
+            transition {
+                value == 0 || value > rows.instruction || slot >= program.insts.length || slot >= carriers.length || slot >= values.length || slot >= places.length ->
+                    false,
+                !|types|::accepts_call_argument(@typed.pool, ty, program.insts[slot].type_id) -> false,
+                declare && order >= input.boundary_param_order.length -> false,
+                primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
+                !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < moves.length && (moves[slot] as u64) == source +| 1, input) ->
+                    false,
+                _ -> {
+                    match declare && order < input.boundary_param_order.length {
+                        true -> {
+                            input.boundary_param_order[order] = match primitive {
+                                true -> |calling|::PARAMETER_KIND_SCALAR,
+                                false -> |calling|::PARAMETER_KIND_STRUCTURAL
+                            };
+                            input.boundary_param_order_count = order + 1;
+                        },
+                        false -> {}
+                    };
+                    append(typed, program, values, carriers, places, moves, input, rows, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine scalar_argument(
+    carrier: |scalar|::ScalarType,
+    value: u64,
+    declare: bool,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let at: u64 = input.arg_count;
+    transition {
+        value == 0 || at >= input.args.length -> false,
+        declare && !|codec|::push_boundary_scalar_param(input, carrier) -> false,
+        _ -> {
+            input.args[at] = value;
+            input.arg_count = at + 1;
+            true
+        }
+    }
+}
+
+machine owned_argument(
+    record: |codec|::PublishedStructuralTypeSpec,
+    moved: bool
+) -> bool {
+    transition {
+        record.owns_linear_claim || !record.descriptor_cleanup -> false,
+        record.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> !moved,
+        record.multiplicity == |tags|::MULTIPLICITY_AFFINE -> moved,
+        _ -> false
+    }
+}
+
+// The formal chooses the access granted by this call. A shared
+// reborrow never upgrades the caller's original loan.
+machine structural_argument(
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32,
+    place: |projection|::Place,
+    rows: Arguments,
+    declare: bool,
+    moved: bool,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let access: u8 = match {
+        |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE -> |projection|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
+        |projection|::nominal(@typed.pool, ty) && place.seg_count == 0 -> |tags|::ACCESS_OWNED,
+        _ -> 0
+    };
+    let at: u64 = input.struct_arg_count;
+    let param: u64 = input.boundary_struct_param_count;
+    let position: u64 = param -| rows.first_param;
+    transition {
+        place.id == 0 || access == 0 -> false,
+        place.access != access && !(access == |tags|::ACCESS_SHARED_BORROW && place.access == |tags|::ACCESS_MUTABLE_BORROW) -> false,
+        at >= input.struct_args.length || at -| rows.first_struct >= 16 -> false,
+        declare && (param >= input.boundary_struct_params.length || position >= |codec|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS) -> false,
+        _ -> {
+            let id: u64 = place.storage;
+            transition {
+                id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
+                // The argument carries ownership. A conserved claim would
+                // also need an explicit transfer record on the call.
+                access == |tags|::ACCESS_OWNED && !owned_argument(input.structural_types[id - 1], moved) -> false,
+                _ -> {
+                    match declare && param < input.boundary_struct_params.length {
+                        true -> {
+                            input.boundary_struct_params[param] = |codec|::PublishedBoundaryStructuralParam {
+                                place_id: position +| 1,
+                                position: position as u32,
+                                structural_type: id,
+                                multiplicity: input.structural_types[id - 1].multiplicity,
+                                access: access
+                            };
+                            input.boundary_struct_param_count = param + 1;
+                        },
+                        false -> {}
+                    };
+                    input.struct_args[at] = |codec|::PublishedStructArg {
+                        place_id: place.id,
+                        access: access,
+                        first_seg: place.first_seg,
+                        seg_count: place.seg_count
+                    };
+                    input.struct_arg_count = at + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Both direct and boundary calls use the same scalar/structural partition.
+// Keep the compact scalar encoding when no structural places are passed.
+public machine finish(
+    input: @mutable |codec|::CanonicalPublishInput,
+    rows: Arguments,
+    start: u64,
+    op: u64,
+    id: u64,
+    result: |scalar|::ScalarValue,
+    storage_id: u64
+) -> Emitted {
+    let target: u64 = input.op_count;
+    let index: u64 = input.struct_op_count;
+    let count: u64 = input.struct_arg_count -| rows.first_struct;
+    let unit: bool = result.id == 0;
+    let boundary: bool = rows.formals in Formals::Requirement;
+    transition {
+        id == 0 || target >= input.ops.length || input.arg_count < start || input.struct_arg_count < rows.first_struct -> Emitted { .. },
+        rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > 16 -> Emitted { .. },
+        (boundary || count != 0) && index >= input.struct_ops.length -> Emitted { .. },
+        storage_id != 0 -> {
+            let place: u64 = |codec|::push_structural_call(input, op, storage_id, id, start, rows.first_struct, boundary);
+            Emitted { ok: place != 0, place: place }
+        },
+        _ -> {
+            mutable call: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
+                id: op,
+                result: result,
+                argument_start: start,
+                argument_count: input.arg_count - start,
+                ..
+            };
+            match !boundary && count == 0 {
+                true -> {
+                    call.callee = id;
+                    call.kind = match unit {
+                        true -> |scalar|::UNIT_CALL,
+                        false -> |scalar|::SCALAR_CALL
+                    };
+                },
+                false -> {
+                    match index < input.struct_ops.length {
+                        true -> {
+                            input.struct_ops[index] = |codec|::PublishedStructOp {
+                                op_tag: match {
+                                    boundary -> |wire|::OP_BOUNDARY_CALL,
+                                    unit -> |wire|::OP_CALL_UNIT,
+                                    _ -> |wire|::OP_CALL_STRUCTURAL_SCALAR
+                                },
+                                result_kind: match unit {
+                                    true -> |tags|::CALL_RESULT_UNIT,
+                                    false -> |tags|::CALL_RESULT_SCALAR
+                                },
+                                id_a: id,
+                                first_a: rows.first_struct as u32,
+                                count_a: count as u32,
+                                ..
+                            };
+                            input.struct_op_count = index + 1;
+                            call.kind = |codec|::OP_STRUCTURAL_DISPATCH;
+                            call.constant = index;
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            input.ops[target] = call;
+            input.op_count = target + 1;
+            Emitted { ok: true, .. }
+        }
+    }
+}
+
+public data Emitted [copy] {
+    ok: bool;
+    place: u64;
+}
+
+public machine direct(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    op: u64,
+    result: |scalar|::ScalarValue,
+    storage_id: u64,
+    values: @[u64],
+    carriers: @[|scalar|::ScalarType],
+    places: @[|projection|::Place],
+    moves: @[u32],
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Emitted
+    requires slot < program.insts.length
+{
+    let inst: |ir|::LoweredInst = program.insts[slot];
+    let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+    transition {
+        inst.selection != 0 || id == 0 || id >(program.machine_count as u64) || id > program.machines.length -> Emitted { .. },
+        inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> Emitted { .. },
+        _ -> {
+            let callee: |ir|::LoweredMachine = program.machines[id - 1];
+            let start: u64 = input.arg_count;
+            let rows: Arguments = Arguments {
+                start: inst.arg_b as u64,
+                count: inst.imm_u64,
+                instruction: slot,
+                formals: Formals::Parameters { first: callee.param_start as u64 },
+                first_struct: input.struct_arg_count,
+                ..
+            };
+            let valid: bool = match storage_id != 0 {
+                true -> inst.type_id == callee.return_type,
+                false -> |scalar|::same_type(result.scalar_type, |storage|::scalar_type_for_type_id(typed, callee.return_type))
+            };
+            transition {
+                !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
+                !append(typed, program, values, carriers, places, moves, input, rows, 0) -> Emitted { .. },
+                _ -> finish(input, rows, start, op, id, result, storage_id)
+            }
+        }
+    }
+}

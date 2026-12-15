@@ -1,0 +1,79 @@
+// build/evaluation/activation/arguments.rs::initial_values. The outer
+// field belongs to the original receiver. Each position is a fixed index
+// into the activation's span table, including duplicates and empty tokens.
+// Psi owns validation of the declared views and charging their backing.
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_catalog.omg as catalog;
+use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as storage;
+
+public data InitialValues [copy] {
+    case Absent;
+    case InvalidReceiver;
+    case MissingField;
+    case InvalidArgument(index: u64);
+    case Capacity;
+    case Elements(argument_index: u32, field_id: u64, length: u64, byte_count: u64);
+}
+
+// Only Elements publishes the live prefixes of the caller's storage. The
+// activation retains those bytes after the argument reader reuses its buffer.
+public machine initial_values(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver_type: u64,
+    arguments: @[@[u8]],
+    values: @mutable [|views|::FieldSpan],
+    backing: @mutable [u8]
+) -> InitialValues {
+    transition arguments.length == 0 {
+        true -> InitialValues::Absent,
+        false -> {
+            transition |catalog|::find_field(semantic, identities, records, receiver_type, "arguments") {
+                |catalog|::NamedField::Absent -> InitialValues::MissingField,
+                |catalog|::NamedField::Found { value } -> retain(value.header.field_id, arguments, values, backing, 0, 0),
+                _ -> InitialValues::InvalidReceiver
+            }
+        }
+    }
+}
+
+machine retain(
+    field_id: u64,
+    arguments: @[@[u8]],
+    values: @mutable [|views|::FieldSpan],
+    backing: @mutable [u8],
+    index: u64,
+    used: u64
+) -> InitialValues
+    requires index <= arguments.length
+    terminates by arguments.length - index
+{
+    transition {
+        index == arguments.length -> InitialValues::Elements {
+                argument_index: 0,
+                field_id: field_id,
+                length: index,
+                byte_count: used
+            },
+        index >= values.length -> InitialValues::Capacity,
+        _ -> {
+            let value: @[u8] = arguments[index];
+            transition |bytes|::no_nul(value) && |bytes|::valid_utf8(value) {
+                false -> InitialValues::InvalidArgument { index: index },
+                true -> {
+                    let written: |storage|::WriteResult = |storage|::write_bytes(backing, used, value);
+                    transition written.ok {
+                        false -> InitialValues::Capacity,
+                        true -> {
+                            values[index] = |views|::FieldSpan { offset: used, length: value.length };
+                            retain(field_id, arguments, values, backing, index + 1, written.next_pos)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

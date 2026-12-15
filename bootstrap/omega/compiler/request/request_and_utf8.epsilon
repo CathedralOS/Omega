@@ -1,0 +1,910 @@
+// Callers check the four-byte extent and the high bit before reading.
+machine omega_request_u32(request: @[u8], at: i32) -> i32 {
+    return request[at] + (request[at + 1] * 256) +
+        (request[at + 2] * 65536) + (request[at + 3] * 16777216);
+}
+
+// Validate the byte-exact D25 outer frame without inventing the subject or
+// invocation section encodings. All raw u32 lengths reject when their high bit
+// is set before signed conversion. Subtraction-dominated extent checks keep
+// hostile lengths from reaching trapping i32 addition.
+//
+// error_offset records the malformed_request coordinate under the contract's
+// validation order: the first missing byte (request.len when the stream ends
+// early), the first incorrect byte (the offending identity byte, or the first
+// byte of a length field whose value is invalid), or the first trailing byte
+// (the declared end when extra bytes follow).
+machine OmegaRequestEnvelope::frame_ocreq(
+    @mutable self,
+    request: @[u8]
+) {
+    self.complete = 0;
+    self.error_offset = 0;
+    self.subject_start = 0;
+    self.subject_end = 0;
+    self.invocation_start = 0;
+    self.invocation_end = 0;
+
+    transition request.len >= 8 {
+        true -> identity(0)
+        _ -> reject(request.len)
+    }
+
+    machine identity(index: i32) {
+        transition request[index] == "OCREQ\x01\x00\x00"[index] {
+            true -> identity_next(index)
+            _ -> reject(index)
+        }
+    }
+
+    machine identity_next(index: i32) {
+        transition index < 7 {
+            true -> identity(index + 1)
+            _ -> check_header_extent()
+        }
+    }
+
+    machine check_header_extent() {
+        transition request.len >= 16 {
+            true -> check_subject_high_bit()
+            _ -> reject(request.len)
+        }
+    }
+
+    machine check_subject_high_bit() {
+        transition request[11] < 128 {
+            true -> check_invocation_high_bit()
+            _ -> reject(8)
+        }
+    }
+
+    machine check_invocation_high_bit() {
+        transition request[15] < 128 {
+            true -> decode_lengths()
+            _ -> reject(12)
+        }
+    }
+
+    machine decode_lengths() {
+        let subject_length: i32 = omega_request_u32(request, 8);
+        let invocation_length: i32 = omega_request_u32(request, 12);
+        transition subject_length <= request.len - 16 {
+            true -> retain_subject(subject_length, invocation_length)
+            _ -> reject(8)
+        }
+    }
+
+    machine retain_subject(subject_length: i32, invocation_length: i32) {
+        self.subject_start = 16;
+        self.subject_end = 16 + subject_length;
+        transition invocation_length <= request.len - self.subject_end {
+            true -> retain_invocation(invocation_length)
+            _ -> reject(12)
+        }
+    }
+
+    machine retain_invocation(invocation_length: i32) {
+        self.invocation_start = self.subject_end;
+        self.invocation_end = self.invocation_start + invocation_length;
+        transition self.invocation_end == request.len {
+            true -> accept()
+            _ -> reject(self.invocation_end)
+        }
+    }
+
+    machine accept() {
+        self.complete = 1;
+    }
+
+    machine reject(offset: i32) {
+        self.complete = 0;
+        self.error_offset = offset;
+        self.subject_start = 0;
+        self.subject_end = 0;
+        self.invocation_start = 0;
+        self.invocation_end = 0;
+    }
+}
+
+// OCREQ V1 section structure pass (phases 2 and 6). Every read is
+// subtraction-dominated against the retained section end, every u32 refuses a
+// set high bit before signed conversion, and every declared count must fit its
+// minimum row extent before iteration so a hostile count cannot stretch the
+// walk. Failure anchors follow the malformed_request coordinate rule: a
+// missing byte reports the section end, an invalid field value reports the
+// field's first byte, and trailing bytes report the first one.
+machine OmegaRequestStructure::fail(@mutable self, offset: i32) -> i32 {
+    transition self.malformed_offset < 0 {
+        true -> record(offset)
+        _ -> return -1
+    }
+
+    machine record(anchor: i32) {
+        self.malformed_offset = anchor;
+        return -1;
+    }
+}
+
+machine OmegaRequestStructure::take_u32(@mutable self, request: @[u8]) -> i32 {
+    transition self.section_end - self.cursor >= 4 {
+        true -> read()
+        _ -> missing()
+    }
+
+    machine missing() {
+        return self.fail(self.section_end);
+    }
+
+    machine read() {
+        transition request[self.cursor + 3] < 128 {
+            true -> value()
+            _ -> refuse()
+        }
+    }
+
+    machine refuse() {
+        return self.fail(self.cursor);
+    }
+
+    machine value() {
+        let result: i32 = omega_request_u32(request, self.cursor);
+        self.cursor = self.cursor + 4;
+        return result;
+    }
+}
+
+// A declared table count must fit the section's remaining extent at the
+// row's minimum byte width; a count that cannot fit is malformed at the
+// count field rather than a resource report.
+machine OmegaRequestStructure::take_count(
+    @mutable self,
+    request: @[u8],
+    minimum_row: i32
+) -> i32 {
+    let count: i32 = self.take_u32(request);
+    transition count >= 0 {
+        true -> feasible(count, minimum_row)
+        _ -> return -1
+    }
+
+    machine feasible(count: i32, minimum: i32) {
+        transition count <= (self.section_end - self.cursor) / minimum {
+            true -> return count
+            _ -> return self.fail(self.cursor - 4)
+        }
+    }
+}
+
+// A u32 tag whose value must sit inside the assigned inclusive range; an
+// empty range (low above high) refuses every value.
+machine OmegaRequestStructure::take_tag(
+    @mutable self,
+    request: @[u8],
+    low: i32,
+    high: i32
+) -> i32 {
+    let tag: i32 = self.take_u32(request);
+    transition tag >= 0 {
+        true -> member(tag, low, high)
+        _ -> return -1
+    }
+
+    machine member(tag: i32, low_bound: i32, high_bound: i32) {
+        transition (tag >= low_bound) && (tag <= high_bound) {
+            true -> return tag
+            _ -> return self.fail(self.cursor - 4)
+        }
+    }
+}
+
+// A length-framed byte field; returns the content's first offset and leaves
+// the cursor past it.
+machine OmegaRequestStructure::take_bytes(@mutable self, request: @[u8]) -> i32 {
+    let length: i32 = self.take_u32(request);
+    transition length >= 0 {
+        true -> room(length)
+        _ -> return -1
+    }
+
+    machine room(length: i32) {
+        transition length <= self.section_end - self.cursor {
+            true -> take(length)
+            _ -> return self.fail(self.section_end)
+        }
+    }
+
+    machine take(length: i32) {
+        let start: i32 = self.cursor;
+        self.cursor = self.cursor + length;
+        return start;
+    }
+}
+
+// A fixed-width byte field; only presence is checked here.
+machine OmegaRequestStructure::take_fixed(@mutable self, width: i32) -> i32 {
+    transition self.section_end - self.cursor >= width {
+        true -> take()
+        _ -> missing()
+    }
+
+    machine take() {
+        let start: i32 = self.cursor;
+        self.cursor = self.cursor + width;
+        return start;
+    }
+
+    machine missing() {
+        return self.fail(self.section_end);
+    }
+}
+
+// The framed lineage uses the same one-byte discriminants as package acquisition.
+machine OmegaRequestStructure::take_octet(@mutable self, request: @[u8], high: i32) -> i32 {
+    let at: i32 = self.take_fixed(1);
+    transition at >= 0 {
+        true -> member(at)
+        _ -> return -1
+    }
+
+    machine member(at: i32) {
+        let tag: i32 = request[at];
+        transition tag <= high {
+            true -> return tag
+            _ -> return self.fail(at)
+        }
+    }
+}
+
+machine OmegaRequestStructure::take_lineage(@mutable self, request: @[u8]) -> i32 {
+    let outer_end: i32 = self.section_end;
+    let start: i32 = self.take_bytes(request);
+    transition start >= 0 {
+        true -> bounded(start, outer_end)
+        _ -> return -1
+    }
+
+    machine bounded(start: i32, parent_end: i32) {
+        self.section_end = self.cursor;
+        self.cursor = start;
+        let family: i32 = self.take_octet(request, 5);
+        transition family >= 0 { true -> fields(family, parent_end) _ -> finish(parent_end) }
+    }
+
+    machine fields(family: i32, parent_end: i32) {
+        transition family {
+            0 -> owner(parent_end)
+            1 -> path(parent_end)
+            2 -> git(parent_end)
+            _ -> digest(parent_end)
+        }
+    }
+
+    machine owner(parent_end: i32) {
+        let field: i32 = self.take_bytes(request);
+        transition field >= 0 { true -> path(parent_end) _ -> finish(parent_end) }
+    }
+
+    machine digest(parent_end: i32) {
+        let field: i32 = self.take_fixed(32);
+        transition field >= 0 { true -> path(parent_end) _ -> finish(parent_end) }
+    }
+
+    machine git(parent_end: i32) {
+        let transport: i32 = self.take_octet(request, 2);
+        transition transport >= 0 { true -> user(parent_end) _ -> finish(parent_end) }
+    }
+
+    machine user(parent_end: i32) {
+        let present: i32 = self.take_octet(request, 1);
+        transition present { 0 -> host(parent_end) 1 -> username(parent_end) _ -> finish(parent_end) }
+    }
+
+    machine username(parent_end: i32) {
+        let field: i32 = self.take_bytes(request);
+        transition field >= 0 { true -> host(parent_end) _ -> finish(parent_end) }
+    }
+
+    machine host(parent_end: i32) {
+        let field: i32 = self.take_bytes(request);
+        transition field >= 0 { true -> port(parent_end) _ -> finish(parent_end) }
+    }
+
+    machine port(parent_end: i32) {
+        let present: i32 = self.take_octet(request, 1);
+        transition present { 0 -> path(parent_end) 1 -> port_number(parent_end) _ -> finish(parent_end) }
+    }
+
+    machine port_number(parent_end: i32) {
+        let field: i32 = self.take_fixed(2);
+        transition field >= 0 { true -> path(parent_end) _ -> finish(parent_end) }
+    }
+
+    machine path(parent_end: i32) {
+        let field: i32 = self.take_bytes(request);
+        transition (field >= 0) && (self.cursor < self.section_end) {
+            true -> trailing(parent_end)
+            _ -> finish(parent_end)
+        }
+    }
+
+    machine trailing(parent_end: i32) {
+        self.fail(self.cursor);
+        transition true { true -> finish(parent_end) }
+    }
+
+    machine finish(parent_end: i32) {
+        self.cursor = self.section_end;
+        self.section_end = parent_end;
+        transition self.malformed_offset < 0 { true -> return 0 _ -> return -1 }
+    }
+}
+
+machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
+    self.complete = 0;
+    self.malformed_offset = -1;
+    self.cursor = 0;
+    self.section_end = 0;
+    self.package_count = 0;
+    self.edge_count = 0;
+    self.root_package = 0;
+    self.root_role = 0;
+    self.product = 0;
+    self.target_start = 0;
+    self.target_end = 0;
+    self.admission_count = 0;
+    self.outcome_tag = 0;
+    self.outcome_space = 0;
+    self.outcome_code = -1;
+    self.outcome_coordinate = 0;
+    self.outcome_limit = 0;
+    self.outcome_requested = 0;
+    self.envelope.frame_ocreq(request);
+    transition self.envelope.complete {
+        1 -> begin_subject()
+        _ -> refuse_envelope()
+    }
+
+    machine begin_subject() {
+        self.cursor = self.envelope.subject_start;
+        self.section_end = self.envelope.subject_end;
+        transition true { true -> subject_package_count() }
+    }
+
+    machine subject_package_count() {
+        // Eight outer words and the smallest lineage (GitLab tag and path length).
+        let count: i32 = self.take_count(request, 37);
+        transition count >= 0 {
+            true -> have_package_count(count)
+            _ -> refuse()
+        }
+    }
+
+    machine have_package_count(count: i32) {
+        self.package_count = count;
+        transition true { true -> package_row(0) }
+    }
+
+    machine package_row(index: i32) {
+        transition index < self.package_count {
+            true -> package_name(index)
+            _ -> subject_edge_count()
+        }
+    }
+
+    machine package_name(index: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> package_lineage(index)
+            _ -> refuse()
+        }
+    }
+
+    machine package_lineage(index: i32) {
+        let result: i32 = self.take_lineage(request);
+        transition result >= 0 {
+            true -> package_revision(index)
+            _ -> refuse()
+        }
+    }
+
+    machine package_revision(index: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> package_tree(index)
+            _ -> refuse()
+        }
+    }
+
+    machine package_tree(index: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> package_content(index)
+            _ -> refuse()
+        }
+    }
+
+    machine package_content(index: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> package_member(index)
+            _ -> refuse()
+        }
+    }
+
+    machine package_member(index: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> package_role(index)
+            _ -> refuse()
+        }
+    }
+
+    machine package_role(index: i32) {
+        // The row's declared role: 1 package, 2 application. Workspaces are
+        // catalogs, never package rows.
+        let role: i32 = self.take_tag(request, 1, 2);
+        transition role >= 0 {
+            true -> package_snapshot_count(index)
+            _ -> refuse()
+        }
+    }
+
+    machine package_snapshot_count(index: i32) {
+        // A snapshot row's minimum extent is its kind and path fields.
+        let count: i32 = self.take_count(request, 8);
+        transition count >= 0 {
+            true -> snapshot_row(index, 0, count)
+            _ -> refuse()
+        }
+    }
+
+    machine snapshot_row(index: i32, row: i32, count: i32) {
+        transition row < count {
+            true -> snapshot_kind(index, row, count)
+            _ -> package_row(index + 1)
+        }
+    }
+
+    machine snapshot_kind(index: i32, row: i32, count: i32) {
+        let kind: i32 = self.take_tag(request, 1, 3);
+        transition kind >= 0 {
+            true -> snapshot_path(index, row, count, kind)
+            _ -> refuse()
+        }
+    }
+
+    machine snapshot_path(index: i32, row: i32, count: i32, kind: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> snapshot_payload(index, row, count, kind)
+            _ -> refuse()
+        }
+    }
+
+    machine snapshot_payload(index: i32, row: i32, count: i32, kind: i32) {
+        transition kind {
+            2 -> snapshot_executable(index, row, count)
+            3 -> snapshot_target(index, row, count)
+            _ -> snapshot_row(index, row + 1, count)
+        }
+    }
+
+    machine snapshot_executable(index: i32, row: i32, count: i32) {
+        let executable: i32 = self.take_tag(request, 0, 1);
+        transition executable >= 0 {
+            true -> snapshot_content(index, row, count)
+            _ -> refuse()
+        }
+    }
+
+    machine snapshot_content(index: i32, row: i32, count: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> snapshot_row(index, row + 1, count)
+            _ -> refuse()
+        }
+    }
+
+    machine snapshot_target(index: i32, row: i32, count: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> snapshot_row(index, row + 1, count)
+            _ -> refuse()
+        }
+    }
+
+    machine subject_edge_count() {
+        // An edge row carries four words: requester, scope, alias length,
+        // and target.
+        let count: i32 = self.take_count(request, 16);
+        transition count >= 0 {
+            true -> have_edge_count(count)
+            _ -> refuse()
+        }
+    }
+
+    machine have_edge_count(count: i32) {
+        self.edge_count = count;
+        transition true { true -> edge_row(0) }
+    }
+
+    machine edge_row(index: i32) {
+        transition index < self.edge_count {
+            true -> edge_requester(index)
+            _ -> subject_root()
+        }
+    }
+
+    machine edge_requester(index: i32) {
+        let requester: i32 = self.take_u32(request);
+        transition requester >= 0 {
+            true -> edge_scope(index)
+            _ -> refuse()
+        }
+    }
+
+    machine edge_scope(index: i32) {
+        let scope: i32 = self.take_tag(request, 1, 2);
+        transition scope >= 0 {
+            true -> edge_alias(index)
+            _ -> refuse()
+        }
+    }
+
+    machine edge_alias(index: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> edge_target(index)
+            _ -> refuse()
+        }
+    }
+
+    machine edge_target(index: i32) {
+        let target: i32 = self.take_u32(request);
+        transition target >= 0 {
+            true -> edge_row(index + 1)
+            _ -> refuse()
+        }
+    }
+
+    machine subject_root() {
+        let root: i32 = self.take_u32(request);
+        transition root >= 0 {
+            true -> have_root_package(root)
+            _ -> refuse()
+        }
+    }
+
+    machine have_root_package(root: i32) {
+        self.root_package = root;
+        transition true { true -> subject_role() }
+    }
+
+    machine subject_role() {
+        let role: i32 = self.take_tag(request, 1, 2);
+        transition role >= 0 {
+            true -> have_root_role(role)
+            _ -> refuse()
+        }
+    }
+
+    machine have_root_role(role: i32) {
+        self.root_role = role;
+        transition true { true -> subject_end() }
+    }
+
+    machine subject_end() {
+        transition self.cursor == self.section_end {
+            true -> begin_invocation()
+            _ -> trailing()
+        }
+    }
+
+    // Bytes past the last subject field are malformed at the first one.
+    machine trailing() {
+        self.fail(self.cursor);
+        transition true { true -> refuse() }
+    }
+
+    machine begin_invocation() {
+        self.cursor = self.envelope.invocation_start;
+        self.section_end = self.envelope.invocation_end;
+        transition true { true -> invocation_product() }
+    }
+
+    machine invocation_product() {
+        let product: i32 = self.take_tag(request, 1, 4);
+        transition product >= 0 {
+            true -> have_product(product)
+            _ -> refuse()
+        }
+    }
+
+    machine have_product(product: i32) {
+        self.product = product;
+        transition true { true -> invocation_target() }
+    }
+
+    machine invocation_target() {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> have_target(start)
+            _ -> refuse()
+        }
+    }
+
+    machine have_target(start: i32) {
+        self.target_start = start;
+        self.target_end = self.cursor;
+        transition true { true -> invocation_admission_count() }
+    }
+
+    machine invocation_admission_count() {
+        // An admission row's minimum extent is its kind and data length.
+        let count: i32 = self.take_count(request, 8);
+        transition count >= 0 {
+            true -> have_admission_count(count)
+            _ -> refuse()
+        }
+    }
+
+    machine have_admission_count(count: i32) {
+        self.admission_count = count;
+        transition true { true -> admission_row(0) }
+    }
+
+    machine admission_row(index: i32) {
+        transition index < self.admission_count {
+            true -> admission_kind(index)
+            _ -> invocation_commitment()
+        }
+    }
+
+    machine admission_kind(index: i32) {
+        // No admission kind is assigned yet; the empty range refuses every
+        // present row.
+        let kind: i32 = self.take_tag(request, 1, 0);
+        transition kind >= 0 {
+            true -> admission_data(index)
+            _ -> refuse()
+        }
+    }
+
+    machine admission_data(index: i32) {
+        let start: i32 = self.take_bytes(request);
+        transition start >= 0 {
+            true -> admission_row(index + 1)
+            _ -> refuse()
+        }
+    }
+
+    machine invocation_commitment() {
+        let start: i32 = self.take_fixed(32);
+        transition start >= 0 {
+            true -> invocation_end()
+            _ -> refuse()
+        }
+    }
+
+    machine invocation_end() {
+        transition self.cursor == self.section_end {
+            true -> succeed()
+            _ -> trailing()
+        }
+    }
+
+    // A structural refusal publishes malformed_request anchored at the
+    // recorded offset; the frame encoder accepts this assigned tuple.
+    machine refuse() {
+        self.outcome_tag = 1;
+        self.outcome_space = 1;
+        self.outcome_code = 1;
+        self.outcome_coordinate = self.malformed_offset;
+        self.outcome_limit = 0;
+        self.outcome_requested = 0;
+        return;
+    }
+
+    // Envelope failures anchor at the envelope's own first bad byte.
+    machine refuse_envelope() {
+        self.malformed_offset = self.envelope.error_offset;
+        self.outcome_tag = 1;
+        self.outcome_space = 1;
+        self.outcome_code = 1;
+        self.outcome_coordinate = self.envelope.error_offset;
+        self.outcome_limit = 0;
+        self.outcome_requested = 0;
+        return;
+    }
+
+    // A complete structure pass retains the clean tuple: tag 0 carries no
+    // publishable frame.
+    machine succeed() {
+        self.complete = 1;
+        self.outcome_tag = 0;
+        self.outcome_space = 0;
+        self.outcome_code = -1;
+        self.outcome_coordinate = 0;
+        self.outcome_limit = 0;
+        self.outcome_requested = 0;
+        return;
+    }
+}
+
+// Validate one exact source byte view. On failure error_offset is the lead byte
+// of the malformed scalar, matching LEXICAL-PROFILE-V1's one-byte diagnostic
+// span. This does not decide where non-ASCII scalars are permitted by the lexer.
+machine OmegaUtf8Validation::validate(@mutable self, source: @[u8]) {
+    self.valid = 1;
+    self.error_offset = 0;
+    transition true { true -> ascii(0) }
+
+    // Eight ASCII bytes are eight complete scalars. At the first
+    // short or mixed group, let the ordinary validator check every
+    // remaining byte and report malformed sequences at their lead.
+    machine ascii(index: i32) {
+        transition (source.len - index >= 8) &&
+            (source[index] < 128) && (source[index + 1] < 128) &&
+            (source[index + 2] < 128) && (source[index + 3] < 128) &&
+            (source[index + 4] < 128) && (source[index + 5] < 128) &&
+            (source[index + 6] < 128) && (source[index + 7] < 128) {
+            true -> ascii(index + 8)
+            _ -> scan(index)
+        }
+    }
+
+    machine scan(index: i32) {
+        transition index < source.len {
+            true -> first(index)
+            _ -> return
+        }
+    }
+
+    machine first(index: i32) {
+        let byte0: i32 = source[index];
+        transition byte0 < 128 {
+            true -> advance(index, 1)
+            _ -> two_lead(index, byte0)
+        }
+    }
+
+    machine two_lead(index: i32, byte0: i32) {
+        transition (byte0 >= 194) && (byte0 <= 223) {
+            true -> two_extent(index)
+            _ -> three_lead(index, byte0)
+        }
+    }
+
+    machine two_extent(index: i32) {
+        transition source.len - index >= 2 {
+            true -> two_tail(index)
+            _ -> invalid(index)
+        }
+    }
+
+    machine two_tail(index: i32) {
+        let byte1: i32 = source[index + 1];
+        transition (byte1 >= 128) && (byte1 <= 191) {
+            true -> advance(index, 2)
+            _ -> invalid(index)
+        }
+    }
+
+    machine three_lead(index: i32, byte0: i32) {
+        transition (byte0 >= 224) && (byte0 <= 239) {
+            true -> three_extent(index, byte0)
+            _ -> four_lead(index, byte0)
+        }
+    }
+
+    machine three_extent(index: i32, byte0: i32) {
+        transition source.len - index >= 3 {
+            true -> three_tails(index, byte0)
+            _ -> invalid(index)
+        }
+    }
+
+    machine three_tails(index: i32, byte0: i32) {
+        let byte1: i32 = source[index + 1];
+        let byte2: i32 = source[index + 2];
+        transition (byte2 >= 128) && (byte2 <= 191) {
+            true -> three_second(index, byte0, byte1)
+            _ -> invalid(index)
+        }
+    }
+
+    machine three_second(index: i32, byte0: i32, byte1: i32) {
+        transition byte0 {
+            224 -> three_e0(index, byte1)
+            237 -> three_ed(index, byte1)
+            _ -> three_regular(index, byte1)
+        }
+    }
+
+    machine three_e0(index: i32, byte1: i32) {
+        transition (byte1 >= 160) && (byte1 <= 191) {
+            true -> advance(index, 3)
+            _ -> invalid(index)
+        }
+    }
+
+    machine three_ed(index: i32, byte1: i32) {
+        transition (byte1 >= 128) && (byte1 <= 159) {
+            true -> advance(index, 3)
+            _ -> invalid(index)
+        }
+    }
+
+    machine three_regular(index: i32, byte1: i32) {
+        transition (byte1 >= 128) && (byte1 <= 191) {
+            true -> advance(index, 3)
+            _ -> invalid(index)
+        }
+    }
+
+    machine four_lead(index: i32, byte0: i32) {
+        transition (byte0 >= 240) && (byte0 <= 244) {
+            true -> four_extent(index, byte0)
+            _ -> invalid(index)
+        }
+    }
+
+    machine four_extent(index: i32, byte0: i32) {
+        transition source.len - index >= 4 {
+            true -> four_tails(index, byte0)
+            _ -> invalid(index)
+        }
+    }
+
+    machine four_tails(index: i32, byte0: i32) {
+        let byte1: i32 = source[index + 1];
+        let byte2: i32 = source[index + 2];
+        let byte3: i32 = source[index + 3];
+        transition (byte2 >= 128) && (byte2 <= 191) &&
+            (byte3 >= 128) && (byte3 <= 191) {
+            true -> four_second(index, byte0, byte1)
+            _ -> invalid(index)
+        }
+    }
+
+    machine four_second(index: i32, byte0: i32, byte1: i32) {
+        transition byte0 {
+            240 -> four_f0(index, byte1)
+            244 -> four_f4(index, byte1)
+            _ -> four_regular(index, byte1)
+        }
+    }
+
+    machine four_f0(index: i32, byte1: i32) {
+        transition (byte1 >= 144) && (byte1 <= 191) {
+            true -> advance(index, 4)
+            _ -> invalid(index)
+        }
+    }
+
+    machine four_f4(index: i32, byte1: i32) {
+        transition (byte1 >= 128) && (byte1 <= 143) {
+            true -> advance(index, 4)
+            _ -> invalid(index)
+        }
+    }
+
+    machine four_regular(index: i32, byte1: i32) {
+        transition (byte1 >= 128) && (byte1 <= 191) {
+            true -> advance(index, 4)
+            _ -> invalid(index)
+        }
+    }
+
+    machine advance(index: i32, width: i32) {
+        transition true {
+            true -> scan(index + width)
+        }
+    }
+
+    machine invalid(index: i32) {
+        self.valid = 0;
+        self.error_offset = index;
+        return;
+    }
+}

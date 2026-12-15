@@ -1831,8 +1831,7 @@ impl TerminalExecution<'_> {
                     None => SuspendedCallResult::Unit,
                 };
                 if args.is_empty() {
-                    let caller = self.suspend_with(result, Vec::new())?;
-                    caller.next_operation += 1;
+                    self.suspend_with(result, Vec::new())?;
                 } else if args.len() <= 8 {
                     let mut inline: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
                     for (slot_out, (&arg_slot, &(_, expected_ty))) in inline[..args.len()]
@@ -1847,8 +1846,7 @@ impl TerminalExecution<'_> {
                         }
                         *slot_out = Some(val.clone());
                     }
-                    let caller = self.suspend_with(result, Vec::new())?;
-                    caller.next_operation += 1;
+                    self.suspend_with(result, Vec::new())?;
                     for ((param_slot, _), slot_in) in callee
                         .scalar_params
                         .iter()
@@ -1871,8 +1869,7 @@ impl TerminalExecution<'_> {
                         }
                         arg_vals.push(val.clone());
                     }
-                    let caller = self.suspend_with(result, Vec::new())?;
-                    caller.next_operation += 1;
+                    self.suspend_with(result, Vec::new())?;
                     for ((param_slot, _), val) in callee.scalar_params.iter().zip(arg_vals) {
                         self.values.set_dense(*param_slot, val)?;
                     }
@@ -1958,8 +1955,7 @@ impl TerminalExecution<'_> {
                         overflow_scalars.push(val.clone());
                     }
                 }
-                let caller = self.suspend_with(SuspendedCallResult::Unit, Vec::new())?;
-                caller.next_operation += 1;
+                self.suspend_with(SuspendedCallResult::Unit, Vec::new())?;
                 if structural_args.len() <= 4 {
                     for (&(param_place, _), slot_in) in callee
                         .structural_params
@@ -2781,7 +2777,7 @@ mod tests {
         let answer = val_decl(1);
         let caller = &mut module.machines[0];
         caller.contract.result = TerminalMachineResult::Scalar(answer);
-        // `CallUnit` takes the generic call path (`caller.next_operation += 1`)
+        // `CallUnit` takes the generic call path
         // while the pure-unit callee returns via `try_execute_fast_return`.
         caller.blocks[0].operations = vec![
             Operation::unsuspended(

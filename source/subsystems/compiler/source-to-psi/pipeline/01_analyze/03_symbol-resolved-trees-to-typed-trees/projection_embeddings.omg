@@ -1,0 +1,289 @@
+// expression/table/lowerer/lowerer.rs retains Int for the builtin embed.
+// read/storage/content_projections/naturals.rs checks subject fields and
+// an exact cast to the core Nat declaration. These are proof expressions.
+use type_declarations.omg as declared;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg as references;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as side;
+
+// A realization selects the actual Content trait. Its application must
+// agree with the single shared parameter and IntervalSet<Nat> result.
+public machine subject(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    owner: u32,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let clause: u64 = declaration.satisfies_clause.arena_index as u64;
+    let core: |side|::ProjectionSymbols = typed.projection;
+    transition {
+        clause == 0 || clause >(clauses.realization_count as u64) || clause > clauses.realizations.length -> 0,
+        core.content == 0 || core.interval == 0 || core.natural == 0 || declaration.parameters.count != 1 -> 0,
+        declaration.statements.count != 1 || declaration.nested_machines.count != 0 || declaration.clauses.count != 0 -> 0,
+        _ -> {
+            let target: u64 = clauses.realizations[clause - 1].trait_reference.arena_index as u64;
+            trait_application(tables, resolved, target, owner, typed)
+        }
+    }
+}
+
+machine trait_application(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    index: u64,
+    owner: u32,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    transition index > 0 && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length && index <= tables.type_references.count {
+        false -> 0,
+        true -> {
+            let slot: u64 = index - 1;
+            match resolved.type_syms[slot] == typed.projection.content {
+                false -> 0,
+                true -> {
+                    let node: |references|::TypeReferenceNode = tables.type_references.nodes[slot];
+                    match node {
+                        |references|::TypeReferenceNode::Generic { arguments,.. } -> applied_subject(tables, resolved, arguments, owner, typed),
+                        _ -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine applied_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    arguments: |spans|::PageHandleSpan,
+    owner: u32,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = arguments.start.arena_index as u64;
+    let signature: u32 = |declared|::get_sym_type(typed, owner);
+    let start: u64 = |side|::type_data_a(@typed.pool, signature) as u64;
+    let result: u32 = |side|::type_data_c(@typed.pool, signature);
+    let index: u64 = |side|::type_data_b(@typed.pool, result) as u64;
+    transition {
+        arguments.count != 2 || first == 0 || first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> 0,
+        |side|::type_kind(@typed.pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(@typed.pool, signature) != 1 || start >= typed.pool.args.length ->
+            0,
+        |side|::type_kind(@typed.pool, result) != |side|::TY_KIND_GENERIC_INSTANCE || |side|::type_data_a(@typed.pool, result) != typed.projection.interval || |side|::type_data_c(@typed.pool, result) != 1 || index >= typed.pool.args.length ->
+            0,
+        _ -> {
+            let parameter: u32 = typed.pool.args[start];
+            let natural: u32 = typed.pool.args[index];
+            let carrier: u32 = |side|::type_data_a(@typed.pool, parameter);
+            transition {
+                |side|::type_kind(@typed.pool, parameter) != |side|::TY_KIND_REFERENCE || |side|::type_data_b(@typed.pool, parameter) != |side|::REF_ACCESS_SHARED ->
+                    0,
+                |side|::type_kind(@typed.pool, carrier) != |side|::TY_KIND_DATA || !is_natural(typed, natural) -> 0,
+                |declared|::lower_type_reference(tables, resolved, tables.type_references.arguments[first - 1], typed) != carrier -> 0,
+                |declared|::lower_type_reference(tables, resolved, tables.type_references.arguments[first], typed) != result -> 0,
+                _ -> |side|::type_data_a(@typed.pool, carrier)
+            }
+        }
+    }
+}
+
+public machine selected(
+    typed: @|side|::TypedSyntaxSideTable,
+    target: u32
+) -> bool {
+    target != 0 && typed.projection.machine_symbol != 0 && typed.projection.embed == target
+}
+
+public machine is_natural(
+    typed: @|side|::TypedSyntaxSideTable,
+    target: u32
+) -> bool {
+    typed.projection.natural != 0 && |side|::type_kind(@typed.pool, target) == |side|::TY_KIND_DATA && |side|::type_data_a(@typed.pool, target) == typed.projection.natural
+}
+
+public machine embedding(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    call: |exprs|::TableCallExpression,
+    slot: u64,
+    start: u64,
+    end: u64,
+    contract_embed: u32,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = call.arguments.start.arena_index as u64;
+    let ok: bool = match {
+        call.receiver.arena_index != 0 || call.arguments.count != 1 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+            false,
+        first == 0 || first > tables.expressions.expression_handles.length || first >(tables.expressions.handle_count as u64) -> false,
+        contract_embed != 0 -> integer_carrier(tables.expressions.expression_handles[first - 1], typed),
+        _ -> subject_field(tables, resolved, tables.expressions.expression_handles[first - 1], typed)
+    };
+    transition {
+        !ok || slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> {
+            |side|::record_refusal(typed, |side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0);
+            0
+        },
+        _ -> {
+            typed.call_targets[slot] = resolved.expr_syms[slot];
+            let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+            match result == 0 {
+                true -> |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
+                false -> {}
+            };
+            result
+        }
+    }
+}
+
+// Clause terms read a carrier scalar inside embed. The expression worklist
+// has already checked its ordinary type, independently of its proof use.
+machine integer_carrier(
+    handle: |spans|::PageHandle,
+    typed: @|side|::TypedSyntaxSideTable
+) -> bool {
+    let id: u64 = handle.arena_index as u64;
+    transition id > 0 && id <= typed.expr_types.length {
+        false -> false,
+        true -> {
+            let ty: u32 = typed.expr_types[id - 1];
+            ty == |side|::TYPE_ADDRESS || |side|::type_kind(@typed.pool, ty) == |side|::TY_KIND_INT
+        }
+    }
+}
+
+// read/clauses/contracts/bytes_and_comparisons.rs selects mathematical
+// comparisons by an embedded term. A bare literal can join that term,
+// but an explicitly typed literal or a runtime value needs its own embed.
+public machine contract_operands(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|side|::TypedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression,
+    left: u32,
+    right: u32
+) -> u32 {
+    transition {
+        expression.policy != |numeric|::ARITH_EXACT || expression.negation -> 0,
+        |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_MATHEMATICAL_INTEGER && (left == right || literals(tables, expression.right)) -> left,
+        |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_MATHEMATICAL_INTEGER && literals(tables, expression.left) -> right,
+        _ -> 0
+    }
+}
+
+public machine integer_arithmetic(
+    op: |exprs|::BinaryOperator
+) -> bool {
+    op in |exprs|::BinaryOperator::Add || op in |exprs|::BinaryOperator::Subtract || op in |exprs|::BinaryOperator::Multiply
+}
+
+// A literal calculation on the other side need not contain an embed.
+// Check its operators as well, before accepting its anonymous result.
+machine literals(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |spans|::PageHandle
+) -> bool {
+    mutable pending: [u32; 512];
+    pending[0] = handle.arena_index;
+    visit(@tables.expressions, @mutable pending[..], 1, tables.expressions.count)
+
+    machine visit(
+        table: @|exprs|::ExpressionTable,
+        pending: @mutable [u32],
+        top: u64,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        transition {
+            top == 0 -> true,
+            top > pending.length || fuel == 0 -> false,
+            _ -> {
+                let id: u64 = pending[top - 1] as u64;
+                transition id > 0 && id <= table.count && id <= table.nodes.length {
+                    false -> false,
+                    true -> {
+                        let node: |exprs|::ExpressionNode = table.nodes[id - 1];
+                        transition node {
+                            |exprs|::ExpressionNode::Integer { value,.. } -> {
+                                transition value.has_landing {
+                                    true -> false,
+                                    false -> visit(table, pending, top - 1, fuel - 1)
+                                }
+                            },
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                transition top < pending.length && expression.policy == |numeric|::ARITH_EXACT && !expression.negation && integer_arithmetic(expression.operator) {
+                                    false -> false,
+                                    true -> {
+                                        pending[top - 1] = expression.right.arena_index;
+                                        pending[top] = expression.left.arena_index;
+                                        visit(table, pending, top + 1, fuel - 1)
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine subject_field(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    handle: |spans|::PageHandle,
+    typed: @|side|::TypedSyntaxSideTable
+) -> bool {
+    let id: u64 = handle.arena_index as u64;
+    transition {
+        id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.member_fields.length || id > typed.expr_types.length ->
+            false,
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
+            let ty: u32 = typed.expr_types[id - 1];
+            let unsigned: bool = ty == |side|::TYPE_U8 || ty == |side|::TYPE_U16 || ty == |side|::TYPE_U32 || ty == |side|::TYPE_U64 || ty == |side|::TYPE_ADDRESS;
+            match node {
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let root: u64 = value.receiver.arena_index as u64;
+                    match unsigned && typed.member_fields[id - 1] != 0 && root > 0 && root <= resolved.expr_syms.length {
+                        false -> false,
+                        true -> parameter(resolved, resolved.expr_syms[root - 1], typed.projection.machine_symbol)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine parameter(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    owner: u32
+) -> bool {
+    transition symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+        false -> false,
+        true -> {
+            let slot: u64 = (symbol - 1) as u64;
+            resolved.symbol_kind[slot] == |symbols|::KIND_PARAMETER && resolved.symbol_parent[slot] == owner
+        }
+    }
+}
+
+public machine sum(
+    typed: @|side|::TypedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression,
+    left: u32,
+    right: u32
+) -> bool {
+    typed.projection.machine_symbol != 0 && expression.operator in |exprs|::BinaryOperator::Add && expression.policy == |numeric|::ARITH_EXACT
+        && left == right && |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_MATHEMATICAL_INTEGER
+}

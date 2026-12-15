@@ -101,7 +101,7 @@ public machine read_u32_le(
     buf: CodeBuf,
     offset: u64
 ) -> u32 {
-    match offset > MAX_BUF - 4u64 {
+    match buf.len > MAX_BUF || offset > MAX_BUF - 4u64 || offset + 4u64 > buf.len {
         true -> 0u32,
         false -> {
             let b0: u32 = buf.bytes[offset] as u32;
@@ -457,24 +457,8 @@ public machine plan_split_switch_frame(
             let word_copies: u64 = outgoing_copy_bytes >> 3u64;
             let byte_copies: u64 = outgoing_copy_bytes & 7u64;
             match arch {
-                2u64 -> {
-                    let raw: u64 = outgoing_copy_bytes + 16u64;
-                    let frame: u64 = ((raw + 15u64) / 16u64) * 16u64;
-                    SplitSwitchPlan {
-                        ok: true,
-                        frame_bytes: frame,
-                        saved_sp_offset: frame - 16u64,
-                        saved_lr_offset: frame - 8u64,
-                        word_copies: word_copies,
-                        byte_copies: byte_copies
-                    }
-                },
-                _ -> {
-                    let shadow: u64 = match arch {
-                        1u64 -> 32u64,
-                        _ -> 0u64
-                    };
-                    let raw: u64 = shadow + outgoing_copy_bytes + 8u64;
+                0u64 -> {
+                    let raw: u64 = outgoing_copy_bytes + 8u64;
                     let frame: u64 = ((raw + 15u64) / 16u64) * 16u64;
                     match frame < 8u64 {
                         true -> invalid,
@@ -488,7 +472,36 @@ public machine plan_split_switch_frame(
                                 byte_copies: byte_copies
                             }
                     }
-                }
+                },
+                1u64 -> {
+                    let raw: u64 = 32u64 + outgoing_copy_bytes + 8u64;
+                    let frame: u64 = ((raw + 15u64) / 16u64) * 16u64;
+                    match frame < 8u64 {
+                        true -> invalid,
+                        false ->
+                            SplitSwitchPlan {
+                                ok: true,
+                                frame_bytes: frame,
+                                saved_sp_offset: frame - 8u64,
+                                saved_lr_offset: 0u64,
+                                word_copies: word_copies,
+                                byte_copies: byte_copies
+                            }
+                    }
+                },
+                2u64 -> {
+                    let raw: u64 = outgoing_copy_bytes + 16u64;
+                    let frame: u64 = ((raw + 15u64) / 16u64) * 16u64;
+                    SplitSwitchPlan {
+                        ok: true,
+                        frame_bytes: frame,
+                        saved_sp_offset: frame - 16u64,
+                        saved_lr_offset: frame - 8u64,
+                        word_copies: word_copies,
+                        byte_copies: byte_copies
+                    }
+                },
+                _ -> invalid
             }
         }
     }

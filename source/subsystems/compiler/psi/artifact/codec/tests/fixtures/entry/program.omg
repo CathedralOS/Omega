@@ -1,0 +1,206 @@
+// Test-only schema and calling policy shared by codec and saved-application tests.
+use {psi_publication_records}/published_entry.omg as publication;
+use entry_signatures.omg as keys;
+use canonical_publish.omg as canon;
+use program_interfaces.omg as interfaces;
+use calling_policy_requests.omg as policies;
+use {compiler_foundation}/semantic-records/identity.omg as abi_identity;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
+
+public machine add_contracts(
+    input: @mutable |canon|::CanonicalPublishInput,
+    linux_digest: [u8; 32],
+    windows_digest: [u8; 32]
+) {
+    add_schema(input);
+    _ = |canon|::append_program_entry(input, "linux_x86_64", 0, linux_digest);
+    _ = |canon|::append_program_entry(input, "windows_x86_64", 0, windows_digest);
+}
+
+public machine add_schema(
+    input: @mutable |canon|::CanonicalPublishInput
+) {
+    // SharedSurface with local identities App and Entry, one receiver,
+    // no type arguments, lifetime arguments, requirements or methods.
+    let surface: [u8; 54] = "\x02\0\0\0\x02\0\0\0\x03\0\0\0App\x05\0\0\0Entry\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    input.interfaces.schema_count = 1;
+    let declaration: |ssw|::ByteSpan = text(input, "Entry");
+    let application: |ssw|::ByteSpan = text(input, "App");
+    let data_span: |ssw|::ByteSpan = text(input, @surface[..]);
+    input.interfaces.schemas[0] = |interfaces|::ServiceSchema {
+        declaration: declaration,
+        application: application,
+        surface: data_span,
+        custody: |publication|::custody_package(input.machines[0].package_key),
+        ..
+    };
+}
+
+public machine add_calling(
+    input: @mutable |canon|::CanonicalPublishInput
+) {
+    let application: |ssw|::ByteSpan = input.interfaces.schemas[0].application;
+    let requirement: |ssw|::ByteSpan = text(input, "Entry::call");
+    let operand: |ssw|::ByteSpan = text(input, "T");
+    input.interfaces.calling.operand_count = 1;
+    input.interfaces.calling.operands[0] = |abi_identity|::CallingStaticOperandView {
+        ordinal: 0u32,
+        kind: 0u8,
+        id_start: operand.start,
+        id_len: operand.len
+    };
+    let signature: u64 = match application.start <= input.name_pool.length && application.len <= input.name_pool.length - application.start {
+        true ->
+            |abi_identity|::calling_signature_id_for_application(
+                "Entry::call",
+                @input.name_pool[application.start..application.start + application.len],
+                @input.interfaces.calling.operands[0..1],
+                @input.name_pool[..]
+            ),
+        false -> 0
+    };
+    input.interfaces.calling.abi_count = 1;
+    input.interfaces.calling.abis[0] = |policies|::Abi {
+        id: signature,
+        requirement: requirement,
+        application: application,
+        operands: |policies|::Range { first: 0, count: 1 },
+        ..
+    };
+    input.interfaces.calling.signature_count = 1;
+    input.interfaces.calling.signatures[0] = signature;
+    bind_policy(input, 0, |policies|::Range { first: 0, count: 1 });
+}
+
+// The two saved targets share ProgramStorageEntry. Retain both sets of
+// signature references and publish the shared ABI once. Only this fixture
+// Only the shared storage record and policy body still come from this fixture.
+public machine add_installed_calling(
+    input: @mutable |canon|::CanonicalPublishInput
+) -> bool {
+    let left: |keys|::Pair = input.interfaces.schemas[0].entry_signatures;
+    let right: |keys|::Pair = input.interfaces.schemas[1].entry_signatures;
+    transition {
+        input.interfaces.schema_count != 2 || input.interfaces.calling.abi_count != 0 -> false,
+        left.first.id == 0 || left.first.id != right.first.id || left.second.id == right.second.id -> false,
+        !same(@input.name_pool[..], left.first.requirement, right.first.requirement) || !same(@input.name_pool[..], left.first.application, right.first.application) ->
+            false,
+        _ -> {
+            input.interfaces.calling.abi_count = 1;
+            input.interfaces.calling.abis[0] = abi(left.first);
+            let ordered: bool = left.second.id < right.second.id;
+            let earlier: |keys|::Signature = match ordered {
+                true -> left.second,
+                false -> right.second
+            };
+            let later: |keys|::Signature = match ordered {
+                true -> right.second,
+                false -> left.second
+            };
+            transition !|canon|::append_physical_abi(input, earlier) || !|canon|::append_physical_abi(input, later) {
+                true -> false,
+                false -> {
+                    input.interfaces.calling.signature_count = 4;
+                    input.interfaces.calling.signatures[0] = left.first.id;
+                    input.interfaces.calling.signatures[1] = left.second.id;
+                    input.interfaces.calling.signatures[2] = right.first.id;
+                    input.interfaces.calling.signatures[3] = right.second.id;
+                    bind_policy(input, 0, |policies|::Range { first: 0, count: 2 });
+                    bind_policy(input, 1, |policies|::Range { first: 2, count: 2 });
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine same(
+    pool: @[u8],
+    left: |ssw|::ByteSpan,
+    right: |ssw|::ByteSpan
+) -> bool {
+    left.len != 0 && left.len == right.len && |ssw|::spans_equal_loop(pool, left.start, right.start, left.len)
+}
+
+machine abi(
+    key: |keys|::Signature
+) -> |policies|::Abi {
+    |policies|::Abi {
+        id: key.id,
+        requirement: key.requirement,
+        application: key.application,
+        ..
+    }
+}
+
+machine bind_policy(
+    input: @mutable |canon|::CanonicalPublishInput,
+    index: u64,
+    signatures: |policies|::Range
+)
+    requires index <= 1
+{
+    let declaration: |ssw|::ByteSpan = input.interfaces.schemas[index].declaration;
+    let application: |ssw|::ByteSpan = input.interfaces.schemas[index].application;
+    input.interfaces.calling.request_count = index + 1;
+    input.interfaces.calling.requests[index] = |policies|::Request {
+        declaration: declaration,
+        custody: input.interfaces.schemas[index].custody,
+        display_name: declaration,
+        instances: |policies|::Range { first: index, count: 1 },
+        ..
+    };
+    input.interfaces.calling.instance_count = index + 1;
+    input.interfaces.calling.instances[index] = |policies|::Instance {
+        application: application,
+        declaration: 1u32,
+        machine_id: 1,
+        signatures: signatures,
+        ..
+    };
+}
+public machine text(
+    input: @mutable |canon|::CanonicalPublishInput,
+    value: @[u8]
+) -> |ssw|::ByteSpan {
+    let start: u64 = |canon|::push_name_bytes(input, value);
+    |ssw|::ByteSpan { start: start, len: value.length }
+}
+public machine sample_digest(
+    fill: u8
+) -> [u8; 32] {
+    [
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill
+    ]
+}

@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Omega compiler and interpreter imports cross the enforced package boundaries
+- Category: Knowledge crossing a boundary.
+- Where: [Build](source/subsystems/compiler/build/build.omg#L9) and [interpreter](source/subsystems/interpreter/engine.omg#L35)
+- Saw: With the Omega sources and boundary rules at `8a8247a6444`, `mbx xtask check-boundary` flags 204 imports and dependency registrations across 65 files, including Build importing source custody and the interpreter importing compiler work records.
+- Cost: The repository check cannot distinguish a new violation by exit status until the existing package edges conform to the rules.
+- Reported: 2026-12-15, Codex, while qualifying optimizer proof lineage.
+
 ### Reviewing the bundled system package blocks unrelated console samples
 - Category: Verifying costs more than writing.
 - Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)

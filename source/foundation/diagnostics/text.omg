@@ -198,10 +198,17 @@ public machine write_display_diagnostic_path(
                     match end >= 8u64 && start <= end - 8u64 && pool[start + 4u64] == 85u8 && pool[start + 5u64] == 78u8 && pool[start + 6u64] == 67u8
                             && pool[start + 7u64] == 92u8 {
                         true -> {
-                            let after_lead: FormatOut = write_two_bytes(92u8, 92u8, output, write_offset);
-                            match after_lead.ok {
-                                true -> write_raw(pool, start + 8u64, end, output, after_lead.next_pos),
-                                _ -> after_lead
+                            let unc_tail_len: u64 = end - (start + 8u64);
+                            let needed: u64 = unc_tail_len + 2u64;
+                            match write_offset <= output.length && needed <= output.length - write_offset {
+                                true -> {
+                                    let after_lead: FormatOut = write_two_bytes(92u8, 92u8, output, write_offset);
+                                    match after_lead.ok {
+                                        true -> write_raw(pool, start + 8u64, end, output, after_lead.next_pos),
+                                        _ -> FormatOut { ok: false, next_pos: write_offset }
+                                    }
+                                },
+                                _ -> FormatOut { ok: false, next_pos: write_offset }
                             }
                         },
                         _ -> write_raw(pool, start + 4u64, end, output, write_offset)
@@ -226,10 +233,11 @@ machine write_severity_prefix(
             let label: [u8; 9] = "warning: ";
             write_slice(@label[..], output, write_offset)
         },
-        _ -> {
+        2u8 -> {
             let label: [u8; 6] = "note: ";
             write_slice(@label[..], output, write_offset)
-        }
+        },
+        _ -> FormatOut { ok: false, next_pos: write_offset }
     }
 }
 
@@ -296,7 +304,11 @@ public machine write_location(
                         }
                     }
                 },
-            _ -> FormatOut { ok: true, next_pos: write_offset }
+            _ ->
+                match diagnostic.stage <= |diag|::STAGE_CHECKING {
+                    true -> FormatOut { ok: true, next_pos: write_offset },
+                    _ -> FormatOut { ok: false, next_pos: write_offset }
+                }
         }
     }
 
@@ -373,19 +385,24 @@ public machine write_location(
         output: @mutable [u8],
         write_offset: u64
     ) -> FormatOut {
-        let range_prefix: [u8; 18] = "\n    source bytes ";
-        let after_prefix: FormatOut = write_slice(@range_prefix[..], output, write_offset);
-        let after_start: FormatOut = match after_prefix.ok {
-            true -> write_u64_dec(span.start, output, after_prefix.next_pos),
-            _ -> after_prefix
-        };
-        let after_dots: FormatOut = match after_start.ok {
-            true -> write_two_bytes(46u8, 46u8, output, after_start.next_pos),
-            _ -> after_start
-        };
-        match after_dots.ok {
-            true -> write_u64_dec(span.end, output, after_dots.next_pos),
-            _ -> after_dots
+        match span.start <= span.end {
+            false -> FormatOut { ok: false, next_pos: write_offset },
+            true -> {
+                let range_prefix: [u8; 18] = "\n    source bytes ";
+                let after_prefix: FormatOut = write_slice(@range_prefix[..], output, write_offset);
+                let after_start: FormatOut = match after_prefix.ok {
+                    true -> write_u64_dec(span.start, output, after_prefix.next_pos),
+                    _ -> after_prefix
+                };
+                let after_dots: FormatOut = match after_start.ok {
+                    true -> write_two_bytes(46u8, 46u8, output, after_start.next_pos),
+                    _ -> after_start
+                };
+                match after_dots.ok {
+                    true -> write_u64_dec(span.end, output, after_dots.next_pos),
+                    _ -> after_dots
+                }
+            }
         }
     }
 
@@ -394,28 +411,33 @@ public machine write_location(
         output: @mutable [u8],
         write_offset: u64
     ) -> FormatOut {
-        let unit_prefix: [u8; 17] = "\n    source-unit ";
-        let bytes_infix: [u8; 8] = ", bytes ";
-        let after_prefix: FormatOut = write_slice(@unit_prefix[..], output, write_offset);
-        let after_unit: FormatOut = match after_prefix.ok {
-            true -> write_u64_dec(source_span.source_id.index, output, after_prefix.next_pos),
-            _ -> after_prefix
-        };
-        let after_bytes_infix: FormatOut = match after_unit.ok {
-            true -> write_slice(@bytes_infix[..], output, after_unit.next_pos),
-            _ -> after_unit
-        };
-        let after_start: FormatOut = match after_bytes_infix.ok {
-            true -> write_u64_dec(source_span.span.start, output, after_bytes_infix.next_pos),
-            _ -> after_bytes_infix
-        };
-        let after_dots: FormatOut = match after_start.ok {
-            true -> write_two_bytes(46u8, 46u8, output, after_start.next_pos),
-            _ -> after_start
-        };
-        match after_dots.ok {
-            true -> write_u64_dec(source_span.span.end, output, after_dots.next_pos),
-            _ -> after_dots
+        match source_span.span.start <= source_span.span.end {
+            false -> FormatOut { ok: false, next_pos: write_offset },
+            true -> {
+                let unit_prefix: [u8; 17] = "\n    source-unit ";
+                let bytes_infix: [u8; 8] = ", bytes ";
+                let after_prefix: FormatOut = write_slice(@unit_prefix[..], output, write_offset);
+                let after_unit: FormatOut = match after_prefix.ok {
+                    true -> write_u64_dec(source_span.source_id.index, output, after_prefix.next_pos),
+                    _ -> after_prefix
+                };
+                let after_bytes_infix: FormatOut = match after_unit.ok {
+                    true -> write_slice(@bytes_infix[..], output, after_unit.next_pos),
+                    _ -> after_unit
+                };
+                let after_start: FormatOut = match after_bytes_infix.ok {
+                    true -> write_u64_dec(source_span.span.start, output, after_bytes_infix.next_pos),
+                    _ -> after_bytes_infix
+                };
+                let after_dots: FormatOut = match after_start.ok {
+                    true -> write_two_bytes(46u8, 46u8, output, after_start.next_pos),
+                    _ -> after_start
+                };
+                match after_dots.ok {
+                    true -> write_u64_dec(source_span.span.end, output, after_dots.next_pos),
+                    _ -> after_dots
+                }
+            }
         }
     }
 }

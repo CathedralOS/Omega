@@ -1,0 +1,665 @@
+// Source types and symbol spellings needed by the existing canonical writer.
+// Resolve nominal children before their enclosing storage declarations.
+use {psi_artifact_codec}/canonical_publish.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
+use {psi_declaration_encoding}/tags.omg as declaration;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use stored_views.omg as views;
+
+public machine scalar_type_for_type_id(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    type_id: u32
+) -> |scalar_body|::ScalarType {
+    match {
+        type_id == |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_type(),
+        type_id == |typed_table|::TYPE_UNIT || type_id == |typed_table|::TYPE_NONE -> |scalar_body|::unit_result_type(),
+        type_id == |typed_table|::TYPE_U8 -> |scalar_body|::unsigned_type(8u16),
+        type_id == |typed_table|::TYPE_U16 -> |scalar_body|::unsigned_type(16u16),
+        type_id == |typed_table|::TYPE_U32 -> |scalar_body|::unsigned_type(32u16),
+        type_id == |typed_table|::TYPE_U64 || type_id == |typed_table|::TYPE_USIZE || type_id == |typed_table|::TYPE_UNTYPED_INT ->
+            |scalar_body|::unsigned_type(64u16),
+        type_id == |typed_table|::TYPE_I8 -> |scalar_body|::signed_type(8u16),
+        type_id == |typed_table|::TYPE_I16 -> |scalar_body|::signed_type(16u16),
+        type_id == |typed_table|::TYPE_I32 -> |scalar_body|::signed_type(32u16),
+        type_id == |typed_table|::TYPE_I64 || type_id == |typed_table|::TYPE_ISIZE -> |scalar_body|::signed_type(64u16),
+        _ -> {
+            let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
+            match {
+                kind == |typed_table|::TY_KIND_UNIT -> |scalar_body|::unit_result_type(),
+                kind == |typed_table|::TY_KIND_BOOL -> |scalar_body|::boolean_type(),
+                kind == |typed_table|::TY_KIND_UNTYPED_INT -> |scalar_body|::unsigned_type(64u16),
+                kind == |typed_table|::TY_KIND_INT -> {
+                    let is_signed: bool = |typed_table|::type_data_a(@typed.pool, type_id) != 0u32;
+                    let raw_width: u32 = |typed_table|::type_data_b(@typed.pool, type_id);
+                    let width_bits: u16 = match raw_width == 0u32 {
+                        true -> 64u16,
+                        false ->
+                            match raw_width <= 64u32 || (raw_width == 128u32 && |typed_table|::type_data_a(@typed.pool, type_id) <= 1u32) {
+                                true -> raw_width as u16,
+                                false -> 0u16
+                            }
+                    };
+                    match width_bits == 0u16 {
+                        true -> |scalar_body|::unknown_type(),
+                        false ->
+                            match is_signed {
+                                true -> |scalar_body|::signed_type(width_bits),
+                                false -> |scalar_body|::unsigned_type(width_bits)
+                            }
+                    }
+                },
+                _ -> |scalar_body|::unknown_type()
+            }
+        }
+    }
+}
+
+// A pointer-sized carrier can have the same value width as a fixed
+// integer but must retain its own identity in storage.
+public machine fixed_storage_scalar(
+    element: u32
+) -> u32 {
+    transition {
+        element == |typed_table|::TYPE_BOOL || element == |typed_table|::TYPE_U8 || element == |typed_table|::TYPE_U16 || element == |typed_table|::TYPE_U32 || element == |typed_table|::TYPE_U64 || element == |typed_table|::TYPE_I8 || element == |typed_table|::TYPE_I16 || element == |typed_table|::TYPE_I32 || element == |typed_table|::TYPE_I64 ->
+            element,
+        _ -> |typed_table|::TYPE_NONE
+    }
+}
+
+public data Name [copy] {
+    start: u64;
+    len: u64;
+    full: bool;
+}
+
+// Nested helpers in different lexical scopes may have the same spelling.
+// Follow resolved parents, then write the path from the outer machine in.
+// The publication's machine budget bounds both depth and malformed cycles.
+public machine push_machine_name(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    mutable path: [u32; |canonical_publish|::CANONICAL_MAX_MACHINES];
+    collect(resolved, symbol, @mutable path[..], 0, input)
+
+    machine collect(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        path: @mutable [u32],
+        depth: u64,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> Name
+        requires depth <= path.length
+        terminates by path.length - depth
+    {
+        let slot: u64 = (symbol as u64) -| 1;
+        transition {
+            symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || depth == path.length ->
+                Name { .. },
+            resolved.symbol_kind[slot] == |resolved_table|::KIND_STATE -> {
+                path[depth] = symbol;
+                collect(resolved, resolved.symbol_parent[slot], path, depth + 1, input)
+            },
+            depth > 0 && resolved.symbol_kind[slot] != |resolved_table|::KIND_MACHINE -> Name { .. },
+            _ -> {
+                let outer: Name = push_name(resolved, symbol, "root::", input);
+                transition outer.len == 0 {
+                    true -> outer,
+                    false -> append(resolved, @path[..depth], outer.start, input)
+                }
+            }
+        }
+    }
+
+    machine append(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        path: @[u32],
+        start: u64,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> Name
+        terminates by path.length
+    {
+        transition path.length == 0 {
+            true -> Name { start: start, len: input.name_len -| start, .. },
+            false -> {
+                let last: u64 = path.length - 1;
+                let child: Name = push_name(resolved, path[last], "::", input);
+                transition child.len == 0 {
+                    true -> child,
+                    false -> append(resolved, @path[..last], start, input)
+                }
+            }
+        }
+    }
+}
+
+public machine push_name(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    prefix: @[u8],
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id > resolved.symbol_name.length || symbol > resolved.symbol_count -> Name { .. },
+        _ -> {
+            let name: u64 = resolved.symbol_name[id - 1] as u64;
+            let index: u64 = name -| 1;
+            transition name != 0 && index < |resolved_table|::MAX_NAMES {
+                false -> Name { .. },
+                true -> {
+                    let first: u64 = resolved.names.starts[index] as u64;
+                    let count: u64 = resolved.names.lengths[index] as u64;
+                    let end: u64 = first + count;
+                    transition first < end && end <= resolved.names.bytes.length {
+                        false -> Name { .. },
+                        true -> {
+                            let start: u64 = |canonical_publish|::push_name_bytes(input, prefix);
+                            let tail: u64 = |canonical_publish|::push_name_bytes(input, @resolved.names.bytes[first..end]);
+                            transition start >= |canonical_publish|::CANONICAL_MAX_NAMES || tail >= |canonical_publish|::CANONICAL_MAX_NAMES {
+                                true -> Name { full: true, .. },
+                                false -> Name { start: start, len: input.name_len -| start, .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data Declaration [copy] {
+    case Ready(id: u64);
+    case Unsupported;
+    case Full;
+}
+
+public data TypeMap {
+    ids: [u64; |typed_table|::MAX_TYPES];
+}
+
+data Frame [copy] {
+    ty: u32;
+    next: u64;
+}
+
+// Arrays of nominal values depend on the element's complete declaration.
+// The same dependency walk handles a parameter and a nested field.
+machine needs_layout(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    let element: u32 = match |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY {
+        true -> |typed_table|::type_data_a(@typed.pool, ty),
+        false -> ty
+    };
+    |views|::is_record(resolved, typed, element)
+}
+
+// Scalar values are inline. Borrows need a storage declaration even for a
+// scalar. Arrays and records use the same declarations for both access modes.
+public machine declare(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    ty: u32,
+    reference: bool,
+    map: @mutable TypeMap,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Declaration {
+    transition {
+        !needs_layout(resolved, typed, ty) -> leaf(typed, ty, reference, input),
+        _ -> {
+            mutable pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
+            pending[0] = Frame { ty: ty, next: 0 };
+            // One completion and at most one descent per type, plus its fields.
+            let budget: u64 = (input.structural_types.length *| 2) +| input.structural_fields.length;
+            visit(resolved, typed, program, map, input, @mutable pending[..], 1, budget)
+        }
+    }
+}
+
+machine leaf(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    ty: u32,
+    reference: bool,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Declaration {
+    let array: bool = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
+    let element: u32 = match array {
+        true -> fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, ty)),
+        false -> fixed_storage_scalar(ty)
+    };
+    let length: u64 = match |typed_table|::array_length(@typed.pool, ty) {
+        |typed_table|::FixedArrayLength::Literal { value } -> value,
+        _ -> 0
+    };
+    transition {
+        element == |typed_table|::TYPE_NONE || (!array && !reference) || (array && length == 0) -> Declaration::Unsupported,
+        _ -> {
+            let id: u64 = |canonical_publish|::scalar_storage_type(input, scalar_type_for_type_id(typed, element), array, length);
+            match id == 0 {
+                true -> Declaration::Full,
+                false -> Declaration::Ready { id: id }
+            }
+        }
+    }
+}
+
+// Cases are contiguous, as are all their payloads. The child walk
+// is identical for a record and a sum. The writer checks each partition.
+data Layout [copy] {
+    valid: bool;
+    start: u64;
+    end: u64;
+    case_start: u64;
+    case_end: u64;
+}
+
+machine layout(
+    program: @|lowered_ir|::LoweredProgram,
+    owner: u32
+) -> Layout {
+    transition |lowered_ir|::record_for(program, owner) {
+        |lowered_ir|::SourceRecord::Absent -> Layout { .. },
+        |lowered_ir|::SourceRecord::Fields { first, count } -> Layout {
+                valid: true,
+                start: first as u64,
+                end: (first as u64) + (count as u64),
+                ..
+            },
+        |lowered_ir|::SourceRecord::Cases { first, count } -> {
+            let start: u64 = first as u64;
+            let end: u64 = start + (count as u64);
+            let final_index: u64 = end -| 1;
+            transition {
+                start >= program.cases.length || final_index >= program.cases.length -> Layout { .. },
+                start >= end || end > program.case_count -> Layout { .. },
+                _ -> {
+                    let last: |lowered_ir|::SourceCase = program.cases[final_index];
+                    Layout {
+                        valid: true,
+                        start: program.cases[start].first as u64,
+                        end: (last.first as u64) + (last.count as u64),
+                        case_start: start,
+                        case_end: end
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors lower/places/declaration.rs. A parent can only refer to complete
+// child rows. A recursive by-value shape cannot finish within the type page.
+machine visit(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    map: @mutable TypeMap,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    pending: @mutable [Frame],
+    depth: u64,
+    fuel: u64
+) -> Declaration
+    terminates by fuel
+{
+    transition {
+        depth == 0 || depth > pending.length || fuel == 0 -> Declaration::Full,
+        _ -> {
+            let frame: Frame = pending[depth - 1];
+            let ty: u64 = frame.ty as u64;
+            let array: bool = |typed_table|::type_kind(@typed.pool, frame.ty) == |typed_table|::TY_KIND_ARRAY;
+            let owner: u32 = |typed_table|::type_data_a(@typed.pool, frame.ty);
+            let index: u64 = (owner as u64) -| 1;
+            let row: Layout = match array {
+                true -> Layout { .. },
+                false -> layout(program, owner)
+            };
+            let i: u64 = row.start +| frame.next;
+            transition {
+                ty == 0 || ty > map.ids.length -> Declaration::Unsupported,
+                map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },
+                array -> {
+                    // For an array, the first type operand names an element type, not a symbol.
+                    let length: u64 = match |typed_table|::array_length(@typed.pool, frame.ty) {
+                        |typed_table|::FixedArrayLength::Literal { value } -> value,
+                        _ -> 0
+                    };
+                    transition {
+                        length == 0 || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
+                        map.ids[index] == 0 -> {
+                            transition depth < pending.length {
+                                false -> Declaration::Full,
+                                true -> {
+                                    pending[depth] = Frame { ty: owner, next: 0 };
+                                    visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                }
+                            }
+                        },
+                        _ -> {
+                            let id: u64 = |canonical_publish|::nominal_array_type(input, map.ids[index], length);
+                            transition id == 0 {
+                                true -> Declaration::Full,
+                                false -> {
+                                    map.ids[ty - 1] = id;
+                                    transition depth == 1 {
+                                        true -> Declaration::Ready { id: id },
+                                        false -> visit(resolved, typed, program, map, input, pending, depth - 1, fuel - 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                owner == 0 || owner > resolved.symbol_count || index >= |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
+                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
+                    Declaration::Unsupported,
+                !row.valid || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
+                    Declaration::Unsupported,
+                i < row.end && i < program.fields.length -> {
+                    let child: u32 = program.fields[i].type_id;
+                    let key: u64 = (child as u64) -| 1;
+                    transition {
+                        child == 0 || key >= map.ids.length -> Declaration::Unsupported,
+                        map.ids[key] != 0 || fixed_storage_scalar(child) != |typed_table|::TYPE_NONE -> {
+                            pending[depth - 1].next = frame.next +| 1;
+                            visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                        },
+                        needs_layout(resolved, typed, child) -> {
+                            transition depth < pending.length {
+                                false -> Declaration::Full,
+                                true -> {
+                                    pending[depth] = Frame { ty: child, next: 0 };
+                                    visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                }
+                            }
+                        },
+                        _ -> {
+                            let result: Declaration = match |typed_table|::type_kind(@typed.pool, child) == |typed_table|::TY_KIND_REFERENCE {
+                                false -> leaf(typed, child, false, input),
+                                true -> {
+                                    let view: u64 = |views|::declare(@typed.pool, child, @mutable map.ids[..], input);
+                                    match view == 0 {
+                                        true -> Declaration::Unsupported,
+                                        false -> Declaration::Ready { id: view }
+                                    }
+                                }
+                            };
+                            transition result {
+                                Declaration::Ready { id } -> {
+                                    map.ids[key] = id;
+                                    pending[depth - 1].next = frame.next +| 1;
+                                    visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
+                                },
+                                _ -> result
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let result: Declaration = aggregate(
+                        resolved,
+                        typed,
+                        owner,
+                        row.start,
+                        @program.fields[row.start..row.end],
+                        @program.cases[row.case_start..row.case_end],
+                        map,
+                        input
+                    );
+                    transition result {
+                        Declaration::Ready { id } -> {
+                            map.ids[ty - 1] = id;
+                            transition depth == 1 {
+                                true -> result,
+                                false -> visit(resolved, typed, program, map, input, pending, depth - 1, fuel - 1)
+                            }
+                        },
+                        _ -> result
+                    }
+                }
+            }
+        }
+    }
+}
+
+// records.rs compares the declaration's regions with those used by its
+// fields across all alternatives. Here a single resolved binder is supported.
+// A nested application needs region evidence before it can prove erasure.
+data StoredLifetime {
+    owner: u32;
+    witnessed: bool;
+    nested_application: bool;
+}
+
+machine aggregate(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    owner: u32,
+    base: u64,
+    fields: @[|lowered_ir|::SourceField],
+    cases: @[|lowered_ir|::SourceCase],
+    map: @TypeMap,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Declaration {
+    let slot: u64 = input.structural_type_count;
+    let first: u64 = input.structural_field_count;
+    let index: u64 = (owner as u64) -| 1;
+    transition {
+        slot >= input.structural_types.length || first > input.structural_fields.length || fields.length > input.structural_fields.length - first ->
+            Declaration::Full,
+        owner == 0 || index >= resolved.multiplicity.length -> Declaration::Unsupported,
+        _ -> {
+            let multiplicity: u8 = match resolved.multiplicity[index] {
+                |semantics|::MULTIPLICITY_UNRESTRICTED -> |declaration|::MULTIPLICITY_UNRESTRICTED,
+                |semantics|::MULTIPLICITY_AFFINE -> |declaration|::MULTIPLICITY_AFFINE,
+                |semantics|::MULTIPLICITY_LINEAR -> |declaration|::MULTIPLICITY_LINEAR,
+                _ -> 0
+            };
+            let linear: bool = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
+            let name: Name = push_name(resolved, owner, "root::", input);
+            mutable spec: |canonical_publish|::PublishedStructuralTypeSpec = |canonical_publish|::PublishedStructuralTypeSpec {
+                id: slot + 1,
+                name_start: name.start,
+                name_len: name.len,
+                shape_tag: |type_wire|::TAG_RECORD_PACKED,
+                multiplicity: multiplicity,
+                owns_linear_claim: linear,
+                no_code_affine_cleanup: !linear,
+                descriptor_cleanup: !linear,
+                first_field: first,
+                field_count: fields.length,
+                ..
+            };
+            transition {
+                name.full -> Declaration::Full,
+                name.len == 0 || multiplicity == 0 -> Declaration::Unsupported,
+                _ -> {
+                    mutable lifetime: StoredLifetime = StoredLifetime {
+                        owner: match resolved.data_lifetime_count[index] == 1 {
+                            true -> owner,
+                            false -> 0
+                        },
+                        witnessed: false,
+                        nested_application: false
+                    };
+                    let result: Declaration = match cases.length == 0 {
+                        true -> members(resolved, typed, owner, fields, map, input, @mutable spec, @mutable lifetime, 0),
+                        false -> {
+                            spec.shape_tag = |type_wire|::TAG_SUM;
+                            spec.first_field = 0;
+                            spec.field_count = 0;
+                            spec.first_case = input.structural_case_count;
+                            spec.case_count = cases.length;
+                            variants(resolved, typed, owner, base, fields, cases, map, input, @mutable spec, @mutable lifetime, 0, 0)
+                        }
+                    };
+                    transition {
+                        !(result in Declaration::Ready) -> result,
+                        resolved.data_lifetime_count[index] > 1 -> Declaration::Unsupported,
+                        lifetime.owner != 0 && !lifetime.witnessed && lifetime.nested_application -> Declaration::Unsupported,
+                        _ -> {
+                            spec.has_erased_lifetimes = lifetime.owner != 0 && !lifetime.witnessed;
+                            input.structural_types[slot] = spec;
+                            input.structural_type_count = slot + 1;
+                            result
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine variants(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    owner: u32,
+    base: u64,
+    fields: @[|lowered_ir|::SourceField],
+    cases: @[|lowered_ir|::SourceCase],
+    map: @TypeMap,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @mutable |canonical_publish|::PublishedStructuralTypeSpec,
+    lifetime: @mutable StoredLifetime,
+    offset: u64,
+    consumed: u64
+) -> Declaration
+    requires offset <= cases.length && consumed <= fields.length
+    terminates by cases.length - offset
+{
+    let at: u64 = input.structural_case_count;
+    transition {
+        offset == cases.length && consumed == fields.length -> Declaration::Ready { id: spec.id },
+        offset == cases.length -> Declaration::Unsupported,
+        at >= input.structural_cases.length -> Declaration::Full,
+        _ -> {
+            let row: |lowered_ir|::SourceCase = cases[offset];
+            let id: u64 = row.symbol as u64;
+            let end: u64 = consumed +| (row.count as u64);
+            transition {
+                row.explicit_identity || row.has_retired || id == 0 || id >(resolved.symbol_count as u64) || id > |resolved_table|::MAX_SYMBOLS ->
+                    Declaration::Unsupported,
+                resolved.symbol_parent[id - 1] != owner || resolved.symbol_kind[id - 1] != |resolved_table|::KIND_VARIANT || typed.variant_owner[id - 1] != owner || typed.variant_arity[id - 1] != row.count ->
+                    Declaration::Unsupported,
+                (row.first as u64) != base +| consumed || end < consumed || end > fields.length -> Declaration::Unsupported,
+                _ -> {
+                    let name: Name = push_name(resolved, row.symbol, "", input);
+                    let first: u64 = input.structural_field_count;
+                    transition {
+                        name.full -> Declaration::Full,
+                        name.len == 0 -> Declaration::Unsupported,
+                        _ -> {
+                            let result: Declaration = members(resolved, typed, row.symbol, @fields[consumed..end], map, input, spec, lifetime, 0);
+                            transition result in Declaration::Ready {
+                                false -> result,
+                                true -> {
+                                    input.structural_cases[at] = |canonical_publish|::PublishedStructuralCase {
+                                        id: at + 1,
+                                        name_start: name.start,
+                                        name_len: name.len,
+                                        first_field: first,
+                                        field_count: row.count as u64
+                                    };
+                                    input.structural_case_count = at + 1;
+                                    variants(resolved, typed, owner, base, fields, cases, map, input, spec, lifetime, offset + 1, end)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine members(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    owner: u32,
+    fields: @[|lowered_ir|::SourceField],
+    map: @TypeMap,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @mutable |canonical_publish|::PublishedStructuralTypeSpec,
+    lifetime: @mutable StoredLifetime,
+    offset: u64
+) -> Declaration
+    requires offset <= fields.length
+    terminates by fields.length - offset
+{
+    let at: u64 = input.structural_field_count;
+    transition {
+        offset == fields.length -> Declaration::Ready { id: spec.id },
+        at >= input.structural_fields.length -> Declaration::Full,
+        _ -> {
+            let field: |lowered_ir|::SourceField = fields[offset];
+            let symbol: u64 = field.symbol as u64;
+            let ty: u64 = field.type_id as u64;
+            let index: u64 = symbol -| 1;
+            let view: bool = |typed_table|::type_kind(@typed.pool, field.type_id) == |typed_table|::TY_KIND_REFERENCE;
+            transition {
+                field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
+                    Declaration::Unsupported,
+                resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id || typed.byte_field_domains[index] != 0 ->
+                    Declaration::Unsupported,
+                view && (lifetime.owner == 0 || resolved.stored_view_owner[index] != lifetime.owner) -> Declaration::Unsupported,
+                _ -> {
+                    let name: Name = push_name(resolved, field.symbol, "", input);
+                    let child: u64 = map.ids[ty - 1];
+                    transition {
+                        name.full -> Declaration::Full,
+                        name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,
+                        child == 0 && fixed_storage_scalar(field.type_id) == |typed_table|::TYPE_NONE -> Declaration::Unsupported,
+                        _ -> {
+                            let inline: bool = view && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE;
+                            let value: |field_wire|::FieldType = match child > 0 {
+                                true -> {
+                                    let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[child - 1];
+                                    // A parent containing a linear claim does not issue another one.
+                                    spec.owns_linear_claim = spec.owns_linear_claim && row.multiplicity != |declaration|::MULTIPLICITY_LINEAR;
+                                    spec.no_code_affine_cleanup = spec.no_code_affine_cleanup && row.no_code_affine_cleanup;
+                                    spec.descriptor_cleanup = spec.descriptor_cleanup && row.descriptor_cleanup;
+                                    match inline {
+                                        true ->
+                                            |field_wire|::FieldType::ByteSequence {
+                                                carrier: |canonical_publish|::borrowed_byte_carrier(|declaration|::ACCESS_SHARED_BORROW)
+                                            },
+                                        false -> |field_wire|::FieldType::Structural { type_id: child }
+                                    }
+                                },
+                                false ->
+                                    |field_wire|::FieldType::Scalar {
+                                        value: |scalar_body|::scalar_type_to_wire(scalar_type_for_type_id(typed, field.type_id))
+                                    }
+                            };
+                            input.structural_fields[at] = |canonical_publish|::PublishedStructuralField {
+                                id: at + 1,
+                                name_start: name.start,
+                                name_len: name.len,
+                                field_type: value,
+                                inline_carrier: match inline {
+                                    true -> child,
+                                    false -> 0
+                                },
+                                relevance: |field_wire|::TAG_RELEVANCE_RELEVANT
+                            };
+                            input.structural_field_count = at + 1;
+                            lifetime.witnessed = lifetime.witnessed || view;
+                            let kind: u8 = |typed_table|::type_kind(@typed.pool, field.type_id);
+                            lifetime.nested_application = lifetime.nested_application || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE || kind == |typed_table|::TY_KIND_ARRAY;
+                            members(resolved, typed, owner, fields, map, input, spec, lifetime, offset + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

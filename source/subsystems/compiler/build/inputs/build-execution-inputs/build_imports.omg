@@ -1,6 +1,7 @@
 // Resolve the parsed root and path, leaving alias spelling to Stage 02.
-// Only the entry file can request these occurrences. Local and package
+// Each authored page contributes its own ordinals. Local and package
 // imports do not acquire a toolchain identity by sharing a relative path.
+use {source_admission}/custody.omg;
 use installed_prelude.omg as installed;
 use installed_core.omg as core;
 use installed_library.omg as optional_files;
@@ -12,11 +13,31 @@ public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
 public const IMPORT_CAPACITY: u64 = 128;
 
+public data Target [copy] {
+    case Installed(slot: u64);
+    case Local(slot: u64);
+}
+
+public data Importer [copy] {
+    case Authored(source_id: u64);
+    case Installed(slot: u64);
+}
+
+public data Occurrence [copy] {
+    importer: Importer;
+    ordinal: u64;
+    target: Target;
+}
+
+// Imports keep their original use ordinals. Repeated local paths select
+// one captured file regardless of the number of aliases.
 public data EntryImports [copy] {
-    // Index by the original use ordinal. Slot zero is the injected root
-    // and never a file target.
-    targets: [u64; IMPORT_CAPACITY];
+    edges: [Occurrence; IMPORT_CAPACITY];
     count: u64;
+    paths: [u8; 12288];
+    used: u64;
+    local_paths: [|custody|::TextSpan; IMPORT_CAPACITY];
+    local_count: u64;
 }
 
 public machine request(
@@ -28,14 +49,14 @@ public machine request(
     ordinal: u64,
     imports: @mutable EntryImports
 ) -> bool {
+    let at: u64 = imports.count;
     let start: u64 = root.source_span.span.start;
     let end: u64 = root.source_span.span.end;
     transition {
-        root.kind == |ids|::IDENT_KIND_MISSING -> true,
-        !valid(source.length, source_id, generation, root) || start >= end || end > source.length -> false,
-        !|bytes|::bytes_equal(@source[start..end], "omega") -> true,
+        root.kind != |ids|::IDENT_KIND_MISSING && (!valid(source.length, source_id, generation, root) || start >= end || end > source.length) -> false,
+        root.kind != |ids|::IDENT_KIND_MISSING && start < end && end <= source.length && !|bytes|::bytes_equal(@source[start..end], "omega") -> true,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
-        ordinal >= imports.targets.length || ordinal < imports.count -> false,
+        at >= imports.edges.length -> false,
         _ -> {
             mutable text: |ids|::IdentifierTextArena;
             let path: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable text, members, "/");
@@ -44,14 +65,23 @@ public machine request(
                 false -> false,
                 true -> {
                     let name: @[u8] = @text.owned_bytes[..length];
-                    let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
-                    let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_BUILD, name, slot < FILE_COUNT);
-                    transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
-                        false -> false,
-                        true -> {
-                            imports.targets[ordinal] = slot;
-                            imports.count = ordinal + 1;
-                            true
+                    transition root.kind == |ids|::IDENT_KIND_MISSING {
+                        true -> local_path(name, source_id, ordinal, imports),
+                        false -> {
+                            let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
+                            let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_BUILD, name, slot < FILE_COUNT);
+                            transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
+                                false -> false,
+                                true -> {
+                                    imports.edges[at] = Occurrence {
+                                        importer: Importer::Authored { source_id: source_id },
+                                        ordinal: ordinal,
+                                        target: Target::Installed { slot: slot }
+                                    };
+                                    imports.count = at + 1;
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -109,6 +139,91 @@ public machine request(
     }
 }
 
+machine local_path(
+    name: @[u8],
+    source_id: u64,
+    ordinal: u64,
+    imports: @mutable EntryImports
+) -> bool {
+    let at: u64 = imports.count;
+    let used: u64 = imports.used;
+    let end: u64 = used +| name.length;
+    let limit: u64 = end +| 4;
+    let count: u64 = imports.local_count;
+    transition {
+        at >= imports.edges.length || count >= imports.local_paths.length -> false,
+        used >= end || end > imports.paths.length || end >= limit || used >= limit || used > imports.paths.length || limit > imports.paths.length || end - used != name.length || limit - end != 4 ->
+            false,
+        _ -> {
+            copy_path(@mutable imports.paths[used..end], name, 0);
+            copy_path(@mutable imports.paths[end..limit], ".omg", 0);
+            let relative: @[u8] = @imports.paths[used..limit];
+            let slot: u64 = find(@imports.paths[..used], @imports.local_paths[..count], relative, 0);
+            transition !|files|::is_normal_relative_omg(relative) || slot > count {
+                true -> false,
+                false -> {
+                    match slot == count {
+                        true -> {
+                            imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
+                            imports.used = limit;
+                            imports.local_count = count + 1;
+                        },
+                        false -> {}
+                    };
+                    imports.edges[at] = Occurrence {
+                        importer: Importer::Authored { source_id: source_id },
+                        ordinal: ordinal,
+                        target: Target::Local { slot: slot }
+                    };
+                    imports.count = at + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine copy_path(
+        out: @mutable [u8],
+        path: @[u8],
+        index: u64
+    )
+        requires index <= path.length && path.length <= out.length
+        terminates by path.length - index
+    {
+        transition index < path.length {
+            true -> {
+                out[index] = path[index];
+                copy_path(out, path, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine find(
+        pool: @[u8],
+        paths: @[|custody|::TextSpan],
+        name: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= paths.length
+        terminates by paths.length - index
+    {
+        transition index == paths.length {
+            true -> index,
+            false -> {
+                let start: u64 = paths[index].start;
+                let len: u64 = paths[index].len;
+                let end: u64 = start +| len;
+                transition {
+                    start > end || end > pool.length || end - start != len -> IMPORT_CAPACITY,
+                    |bytes|::bytes_equal(@pool[start..end], name) -> index,
+                    _ -> find(pool, paths, name, index + 1)
+                }
+            }
+        }
+    }
+}
+
 public machine unit_path(
     slot: u64
 ) -> @[u8] {
@@ -130,11 +245,11 @@ public machine unit_source(
 }
 
 // Every occurrence retains the import ordinal even when several aliases
-// select the same page. FILE_COUNT denotes the already parsed entry.
+// select the same page.
 public data Selection {
     active: [bool; FILE_COUNT];
     additional: u64;
-    edges: [|core|::InstalledImport; IMPORT_CAPACITY];
+    edges: [Occurrence; IMPORT_CAPACITY];
     count: u64;
 }
 
@@ -143,21 +258,26 @@ public machine select(
     selection: @mutable Selection
 ) -> bool {
     mutable expanded: [bool; FILE_COUNT];
-    entry.count <= entry.targets.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded, 0) && add_core(selection, 0)
+    entry.count <= entry.edges.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded, 0) && add_core(selection, 0)
 
     machine add_entry(
         entry: @EntryImports,
         selection: @mutable Selection,
         i: u64
     ) -> bool
-        requires i <= entry.count && entry.count <= entry.targets.length
+        requires i <= entry.count && entry.count <= entry.edges.length
         terminates by entry.count - i
     {
         transition i == entry.count {
             true -> true,
             false -> {
-                let target: u64 = entry.targets[i];
-                transition (target == 0 || (target >= |installed|::UNIT_COUNT && add(selection, FILE_COUNT, i, target))) {
+                let edge: Occurrence = entry.edges[i];
+                let valid: bool = match edge.target {
+                    Target::Installed { slot } -> slot >= |installed|::UNIT_COUNT && slot < FILE_COUNT,
+                    Target::Local { slot } -> slot < entry.local_count
+                };
+                let admitted: bool = valid && add(selection, edge);
+                transition admitted {
                     false -> false,
                     true -> add_entry(entry, selection, i + 1)
                 }
@@ -179,8 +299,12 @@ public machine select(
             index == selection.count -> true,
             index >= selection.edges.length -> false,
             _ -> {
-                let slot: u64 = selection.edges[index].target_slot;
+                let slot: u64 = match selection.edges[index].target {
+                    Target::Installed { slot } -> slot,
+                    Target::Local { .. } -> FILE_COUNT
+                };
                 transition {
+                    slot == FILE_COUNT -> expand(selection, expanded, index + 1),
                     slot >= expanded.length -> false,
                     slot < PRELUDE_COUNT || expanded[slot] -> expand(selection, expanded, index + 1),
                     _ -> {
@@ -207,7 +331,7 @@ public machine select(
             true -> true,
             false -> {
                 let edge: |core|::InstalledImport = |optional_files|::library_import(i);
-                transition edge.importer_slot != slot || (edge.target_slot >= |installed|::UNIT_COUNT && add(selection, slot, edge.ordinal, edge.target_slot)) {
+                transition edge.importer_slot != slot || (edge.target_slot >= |installed|::UNIT_COUNT && add_installed(selection, edge)) {
                     false -> false,
                     true -> add_imports(selection, slot, i + 1)
                 }
@@ -226,12 +350,7 @@ public machine select(
             true -> true,
             false -> {
                 let edge: |core|::InstalledImport = |core|::installed_import(i);
-                transition edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add(
-                        selection,
-                        edge.importer_slot,
-                        edge.ordinal,
-                        edge.target_slot
-                    ) {
+                transition edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(selection, edge) {
                     false -> false,
                     true -> add_core(selection, i + 1)
                 }
@@ -239,29 +358,43 @@ public machine select(
         }
     }
 
+    machine add_installed(
+        selection: @mutable Selection,
+        edge: |core|::InstalledImport
+    ) -> bool {
+        edge.target_slot < FILE_COUNT && add(
+            selection,
+            Occurrence {
+                importer: Importer::Installed { slot: edge.importer_slot },
+                ordinal: edge.ordinal,
+                target: Target::Installed { slot: edge.target_slot }
+            }
+        )
+    }
+
     machine add(
         selection: @mutable Selection,
-        importer: u64,
-        ordinal: u64,
-        target: u64
+        edge: Occurrence
     ) -> bool {
         let at: u64 = selection.count;
-        transition {
-            target >= selection.active.length || at >= selection.edges.length -> false,
-            _ -> {
-                selection.edges[at] = |core|::InstalledImport {
-                    importer_slot: importer,
-                    ordinal: ordinal,
-                    target_slot: target
-                };
+        transition at < selection.edges.length {
+            false -> false,
+            true -> {
+                selection.edges[at] = edge;
                 selection.count = at + 1;
-                transition target >= PRELUDE_COUNT && !selection.active[target] {
-                    true -> {
-                        selection.active[target] = true;
-                        selection.additional = selection.additional +| 1;
-                        true
+                transition edge.target {
+                    Target::Installed { slot } -> {
+                        transition {
+                            slot >= selection.active.length -> false,
+                            slot < PRELUDE_COUNT || selection.active[slot] -> true,
+                            _ -> {
+                                selection.active[slot] = true;
+                                selection.additional = selection.additional +| 1;
+                                true
+                            }
+                        }
                     },
-                    false -> true
+                    Target::Local { .. } -> true
                 }
             }
         }

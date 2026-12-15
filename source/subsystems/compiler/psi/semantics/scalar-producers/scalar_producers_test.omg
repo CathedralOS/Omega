@@ -13,8 +13,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -271,4 +270,100 @@ machine unchanged_scalar_identity_dag_cycle_and_mismatch_test()
 
     let r_missing: |us|::UnchangedIdentityResult = |us|::unchanged_scalar_identity(999u32, @rows[..], 7u64, @pool[..]);
     expect(!r_missing.found);
+}
+
+machine scalar_producers_fail_closed_validation_test()
+    satisfies PsiSemanticsScalarProducersTests::run
+    crashes? Trap
+{
+    mutable mparams: [|fms|::ScalarParamRow; 1];
+    mparams[0u64] = |fms|::ScalarParamRow { value_id: 1u32, float_format: 9u8 };
+    mutable blocks: [|fms|::BlockParamRangeRow; 1];
+    blocks[0u64] = |fms|::BlockParamRangeRow { block_id: 2u32, params_start: 5u64, params_len: 1u64 };
+    mutable bparams: [|fms|::ScalarParamRow; 1];
+    mutable ops: [|fms|::FloatOpRow; 1];
+    mutable table: [|fms|::FloatMeaningSourceRow; 4];
+
+    // Unknown float_format in machine params fails closed with count == 0.
+    let bad_fmt: |fms|::FloatSourceBuildResult = |fms|::build_float_meaning_sources(
+        1u32,
+        1u32,
+        @mparams[..],
+        1u64,
+        @blocks[..],
+        0u64,
+        @bparams[..],
+        @ops[..],
+        0u64,
+        @mutable table[..]
+    );
+    expect(bad_fmt.status == |fms|::FMS_ERR_FORMAT_MISMATCH && bad_fmt.count == 0u64);
+
+    // Out-of-bounds block param range fails closed instead of silently skipping.
+    let bad_blk: |fms|::FloatSourceBuildResult = |fms|::build_float_meaning_sources(
+        1u32,
+        1u32,
+        @mparams[..],
+        0u64,
+        @blocks[..],
+        1u64,
+        @bparams[..],
+        @ops[..],
+        0u64,
+        @mutable table[..]
+    );
+    expect(bad_blk.status == |fms|::FMS_ERR_CAPACITY && bad_blk.count == 0u64);
+
+    // F32 literal bits > 0xffffffff fails closed.
+    let bad_f32: |fms|::ScalarTermQuery = |fms|::ScalarTermQuery {
+        kind: |fms|::TERM_F32_LIT,
+        value_id: 0u32,
+        float_format: |fms|::FLOAT_BINARY32,
+        literal_bits: 0x100000000u64
+    };
+    expect(|fms|::resolve_float_source(@table[..], 0u64, bad_f32).status == |fms|::FMS_ERR_FORMAT_MISMATCH);
+
+    // Unsorted source table fails closed instead of binary-searching corrupt order.
+    table[0u64] = |fms|::FloatMeaningSourceRow {
+        kind: |fms|::SRC_MACHINE_PARAM,
+        owner_id: 1u32,
+        block_or_op_id: 0u32,
+        value_id: 20u32,
+        float_format: |fms|::FLOAT_BINARY32,
+        literal_bits: 0u64
+    };
+    table[1u64] = |fms|::FloatMeaningSourceRow {
+        kind: |fms|::SRC_MACHINE_PARAM,
+        owner_id: 1u32,
+        block_or_op_id: 0u32,
+        value_id: 10u32,
+        float_format: |fms|::FLOAT_BINARY32,
+        literal_bits: 0u64
+    };
+    let q_val: |fms|::ScalarTermQuery = |fms|::ScalarTermQuery {
+        kind: |fms|::TERM_FLOAT_VALUE,
+        value_id: 20u32,
+        float_format: |fms|::FLOAT_BINARY32,
+        literal_bits: 0u64
+    };
+    expect(|fms|::resolve_float_source(@table[..], 2u64, q_val).status == |fms|::FMS_ERR_SOURCE_MISMATCH);
+
+    // Duplicate value_id in unchanged_scalar_identity fails closed.
+    mutable dup_rows: [|us|::ScalarOriginRow; 2];
+    dup_rows[0u64] = |us|::ScalarOriginRow {
+        value_id: 1u32,
+        kind: |us|::ORIGIN_KNOWN,
+        identity: 42u64,
+        incoming_start: 0u64,
+        incoming_len: 0u64
+    };
+    dup_rows[1u64] = |us|::ScalarOriginRow {
+        value_id: 1u32,
+        kind: |us|::ORIGIN_KNOWN,
+        identity: 99u64,
+        incoming_start: 0u64,
+        incoming_len: 0u64
+    };
+    mutable empty_pool: [u32; 1];
+    expect(!|us|::unchanged_scalar_identity(1u32, @dup_rows[..], 2u64, @empty_pool[..]).found);
 }

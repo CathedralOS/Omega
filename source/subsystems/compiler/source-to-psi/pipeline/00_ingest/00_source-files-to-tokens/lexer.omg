@@ -1,6 +1,8 @@
 // Stage 00. Fill the parser's compact stream in source order, as in
 // source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs::lex_unit_reusing.
 // Input is admitted UTF-8. The next token start (or EOF) closes each span.
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use {omega}/language/core/numeric/integer.omg as int_ops;
 use {omega_source}/source.omg as src;
 use {source_lexer_literals}/identifiers.omg;
 use {source_lexer_literals}/numbers.omg;
@@ -37,7 +39,7 @@ public machine lex_unit_reusing(
         },
         false -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
-            let result: LexResult = fill_tokens(source, 0u64, tokens);
+            let result: LexResult = fill_tokens(source, 0u64, tokens, 0u64, 0u64);
             match result.status == OK {
                 true -> {
                     |tokens_ir|::stream_finish(tokens);
@@ -53,7 +55,9 @@ public machine lex_unit_reusing(
     machine fill_tokens(
         source: @[u8],
         position: u64,
-        tokens: @mutable |tokens_ir|::CompactTokenStream
+        tokens: @mutable |tokens_ir|::CompactTokenStream,
+        limit: u64,
+        ends: u64
     ) -> LexResult
         requires position <= source.length, source.length <= 4294967295u64
         terminates by source.length - position
@@ -61,19 +65,102 @@ public machine lex_unit_reusing(
         transition position < source.length {
             false -> LexResult { status: OK, span_start: 0u64, span_end: position },
             true -> {
-                let step: LexResult = scan_token(source, position, tokens);
-                let next: u64 = step.span_end;
-                transition {
-                    step.status != OK -> step,
-                    next > position && next <= source.length && source.length - next < source.length - position -> fill_tokens(source, next, tokens),
-                    _ -> LexResult {
-                            status: OUTSIDE_LEXICAL_PROFILE,
-                            span_start: position,
-                            span_end: position + 1u64
+                // Bit zero tracks position. A slow token may consume the
+                // remainder of this window or cross several windows.
+                let refill: bool = |arm|::cpu_supports(|arm|::Feature::Neon)
+                    && position >= limit && source.length - position >= 64u64;
+                let stop: u64 = match refill { true -> position + 64u64, false -> limit };
+                let mask: u64 = match refill {
+                    true -> |scan|::run_ends(source, position),
+                    false -> ends
+                };
+                // A leading r can introduce a raw quote. Preserve the
+                // ordinary scanner's error and span for that case.
+                let first: u8 = source[position];
+                let cls: u8 = |tables|::BYTE_CLASS[first as u64];
+                let single: u8 = match cls >= 40u8 {
+                    true -> simple_code(first),
+                    false -> |tokens_ir|::TAG_INVALID
+                };
+                let width: u64 = match single != |tokens_ir|::TAG_INVALID {
+                    true -> 1u64,
+                    false -> (|int_ops|::trailing_zeros_u64(mask) % 64u64) + 1u64
+                };
+                let run: bool = mask != 0u64 && (cls == 2u8 || (cls == 0u8 && first != 114u8));
+                let next_run: u64 = position + width;
+                transition (single != |tokens_ir|::TAG_INVALID || run)
+                    && width < 64u64 && next_run > position && next_run <= source.length
+                    && source.length - next_run < source.length - position {
+                    true -> {
+                        let code: u8 = match cls {
+                            0u8 -> match width == 1u64 {
+                                true -> |tokens_ir|::KIND_IDENTIFIER,
+                                false -> identifier_kind(@source[position..next_run])
+                            },
+                            2u8 -> |tokens_ir|::KIND_WHITESPACE,
+                            _ -> single
+                        };
+                        // The stream was reset on entry and is only finished
+                        // after fill_tokens returns. None of these kinds has
+                        // a decoded payload.
+                        let index: u64 = tokens.token_len;
+                        transition index < |tokens_ir|::COMPACT_MAX_TOKENS {
+                            true -> {
+                                tokens.kinds[index] = code;
+                                tokens.starts[index] = position as u32;
+                                tokens.token_len = index + 1u64;
+                                fill_tokens(source, next_run, tokens, stop, mask >> width)
+                            },
+                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: next_run }
                         }
+                    },
+                    false -> {
+                        let step: LexResult = scan_token(source, position, tokens);
+                        let next: u64 = step.span_end;
+                        transition {
+                            step.status != OK -> step,
+                            next > position && next <= source.length
+                                && source.length - next < source.length - position -> {
+                                let rest: u64 = match next < stop && next - position < 64u64 {
+                                    true -> mask >> (next - position),
+                                    false -> 0u64
+                                };
+                                fill_tokens(source, next, tokens, stop, rest)
+                            },
+                            _ -> LexResult {
+                                    status: OUTSIDE_LEXICAL_PROFILE,
+                                    span_start: position,
+                                    span_end: position + 1u64
+                                }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+// Only punctuation with no longer spelling is eligible. In particular,
+// leave dots, colons, slashes and operators to the longest-match scanner.
+machine simple_code(first: u8) -> u8 {
+    match first {
+        40u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_LEFT_PAREN),
+        41u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_RIGHT_PAREN),
+        44u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_COMMA),
+        59u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON),
+        91u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_LEFT_BRACKET),
+        93u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_RIGHT_BRACKET),
+        123u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_LEFT_BRACE),
+        125u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_RIGHT_BRACE),
+        _ -> |tokens_ir|::TAG_INVALID
+    }
+}
+
+machine identifier_kind(word: @[u8]) -> u8 {
+    let keyword: |keywords|::KeywordMatch = |keywords|::keyword_from_lexeme(word);
+    match keyword.found {
+        true -> |tokens_ir|::compact_encode_keyword(keyword.kind),
+        false -> |tokens_ir|::KIND_IDENTIFIER
     }
 }
 
@@ -157,11 +244,7 @@ machine scan_token(
                     },
                 false -> {
                     let end: u64 = |identifiers|::identifier_end(source, position);
-                    let keyword: |keywords|::KeywordMatch = |keywords|::keyword_from_lexeme(@source[start..end]);
-                    let code: u8 = match keyword.found {
-                        true -> |tokens_ir|::compact_encode_keyword(keyword.kind),
-                        false -> |tokens_ir|::KIND_IDENTIFIER
-                    };
+                    let code: u8 = identifier_kind(@source[start..end]);
                     push(tokens, code, start, end)
                 }
             }

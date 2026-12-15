@@ -42,6 +42,7 @@ public const WASM_FLAG_SHARED_MEMORY_THREADS: u32 = 32u32;
 public const WASM_FLAG_COMPONENT_MODEL_CLI: u32 = 64u32;
 public const WASM_FLAG_WASI_ARGV0: u32 = 128u32;
 public const WASM_FLAG_WASI_PRIVATE_DIR: u32 = 256u32;
+public const WASM_FLAG_CAP_MALLOC_ARENAS: u32 = 512u32;
 
 public data StagedTestOutcome [copy] {
     engine_status: u8;
@@ -402,7 +403,7 @@ public machine resolve_psi_artifact_source(
                                             }
                                     },
                                 false ->
-                                    match reload_ok {
+                                    match prepared.artifact_ok && prepared.has_artifact && reload_ok {
                                         true ->
                                             ResolvedPsiExecution {
                                                 engine_status: |ra|::ENGINE_OK,
@@ -756,39 +757,45 @@ public machine validate_wasi_private_relative_path(
     }
 }
 
-// Mirrors `wasm.rs:110-149` command-line flag planning for `wasmtime run`.
+// Mirrors `wasm.rs:150-187` command-line flag and environment planning for `wasmtime run` (including #16840 `MALLOC_ARENA_MAX=2`).
 public machine plan_wasmtime_invocation_flags(
     target_profile: u8,
     artifact_is_memory64: bool,
     wasm_bytes: @[u8],
     private_filesystem: bool
 ) -> u32 {
-    let base_flags: u32 = WASM_FLAG_BASE_RUN | WASM_FLAG_NO_CACHE | WASM_FLAG_ZERO_RESERVATION | WASM_FLAG_SIMD;
-    let is_64bit_target: bool = target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI;
-    let is_memory64: bool = is_64bit_target || artifact_is_memory64;
-    let is_shared_memory: bool = |pw|::wasm_uses_shared_memory(wasm_bytes, wasm_bytes.length);
     let is_wasi: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
-    let is_component_p2: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
+    let is_freestanding_wasm: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING;
+    match is_wasi || is_freestanding_wasm {
+        false -> 0u32,
+        true -> {
+            let base_flags: u32 = WASM_FLAG_BASE_RUN | WASM_FLAG_NO_CACHE | WASM_FLAG_ZERO_RESERVATION | WASM_FLAG_SIMD | WASM_FLAG_CAP_MALLOC_ARENAS;
+            let is_64bit_target: bool = target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI;
+            let is_memory64: bool = is_64bit_target || artifact_is_memory64;
+            let is_shared_memory: bool = |pw|::wasm_uses_shared_memory(wasm_bytes, wasm_bytes.length);
+            let is_component_p2: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
 
-    let with_mem64: u32 = match is_memory64 {
-        true -> base_flags | WASM_FLAG_MEMORY64,
-        false -> base_flags
-    };
-    let with_shared: u32 = match is_shared_memory {
-        true -> with_mem64 | WASM_FLAG_SHARED_MEMORY_THREADS,
-        false -> with_mem64
-    };
-    let with_component: u32 = match is_component_p2 {
-        true -> with_shared | WASM_FLAG_COMPONENT_MODEL_CLI,
-        false -> with_shared
-    };
-    let with_argv0: u32 = match is_wasi {
-        true -> with_component | WASM_FLAG_WASI_ARGV0,
-        false -> with_component
-    };
-    match is_wasi && private_filesystem {
-        true -> with_argv0 | WASM_FLAG_WASI_PRIVATE_DIR,
-        false -> with_argv0
+            let with_mem64: u32 = match is_memory64 {
+                true -> base_flags | WASM_FLAG_MEMORY64,
+                false -> base_flags
+            };
+            let with_shared: u32 = match is_shared_memory {
+                true -> with_mem64 | WASM_FLAG_SHARED_MEMORY_THREADS,
+                false -> with_mem64
+            };
+            let with_component: u32 = match is_component_p2 {
+                true -> with_shared | WASM_FLAG_COMPONENT_MODEL_CLI,
+                false -> with_shared
+            };
+            let with_argv0: u32 = match is_wasi {
+                true -> with_component | WASM_FLAG_WASI_ARGV0,
+                false -> with_component
+            };
+            match is_wasi && private_filesystem {
+                true -> with_argv0 | WASM_FLAG_WASI_PRIVATE_DIR,
+                false -> with_argv0
+            }
+        }
     }
 }
 

@@ -414,3 +414,249 @@ public machine record_applied_identity_op(
             }
     }
 }
+
+public data MathFormalParam [copy] {
+    is_ordinary: bool;
+    value_type: u64;
+}
+
+public data MathPrefixInput [copy] {
+    expected_is_callable: bool;
+    in_mathematical_context: bool;
+    has_definition: bool;
+    has_definition_body: bool;
+    binders_empty: bool;
+    has_application: bool;
+    is_served: bool;
+    is_visible: bool;
+    applies_nothing: bool;
+    has_receiver: bool;
+    has_evidence_arguments: bool;
+    has_waiting_acknowledgement: bool;
+    has_runtime_call: bool;
+    actual_count: u64;
+    formal_count: u64;
+    result_is_ordinary: bool;
+    result_type: u64;
+    has_callable_contract: bool;
+    required_has_result: bool;
+    required_result_type: u64;
+    required_param_count: u64;
+}
+
+public data MathPrefixResult [copy] {
+    matched: bool;
+    status: u64;
+    error_code: u64;
+    supplied_count: u64;
+    remaining_count: u64;
+}
+
+machine math_prefix_none(
+) -> MathPrefixResult {
+    MathPrefixResult {
+        matched: false,
+        status: op_ok(),
+        error_code: 0u64,
+        supplied_count: 0u64,
+        remaining_count: 0u64
+    }
+}
+
+machine math_prefix_err(
+    status: u64,
+    error_code: u64
+) -> MathPrefixResult {
+    MathPrefixResult {
+        matched: true,
+        status: status,
+        error_code: error_code,
+        supplied_count: 0u64,
+        remaining_count: 0u64
+    }
+}
+
+// Checks remaining formal parameters `[formal_idx..formal_count]` are ordinary and match
+// `required_params[req_idx..]` elementwise.
+// Returns 0 = ok, 35 = dependent formal (unserved), 37 = signature mismatch (reject).
+machine check_remaining_domains_loop(
+    formals: @[MathFormalParam; 8],
+    formal_count: u64,
+    formal_idx: u64,
+    required_params: @[u64; 8],
+    req_idx: u64
+) -> u64
+    requires formal_count <= 8u64
+    requires formal_idx <= formal_count
+    requires req_idx <= 8u64
+    terminates by formal_count - formal_idx
+{
+    match formal_idx >= formal_count {
+        true -> 0u64,
+        false ->
+            match req_idx >= 8u64 {
+                true -> 37u64,
+                false -> {
+                    let formal: MathFormalParam = formals[formal_idx];
+                    match !formal.is_ordinary {
+                        true -> 35u64,
+                        false ->
+                            match formal.value_type != required_params[req_idx] {
+                                true -> 37u64,
+                                false -> check_remaining_domains_loop(formals, formal_count, formal_idx + 1u64, required_params, req_idx + 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Validates supplied formal parameters `[0..actual_count]` are ordinary and records their
+// value types into `out_supplied_domains[0..actual_count]`.
+// Returns 0 = ok, 35 = dependent formal (unserved).
+machine collect_supplied_domains_loop(
+    formals: @[MathFormalParam; 8],
+    actual_count: u64,
+    index: u64,
+    out_supplied_domains: @mutable [u64; 8]
+) -> u64
+    requires actual_count <= 8u64
+    requires index <= actual_count
+    terminates by actual_count - index
+{
+    match index >= actual_count {
+        true -> 0u64,
+        false -> {
+            let formal: MathFormalParam = formals[index];
+            match !formal.is_ordinary {
+                true -> 35u64,
+                false -> {
+                    out_supplied_domains[index] = formal.value_type;
+                    collect_supplied_domains_loop(formals, actual_count, index + 1u64, out_supplied_domains)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Program::mathematical_prefix` (`read/clauses/clause_terms/term/operands.rs`).
+// Preserves the supplied prefix of a transparent, non-generic mathematical definition
+// when used in a mathematical context expecting a callable value.
+public machine validate_mathematical_prefix(
+    input: MathPrefixInput,
+    formals: @[MathFormalParam; 8],
+    required_params: @[u64; 8],
+    out_supplied_domains: @mutable [u64; 8]
+) -> MathPrefixResult {
+    let eligible: bool = input.expected_is_callable && input.in_mathematical_context && input.has_definition && input.has_definition_body && input.binders_empty
+        && !input.has_application;
+    match !eligible {
+        true -> math_prefix_none(),
+        false ->
+            match !input.is_served {
+                true -> math_prefix_err(op_unserved(), 30u64),
+                false ->
+                    match !input.is_visible {
+                        true -> math_prefix_err(op_reject(), 31u64),
+                        false ->
+                            match !input.applies_nothing {
+                                true -> math_prefix_err(op_reject(), 32u64),
+                                false -> {
+                                    let non_direct: bool = input.has_receiver || input.has_evidence_arguments || input.has_waiting_acknowledgement
+                                        || input.has_runtime_call;
+                                    match non_direct {
+                                        true -> math_prefix_err(op_reject(), 33u64),
+                                        false ->
+                                            match input.formal_count > 8u64 || input.actual_count > input.formal_count {
+                                                true -> math_prefix_err(op_reject(), 34u64),
+                                                false ->
+                                                    match !input.result_is_ordinary {
+                                                        true -> math_prefix_err(op_unserved(), 35u64),
+                                                        false ->
+                                                            match !input.has_callable_contract {
+                                                                true -> math_prefix_err(op_foreign_identity(), 36u64),
+                                                                false -> {
+                                                                    let remaining: u64 = input.formal_count - input.actual_count;
+                                                                    let rem_rc: u64 = check_remaining_domains_loop(
+                                                                        formals,
+                                                                        input.formal_count,
+                                                                        input.actual_count,
+                                                                        required_params,
+                                                                        0u64
+                                                                    );
+                                                                    match rem_rc == 35u64 {
+                                                                        true -> math_prefix_err(op_unserved(), 35u64),
+                                                                        false -> {
+                                                                            let sig_bad: bool = remaining == 0u64 || input.required_param_count != remaining
+                                                                                || !input.required_has_result || input.required_result_type != input.result_type
+                                                                                || rem_rc != 0u64;
+                                                                            match sig_bad {
+                                                                                true -> math_prefix_err(op_reject(), 37u64),
+                                                                                false -> {
+                                                                                    let sup_rc: u64 = collect_supplied_domains_loop(
+                                                                                        formals,
+                                                                                        input.actual_count,
+                                                                                        0u64,
+                                                                                        out_supplied_domains
+                                                                                    );
+                                                                                    match sup_rc != 0u64 {
+                                                                                        true -> math_prefix_err(op_unserved(), 35u64),
+                                                                                        false ->
+                                                                                            MathPrefixResult {
+                                                                                                matched: true,
+                                                                                                status: op_ok(),
+                                                                                                error_code: 0u64,
+                                                                                                supplied_count: input.actual_count,
+                                                                                                remaining_count: remaining
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine check_prefix_body_args_loop(
+    supplied_domains: @[u64; 8],
+    arg_has_result: @[bool; 8],
+    arg_result_types: @[u64; 8],
+    count: u64,
+    index: u64
+) -> u64
+    requires count <= 8u64
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> op_ok(),
+        false ->
+            match !arg_has_result[index] || arg_result_types[index] != supplied_domains[index] {
+                true -> op_reject(),
+                false -> check_prefix_body_args_loop(supplied_domains, arg_has_result, arg_result_types, count, index + 1u64)
+            }
+    }
+}
+
+// Mirrors proof-body argument type verification in `read/bodies/expressions/read.rs`:
+// each lowered prefix argument must have `argument.result == Some(domain)`.
+public machine validate_mathematical_prefix_body_args(
+    supplied_domains: @[u64; 8],
+    arg_has_result: @[bool; 8],
+    arg_result_types: @[u64; 8],
+    count: u64
+) -> u64 {
+    match count > 8u64 {
+        true -> op_reject(),
+        false -> check_prefix_body_args_loop(supplied_domains, arg_has_result, arg_result_types, count, 0u64)
+    }
+}

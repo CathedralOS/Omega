@@ -20,7 +20,8 @@ use {psi_artifact_wire}/scalar_machine_body.omg as psi_scalar_body;
 use {psi_artifact_wire}/semantic_prefix.omg as psi_prefix;
 use {psi_publication_records}/published_entry.omg as psi_publication;
 use {backend_target}/target_profile.omg as backend_target_profile;
-use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi_native;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 
 public const COMPONENT_DESCRIPTION_SCHEMA_V3: u32 = 3u32;
 
@@ -1629,7 +1630,7 @@ public machine compile_native_cohort(
 //   - Build manifest & package graph planning (`{compiler_build_manifest_planner}`)
 //   - Saved `PSIART` v4 inspection & custody (`{psi_artifact_codec}`)
 //   - Target/profile & runtime-consent admission (`{backend_target}`, `runtime_consent.omg`)
-//   - Saved `PSIART` v4 -> native executable image emission (`{native_driver_saved_psi_to_native}`)
+//   - Saved `PSIART` v4 -> native executable image emission (`{canonical_native_pipeline}`)
 // ============================================================================
 
 public const COVERAGE_FORM_PSI_LOAD_LIMIT: u32 = 3u32;
@@ -1662,7 +1663,7 @@ public data SavedPsiInspectionWorkspace {
 public data CanonicalFacadeWorkspace {
     build_plan: |manifest_planner|::ValidatedBuildPlan;
     inspection: SavedPsiInspectionWorkspace;
-    native_workspace: |saved_psi_native|::SavedPsiCompileWorkspace;
+    native_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
 }
 
 public data FacadeBuildPlanResult [copy] {
@@ -1735,7 +1736,7 @@ public data CanonicalCompileResult [copy] {
     object_format: u8;
     architecture: u8;
     plan_status: u8;
-    native_status: u8;
+    native_status: u32;
     entry_machine_id: u64;
     lowered_operation_count: u64;
     text_byte_length: u64;
@@ -1828,19 +1829,22 @@ machine plan_status_to_diagnostic(
 }
 
 machine native_status_to_diagnostic(
-    native_status: u8
+    failed_stage: u8,
+    native_status: u32
 ) -> |outcome|::DiagnosticRecord
     reaches none
 {
     match {
-        native_status == |saved_psi_native|::COMPILE_OK -> |outcome|::diagnostic_note(COMPILER_OK),
-        native_status == |saved_psi_native|::COMPILE_ERR_UNSUPPORTED_TARGET ->
+        failed_stage == |canonical_native|::STAGE_NONE && native_status == |canonical_native|::EMIT_OK -> |outcome|::diagnostic_note(COMPILER_OK),
+        failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && native_status == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE ->
             |outcome|::diagnostic_with_refusal_kind(
                 |outcome|::diagnostic_error(COMPILER_ERROR_UNSUPPORTED_TARGET),
                 |outcome|::REFUSAL_KIND_DRIVER_UNSELECTED_DEPLOYMENT_TARGET
             ),
-        native_status == |saved_psi_native|::COMPILE_ERR_INVALID_PSI_ARTIFACT -> orchestration_error(COMPILER_ERROR_INVALID_PSI_ARTIFACT),
-        native_status == |saved_psi_native|::COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL -> orchestration_error(COMPILER_ERROR_NATIVE_BUFFER_TOO_SMALL),
+        failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && native_status == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART ->
+            orchestration_error(COMPILER_ERROR_INVALID_PSI_ARTIFACT),
+        failed_stage == |canonical_native|::STAGE_EMIT && native_status == |canonical_native|::EMIT_REFUSAL_BUFFER_TOO_SMALL ->
+            orchestration_error(COMPILER_ERROR_NATIVE_BUFFER_TOO_SMALL),
         _ -> orchestration_error(COMPILER_ERROR_NATIVE_EMISSION_FAILED)
     }
 }
@@ -2169,7 +2173,7 @@ machine failed_canonical_compile(
     request_kind: u8,
     selected_target_profile: u8,
     plan_status: u8,
-    native_status: u8,
+    native_status: u32,
     diagnostic: |outcome|::DiagnosticRecord
 ) -> CanonicalCompileResult
     reaches none
@@ -2205,8 +2209,8 @@ machine failed_canonical_compile(
 //   3. Enforces producer authorization and runtime-consent lock checks.
 //   4. Inspects & custody-admits `PSIART` v4 bytes via `{psi_artifact_codec}`.
 //   5. For `COMPILE_REQUEST_NATIVE`, compiles to native ELF64/PE32+/Mach-O
-//      executable bytes via `{native_driver_saved_psi_to_native}` and verifies
-//      program fingerprint agreement.
+//      executable bytes via `{canonical_native_pipeline}` (Stages 00-04) and
+//      verifies program fingerprint agreement.
 public machine compile_saved_psi_program(
     artifact_bytes: @[u8],
     request: SavedPsiCompileRequest,
@@ -2220,7 +2224,7 @@ public machine compile_saved_psi_program(
                 request.request_kind,
                 request.selected_target_profile,
                 |manifest_planner|::PLAN_OK,
-                0u8,
+                0u32,
                 orchestration_error(COMPILER_ERROR_INVALID_REQUEST_KIND)
             ),
         request.request_kind == COMPILE_REQUEST_NATIVE && request.contained_only ->
@@ -2228,7 +2232,7 @@ public machine compile_saved_psi_program(
                 request.request_kind,
                 request.selected_target_profile,
                 |manifest_planner|::PLAN_OK,
-                0u8,
+                0u32,
                 orchestration_error(COMPILER_ERROR_CONTAINED_NATIVE_REFUSED)
             ),
         _ -> {
@@ -2240,7 +2244,7 @@ public machine compile_saved_psi_program(
                         request.request_kind,
                         request.selected_target_profile,
                         |manifest_planner|::PLAN_OK,
-                        |saved_psi_native|::COMPILE_ERR_UNSUPPORTED_TARGET,
+                        |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE,
                         target_admission.diagnostic
                     ),
                 false -> {
@@ -2250,7 +2254,7 @@ public machine compile_saved_psi_program(
                     };
                     transition |outcome|::diagnostic_is_error(producer_check) {
                         true ->
-                            failed_canonical_compile(request.request_kind, request.selected_target_profile, |manifest_planner|::PLAN_OK, 0u8, producer_check),
+                            failed_canonical_compile(request.request_kind, request.selected_target_profile, |manifest_planner|::PLAN_OK, 0u32, producer_check),
                         false -> {
                             let consent_check: |outcome|::DiagnosticRecord = evaluate_runtime_consent_decision(request.consent_decision);
                             transition |outcome|::diagnostic_is_error(consent_check) {
@@ -2259,7 +2263,7 @@ public machine compile_saved_psi_program(
                                         request.request_kind,
                                         request.selected_target_profile,
                                         |manifest_planner|::PLAN_OK,
-                                        0u8,
+                                        0u32,
                                         consent_check
                                     ),
                                 false -> {
@@ -2276,7 +2280,7 @@ public machine compile_saved_psi_program(
                                                 request.request_kind,
                                                 request.selected_target_profile,
                                                 |manifest_planner|::PLAN_OK,
-                                                |saved_psi_native|::COMPILE_ERR_INVALID_PSI_ARTIFACT,
+                                                |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART,
                                                 admission.diagnostic
                                             ),
                                         false ->
@@ -2293,7 +2297,7 @@ public machine compile_saved_psi_program(
                                                         object_format: target_admission.object_format,
                                                         architecture: target_admission.architecture,
                                                         plan_status: |manifest_planner|::PLAN_OK,
-                                                        native_status: |saved_psi_native|::COMPILE_OK,
+                                                        native_status: |canonical_native|::EMIT_OK,
                                                         entry_machine_id: admission.entry_machine_id,
                                                         lowered_operation_count: 0u64,
                                                         text_byte_length: 0u64,
@@ -2307,21 +2311,21 @@ public machine compile_saved_psi_program(
                                                     }
                                                 },
                                                 true -> {
-                                                    let compiled: |saved_psi_native|::CompiledNativeImage = |saved_psi_native|::compile_saved_psi_to_native_executable(
+                                                    let compiled: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(
                                                         artifact_bytes,
                                                         request.load_limits,
                                                         request.selected_target_profile,
                                                         @mutable workspace.native_workspace,
                                                         image_output
                                                     );
-                                                    transition compiled.status != |saved_psi_native|::COMPILE_OK {
+                                                    transition !compiled.admitted || compiled.failed_stage != |canonical_native|::STAGE_NONE {
                                                         true ->
                                                             failed_canonical_compile(
                                                                 request.request_kind,
                                                                 request.selected_target_profile,
                                                                 |manifest_planner|::PLAN_OK,
-                                                                compiled.status,
-                                                                native_status_to_diagnostic(compiled.status)
+                                                                compiled.status_code,
+                                                                native_status_to_diagnostic(compiled.failed_stage, compiled.status_code)
                                                             ),
                                                         false -> {
                                                             let fingerprint_matches: bool = |psi_closed|::digest32_eq(
@@ -2334,7 +2338,7 @@ public machine compile_saved_psi_program(
                                                                         request.request_kind,
                                                                         request.selected_target_profile,
                                                                         |manifest_planner|::PLAN_OK,
-                                                                        compiled.status,
+                                                                        compiled.status_code,
                                                                         orchestration_error(COMPILER_ERROR_FINGERPRINT_MISMATCH)
                                                                     ),
                                                                 false -> {
@@ -2349,9 +2353,9 @@ public machine compile_saved_psi_program(
                                                                         object_format: compiled.object_format,
                                                                         architecture: compiled.architecture,
                                                                         plan_status: |manifest_planner|::PLAN_OK,
-                                                                        native_status: compiled.status,
+                                                                        native_status: compiled.status_code,
                                                                         entry_machine_id: compiled.entry_machine_id,
-                                                                        lowered_operation_count: compiled.lowered_operation_count,
+                                                                        lowered_operation_count: compiled.abstract_operation_count,
                                                                         text_byte_length: compiled.text_byte_length,
                                                                         text_file_offset: compiled.text_file_offset,
                                                                         entry_address: compiled.entry_address,
@@ -2404,7 +2408,7 @@ public machine compile_planned_saved_psi_product(
         @mutable workspace.build_plan
     );
     transition !plan_result.ok {
-        true -> failed_canonical_compile(request_kind, plan_result.selected_target_profile, plan_result.plan_status, 0u8, plan_result.diagnostic),
+        true -> failed_canonical_compile(request_kind, plan_result.selected_target_profile, plan_result.plan_status, 0u32, plan_result.diagnostic),
         false -> {
             let compile_request: SavedPsiCompileRequest = SavedPsiCompileRequest {
                 request_kind: request_kind,

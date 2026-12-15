@@ -1,0 +1,859 @@
+// Flat sorted memory-access index and unambiguous constant-carrier lookup
+// for stored-load forwarding.
+// Mirrors `selected_rewrites/address_and_load_rewrites/load_forwarding/index.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+
+public data InstAccessEntry [copy] {
+    instruction_id: u32;
+    row_position: u64;
+}
+
+public data RowSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ConstantCarrier [copy] {
+    value_id: u32;
+    has_literal: bool;
+    literal: u64;
+}
+
+public machine entry_less(
+    a: InstAccessEntry,
+    b: InstAccessEntry
+) -> bool {
+    a.instruction_id < b.instruction_id || (a.instruction_id == b.instruction_id && a.row_position < b.row_position)
+}
+
+// Sorts `(instruction_id, row_position)` pairs in place by `(instruction_id, row_position)`.
+public machine sort_instruction_rows(
+    entries: @mutable [InstAccessEntry],
+    count: u64
+)
+    requires count <= entries.length
+{
+    match count <= 1u64 {
+        true -> {},
+        _ -> outer(entries, 1u64, count)
+    }
+
+    machine outer(
+        entries: @mutable [InstAccessEntry],
+        i: u64,
+        n: u64
+    )
+        requires n <= entries.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let key: InstAccessEntry = entries[i];
+                insert_step(entries, i, key);
+                outer(entries, i + 1u64, n)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_step(
+        entries: @mutable [InstAccessEntry],
+        pos: u64,
+        key: InstAccessEntry
+    )
+        requires pos < entries.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: InstAccessEntry = entries[pos - 1u64];
+                match entry_less(key, prev) {
+                    true -> {
+                        entries[pos] = prev;
+                        insert_step(entries, pos - 1u64, key)
+                    },
+                    _ -> {
+                        entries[pos] = key;
+                    }
+                }
+            },
+            _ -> {
+                entries[0u64] = key;
+            }
+        }
+    }
+}
+
+// Returns the contiguous `(start, len)` range of rows in sorted `entries[0..count]`
+// matching `instruction_id`. Fails closed with an empty span if `entries[0..count]`
+// is not sorted by non-decreasing `instruction_id`. Mirrors `ForwardingIndex::rows_for`.
+public machine lookup_instruction_rows(
+    entries: @[InstAccessEntry],
+    count: u64,
+    instruction_id: u32
+) -> RowSpan
+    requires count <= entries.length
+{
+    let sorted: bool = match count <= 1u64 {
+        true -> true,
+        false -> is_sorted_by_instruction_id(entries, count, 1u64)
+    };
+    match sorted {
+        false -> RowSpan { start: 0u64, len: 0u64 },
+        true -> {
+            let start: u64 = lower_bound(entries, 0u64, count, count, instruction_id);
+            let end: u64 = match start <= count {
+                true -> upper_bound(entries, start, count, count, instruction_id),
+                _ -> start
+            };
+            let len: u64 = match end >= start {
+                true -> end - start,
+                _ -> 0u64
+            };
+            RowSpan { start: start, len: len }
+        }
+    }
+
+    machine is_sorted_by_instruction_id(
+        entries: @[InstAccessEntry],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= entries.length && index >= 1u64 && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true ->
+                match entries[index - 1u64].instruction_id <= entries[index].instruction_id {
+                    false -> false,
+                    true -> is_sorted_by_instruction_id(entries, count, index + 1u64)
+                }
+        }
+    }
+
+    machine lower_bound(
+        entries: @[InstAccessEntry],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> u64
+        requires lo <= hi && hi <= entries.length
+        ensures result <= entries.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match entries[mid].instruction_id < target {
+                    true -> lower_bound(entries, mid + 1u64, hi, rem - 1u64, target),
+                    _ -> lower_bound(entries, lo, mid, rem - 1u64, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine upper_bound(
+        entries: @[InstAccessEntry],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> u64
+        requires lo <= hi && hi <= entries.length
+        ensures result <= entries.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match entries[mid].instruction_id <= target {
+                    true -> upper_bound(entries, mid + 1u64, hi, rem - 1u64, target),
+                    _ -> upper_bound(entries, lo, mid, rem - 1u64, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Sorts constant carriers by `value_id` ascending (preserving duplicates to reject ambiguity).
+public machine sort_constant_carriers(
+    carriers: @mutable [ConstantCarrier],
+    count: u64
+)
+    requires count <= carriers.length
+{
+    match count <= 1u64 {
+        true -> {},
+        _ -> outer(carriers, 1u64, count)
+    }
+
+    machine outer(
+        carriers: @mutable [ConstantCarrier],
+        i: u64,
+        n: u64
+    )
+        requires n <= carriers.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let key: ConstantCarrier = carriers[i];
+                insert_step(carriers, i, key);
+                outer(carriers, i + 1u64, n)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_step(
+        carriers: @mutable [ConstantCarrier],
+        pos: u64,
+        key: ConstantCarrier
+    )
+        requires pos < carriers.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: ConstantCarrier = carriers[pos - 1u64];
+                match prev.value_id > key.value_id {
+                    true -> {
+                        carriers[pos] = prev;
+                        insert_step(carriers, pos - 1u64, key)
+                    },
+                    _ -> {
+                        carriers[pos] = key;
+                    }
+                }
+            },
+            _ -> {
+                carriers[0u64] = key;
+            }
+        }
+    }
+}
+
+// Looks up an unambiguous literal constant for `value_id` in sorted `carriers[0..count]`.
+// Rejects unsorted slices and duplicate entries for the same `value_id`. Mirrors `ForwardingIndex::constant`.
+public machine lookup_unique_constant(
+    carriers: @[ConstantCarrier],
+    count: u64,
+    value_id: u32
+) -> |cb|::OptU64
+    requires count <= carriers.length
+{
+    let sorted: bool = match count <= 1u64 {
+        true -> true,
+        false -> is_sorted_by_value_id(carriers, count, 1u64)
+    };
+    match sorted {
+        false -> |cb|::OptU64 { some: false, value: 0u64 },
+        true -> {
+            let first: u64 = lower_bound(carriers, 0u64, count, count, value_id);
+            match first >= count {
+                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                _ -> {
+                    let entry: ConstantCarrier = carriers[first];
+                    let ambiguous: bool = first + 1u64 < count && carriers[first + 1u64].value_id == value_id;
+                    match entry.value_id != value_id || ambiguous || !entry.has_literal {
+                        true -> |cb|::OptU64 { some: false, value: 0u64 },
+                        _ -> |cb|::OptU64 { some: true, value: entry.literal }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_sorted_by_value_id(
+        carriers: @[ConstantCarrier],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= carriers.length && index >= 1u64 && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true ->
+                match carriers[index - 1u64].value_id <= carriers[index].value_id {
+                    false -> false,
+                    true -> is_sorted_by_value_id(carriers, count, index + 1u64)
+                }
+        }
+    }
+
+    machine lower_bound(
+        carriers: @[ConstantCarrier],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        target: u32
+    ) -> u64
+        requires lo <= hi && hi <= carriers.length
+        ensures result <= carriers.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match carriers[mid].value_id < target {
+                    true -> lower_bound(carriers, mid + 1u64, hi, rem - 1u64, target),
+                    _ -> lower_bound(carriers, lo, mid, rem - 1u64, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Mirrors `ForwardingIndex::constant_lookup_steps`: one binary search (`bit_width(len)`) plus 2 checks.
+public machine constant_lookup_steps(
+    len: u64
+) -> u64 {
+    bit_width(len, 64u64, 0u64) + 2u64
+
+    machine bit_width(
+        v: u64,
+        rem: u64,
+        acc: u64
+    ) -> u64
+        requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
+        ensures result <= 64u64
+        terminates by rem
+    {
+        transition v > 0u64 && rem > 0u64 {
+            true -> bit_width(v / 2u64, rem - 1u64, acc + 1u64),
+            _ -> acc
+        }
+    }
+}
+
+public data DirectedBlockEdge [copy] {
+    source_block: u64;
+    target_block: u64;
+}
+
+public const NO_PREDECESSOR_SENTINEL: u64 = 18446744073709551615u64;
+
+// Builds a flat CSR deduplicated predecessor table for edges ordered by ascending
+// `source_block`, mirroring `ForwardingIndex::build` (`predecessor_offsets` + `predecessor_blocks`).
+// Returns total deduplicated predecessor entries written into `predecessor_blocks_out`.
+public machine build_csr_predecessors(
+    block_count: u64,
+    edges: @[DirectedBlockEdge],
+    edge_count: u64,
+    last_predecessor_scratch: @mutable [u64],
+    predecessor_offsets_out: @mutable [u64],
+    predecessor_write_scratch: @mutable [u64],
+    predecessor_blocks_out: @mutable [u64]
+) -> u64
+    requires block_count <= 4096u64
+    requires edge_count <= edges.length && edge_count <= 16384u64
+    requires block_count <= last_predecessor_scratch.length
+    requires block_count + 1u64 <= predecessor_offsets_out.length
+    requires block_count <= predecessor_write_scratch.length
+    requires edge_count <= predecessor_blocks_out.length
+{
+    init_block_scratch(last_predecessor_scratch, predecessor_offsets_out, block_count, 0u64);
+    predecessor_offsets_out[block_count] = 0u64;
+    match edges_valid_and_sorted(edges, edge_count, block_count, 0u64, 0u64) {
+        false -> 0u64,
+        true -> {
+            let total_dedup: u64 = count_dedup_edges(edges, edge_count, block_count, last_predecessor_scratch, predecessor_offsets_out, 0u64, 0u64);
+            prefix_sum_offsets(predecessor_offsets_out, predecessor_write_scratch, block_count, 0u64, 0u64);
+            reset_last_predecessor(last_predecessor_scratch, block_count, 0u64);
+            scatter_dedup_edges(edges, edge_count, block_count, last_predecessor_scratch, predecessor_write_scratch, predecessor_blocks_out, 0u64);
+            total_dedup
+        }
+    }
+
+    machine edges_valid_and_sorted(
+        edges: @[DirectedBlockEdge],
+        edge_count: u64,
+        block_count: u64,
+        edge_index: u64,
+        prev_source: u64
+    ) -> bool
+        requires edge_count <= edges.length && edge_index <= edge_count
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> true,
+            true -> {
+                let edge: DirectedBlockEdge = edges[edge_index];
+                let ok: bool = edge.source_block < block_count && edge.target_block < block_count && (edge_index == 0u64 || prev_source <= edge.source_block);
+                match ok {
+                    false -> false,
+                    true -> edges_valid_and_sorted(edges, edge_count, block_count, edge_index + 1u64, edge.source_block)
+                }
+            }
+        }
+    }
+
+    machine init_block_scratch(
+        last_pred: @mutable [u64],
+        offsets: @mutable [u64],
+        block_count: u64,
+        block_index: u64
+    )
+        requires block_count <= last_pred.length && block_count < offsets.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                last_pred[block_index] = NO_PREDECESSOR_SENTINEL;
+                offsets[block_index] = 0u64;
+                init_block_scratch(last_pred, offsets, block_count, block_index + 1u64)
+            }
+        }
+    }
+
+    machine reset_last_predecessor(
+        last_pred: @mutable [u64],
+        block_count: u64,
+        block_index: u64
+    )
+        requires block_count <= last_pred.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                last_pred[block_index] = NO_PREDECESSOR_SENTINEL;
+                reset_last_predecessor(last_pred, block_count, block_index + 1u64)
+            }
+        }
+    }
+
+    machine count_dedup_edges(
+        edges: @[DirectedBlockEdge],
+        edge_count: u64,
+        block_count: u64,
+        last_pred: @mutable [u64],
+        offsets: @mutable [u64],
+        edge_index: u64,
+        dedup_count: u64
+    ) -> u64
+        requires edge_count <= edges.length && edge_count <= 16384u64
+        requires block_count <= 4096u64 && block_count <= last_pred.length && block_count + 1u64 <= offsets.length
+        requires edge_index <= edge_count && dedup_count <= edge_index
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> dedup_count,
+            true -> {
+                let edge: DirectedBlockEdge = edges[edge_index];
+                let added: u64 = match edge.target_block < block_count && edge.target_block < last_pred.length && edge.target_block + 1u64 < offsets.length {
+                    false -> 0u64,
+                    true ->
+                        match last_pred[edge.target_block] != edge.source_block {
+                            false -> 0u64,
+                            true -> {
+                                last_pred[edge.target_block] = edge.source_block;
+                                let current_count: u64 = offsets[edge.target_block + 1u64];
+                                match current_count < 16384u64 {
+                                    true -> {
+                                        offsets[edge.target_block + 1u64] = current_count + 1u64;
+                                    },
+                                    false -> {}
+                                };
+                                1u64
+                            }
+                        }
+                };
+                count_dedup_edges(edges, edge_count, block_count, last_pred, offsets, edge_index + 1u64, dedup_count + added)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        write_cursor: @mutable [u64],
+        block_count: u64,
+        block_index: u64,
+        running_sum: u64
+    )
+        requires block_count <= 4096u64 && block_count + 1u64 <= offsets.length && block_count <= write_cursor.length
+        requires block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+                offsets[block_count] = running_sum;
+            },
+            true -> {
+                let degree: u64 = offsets[block_index + 1u64];
+                offsets[block_index] = running_sum;
+                write_cursor[block_index] = running_sum;
+                let next_sum: u64 = match running_sum <= 16384u64 && degree <= 16384u64 {
+                    true -> running_sum + degree,
+                    false -> running_sum
+                };
+                prefix_sum_offsets(offsets, write_cursor, block_count, block_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine scatter_dedup_edges(
+        edges: @[DirectedBlockEdge],
+        edge_count: u64,
+        block_count: u64,
+        last_pred: @mutable [u64],
+        write_cursor: @mutable [u64],
+        pred_blocks: @mutable [u64],
+        edge_index: u64
+    )
+        requires edge_count <= edges.length
+        requires block_count <= last_pred.length && block_count <= write_cursor.length
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> {},
+            true -> {
+                let edge: DirectedBlockEdge = edges[edge_index];
+                match edge.target_block < block_count && edge.target_block < last_pred.length && edge.target_block < write_cursor.length {
+                    true ->
+                        match last_pred[edge.target_block] != edge.source_block {
+                            true -> {
+                                last_pred[edge.target_block] = edge.source_block;
+                                let slot: u64 = write_cursor[edge.target_block];
+                                match slot < pred_blocks.length && slot < 16384u64 {
+                                    true -> {
+                                        pred_blocks[slot] = edge.source_block;
+                                        write_cursor[edge.target_block] = slot + 1u64;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        },
+                    false -> {}
+                };
+                scatter_dedup_edges(edges, edge_count, block_count, last_pred, write_cursor, pred_blocks, edge_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ForwardingIndex::predecessors_of`: returns the `(start, len)` span in `predecessor_blocks`.
+public machine lookup_csr_predecessors(
+    predecessor_offsets: @[u64],
+    block_index: u64
+) -> RowSpan {
+    match block_index < predecessor_offsets.length && block_index + 1u64 < predecessor_offsets.length {
+        false -> RowSpan { start: 0u64, len: 0u64 },
+        true -> {
+            let start: u64 = predecessor_offsets[block_index];
+            let end: u64 = predecessor_offsets[block_index + 1u64];
+            match start <= end {
+                true -> RowSpan { start: start, len: end - start },
+                false -> RowSpan { start: 0u64, len: 0u64 }
+            }
+        }
+    }
+}
+
+public const NO_DEFERRED_ENTRY: u64 = 18446744073709551615u64;
+
+// 1:1 port of the O(D + E) `deferred_index` DFS cycle check (`head_looped`) in
+// `load_forwarding/admission.rs::resolve_forwarded_value`.
+// `deferred_blocks[entry_index]` owns CSR predecessors `deferred_pred_offsets[entry_index..+1]`
+// inside `deferred_pred_blocks`.
+data PushPredsResult [copy] {
+    hit_or_overflow: bool;
+    depth: u64;
+}
+
+public machine is_head_block_in_deferred_cycle(
+    block_count: u64,
+    head_block_index: u64,
+    deferred_blocks: @[u64],
+    deferred_count: u64,
+    deferred_pred_offsets: @[u64],
+    deferred_pred_blocks: @[u64],
+    deferred_index_scratch: @mutable [u64],
+    seen_scratch: @mutable [bool],
+    stack_scratch: @mutable [u64]
+) -> bool
+    requires block_count <= 64u64
+        && block_count <= deferred_index_scratch.length
+        && block_count <= seen_scratch.length
+        && head_block_index < block_count
+        && deferred_count <= 64u64
+        && deferred_count <= deferred_blocks.length
+        && deferred_count < deferred_pred_offsets.length
+        && stack_scratch.length <= 1024u64
+{
+    init_u64(deferred_index_scratch, block_count, NO_DEFERRED_ENTRY, 0u64);
+    init_bool(seen_scratch, block_count, false, 0u64);
+    match index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_scratch, 0u64) {
+        false -> true,
+        true -> {
+            let head_entry: u64 = deferred_index_scratch[head_block_index];
+            match head_entry < deferred_count {
+                false -> false,
+                true -> {
+                    let start_offset: u64 = deferred_pred_offsets[head_entry];
+                    let end_offset: u64 = deferred_pred_offsets[head_entry + 1u64];
+                    let initial_push: PushPredsResult = push_deferred_predecessors(
+                        block_count,
+                        head_block_index,
+                        deferred_pred_blocks,
+                        start_offset,
+                        end_offset,
+                        deferred_index_scratch,
+                        seen_scratch,
+                        stack_scratch,
+                        0u64
+                    );
+                    match initial_push.hit_or_overflow {
+                        true -> true,
+                        false -> {
+                            let max_steps: u64 = block_count + stack_scratch.length;
+                            run_dfs(
+                                block_count,
+                                head_block_index,
+                                deferred_count,
+                                deferred_pred_offsets,
+                                deferred_pred_blocks,
+                                deferred_index_scratch,
+                                seen_scratch,
+                                stack_scratch,
+                                initial_push.depth,
+                                max_steps
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_u64(
+        buffer: @mutable [u64],
+        count: u64,
+        fill_value: u64,
+        slot_index: u64
+    )
+        requires count <= buffer.length && slot_index <= count
+        terminates by count - slot_index
+    {
+        transition slot_index < count {
+            false -> {},
+            true -> {
+                buffer[slot_index] = fill_value;
+                init_u64(buffer, count, fill_value, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine init_bool(
+        buffer: @mutable [bool],
+        count: u64,
+        fill_value: bool,
+        slot_index: u64
+    )
+        requires count <= buffer.length && slot_index <= count
+        terminates by count - slot_index
+    {
+        transition slot_index < count {
+            false -> {},
+            true -> {
+                buffer[slot_index] = fill_value;
+                init_bool(buffer, count, fill_value, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine index_deferred_entries(
+        deferred_blocks: @[u64],
+        deferred_count: u64,
+        block_count: u64,
+        deferred_index_out: @mutable [u64],
+        entry_index: u64
+    ) -> bool
+        requires deferred_count <= deferred_blocks.length && block_count <= deferred_index_out.length && entry_index <= deferred_count
+        terminates by deferred_count - entry_index
+    {
+        transition entry_index < deferred_count {
+            false -> true,
+            true -> {
+                let block_id: u64 = deferred_blocks[entry_index];
+                match block_id < block_count && block_id < deferred_index_out.length {
+                    false -> false,
+                    true ->
+                        match deferred_index_out[block_id] == NO_DEFERRED_ENTRY {
+                            false -> false,
+                            true -> {
+                                deferred_index_out[block_id] = entry_index;
+                                index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_out, entry_index + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_deferred_predecessors(
+        block_count: u64,
+        head_block_index: u64,
+        pred_blocks: @[u64],
+        start_offset: u64,
+        end_offset: u64,
+        deferred_index: @[u64],
+        seen_scratch: @mutable [bool],
+        stack_out: @mutable [u64],
+        stack_depth: u64
+    ) -> PushPredsResult
+        requires block_count <= deferred_index.length && block_count <= seen_scratch.length && stack_depth <= stack_out.length
+        ensures result.depth <= stack_out.length
+    {
+        match start_offset <= end_offset && end_offset <= pred_blocks.length {
+            false -> PushPredsResult { hit_or_overflow: true, depth: stack_depth },
+            true -> push_loop(block_count, head_block_index, pred_blocks, start_offset, end_offset, deferred_index, seen_scratch, stack_out, stack_depth)
+        }
+
+        machine push_loop(
+            block_count: u64,
+            head_block_index: u64,
+            pred_blocks: @[u64],
+            pred_cursor: u64,
+            end_offset: u64,
+            deferred_index: @[u64],
+            seen_scratch: @mutable [bool],
+            stack_out: @mutable [u64],
+            stack_depth: u64
+        ) -> PushPredsResult
+            requires block_count <= deferred_index.length
+                && block_count <= seen_scratch.length
+                && pred_cursor <= end_offset
+                && end_offset <= pred_blocks.length
+                && stack_depth <= stack_out.length
+            ensures result.depth <= stack_out.length
+            terminates by end_offset - pred_cursor
+        {
+            transition pred_cursor < end_offset {
+                false -> PushPredsResult { hit_or_overflow: false, depth: stack_depth },
+                true -> {
+                    let pred_block: u64 = pred_blocks[pred_cursor];
+                    match pred_block >= block_count || pred_block == head_block_index {
+                        true -> PushPredsResult { hit_or_overflow: true, depth: stack_depth },
+                        false ->
+                            match pred_block < deferred_index.length && pred_block < seen_scratch.length && deferred_index[pred_block] != NO_DEFERRED_ENTRY
+                                    && !seen_scratch[pred_block] {
+                                false ->
+                                    push_loop(
+                                        block_count,
+                                        head_block_index,
+                                        pred_blocks,
+                                        pred_cursor + 1u64,
+                                        end_offset,
+                                        deferred_index,
+                                        seen_scratch,
+                                        stack_out,
+                                        stack_depth
+                                    ),
+                                true ->
+                                    match stack_depth < stack_out.length {
+                                        false -> PushPredsResult { hit_or_overflow: true, depth: stack_depth },
+                                        true -> {
+                                            seen_scratch[pred_block] = true;
+                                            stack_out[stack_depth] = pred_block;
+                                            push_loop(
+                                                block_count,
+                                                head_block_index,
+                                                pred_blocks,
+                                                pred_cursor + 1u64,
+                                                end_offset,
+                                                deferred_index,
+                                                seen_scratch,
+                                                stack_out,
+                                                stack_depth + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_dfs(
+        block_count: u64,
+        head_block_index: u64,
+        deferred_count: u64,
+        deferred_pred_offsets: @[u64],
+        deferred_pred_blocks: @[u64],
+        deferred_index: @[u64],
+        seen_scratch: @mutable [bool],
+        stack_scratch: @mutable [u64],
+        stack_depth: u64,
+        steps_left: u64
+    ) -> bool
+        requires block_count <= deferred_index.length
+            && block_count <= seen_scratch.length
+            && deferred_count <= 64u64
+            && deferred_count < deferred_pred_offsets.length
+            && stack_depth <= stack_scratch.length
+        terminates by steps_left
+    {
+        transition stack_depth == 0u64 {
+            true -> false,
+            false -> {
+                transition steps_left == 0u64 {
+                    true -> true,
+                    false -> {
+                        let popped_depth: u64 = stack_depth - 1u64;
+                        let current_block: u64 = stack_scratch[popped_depth];
+                        match current_block < block_count && current_block < deferred_index.length {
+                            false -> true,
+                            true -> {
+                                let entry_index: u64 = deferred_index[current_block];
+                                match entry_index < deferred_count && entry_index < deferred_pred_offsets.length && entry_index + 1u64 < deferred_pred_offsets.length {
+                                    false -> true,
+                                    true -> {
+                                        let pushed: PushPredsResult = push_deferred_predecessors(
+                                            block_count,
+                                            head_block_index,
+                                            deferred_pred_blocks,
+                                            deferred_pred_offsets[entry_index],
+                                            deferred_pred_offsets[entry_index + 1u64],
+                                            deferred_index,
+                                            seen_scratch,
+                                            stack_scratch,
+                                            popped_depth
+                                        );
+                                        match pushed.hit_or_overflow {
+                                            true -> true,
+                                            false ->
+                                                run_dfs(
+                                                    block_count,
+                                                    head_block_index,
+                                                    deferred_count,
+                                                    deferred_pred_offsets,
+                                                    deferred_pred_blocks,
+                                                    deferred_index,
+                                                    seen_scratch,
+                                                    stack_scratch,
+                                                    pushed.depth,
+                                                    steps_left - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

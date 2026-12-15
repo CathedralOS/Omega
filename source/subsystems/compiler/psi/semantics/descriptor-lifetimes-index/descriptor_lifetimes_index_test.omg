@@ -333,3 +333,54 @@ public machine test_step_index_and_final_view_reborrow()
     assert_true(!|sir|::final_view_reborrow_eligible(1u64, 2u64, true, false, true, true, false, false, false));
     assert_true(|sir|::final_view_reborrow_eligible(1u64, 2u64, true, false, true, true, false, false, true));
 }
+
+public machine test_descriptor_index_fail_closed_soundness()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+{
+    // 1. borrow_flag_record clears value_bit when overwriting true with false.
+    let f_true: u64 = |sti|::borrow_flag_record(0u64, 1u64, 2u64, true);
+    let f_false: u64 = |sti|::borrow_flag_record(f_true, 1u64, 2u64, false);
+    assert_true(|sti|::borrow_flag_is_known(f_false, 1u64) && !|sti|::borrow_flag_value(f_false, 2u64));
+
+    // 2. Unsorted rows fail closed in location_covered, and invalid compaction leaves rows untouched.
+    let segments: [u64; 2] = [1u64, 2u64];
+    let loc_a: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 1u64 };
+    let loc_b: |sir|::LocationKey = |sir|::LocationKey { root: 2u64, start: 0u64, end: 1u64 };
+    let loc_bad: |sir|::LocationKey = |sir|::LocationKey { root: 0u64, start: 0u64, end: 0u64 };
+    let unsorted_locs: [|sir|::LocationKey; 2] = [loc_b, loc_a];
+    assert_true(!|sir|::location_covered(@unsorted_locs[..], @segments[..], loc_a, true));
+    assert_true(!|sir|::location_covered(@unsorted_locs[..], @segments[..], loc_b, true));
+
+    mutable dirty_locs: [|sir|::LocationKey; 3] = [loc_a, loc_a, loc_bad];
+    assert_true(
+        match |sir|::compact_sorted_locations(@mutable dirty_locs[..], @segments[..]) {
+            |sir|::LocationCoverage::Invalid -> true,
+            _ -> false
+        }
+    );
+    assert_true(dirty_locs[0u64].root == 1u64 && dirty_locs[1u64].root == 1u64 && dirty_locs[2u64].root == 0u64);
+
+    // 3. Unsorted sparse_type_slot fails closed, and invalid compact_sorted_type_slots leaves rows untouched.
+    let empty: |sti|::TypeSlot = |sti|::type_slot_empty();
+    let s1: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot { type_id: 10u64, slot: |sti|::type_slot_record(empty, 0u64) };
+    let s1_dup: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot { type_id: 10u64, slot: |sti|::type_slot_record(empty, 1u64) };
+    let s2: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot { type_id: 20u64, slot: |sti|::type_slot_record(empty, 2u64) };
+    let s_bad: |sti|::SparseTypeSlot = |sti|::SparseTypeSlot { type_id: 0u64, slot: |sti|::type_slot_record(empty, 0u64) };
+    let unsorted_slots: [|sti|::SparseTypeSlot; 2] = [s2, s1];
+    assert_true(!|sti|::type_slot_has_first(|sti|::sparse_type_slot(@unsorted_slots[..], 10u64)));
+    assert_true(!|sti|::type_slot_has_first(|sti|::sparse_type_slot(@unsorted_slots[..], 20u64)));
+
+    mutable dirty_slots: [|sti|::SparseTypeSlot; 3] = [s1, s1_dup, s_bad];
+    assert_true(
+        match |sti|::compact_sorted_type_slots(@mutable dirty_slots[..]) {
+            |sti|::SparseTypeTable::Invalid -> true,
+            _ -> false
+        }
+    );
+    assert_true(|sti|::type_slot_is_unique(dirty_slots[0u64].slot) && dirty_slots[2u64].type_id == 0u64);
+
+    // 4. Unknown access tag (>= 3) fails closed in borrowed_successor_valid and final_view_reborrow_eligible.
+    assert_true(!|sir|::borrowed_successor_valid(1u64, true, 3u64));
+    assert_true(!|sir|::final_view_reborrow_eligible(1u64, 3u64, true, false, true, true, false, false, true));
+}

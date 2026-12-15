@@ -183,7 +183,9 @@ pub fn direct_compiler_primitive_leaves(
         return Ok(Vec::new());
     }
     if requested.len() > 1 {
-        requested.sort_unstable();
+        if !requested.is_sorted() {
+            requested.sort_unstable();
+        }
         if requested.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(fail("requested primitive declaration is repeated"));
         }

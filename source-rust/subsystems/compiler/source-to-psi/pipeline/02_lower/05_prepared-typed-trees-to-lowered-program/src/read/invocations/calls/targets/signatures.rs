@@ -43,7 +43,7 @@ impl<'t> Program<'t> {
     /// Visibility follows the selected public declaration. A named map may
     /// demand its private body, while a direct call still checks the body's
     /// own declaration above.
-    pub(super) fn visible_declaration_to(
+    pub(in crate::read) fn visible_declaration_to(
         &self,
         id: MachineId,
         callee: SymbolHandle,

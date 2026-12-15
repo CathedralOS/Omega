@@ -268,6 +268,53 @@ public machine test_callback_settlement_and_registrar_imports(
     );
     require_true(imp_status == |cb|::CB_OK);
     require_true(bufs.cb_ext_rows[0u64].applied_commitment == 0x9999u64);
+
+    // Unknown private-materialization destination_kind fails closed.
+    bufs.cb_calling[1u64].destination_kind = 99u8;
+    let bad_dest: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+        @bufs.cb_apps[..],
+        2u64,
+        @bufs.cb_ops[..],
+        2u64,
+        @bufs.cb_sels[..],
+        2u64,
+        @bufs.cb_calling[..],
+        2u64,
+        @mutable bufs.cb_placements[..]
+    );
+    require_true(bad_dest.status == |cb|::CB_ERR_DESTINATION_NOT_UNIQUE);
+    bufs.cb_calling[1u64].destination_kind = |cb|::CB_DEST_FIELD;
+
+    // Unknown registrar binding_kind fails closed.
+    bufs.cb_sels[0u64].binding_kind = 99u8;
+    let bad_bind: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+        @bufs.cb_apps[..],
+        2u64,
+        @bufs.cb_ops[..],
+        2u64,
+        @bufs.cb_sels[..],
+        2u64,
+        @bufs.cb_calling[..],
+        2u64,
+        @mutable bufs.cb_placements[..]
+    );
+    require_true(bad_bind.status == |cb|::CB_ERR_MISSING_BOUNDARY_DECL);
+    bufs.cb_sels[0u64].binding_kind = |cb|::CB_BINDING_IMPORT;
+
+    // Duplicate selection rows for the same boundary_id fail closed.
+    bufs.cb_sels[2u64] = bufs.cb_sels[0u64];
+    let dup_sel: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+        @bufs.cb_apps[..],
+        2u64,
+        @bufs.cb_ops[..],
+        2u64,
+        @bufs.cb_sels[..],
+        3u64,
+        @bufs.cb_calling[..],
+        2u64,
+        @mutable bufs.cb_placements[..]
+    );
+    require_true(dup_sel.status == |cb|::CB_ERR_MISSING_BOUNDARY_DECL);
 }
 
 public machine test_component_inputs_and_independent_roster(
@@ -369,6 +416,22 @@ public machine test_component_inputs_and_independent_roster(
         @mutable bufs.ci_imported_digests[..]
     );
     require_true(roster_bad.status == |ci|::COMP_ERR_INDEPENDENT_IMPORT_MISSING);
+
+    // Unknown composition_mode fails closed instead of falling into COMP_MODE_LOCAL.
+    bufs.ci_choices[0u64].composition_mode = 99u8;
+    let roster_bad_mode: |ci|::LocalAdaptersCheckOutcome = |ci|::validate_local_adapters_roster(
+        0x7001u64,
+        2u32,
+        @bufs.ci_choices[..],
+        1u64,
+        @bufs.ci_plans[..],
+        1u64,
+        @bufs.ci_imports[..],
+        1u64,
+        @mutable bufs.ci_imported_digests[..]
+    );
+    require_true(roster_bad_mode.status == |ci|::COMP_ERR_INVALID_PLAN);
+    bufs.ci_choices[0u64].composition_mode = |ci|::COMP_MODE_INDEPENDENT;
 
     bufs.ci_calling[0u64] = |ci|::ComponentCallingApp {
         abi_hash: 0x200u64,
@@ -536,6 +599,10 @@ public machine test_boundary_and_comparison_settlement(
     require_true(cb_built == 3u64);
     let cb_hit: |cb|::CallbackOpLookupResult = |cb|::find_callback_operation(@cb_table[..], 3u64, 20u64, 2u64);
     require_true(cb_hit.found && cb_hit.op_index == 1u64);
+    // Unsorted table must fail closed rather than binary-searching out-of-order keys.
+    let cb_unsorted: [|cb|::RequestedCallbackOp; 2] = [cb_table[2u64], cb_table[0u64]];
+    let cb_miss_unsorted: |cb|::CallbackOpLookupResult = |cb|::find_callback_operation(@cb_unsorted[..], 2u64, 20u64, 2u64);
+    require_true(!cb_miss_unsorted.found);
     require_true(|cb|::build_callback_terminal_operations(@cb_keys[..], 4u64, @cb_scan_ops[..], 3u64, @mutable cb_table[0u64..2u64]) == |cb|::CALLBACK_TABLE_OVERFLOW);
 
     bufs.cmp_mod_machines[0u64] = 10u64;
@@ -627,6 +694,97 @@ public machine test_boundary_and_comparison_settlement(
         @mutable bufs.cmp_int_occs[..]
     );
     require_true(c_bad.status == |cmp|::CMP_ERR_NOT_EQUAL_NEGATION_COUNT);
+    bufs.cmp_ops[1u64].boolean_not_count = 1u32;
+
+    // Duplicate realizations for the same terminal operation fail closed.
+    bufs.cmp_reals[2u64] = bufs.cmp_reals[0u64];
+    let c_dup_real: |cmp|::ComparisonSettlementOutcome = |cmp|::settle_comparison_occurrences(
+        @bufs.cmp_mod_machines[..],
+        2u64,
+        @bufs.cmp_ops[..],
+        2u64,
+        @bufs.cmp_digests[..],
+        2u64,
+        @bufs.cmp_reals[..],
+        3u64,
+        @bufs.cmp_scope[..],
+        2u64,
+        @mutable bufs.cmp_float_occs[..],
+        @mutable bufs.cmp_int_occs[..]
+    );
+    require_true(c_dup_real.status == |cmp|::CMP_ERR_OP_NOT_UNIQUE);
+
+    // Unsorted scope_machines fail closed upfront.
+    bufs.cmp_scope[0u64] = 20u64;
+    bufs.cmp_scope[1u64] = 10u64;
+    let c_bad_scope: |cmp|::ComparisonSettlementOutcome = |cmp|::settle_comparison_occurrences(
+        @bufs.cmp_mod_machines[..],
+        2u64,
+        @bufs.cmp_ops[..],
+        2u64,
+        @bufs.cmp_digests[..],
+        2u64,
+        @bufs.cmp_reals[..],
+        2u64,
+        @bufs.cmp_scope[..],
+        2u64,
+        @mutable bufs.cmp_float_occs[..],
+        @mutable bufs.cmp_int_occs[..]
+    );
+    require_true(c_bad_scope.status == |cmp|::CMP_ERR_INVALID_SCOPE);
+    bufs.cmp_scope[0u64] = 10u64;
+    bufs.cmp_scope[1u64] = 20u64;
+
+    // Float comparison roster rejects out-of-range comparison relation and non-float format_scalar
+    // even when the source op record carries the same malformed tag.
+    let f_roster_ok: u32 = |cmp|::validate_ieee_float_comparison_roster(
+        @bufs.cmp_mod_machines[..],
+        2u64,
+        @bufs.cmp_ops[..],
+        2u64,
+        @bufs.cmp_digests[..],
+        2u64,
+        @bufs.cmp_float_occs[..],
+        1u64,
+        @bufs.cmp_scope[..],
+        2u64
+    );
+    require_true(f_roster_ok == |cmp|::CMP_OK);
+
+    bufs.cmp_ops[0u64].comparison_rel = 99u8;
+    bufs.cmp_float_occs[0u64].comparison = 99u8;
+    let f_roster_bad_rel: u32 = |cmp|::validate_ieee_float_comparison_roster(
+        @bufs.cmp_mod_machines[..],
+        2u64,
+        @bufs.cmp_ops[..],
+        2u64,
+        @bufs.cmp_digests[..],
+        2u64,
+        @bufs.cmp_float_occs[..],
+        1u64,
+        @bufs.cmp_scope[..],
+        2u64
+    );
+    require_true(f_roster_bad_rel == |cmp|::CMP_ERR_OP_KIND_CHANGED);
+    bufs.cmp_ops[0u64].comparison_rel = |cmp|::CMP_REL_LT;
+    bufs.cmp_float_occs[0u64].comparison = |cmp|::CMP_REL_LT;
+
+    bufs.cmp_ops[0u64].left_scalar = |cmp|::CMP_SCALAR_I64;
+    bufs.cmp_ops[0u64].right_scalar = |cmp|::CMP_SCALAR_I64;
+    bufs.cmp_float_occs[0u64].format_scalar = |cmp|::CMP_SCALAR_I64;
+    let f_roster_bad_scalar: u32 = |cmp|::validate_ieee_float_comparison_roster(
+        @bufs.cmp_mod_machines[..],
+        2u64,
+        @bufs.cmp_ops[..],
+        2u64,
+        @bufs.cmp_digests[..],
+        2u64,
+        @bufs.cmp_float_occs[..],
+        1u64,
+        @bufs.cmp_scope[..],
+        2u64
+    );
+    require_true(f_roster_bad_scalar == |cmp|::CMP_ERR_OPERAND_TYPE_MISMATCH);
 }
 
 public machine test_native_proposal_projection_and_suppliers(
@@ -729,6 +887,35 @@ public machine test_native_proposal_projection_and_suppliers(
     require_true(proj.status == |np|::PROP_OK);
     require_true(proj.len == 1u64);
     require_true(bufs.np_projected[0u64].application_index == 0u32);
+
+    // Unknown registrar_binding_kind fails closed during callback projection.
+    bufs.np_checks[0u64].registrar_binding_kind = 99u8;
+    let proj_bad_kind: |np|::CallbackProjectionOutcome = |np|::project_callback_occurrences(
+        0xCAFEu64,
+        @bufs.np_checks[..],
+        2u64,
+        @bufs.cb_placements[..],
+        1u64,
+        @bufs.np_adapters[..],
+        1u64,
+        @mutable bufs.np_projected[..]
+    );
+    require_true(proj_bad_kind.status == |np|::PROP_ERR_CALLBACK_PLACEMENT_DRIFT);
+    bufs.np_checks[0u64].registrar_binding_kind = |cb|::CB_BINDING_IMPORT;
+
+    // Duplicate check rows for the same application_index fail closed.
+    bufs.np_checks[2u64] = bufs.np_checks[0u64];
+    let proj_dup_check: |np|::CallbackProjectionOutcome = |np|::project_callback_occurrences(
+        0xCAFEu64,
+        @bufs.np_checks[..],
+        3u64,
+        @bufs.cb_placements[..],
+        1u64,
+        @bufs.np_adapters[..],
+        1u64,
+        @mutable bufs.np_projected[..]
+    );
+    require_true(proj_dup_check.status == |np|::PROP_ERR_CALLBACK_PLACEMENT_DRIFT);
 
     bufs.np_perms[0u64] = |np|::AuthorityPermissionRow {
         service_schema_key: 20u64,

@@ -8,6 +8,7 @@ public const MAX_LOWERED_MACHINES: u64 = 128u64;
 public const MAX_LOWERED_LOCALS: u64 = 512u64;
 public const MAX_LOWERED_BLOCKS: u64 = 512u64;
 public const MAX_LOWERED_INSTS: u64 = 2048u64;
+public const MAX_LITERAL_BYTES: u64 = 262144u64;
 public const MAX_LOWERED_ARGS: u64 = 1024u64;
 
 public const VALUE_NONE: u32 = 0u32;
@@ -54,10 +55,15 @@ public const OP_BIT_NOT: u8 = 26u8;
 public const OP_BORROW: u8 = 27u8;
 public const OP_DEREF: u8 = 28u8;
 public const OP_CAST: u8 = 29u8;
+// arg_b is local to the record or the selected payload. imm_u64
+// names the case owning that payload, or zero for an ordinary record.
 public const OP_FIELD_READ: u8 = 30u8;
 public const OP_STRUCT_INIT: u8 = 31u8;
 public const OP_INDEX_READ: u8 = 32u8;
 public const OP_CALL: u8 = 33u8;
+// arg_a indexes the typed boundary application (member, receiver, signature).
+// arg_b and imm_u64 index the ordinary call argument range.
+public const OP_BOUNDARY_CALL: u8 = 41u8;
 public const OP_BLOCK_PARAM: u8 = 34u8;
 public const OP_FIELD_WRITE: u8 = 35u8;
 public const OP_INDEX_WRITE: u8 = 36u8;
@@ -68,6 +74,25 @@ public const OP_CASE_INIT: u8 = 38u8;
 // Test the subject SSA value in arg_a against the variant symbol in
 // imm_u64. No payload is constructed or compared. arg_b must be zero.
 public const OP_CASE_TEST: u8 = 39u8;
+// lower/places/writes.rs::establish_zeroed produces a whole place. It
+// has no constructor arguments and consumes no per-field SSA values.
+public const OP_ESTABLISH_ZEROED_STRUCTURAL: u8 = 45u8;
+
+// arg_a is a zero-based offset into the module's immutable literal bytes.
+// arg_b is the decoded length. The type selects a shared view or owned array.
+public const OP_CONST_BYTES: u8 = 40u8;
+
+// A fixed 128-bit IntegerConstant occupies the three immediate fields.
+// imm_u64 holds bits 0..64, arg_a bits 64..96 and arg_b bits 96..128.
+// A distinct opcode keeps readers of single-word constants fail-closed.
+public const OP_CONST_INTEGER128: u8 = 42u8;
+// Observe the element count of arg_a (array or slice). This is not a
+// projection of an implementation-specific descriptor field.
+public const OP_COLLECTION_LENGTH: u8 = 43u8;
+// A shared view of arg_a. arg_b and imm_u64 are SSA count values for
+// the lower and exclusive upper bounds. VALUE_NONE denotes the start
+// or end of the collection, preserving the omitted endpoints.
+public const OP_COLLECTION_WINDOW: u8 = 44u8;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;
@@ -79,6 +104,7 @@ public const LOWER_REFUSAL_INVALID_HANDLE: u8 = 5u8;
 public const LOWER_REFUSAL_IMMUTABLE_WRITE: u8 = 6u8;
 public const LOWER_REFUSAL_INVALID_TRANSITION: u8 = 7u8;
 public const LOWER_REFUSAL_INVALID_POLICY: u8 = 8u8;
+public const LOWER_REFUSAL_MACHINE_SUPPLY: u8 = 9u8;
 
 public data LoweredMachine [copy] {
     sym_id: u32;
@@ -93,6 +119,13 @@ public data LoweredMachine [copy] {
     local_count: u32;
 }
 
+// Default progress requires termination. A direct natural ranking names
+// the immutable parameter local of this particular specialization.
+public data MachineProgress [copy] {
+    may_diverge: bool;
+    rank_local: u32;
+}
+
 // Conjunctive parameter comparisons, normalized to the closed range that
 // must hold on entry. Writes replace these facts just like ordinary stores.
 public data EntryRange [copy] {
@@ -100,8 +133,20 @@ public data EntryRange [copy] {
     case Unsigned(minimum: u64, maximum: u64);
 }
 
+// One direct Identity obligation per fact. The owner is the zero-based
+// machine slot, and both subjects are one-based parameter local IDs.
+public const MAX_PARAMETER_IDENTITIES: u64 = 640;
+public data ParameterIdentity [copy] {
+    owner: u64;
+    left: u32;
+    right: u32;
+    carrier: u32;
+}
+
 public data LoweredLocal [copy] {
     entry_range: EntryRange;
+    // Only a successful store synthesized for an omitted initializer sets this.
+    defaulted: bool;
     sym_id: u32;
     type_id: u32;
     is_param: bool;
@@ -119,11 +164,24 @@ public data LoweredBlock [copy] {
 }
 
 public data LoweredInst [copy] {
+    // The two boundary calls share the request. Their requirement symbols
+    // distinguish preparation from commit. Ordinary instructions carry zero.
+    selection: u32;
     op: u8;
     type_id: u32;
     arg_a: u32;
     arg_b: u32;
     imm_u64: u64;
+}
+
+// Exact word operations require an instruction-local safety proof before
+// their scalar implementation can be used. Explicit policies have their
+// own semantics and checks.
+public machine needs_exact_arithmetic_proof(
+    instruction: LoweredInst
+) -> bool {
+    let op: u8 = instruction.op;
+    instruction.imm_u64 == 0 && (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD || op == OP_SHL || op == OP_SHR)
 }
 
 public data LowerRefusal [copy] {
@@ -146,11 +204,73 @@ public data LoweredCrashRoute [copy] {
     guaranteed: bool;
 }
 
+// A constraint belongs to a data symbol, independently of its source page.
+// Offsets run from the leaf to the owner. A zero depth retains an obligation
+// outside the scalar fragment, which a write cannot silently discharge.
+public const MAX_FIELD_BOUNDS: u64 = 128;
+public data FieldBound [copy] {
+    owner: u32;
+    offsets: [u32; 16];
+    depth: u64;
+    lower: bool;
+    upper: bool;
+    strict: bool;
+    endpoint: u64;
+}
+
+// Declaration handles are module-wide. Page-local member indices expire
+// when Stage 05 changes source, so keep the exact field declarations in
+// prepared order. An absent row is distinct from an empty record.
+public const MAX_RECORD_SYMBOLS: u64 = 4096;
+public data SourceRecord [copy] {
+    case Absent;
+    case Fields(first: u32, count: u32);
+    case Cases(first: u32, count: u32);
+}
+
+// A case owns a range in the same field table as a record. Its symbol
+// is stable after its declaring syntax page has been released.
+public data SourceCase [copy] {
+    symbol: u32;
+    first: u32;
+    count: u32;
+    explicit_identity: bool;
+    identity: u64;
+    has_retired: bool;
+}
+
+public data SourceField [copy] {
+    symbol: u32;
+    type_id: u32;
+    erased: bool;
+    explicit_identity: bool;
+    identity: u64;
+}
+
 public data LoweredProgram {
+    // The ownership rule survives release of the declaring syntax page.
+    affine_records: [bool; MAX_RECORD_SYMBOLS];
+    records: [SourceRecord; MAX_RECORD_SYMBOLS];
+    cases: [SourceCase; MAX_RECORD_SYMBOLS];
+    case_count: u64;
+    fields: [SourceField; MAX_RECORD_SYMBOLS];
+    field_count: u64;
+    field_bounds: [FieldBound; MAX_FIELD_BOUNDS];
+    field_bound_count: u64;
+    literal_bytes: [u8; MAX_LITERAL_BYTES];
+    literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
     crash_route_count: u64;
-    // A direct call still owes any predicate outside the normalized ranges.
+    identities: [ParameterIdentity; MAX_PARAMETER_IDENTITIES];
+    identity_count: u64;
+    // Predicates outside the supported intervals and identities remain owed.
+    result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
+    residual_ensures: [bool; MAX_LOWERED_MACHINES];
     residual_requires: [bool; MAX_LOWERED_MACHINES];
+    progress: [MachineProgress; MAX_LOWERED_MACHINES];
+    // The declaration page owns the default domain. Its field syntax
+    // is no longer available when lowering a body from another file.
+    zeroable_records: [bool; MAX_RECORD_SYMBOLS];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
     locals: [LoweredLocal; MAX_LOWERED_LOCALS];
@@ -193,8 +313,19 @@ public machine record_refusal(
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
+    program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+    program.literal_count = 0;
     program.machine_count = 0u32;
+    program.identity_count = 0;
+    program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
+    program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+    program.field_bound_count = 0;
+    program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+    program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
+    program.field_count = 0;
+    program.case_count = 0;
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+    program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.local_count = 0u32;
     program.block_count = 0u32;
@@ -223,6 +354,7 @@ public machine append_local(
         },
         true -> {
             program.locals[slot] = LoweredLocal {
+                defaulted: false,
                 entry_range: EntryRange::Unrestricted,
                 sym_id: sym_id,
                 type_id: type_id,
@@ -300,6 +432,7 @@ public machine append_inst(
         },
         true -> {
             program.insts[slot] = LoweredInst {
+                selection: 0,
                 op: op,
                 type_id: type_id,
                 arg_a: arg_a,
@@ -326,6 +459,51 @@ public machine append_inst(
                 false -> {}
             };
             (slot + 1u64) as u32
+        }
+    }
+}
+
+// Copy only the materialized value. Syntax offsets are local to the
+// source page and may be reused by the next machine's file.
+public machine append_bytes(
+    program: @mutable LoweredProgram,
+    block: u32,
+    type_id: u32,
+    bytes: @[u8]
+) -> u32 {
+    let start: u64 = program.literal_count;
+    transition {
+        start > program.literal_bytes.length || bytes.length > program.literal_bytes.length - start -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+            VALUE_NONE
+        },
+        _ -> {
+            let id: u32 = append_inst(program, block, OP_CONST_BYTES, type_id, start as u32, bytes.length as u32, 0);
+            match id != VALUE_NONE {
+                false -> {},
+                true -> {
+                    copy_bytes(@mutable program.literal_bytes[start..], bytes, 0);
+                    program.literal_count = start + bytes.length;
+                }
+            };
+            id
+        }
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[index] = source[index];
+                copy_bytes(destination, source, index + 1)
+            }
         }
     }
 }
@@ -438,6 +616,80 @@ public machine find_machine_by_spec(
                 }
             },
             false -> MACHINE_NONE
+        }
+    }
+}
+
+// Only established, plain scalar fields may take the zero path. Retain
+// the declaring page's decision even when lowering another module.
+public machine can_zero_record(
+    program: @LoweredProgram,
+    owner: u32
+) -> bool {
+    transition record_for(program, owner) {
+        SourceRecord::Fields { first, count } -> {
+            let base: u64 = first as u64;
+            let size: u64 = count as u64;
+            let id: u64 = owner as u64;
+            transition id > 0 && id <= program.zeroable_records.length {
+                false -> false,
+                true ->
+                    program.zeroable_records[id - 1] && size > 0 && base <= program.field_count && size <= program.field_count - base && base <= program.fields.length
+                        && size <= program.fields.length - base
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine record_for(
+    program: @LoweredProgram,
+    symbol: u32
+) -> SourceRecord {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= program.records.length {
+        true -> program.records[id - 1],
+        false -> SourceRecord::Absent
+    }
+}
+
+public machine payload_for(
+    program: @LoweredProgram,
+    owner: u32,
+    variant: u32
+) -> SourceRecord {
+    transition record_for(program, owner) {
+        SourceRecord::Cases { first, count } -> {
+            let start: u64 = first as u64;
+            let end: u64 = start + (count as u64);
+            transition start <= end && end <= program.case_count && end <= program.cases.length {
+                true -> lookup(program, variant, start, end),
+                false -> SourceRecord::Absent
+            }
+        },
+        _ -> SourceRecord::Absent
+    }
+
+    machine lookup(
+        program: @LoweredProgram,
+        variant: u32,
+        index: u64,
+        end: u64
+    ) -> SourceRecord
+        requires index <= end && end <= program.cases.length
+        terminates by end - index
+    {
+        transition index == end {
+            true -> SourceRecord::Absent,
+            false -> {
+                let row: SourceCase = program.cases[index];
+                let limit: u64 = (row.first as u64) + (row.count as u64);
+                transition {
+                    row.symbol != variant -> lookup(program, variant, index + 1, end),
+                    limit > program.field_count || limit > program.fields.length -> SourceRecord::Absent,
+                    _ -> SourceRecord::Fields { first: row.first, count: row.count }
+                }
+            }
         }
     }
 }

@@ -359,6 +359,16 @@ public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
     let pinned: |fv|::FixedViewResult = |fv|::pinned_execution_owner(true, 12u16, @bufs.allowlist[..], 0u64, 2u64, @bufs.constraints[..], 4u64, 2u64);
     require_true(pinned.status == |fv|::FIXED_ONE);
     require_true(pinned.view == 12u16);
+
+    // Negative: unsorted available slice hiding owner=12, OOB available slice, and unknown site_kind must fail closed.
+    bufs.allowlist[0u64] = 12u16;
+    bufs.allowlist[1u64] = 1u16;
+    require_true(|fv|::pinned_execution_owner(true, 12u16, @bufs.allowlist[..], 0u64, 2u64, @bufs.constraints[..], 4u64, 2u64).status == |fv|::FIXED_NONE);
+    require_true(|fv|::pinned_execution_owner(true, 12u16, @bufs.allowlist[..], 0u64, 99u64, @bufs.constraints[..], 4u64, 2u64).status == |fv|::FIXED_NONE);
+    bufs.allowlist[0u64] = 0u16;
+    bufs.allowlist[1u64] = 1u16;
+    bufs.constraints[5u64].site_kind = 99u8;
+    require_true(|fv|::pinned_execution_owner(true, 12u16, @bufs.allowlist[..], 0u64, 2u64, @bufs.constraints[..], 4u64, 2u64).status == |fv|::FIXED_NONE);
 }
 
 public machine test_allocation_legality_spans_reuse_and_counts(
@@ -542,6 +552,39 @@ public machine test_allocation_legality_spans_reuse_and_counts(
         @bufs.unit_actions[..]
     );
     require_true(lim == 4u32);
+
+    // Negative: OOB fragment slice or OOB unit length fails closed (returns 0 to force full recompute).
+    mutable bad_arch: [|leg|::ArchUnitRow; 1] = [|leg|::ArchUnitRow { unit: 0u16, frags_start: 99u64, frags_len: 1u64, actions_start: 0u64, actions_len: 0u64 }];
+    let oob_frag_lim: u32 = |leg|::unchanged_point_limit(
+        @bufs.prev_domains[..],
+        1u64,
+        @bufs.curr_domains[..],
+        1u64,
+        @bad_arch[..],
+        1u64,
+        @bufs.unit_frags[..],
+        @bufs.unit_actions[..],
+        @bad_arch[..],
+        1u64,
+        @bufs.unit_frags_curr[..],
+        @bufs.unit_actions[..]
+    );
+    require_true(oob_frag_lim == 0u32);
+    let oob_len_lim: u32 = |leg|::unchanged_point_limit(
+        @bufs.prev_domains[..],
+        1u64,
+        @bufs.curr_domains[..],
+        1u64,
+        @bufs.arch_units[..],
+        99u64,
+        @bufs.unit_frags[..],
+        @bufs.unit_actions[..],
+        @bufs.arch_units[..],
+        1u64,
+        @bufs.unit_frags_curr[..],
+        @bufs.unit_actions[..]
+    );
+    require_true(oob_len_lim == 0u32);
 }
 
 public machine test_legality_policies_caller_saved_and_custody(

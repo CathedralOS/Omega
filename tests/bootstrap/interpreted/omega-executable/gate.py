@@ -7,25 +7,25 @@ ENTRY_IDENTITIES = {
                      "b00055a485ceea91c7a9da3d2f67300781cd2b26f0622d6f06b4605b74d58610"),
     "main_ocreq.epsilon": (19153,
                            "60bf9cecc88d541ed7772c5d20dc4c8327192479aa05a3cd0c7b56957e226538"),
-    "controls.epsilon": (3565,
+    "matrix/controls.epsilon": (3565,
                            "4cfbf5e948782e914c31b30655cf78ca79bb9353024261b61402b1bb0f6c6fac"),
-    "controls_b.epsilon": (2830,
+    "matrix/controls_b.epsilon": (2830,
                            "92beaa488636420bc7596f7415384839c3701c30d4bdbcdbe033b8c9166a3f07"),
-    "controls_c.epsilon": (2860,
+    "matrix/controls_c.epsilon": (2860,
                            "4e23cb403427b9e96c395315e7a1f9d167214669c0fce07faf66f92478b84399"),
-    "controls_d.epsilon": (2878,
+    "matrix/controls_d.epsilon": (2878,
                            "a75723d53d4366d8eba8b86ee9ce6401b01c82418cadb5f5fae64c1e2353dd08"),
-    "controls_e.epsilon": (2821,
+    "matrix/controls_e.epsilon": (2821,
                            "9a4d7838d911e30847c8cc22af663b3a03cb2482088dc528faee25b9400fa690"),
-    "controls_f.epsilon": (4491,
+    "matrix/controls_f.epsilon": (4491,
                            "cf7dd51f28fcd56a3f0e18733bc01990e9a1acc439023fa48e15a651d59cffe7"),
-    "controls_g.epsilon": (3201,
+    "matrix/controls_g.epsilon": (3201,
                            "74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a"),
-    "controls_h.epsilon": (7850,
-                           "6dcb5b62b52096646664e1762e23052061c70e63fd4c704a93dc9a69cd636ba9"),
-    "controls_i.epsilon": (3780,
+    "matrix/controls_h.epsilon": (8390,
+                           "3b751d84fc3c60a1fe10b6c3377ab89f1e1cbdb7338b8e4cced79f6f2f06144d"),
+    "matrix/controls_i.epsilon": (3780,
                            "8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a"),
-    "controls_j.epsilon": (5607,
+    "matrix/controls_j.epsilon": (5607,
                            "5a003291395b9138a33b0dd491f5fbed88966b9ebdc7aa823a800c5ec5f952f2"),
 }
 
@@ -100,7 +100,7 @@ def main():
     require_identity("Delta compiler", delta_compiler, 152411,
                      "24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 3617728, "80ed7e2bde8fa847d57dfcd33fcd21f74fd91f4f5e0ee8a5fd2b6c49b040b027")
+    require_identity("D", compiler, 3744500, "41ee8921e553ae4762caedad4105d0bf86b77f8fa38e8427718b1f22aab5dd93")
     subject = epsilon + adapter
     support = (directory / "support.bin").read_bytes()
     request = (b"DCREQ\x01\x00\x00" + struct.pack("<II", 1, len(subject))
@@ -110,16 +110,16 @@ def main():
     # observation. The split predates the V5 arena growth: the retired
     # 40,265,318-node pair arena could not retain even an eighteen-invocation
     # half, and the ten-way shape remains the bounded evaluated form.
-    entry_name = ("controls.epsilon" if options.controls else
-                  "controls_b.epsilon" if options.controls_b else
-                  "controls_c.epsilon" if options.controls_c else
-                  "controls_d.epsilon" if options.controls_d else
-                  "controls_e.epsilon" if options.controls_e else
-                  "controls_f.epsilon" if options.controls_f else
-                  "controls_g.epsilon" if options.controls_g else
-                  "controls_h.epsilon" if options.controls_h else
-                  "controls_i.epsilon" if options.controls_i else
-                  "controls_j.epsilon" if options.controls_j else
+    entry_name = ("matrix/controls.epsilon" if options.controls else
+                  "matrix/controls_b.epsilon" if options.controls_b else
+                  "matrix/controls_c.epsilon" if options.controls_c else
+                  "matrix/controls_d.epsilon" if options.controls_d else
+                  "matrix/controls_e.epsilon" if options.controls_e else
+                  "matrix/controls_f.epsilon" if options.controls_f else
+                  "matrix/controls_g.epsilon" if options.controls_g else
+                  "matrix/controls_h.epsilon" if options.controls_h else
+                  "matrix/controls_i.epsilon" if options.controls_i else
+                  "matrix/controls_j.epsilon" if options.controls_j else
                   "main.epsilon" if options.diagnostic else
                   "main_ocreq.epsilon")
     entry = (gate / entry_name).read_bytes()

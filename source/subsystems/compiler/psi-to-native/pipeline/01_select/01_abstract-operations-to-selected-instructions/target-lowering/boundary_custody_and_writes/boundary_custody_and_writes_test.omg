@@ -63,6 +63,12 @@ public machine test_builtin_boundary_and_accessor_lowering()
     port_read.arch = |bcw|::ARCH_AARCH64;
     require_true(|bcw|::validate_builtin_boundary_call(@port_read) == |bcw|::ERR_REALIZATION_MISMATCH);
 
+    // DirectPortReadU8 with RES_UNIT must fail closed (must return Scalar).
+    port_read.arch = |bcw|::ARCH_X86_64;
+    port_read.result_kind = |bcw|::RES_UNIT;
+    port_read.decl_result_kind = |bcw|::RES_UNIT;
+    require_true(|bcw|::validate_builtin_boundary_call(@port_read) == |bcw|::ERR_REALIZATION_MISMATCH);
+
     // HostedWriteByteI32 checks target + i32 shape.
     mutable write_byte: |bcw|::BuiltinBoundaryCallSpec;
     write_byte.realization = |bcw|::REAL_HOSTED_WRITE_BYTE_I32;
@@ -92,7 +98,17 @@ public machine test_builtin_boundary_and_accessor_lowering()
     acc.result_type = 64u64;
     require_true(|bcw|::validate_accessor_access(@acc) == |bcw|::ERR_OK);
 
-    // Structural swap requires stable observation and receipt index == 1.
+    // Unknown accessor operation or invalid access tag must fail closed.
+    mutable bad_acc: |bcw|::AccessorAccessSpec = acc;
+    bad_acc.operation = 4u8;
+    bad_acc.scalar_arg_count = 0u64;
+    require_true(|bcw|::validate_accessor_access(@bad_acc) == |bcw|::ERR_ACCESSOR_INVALID);
+    bad_acc.operation = |bcw|::ACC_READ;
+    bad_acc.arg_access = 99u8;
+    bad_acc.demand_access = 99u8;
+    require_true(|bcw|::validate_accessor_access(@bad_acc) == |bcw|::ERR_ACCESSOR_INVALID);
+
+    // Structural swap requires stable observation and receipt index == 1 (supports >16 receipts via slice).
     acc.is_scalar_value = false;
     acc.scalar_arg_count = 0u64;
     acc.uses_stable_observation = true;
@@ -104,18 +120,27 @@ public machine test_builtin_boundary_and_accessor_lowering()
     acc.receipt_count = 1u64;
     require_true(|bcw|::validate_accessor_access(@acc) == |bcw|::ERR_OK);
 
+    let wide_receipts: [u64; 18] = [
+        1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64,
+        1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64
+    ];
+    require_true(|bcw|::validate_accessor_access_with_receipts(@acc, @wide_receipts[..]) == |bcw|::ERR_OK);
+
     acc.receipt_arg_indices[0u64] = 2u64;
     require_true(|bcw|::validate_accessor_access(@acc) == |bcw|::ERR_ACCESSOR_INVALID);
 
-    // Origin view-field rewrite updates only the last matching segment.
-    mutable path_segs: [u64; 16];
+    // Origin view-field rewrite updates only the last matching segment (works on >16 segments via slice).
+    mutable path_segs: [u64; 20];
     path_segs[0u64] = 10u64;
     path_segs[1u64] = 20u64;
     path_segs[2u64] = 10u64;
-    require_true(|bcw|::rewrite_origin_view_to_schema_field(@mutable path_segs, 3u64, 10u64, 99u64) == |bcw|::ERR_OK);
+    require_true(|bcw|::rewrite_origin_view_to_schema_field(@mutable path_segs[0u64..3u64], 10u64, 99u64) == |bcw|::ERR_OK);
     require_true(path_segs[0u64] == 10u64);
     require_true(path_segs[2u64] == 99u64);
-    require_true(|bcw|::rewrite_origin_view_to_schema_field(@mutable path_segs, 3u64, 77u64, 88u64) == |bcw|::ERR_ORIGIN_FIELD_NOT_FOUND);
+    require_true(|bcw|::rewrite_origin_view_to_schema_field(@mutable path_segs[0u64..3u64], 77u64, 88u64) == |bcw|::ERR_ORIGIN_FIELD_NOT_FOUND);
+    path_segs[19u64] = 55u64;
+    require_true(|bcw|::rewrite_origin_view_to_schema_field(@mutable path_segs[..], 55u64, 77u64) == |bcw|::ERR_OK);
+    require_true(path_segs[19u64] == 77u64);
 }
 
 public machine test_run_custody_and_byte_writes()
@@ -157,23 +182,44 @@ public machine test_run_custody_and_byte_writes()
     rspec.op_kind = 7u8;
     require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
 
+    // Invalid access/multiplicity tags must fail closed.
+    rspec.op_kind = |bcw|::RUN_SLICE;
+    rspec.first_access = 99u8;
+    rspec.expected_access = 99u8;
+    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
+    rspec.first_access = |bcw|::ACCESS_SHARED_BORROW;
+    rspec.expected_access = |bcw|::ACCESS_SHARED_BORROW;
+    rspec.result_mult = 2u8;
+    rspec.contract_result_mult = 2u8;
+    require_true(|bcw|::validate_run_custody_op(@rspec) == |bcw|::ERR_RUN_CUSTODY_INVALID);
+
     // Byte field membership disjointness: fast-fail whole, fast-pass empty projected,
-    // prefix overlap detected, sibling disjoint passes.
-    mutable proj: [|bcw|::PathRow; 16];
-    proj[0u64].segments[0u64] = 3u64;
-    proj[0u64].segments[1u64] = 7u64;
-    proj[0u64].len = 2u64;
+    // prefix overlap detected, sibling disjoint passes (including >16 projected paths).
+    let sibling_row: |bcw|::PathRow = |bcw|::PathRow {
+        segments: [3u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        len: 2u64
+    };
+    mutable proj: [|bcw|::PathRow; 18] = [
+        sibling_row, sibling_row, sibling_row, sibling_row, sibling_row, sibling_row,
+        sibling_row, sibling_row, sibling_row, sibling_row, sibling_row, sibling_row,
+        sibling_row, sibling_row, sibling_row, sibling_row, sibling_row, sibling_row
+    ];
+    proj[17u64].segments[0u64] = 4u64;
+    proj[17u64].segments[1u64] = 9u64;
+    proj[17u64].len = 2u64;
 
     mutable written: |bcw|::PathRow;
     written.segments[0u64] = 3u64;
     written.len = 1u64;
 
-    require_true(|bcw|::check_byte_field_membership_disjoint(true, 1u64, @proj, 0u64, @written) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
-    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj, 0u64, @written) == |bcw|::ERR_OK);
-    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj, 1u64, @written) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 1u64, @proj[0u64..0u64], @written) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj[0u64..0u64], @written) == |bcw|::ERR_OK);
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj[0u64..1u64], @written) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
 
     written.segments[0u64] = 4u64;
-    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj, 1u64, @written) == |bcw|::ERR_OK);
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj[0u64..17u64], @written) == |bcw|::ERR_OK);
+    // Entry 17 (`[4, 9]`) overlaps `written = [4]` across an 18-element slice.
+    require_true(|bcw|::check_byte_field_membership_disjoint(true, 0u64, @proj[..], @written) == |bcw|::ERR_MEMBERSHIP_OVERLAP);
 
     // Byte sequence write: u8/u32/u64 valid, u16 rejected, BorrowedView(None) requires empty path.
     mutable bw: |bcw|::ByteWriteSpec;

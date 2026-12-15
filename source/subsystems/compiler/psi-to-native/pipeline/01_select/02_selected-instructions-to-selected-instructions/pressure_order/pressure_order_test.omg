@@ -1,0 +1,720 @@
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use pressure_order.omg as po;
+use interactions.omg as inter;
+use predicates.omg as pred;
+
+public trait PressureOrderTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_row(
+) -> |po|::SelectedRow {
+    |po|::SelectedRow {
+        instruction_id: 0u32,
+        kind: |po|::KIND_OTHER,
+        left_use: |po|::NO_REGISTER,
+        right_use: |po|::NO_REGISTER,
+        defined_register: |po|::NO_REGISTER,
+        clobber_mask: 0u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: false
+    }
+}
+
+// Builds the 4-call + 4-copy + 3-XOR reduction example from `pressure_order/tests.rs::example`
+// for leaf order `[o0, o1, o2, o3]`.
+machine build_four_call_xor_example(
+    o0: u32,
+    o1: u32,
+    o2: u32,
+    o3: u32,
+    out_rows: @mutable [|po|::SelectedRow]
+)
+    requires out_rows.length >= 11u64
+{
+    // 4 pairs of (CallScalar -> r{2k}, CopyI64 r{2k} -> r{2k+1})
+    out_rows[0u64] = |po|::SelectedRow {
+        instruction_id: 0u32,
+        kind: |po|::KIND_CALL_SCALAR,
+        left_use: |po|::NO_REGISTER,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 0u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 2u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: true
+    };
+    out_rows[1u64] = |po|::SelectedRow {
+        instruction_id: 1u32,
+        kind: |po|::KIND_COPY_I64,
+        left_use: 0u32,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 1u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: false
+    };
+    out_rows[2u64] = |po|::SelectedRow {
+        instruction_id: 2u32,
+        kind: |po|::KIND_CALL_SCALAR,
+        left_use: |po|::NO_REGISTER,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 2u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 2u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: true
+    };
+    out_rows[3u64] = |po|::SelectedRow {
+        instruction_id: 3u32,
+        kind: |po|::KIND_COPY_I64,
+        left_use: 2u32,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 3u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: false
+    };
+    out_rows[4u64] = |po|::SelectedRow {
+        instruction_id: 4u32,
+        kind: |po|::KIND_CALL_SCALAR,
+        left_use: |po|::NO_REGISTER,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 4u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 2u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: true
+    };
+    out_rows[5u64] = |po|::SelectedRow {
+        instruction_id: 5u32,
+        kind: |po|::KIND_COPY_I64,
+        left_use: 4u32,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 5u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: false
+    };
+    out_rows[6u64] = |po|::SelectedRow {
+        instruction_id: 6u32,
+        kind: |po|::KIND_CALL_SCALAR,
+        left_use: |po|::NO_REGISTER,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 6u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 2u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: true
+    };
+    out_rows[7u64] = |po|::SelectedRow {
+        instruction_id: 7u32,
+        kind: |po|::KIND_COPY_I64,
+        left_use: 6u32,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 7u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: false
+    };
+    // 3 XOR reductions clobbering flags bit 1u64
+    out_rows[8u64] = |po|::SelectedRow {
+        instruction_id: 8u32,
+        kind: |po|::KIND_BITWISE_XOR_I64,
+        left_use: o0 *% 2u32 +% 1u32,
+        right_use: o1 *% 2u32 +% 1u32,
+        defined_register: 8u32,
+        clobber_mask: 1u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: true,
+        is_direct_scalar_call: false
+    };
+    out_rows[9u64] = |po|::SelectedRow {
+        instruction_id: 9u32,
+        kind: |po|::KIND_BITWISE_XOR_I64,
+        left_use: 8u32,
+        right_use: o2 *% 2u32 +% 1u32,
+        defined_register: 9u32,
+        clobber_mask: 1u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: true,
+        is_direct_scalar_call: false
+    };
+    out_rows[10u64] = |po|::SelectedRow {
+        instruction_id: 10u32,
+        kind: |po|::KIND_BITWISE_XOR_I64,
+        left_use: 9u32,
+        right_use: o3 *% 2u32 +% 1u32,
+        defined_register: 10u32,
+        clobber_mask: 1u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: true,
+        is_direct_scalar_call: false
+    };
+}
+
+public machine test_expression_order_and_issue_order_independence()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    mutable sequential: [|po|::SelectedRow; 11] = [
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row()
+    ];
+    build_four_call_xor_example(0u32, 1u32, 2u32, 3u32, @mutable sequential[..]);
+
+    mutable scheduled_out: [|po|::SelectedRow; 11] = [
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row()
+    ];
+    let ready_res: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(
+        @sequential[..],
+        11u64,
+        10u32,
+        11u64,
+        |po|::mode_ready(),
+        @mutable scheduled_out[..]
+    );
+    require_true(ready_res.admitted && !ready_res.regrouped && ready_res.moved_count == 2u64);
+    require_true(|po|::verify_reduction_certificate(@sequential[..], @scheduled_out[..], 11u64, 10u32, 11u64, false, true));
+    let before_cost: |po|::PressureCost = |po|::measure_live_pressure_cost(@sequential[..], 11u64, 10u32, 11u64);
+    let after_cost: |po|::PressureCost = |po|::measure_live_pressure_cost(@scheduled_out[..], 11u64, 10u32, 11u64);
+    require_true(before_cost.peak_live == 4u64 && after_cost.peak_live == 2u64);
+
+    // Delayed order [0, 3, 1, 2]: ready-only cannot move; algebra regroups without lowering peak;
+    // combined regroups AND lowers peak from 4 to 2.
+    mutable delayed: [|po|::SelectedRow; 11] = [
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row()
+    ];
+    build_four_call_xor_example(0u32, 3u32, 1u32, 2u32, @mutable delayed[..]);
+
+    let delayed_ready: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |po|::mode_ready(),
+        @mutable scheduled_out[..]
+    );
+    require_true(!delayed_ready.admitted);
+
+    let algebra_res: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |po|::mode_algebra(),
+        @mutable scheduled_out[..]
+    );
+    require_true(algebra_res.admitted && algebra_res.regrouped && algebra_res.moved_count == 0u64);
+    require_true(|po|::verify_reduction_certificate(@delayed[..], @scheduled_out[..], 11u64, 10u32, 11u64, true, false));
+    require_true(|po|::measure_live_pressure_cost(@scheduled_out[..], 11u64, 10u32, 11u64).peak_live == 4u64);
+
+    let combined_res: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |po|::mode_combined(),
+        @mutable scheduled_out[..]
+    );
+    require_true(combined_res.admitted && combined_res.regrouped && combined_res.moved_count == 2u64);
+    require_true(|po|::verify_reduction_certificate(@delayed[..], @scheduled_out[..], 11u64, 10u32, 11u64, true, true));
+    require_true(!|po|::verify_reduction_certificate(@delayed[..], @scheduled_out[..], 11u64, 10u32, 11u64, false, true));
+    require_true(|po|::measure_live_pressure_cost(@scheduled_out[..], 11u64, 10u32, 11u64).peak_live == 2u64);
+}
+
+public machine test_reject_changed_transcript_missing_leaves_and_hazards()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    mutable delayed: [|po|::SelectedRow; 11] = [
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row()
+    ];
+    build_four_call_xor_example(0u32, 3u32, 1u32, 2u32, @mutable delayed[..]);
+
+    mutable candidate: [|po|::SelectedRow; 11] = [
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row()
+    ];
+    let planned: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    require_true(planned.admitted);
+
+    // 1. Swapping two call rows violates the non-reduction transcript.
+    let saved0: |po|::SelectedRow = candidate[0u64];
+    candidate[0u64] = candidate[2u64];
+    candidate[2u64] = saved0;
+    require_true(!|po|::verify_reduction_certificate(@delayed[..], @candidate[..], 11u64, 10u32, 11u64, true, true));
+    candidate[2u64] = candidate[0u64];
+    candidate[0u64] = saved0;
+
+    // 2. Duplicating a leaf input breaks the unique leaf signature.
+    let saved4: |po|::SelectedRow = candidate[4u64];
+    candidate[4u64] = |po|::SelectedRow {
+        instruction_id: saved4.instruction_id,
+        kind: saved4.kind,
+        left_use: 3u32,
+        right_use: saved4.right_use,
+        defined_register: saved4.defined_register,
+        clobber_mask: saved4.clobber_mask,
+        implicit_use_mask: saved4.implicit_use_mask,
+        is_movable_reduction: saved4.is_movable_reduction,
+        is_direct_scalar_call: saved4.is_direct_scalar_call
+    };
+    require_true(!|po|::verify_reduction_certificate(@delayed[..], @candidate[..], 11u64, 10u32, 11u64, true, true));
+    candidate[4u64] = saved4;
+
+    // 3. Crossed instruction reading the moved reduction's clobbered flags (bit 1u64) is rejected.
+    let orig4: |po|::SelectedRow = delayed[4u64];
+    delayed[4u64] = |po|::SelectedRow {
+        instruction_id: orig4.instruction_id,
+        kind: orig4.kind,
+        left_use: orig4.left_use,
+        right_use: orig4.right_use,
+        defined_register: orig4.defined_register,
+        clobber_mask: orig4.clobber_mask,
+        implicit_use_mask: orig4.implicit_use_mask | 1u64,
+        is_movable_reduction: orig4.is_movable_reduction,
+        is_direct_scalar_call: orig4.is_direct_scalar_call
+    };
+    let hazard_plan: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    require_true(hazard_plan.admitted);
+    require_true(!|po|::verify_reduction_certificate(@delayed[..], @candidate[..], 11u64, 10u32, 11u64, true, true));
+    delayed[4u64] = orig4;
+
+    // 4. Non-movable reduction is rejected by planner.
+    delayed[8u64] = |po|::SelectedRow {
+        instruction_id: delayed[8u64].instruction_id,
+        kind: delayed[8u64].kind,
+        left_use: delayed[8u64].left_use,
+        right_use: delayed[8u64].right_use,
+        defined_register: delayed[8u64].defined_register,
+        clobber_mask: delayed[8u64].clobber_mask,
+        implicit_use_mask: delayed[8u64].implicit_use_mask,
+        is_movable_reduction: false,
+        is_direct_scalar_call: false
+    };
+    let non_movable: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(@delayed[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    require_true(!non_movable.admitted);
+}
+
+public machine test_experiment_budget_gating()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    mutable delayed: [|po|::SelectedRow; 11] = [
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row()
+    ];
+    build_four_call_xor_example(0u32, 3u32, 1u32, 2u32, @mutable delayed[..]);
+    mutable candidate: [|po|::SelectedRow; 11] = [
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row(),
+        empty_row()
+    ];
+
+    let rules: [u8; 2] = [
+        |catalog|::OPT_SELECTED_PRESSURE_AWARE_SCHEDULING,
+        |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION
+    ];
+    let selected: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@rules[..]).selections;
+    let budget: |po|::ReductionBudget = |po|::ReductionBudget {
+        remaining_commits: 1u64,
+        remaining_visits: 1000u64,
+        remaining_candidates: 2u64,
+        remaining_checks: 1000u64
+    };
+    let disabled: |po|::ReductionDecision = |po|::apply_selected_reduction(
+        |selections|::opt_selections_empty(),
+        rules[1u64],
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        budget,
+        @mutable candidate[..]
+    );
+    require_true(!disabled.accepted && disabled.next_budget.remaining_visits == 1000u64);
+    let regrouped: |po|::ReductionDecision = |po|::apply_selected_reduction(
+        selected,
+        rules[1u64],
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        budget,
+        @mutable candidate[..]
+    );
+    require_true(regrouped.accepted && |po|::measure_live_pressure_cost(@candidate[..], 11u64, 10u32, 11u64).peak_live == 4u64);
+    mutable reordered: [|po|::SelectedRow; 11];
+    let scheduled: |po|::ReductionDecision = |po|::apply_selected_reduction(
+        selected,
+        rules[0u64],
+        @candidate[..],
+        11u64,
+        10u32,
+        11u64,
+        budget,
+        @mutable reordered[..]
+    );
+    require_true(scheduled.accepted && |po|::measure_live_pressure_cost(@reordered[..], 11u64, 10u32, 11u64).peak_live == 2u64);
+
+    // Exhausted visits budget -> rejected.
+    let low_visits: |po|::ReductionDecision = |po|::evaluate_reduction_candidate(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |po|::mode_combined(),
+        |po|::ReductionBudget {
+            remaining_commits: 2u64,
+            remaining_visits: 1u64,
+            remaining_candidates: 2u64,
+            remaining_checks: 1000u64
+        },
+        @mutable candidate[..]
+    );
+    require_true(!low_visits.accepted);
+
+    // Exhausted checks budget -> rejected.
+    let low_checks: |po|::ReductionDecision = |po|::evaluate_reduction_candidate(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |po|::mode_combined(),
+        |po|::ReductionBudget {
+            remaining_commits: 2u64,
+            remaining_visits: 1000u64,
+            remaining_candidates: 2u64,
+            remaining_checks: 1u64
+        },
+        @mutable candidate[..]
+    );
+    require_true(!low_checks.accepted);
+
+    // Full budget accepts two consecutive candidates when commit/candidate limits allow 2,
+    // and stops when commits reach 0.
+    let first: |po|::ReductionDecision = |po|::evaluate_reduction_candidate(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |po|::mode_combined(),
+        |po|::ReductionBudget {
+            remaining_commits: 1u64,
+            remaining_visits: 1000u64,
+            remaining_candidates: 2u64,
+            remaining_checks: 1000u64
+        },
+        @mutable candidate[..]
+    );
+    require_true(first.accepted && first.next_budget.remaining_commits == 0u64);
+
+    let second: |po|::ReductionDecision = |po|::evaluate_reduction_candidate(
+        @delayed[..],
+        11u64,
+        10u32,
+        11u64,
+        |po|::mode_combined(),
+        first.next_budget,
+        @mutable candidate[..]
+    );
+    require_true(!second.accepted);
+}
+
+machine test_wrapping_subtract_preserves_positive_first_term()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 4-call + 4-copy + 3-sub chain: ((r5 - r7) - r1) - r3.
+    // Producer order of copies: r1@1, r3@3, r5@5, r7@7.
+    // Positive term r5 MUST stay as operand 0 of the first subtraction; subtrahends
+    // reassociate by producer order to r1, r3, r7 -> ((r5 - r1) - r3) - r7.
+    mutable before: [|po|::SelectedRow; 11];
+    build_four_call_xor_example(2u32, 3u32, 0u32, 1u32, @mutable before[..]);
+    before[8u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
+    before[9u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
+    before[10u64].kind = |po|::KIND_WRAPPING_SUBTRACT_I64;
+
+    mutable candidate: [|po|::SelectedRow; 11];
+    let plan: |po|::SchedulePlanResult = |po|::plan_reduction_schedule(@before[..], 11u64, 10u32, 11u64, |po|::mode_combined(), @mutable candidate[..]);
+    require_true(plan.admitted && plan.regrouped && plan.output_count == 11u64);
+    // First sub must keep r5 as left_use and take earliest subtrahend r1 as right_use.
+    // It schedules right after r5@5 (index 6 in output, after copies at 1,3,5).
+    require_true(candidate[6u64].kind == |po|::KIND_WRAPPING_SUBTRACT_I64 && candidate[6u64].left_use == 5u32 && candidate[6u64].right_use == 1u32);
+    require_true(candidate[7u64].kind == |po|::KIND_WRAPPING_SUBTRACT_I64 && candidate[7u64].left_use == 8u32 && candidate[7u64].right_use == 3u32);
+    require_true(|po|::verify_reduction_certificate(@before[..], @candidate[..], 11u64, 10u32, 11u64, true, true));
+
+    // Tampering with operand 0 of the first subtraction (swapping r5 and r1) MUST fail the certificate!
+    mutable invalid_candidate: [|po|::SelectedRow; 11] = candidate;
+    invalid_candidate[6u64].left_use = 1u32;
+    invalid_candidate[6u64].right_use = 5u32;
+    require_true(!|po|::verify_reduction_certificate(@before[..], @invalid_candidate[..], 11u64, 10u32, 11u64, true, true));
+}
+
+machine test_pairwise_interaction_screening()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    mutable comparisons: [|inter|::InteractionRecord; 28];
+
+    // 1. Enabling pair: baseline=12, single0=12, single1=12, both=8 -> winner=3, bonus=+4, requires_both=true.
+    let has_4: [bool; 4] = [true, true, true, true];
+    let c_enabling: [u64; 4] = [12u64, 12u64, 12u64, 8u64];
+    let d1: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_enabling[..], @mutable comparisons[..]);
+    require_true(d1.valid && d1.winner_mask == 3u64 && d1.comparison_count == 1u64);
+    require_true(comparisons[0u64].improves_on_both && comparisons[0u64].requires_both);
+    require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 4u64 }));
+
+    // 2. Negative interaction that still wins (costs = [12, 9, 8, 7] -> winner=3, bonus=-2, requires_both=false).
+    let c_neg: [u64; 4] = [12u64, 9u64, 8u64, 7u64];
+    let d2: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_neg[..], @mutable comparisons[..]);
+    require_true(d2.valid && d2.winner_mask == 3u64);
+    require_true(comparisons[0u64].improves_on_both && !comparisons[0u64].requires_both);
+    require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: true, magnitude_hi: 0u64, magnitude_lo: 2u64 }));
+
+    // 3. Positive interaction that still loses to baseline (costs = [12, 17, 19, 14] -> winner=0, bonus=+10).
+    let c_worse: [u64; 4] = [12u64, 17u64, 19u64, 14u64];
+    let d3: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_worse[..], @mutable comparisons[..]);
+    require_true(d3.valid && d3.winner_mask == 0u64 && !comparisons[0u64].improves_on_both);
+    require_true(|inter|::signed_delta_eq(comparisons[0u64].extra_savings, |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 10u64 }));
+
+    // 4. u64::MAX extreme values without overflow: [MAX, MAX, MAX, 0] -> winner=3, bonus=+MAX.
+    let max_u64: u64 = 18446744073709551615u64;
+    let c_max: [u64; 4] = [max_u64, max_u64, max_u64, 0u64];
+    let d4: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_max[..], @mutable comparisons[..]);
+    require_true(d4.valid && d4.winner_mask == 3u64);
+    require_true(|inter|::signed_delta_eq(
+        comparisons[0u64].extra_savings,
+        |inter|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: max_u64 }
+    ));
+
+    // 5. Missing evidence or insufficient budget -> invalid.
+    let has_missing: [bool; 4] = [true, true, true, false];
+    let d_miss: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_missing[..], @c_enabling[..], @mutable comparisons[..]);
+    require_true(!d_miss.valid);
+    let d_budget: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(3u64, 6u64, @has_4[..], @c_enabling[..], @mutable comparisons[..]);
+    require_true(!d_budget.valid);
+    let d_rules: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(1u64, 4u64, @has_4[..], @c_enabling[..], @mutable comparisons[..]);
+    require_true(!d_rules.valid);
+}
+
+machine test_predicate_trace_schedule_and_optimality()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. Trace: [Boolean@0, Word@1, Call@2, Boolean@3] with tests [0, 1, 3].
+    //    Before scheduling: Call@2 sees 2 live predicates (0 and 1).
+    //    After scheduling: tests 0 and 1 are consumed before Call@2 -> 1 live predicate (2 - (2-1) = 1), optimal!
+    let events1: [u8; 4] = [
+        |pred|::EVENT_BOOLEAN,
+        |pred|::EVENT_WORD,
+        |pred|::EVENT_CALL,
+        |pred|::EVENT_BOOLEAN
+    ];
+    let tests1: [|pred|::PredicateTest; 3] = [
+        |pred|::PredicateTest { event_pos: 0u64, has_equals: false, equals_value: 0u64 },
+        |pred|::PredicateTest { event_pos: 1u64, has_equals: true, equals_value: 42u64 },
+        |pred|::PredicateTest { event_pos: 3u64, has_equals: false, equals_value: 0u64 }
+    ];
+    let lazy1: [u32; 1] = [7u32];
+    mutable steps: [|pred|::PredicateStep; 16];
+    let res1: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(res1.improved && res1.step_count == 7u64 && res1.before_cost == 2u64 && res1.after_cost == 1u64);
+
+    // 2. Hole-as-barrier: tests ordered [3, 0, 1] on same events -> at Call@2, test 0 (pos 3) is NOT ready,
+    //    so trailing_ones == 0, consumed == 0 -> before_cost == 2, after_cost == 2 -> no improvement!
+    let tests_hole: [|pred|::PredicateTest; 3] = [
+        |pred|::PredicateTest { event_pos: 3u64, has_equals: false, equals_value: 0u64 },
+        |pred|::PredicateTest { event_pos: 0u64, has_equals: false, equals_value: 0u64 },
+        |pred|::PredicateTest { event_pos: 1u64, has_equals: true, equals_value: 42u64 }
+    ];
+    let res_hole: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_OR,
+        @tests_hole[..],
+        3u64,
+        @lazy1[..],
+        0u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(!res_hole.improved);
+
+    // 3. Duplicate lazy IDs must be rejected by `schedule_predicate_trace` / `check_predicate_plan`.
+    let dup_lazy: [u32; 2] = [9u32, 9u32];
+    let res_dup: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @dup_lazy[..],
+        2u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(!res_dup.improved);
+
+    // 4. Negative twins: unknown operator, unknown event kind, and unknown step kind must fail closed.
+    let res_bad_op: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        2u8,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(!res_bad_op.improved);
+
+    let bad_events: [u8; 5] = [
+        |pred|::EVENT_BOOLEAN,
+        |pred|::EVENT_WORD,
+        |pred|::EVENT_CALL,
+        |pred|::EVENT_BOOLEAN,
+        99u8
+    ];
+    let res_bad_ev: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @bad_events[..],
+        5u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(!res_bad_ev.improved);
+
+    // Re-generate valid steps from events1, verify valid, then corrupt a STEP_CONSUME kind to 99u8 -> must reject.
+    let res_ok: |pred|::PredicateScheduleResult = |pred|::schedule_predicate_trace(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        16u64,
+        @mutable steps[..]
+    );
+    require_true(res_ok.improved && res_ok.step_count == 7u64);
+    require_true(steps[1u64].step_kind == |pred|::STEP_CONSUME);
+    steps[1u64].step_kind = 99u8;
+    let check_bad_step: |pred|::PredicateCheckResult = |pred|::check_predicate_plan(
+        @events1[..],
+        4u64,
+        |pred|::PRED_OP_AND,
+        @tests1[..],
+        3u64,
+        @lazy1[..],
+        1u64,
+        @steps[..],
+        7u64,
+        |pred|::PRED_OP_AND,
+        @lazy1[..],
+        1u64,
+        16u64
+    );
+    require_true(!check_bad_step.valid);
+}

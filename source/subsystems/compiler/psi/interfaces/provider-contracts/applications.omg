@@ -178,8 +178,8 @@ public machine find_demand_by_operation(
 ) -> u64
     requires length <= demands.length
 {
-    transition length == 0u64 {
-        true -> 0u64,
+    transition length == 0u64 || !demands_catalog_strictly_ordered(demands, length) {
+        true -> length,
         false -> {
             let min_op: u64 = demands[0u64].terminal_operation;
             let last_idx: u64 = length - 1u64;
@@ -257,7 +257,7 @@ public machine machine_roster_contains(
 ) -> bool
     requires length <= machines.length
 {
-    match length == 0u64 {
+    match length == 0u64 || !machine_roster_sorted(machines, length) {
         true -> false,
         false -> {
             let first: u64 = machines[0u64];

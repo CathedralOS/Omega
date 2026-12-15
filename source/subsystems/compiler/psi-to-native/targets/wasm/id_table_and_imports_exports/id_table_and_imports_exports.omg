@@ -64,6 +64,7 @@ public data BoundaryParamSpec [copy] {
 }
 
 public data LoweredBoundarySignature [copy] {
+    ok: bool;
     param_types: [u64; 16];
     param_count: u64;
     has_result: bool;
@@ -579,29 +580,54 @@ public machine plan_boundary_func_signature(
         true -> VAL_TYPE_I64,
         false -> VAL_TYPE_I32
     };
+    output.ok = true;
     output.param_count = 0u64;
     output.has_result = false;
     output.result_val_type = VAL_TYPE_I32;
-    lower_params(params, addr_ty, 0u64, output);
-    match result_kind == RESULT_KIND_SCALAR {
+    let needs_sret: bool = result_kind == RESULT_KIND_STRUCTURAL && !structural_result_uninhabited;
+    let valid_result_kind: bool = result_kind == RESULT_KIND_UNIT || result_kind == RESULT_KIND_SCALAR || result_kind == RESULT_KIND_STRUCTURAL;
+    let valid_result_ty: bool = result_kind != RESULT_KIND_SCALAR || result_scalar_val_type <= VAL_TYPE_F64;
+    let sret_extra: u64 = match needs_sret {
+        true -> 1u64,
+        false -> 0u64
+    };
+    match !valid_result_kind || !valid_result_ty || params.length > MAX_SIG_PARAMS || sret_extra > MAX_SIG_PARAMS - params.length {
         true -> {
-            output.has_result = true;
-            output.result_val_type = result_scalar_val_type;
+            output.ok = false;
         },
-        false ->
-            match result_kind == RESULT_KIND_STRUCTURAL && !structural_result_uninhabited {
+        false -> {
+            lower_params(params, addr_ty, 0u64, output);
+            match !output.ok {
                 true -> {
-                    let count: u64 = output.param_count;
-                    match count < MAX_SIG_PARAMS {
-                        true -> {
-                            output.param_types[count] = addr_ty;
-                            output.param_count = count + 1u64;
-                        },
-                        false -> {}
-                    }
+                    output.param_count = 0u64;
+                    output.has_result = false;
                 },
-                false -> {}
+                false ->
+                    match result_kind == RESULT_KIND_SCALAR {
+                        true -> {
+                            output.has_result = true;
+                            output.result_val_type = result_scalar_val_type;
+                        },
+                        false ->
+                            match needs_sret {
+                                true -> {
+                                    let count: u64 = output.param_count;
+                                    match count < MAX_SIG_PARAMS {
+                                        true -> {
+                                            output.param_types[count] = addr_ty;
+                                            output.param_count = count + 1u64;
+                                        },
+                                        false -> {
+                                            output.ok = false;
+                                            output.param_count = 0u64;
+                                        }
+                                    }
+                                },
+                                false -> {}
+                            }
+                    }
             }
+        }
     };
 
     machine lower_params(
@@ -614,23 +640,36 @@ public machine plan_boundary_func_signature(
         requires row_index <= rows.length
         terminates by rows.length - row_index
     {
-        match row_index < rows.length {
+        match row_index < rows.length && sig.ok {
             false -> {},
             true -> {
                 let row: BoundaryParamSpec = rows[row_index];
-                let lowered_ty: u64 = match row.param_kind == PARAM_KIND_SCALAR {
-                    true -> row.scalar_val_type,
-                    false -> pointer_val_type
-                };
-                let write_index: u64 = sig.param_count;
-                match write_index < MAX_SIG_PARAMS {
-                    true -> {
-                        sig.param_types[write_index] = lowered_ty;
-                        sig.param_count = write_index + 1u64;
-                    },
-                    false -> {}
-                };
-                lower_params(rows, pointer_val_type, row_index + 1u64, sig)
+                match row.param_kind == PARAM_KIND_SCALAR {
+                    true ->
+                        match row.scalar_val_type <= VAL_TYPE_F64 && sig.param_count < MAX_SIG_PARAMS {
+                            true -> {
+                                let write_index: u64 = sig.param_count;
+                                sig.param_types[write_index] = row.scalar_val_type;
+                                sig.param_count = write_index + 1u64;
+                                lower_params(rows, pointer_val_type, row_index + 1u64, sig)
+                            },
+                            false -> {
+                                sig.ok = false;
+                            }
+                        },
+                    false ->
+                        match row.param_kind == PARAM_KIND_STRUCTURAL && sig.param_count < MAX_SIG_PARAMS {
+                            true -> {
+                                let write_index: u64 = sig.param_count;
+                                sig.param_types[write_index] = pointer_val_type;
+                                sig.param_count = write_index + 1u64;
+                                lower_params(rows, pointer_val_type, row_index + 1u64, sig)
+                            },
+                            false -> {
+                                sig.ok = false;
+                            }
+                        }
+                }
             }
         }
     }

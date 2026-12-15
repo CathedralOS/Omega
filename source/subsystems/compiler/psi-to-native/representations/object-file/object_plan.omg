@@ -8,6 +8,7 @@ use target_matrix.omg as tm;
 public const INVALID_SYMBOL_HANDLE: u32 = 4294967295u32;
 
 // RelocationKind tags matching `relocation_kind_tag`.
+public const RELOC_KIND_INVALID: u8 = 0u8;
 public const RELOC_KIND_AARCH64_PAGE21: u8 = 1u8;
 public const RELOC_KIND_AARCH64_PAGE_OFFSET12: u8 = 2u8;
 public const RELOC_KIND_AARCH64_BRANCH26: u8 = 3u8;
@@ -19,6 +20,7 @@ public const RELOC_ORIGIN_INSTRUCTION: u8 = 0u8;
 public const RELOC_ORIGIN_SEMANTIC_OPERATION: u8 = 1u8;
 public const RELOC_ORIGIN_SEMANTIC_EDGE: u8 = 2u8;
 public const RELOC_ORIGIN_MATERIALIZATION: u8 = 3u8;
+public const RELOC_ORIGIN_INVALID: u8 = 255u8;
 
 // InvocationSite tags.
 public const INVOCATION_SITE_OPERATION: u8 = 0u8;
@@ -120,7 +122,8 @@ public machine relocation_kind_from_foreign_resolution(
 ) -> u8 {
     match res_kind {
         0u8 -> RELOC_KIND_X86_64_RELATIVE32,
-        _ -> RELOC_KIND_AARCH64_BRANCH26
+        1u8 -> RELOC_KIND_AARCH64_BRANCH26,
+        _ -> RELOC_KIND_INVALID
     }
 }
 
@@ -135,10 +138,18 @@ public machine invocation_relocation_origin(
                 symbol_handle: symbol,
                 identity: site_id
             },
-        _ -> RelocationOrigin {
-                kind: RELOC_ORIGIN_SEMANTIC_EDGE,
-                symbol_handle: symbol,
-                identity: site_id
+        _ ->
+            match site_kind <= INVOCATION_SITE_CLEANUP {
+                true -> RelocationOrigin {
+                        kind: RELOC_ORIGIN_SEMANTIC_EDGE,
+                        symbol_handle: symbol,
+                        identity: site_id
+                    },
+                _ -> RelocationOrigin {
+                        kind: RELOC_ORIGIN_INVALID,
+                        symbol_handle: INVALID_SYMBOL_HANDLE,
+                        identity: 0u64
+                    }
             }
     }
 }
@@ -575,7 +586,9 @@ public machine emit_import_relocations(
                     true -> {
                         let caller_text_offset: u64 = symbols[caller_u64].offset;
                         let origin: RelocationOrigin = invocation_relocation_origin(c.caller_symbol, c.invocation_site_kind, c.invocation_site_id);
-                        match c.callbacks_start <= callbacks.length && c.callbacks_len <= callbacks.length - c.callbacks_start {
+                        let reloc_kind: u8 = relocation_kind_from_foreign_resolution(c.res_kind);
+                        match origin.kind != RELOC_ORIGIN_INVALID && reloc_kind != RELOC_KIND_INVALID && c.callbacks_start <= callbacks.length
+                                && c.callbacks_len <= callbacks.length - c.callbacks_start {
                             false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
                             true -> {
                                 let out_len: u64 = out_records.length;
@@ -608,7 +621,7 @@ public machine emit_import_relocations(
                                                     byte_width: c.field_byte_width as u64,
                                                     symbol_handle: imp_opt.value as u32,
                                                     addend: c.addend,
-                                                    kind: relocation_kind_from_foreign_resolution(c.res_kind)
+                                                    kind: reloc_kind
                                                 };
                                                 walk_calls(
                                                     calls,
@@ -677,7 +690,7 @@ public machine emit_import_relocations(
                                         emit_callbacks(cbs, caller_text_offset, origin, symbols, function_symbols, dst, i + 1u64, written + 1u64)
                                     }
                                 },
-                            _ ->
+                            1u8 ->
                                 match caller_text_offset <= U64_MAX - cb_arg.reloc_offset_a && caller_text_offset <= U64_MAX - cb_arg.reloc_offset_b
                                         && written < dst.length && written + 1u64 < dst.length {
                                     false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: written },
@@ -702,7 +715,8 @@ public machine emit_import_relocations(
                                         };
                                         emit_callbacks(cbs, caller_text_offset, origin, symbols, function_symbols, dst, i + 1u64, written + 2u64)
                                     }
-                                }
+                                },
+                            _ -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written }
                         }
                     }
                 }

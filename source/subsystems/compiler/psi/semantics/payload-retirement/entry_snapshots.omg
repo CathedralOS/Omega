@@ -238,19 +238,24 @@ machine walk_snapshots_loop(
                                                                                 }
                                                                             }
                                                                         },
-                                                                        false ->
-                                                                            walk_snapshots_loop(
-                                                                                types,
-                                                                                fields,
-                                                                                root,
-                                                                                stack,
-                                                                                top_idx,
-                                                                                ancestors,
-                                                                                anc_len,
-                                                                                out,
-                                                                                out_len,
-                                                                                remaining - 1u64
-                                                                            )
+                                                                        false -> {
+                                                                            transition decl.shape == SHAPE_OTHER {
+                                                                                true ->
+                                                                                    walk_snapshots_loop(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        root,
+                                                                                        stack,
+                                                                                        top_idx,
+                                                                                        ancestors,
+                                                                                        anc_len,
+                                                                                        out,
+                                                                                        out_len,
+                                                                                        remaining - 1u64
+                                                                                    ),
+                                                                                false -> SnapshotWalkResult { ok: false, count: out_len }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -349,7 +354,7 @@ machine walk_snapshots_loop(
                                 }
                             }
                         },
-                        _ -> {
+                        2u8 -> {
                             // FRAME_ARRAY
                             transition frame.next_cursor < frame.end_cursor {
                                 false -> {
@@ -395,7 +400,8 @@ machine walk_snapshots_loop(
                                     }
                                 }
                             }
-                        }
+                        },
+                        _ -> SnapshotWalkResult { ok: false, count: out_len }
                     }
                 }
             }
@@ -415,20 +421,25 @@ public machine collect_parameter_entry_snapshots(
     out: @mutable [SnapshotEntry],
     budget: u64
 ) -> SnapshotWalkResult {
-    transition access != ACCESS_OWNED {
-        true -> SnapshotWalkResult { ok: true, count: 0u64 },
+    transition access > ACCESS_MUTABLE_BORROW {
+        true -> SnapshotWalkResult { ok: false, count: 0u64 },
         false -> {
-            transition stack.length == 0u64 {
-                true -> SnapshotWalkResult { ok: false, count: 0u64 },
+            transition access != ACCESS_OWNED {
+                true -> SnapshotWalkResult { ok: true, count: 0u64 },
                 false -> {
-                    stack[0u64] = SnapshotFrame {
-                        kind: FRAME_VISIT,
-                        type_idx: structural_type,
-                        next_cursor: 0u64,
-                        end_cursor: 0u64,
-                        depth: 0u64
-                    };
-                    walk_snapshots_loop(types, fields, root, stack, 1u64, ancestors, 0u64, out, 0u64, budget)
+                    transition stack.length == 0u64 {
+                        true -> SnapshotWalkResult { ok: false, count: 0u64 },
+                        false -> {
+                            stack[0u64] = SnapshotFrame {
+                                kind: FRAME_VISIT,
+                                type_idx: structural_type,
+                                next_cursor: 0u64,
+                                end_cursor: 0u64,
+                                depth: 0u64
+                            };
+                            walk_snapshots_loop(types, fields, root, stack, 1u64, ancestors, 0u64, out, 0u64, budget)
+                        }
+                    }
                 }
             }
         }

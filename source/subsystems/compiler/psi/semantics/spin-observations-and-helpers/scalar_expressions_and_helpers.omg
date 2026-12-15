@@ -104,13 +104,22 @@ public data HelperInlineResult [copy] {
     steps_emitted: u64;
 }
 
+machine sanitize_err_status(
+    status: u64
+) -> u64 {
+    transition (status == RES_ERR_ABSENT) {
+        true -> RES_ERR_ABSENT,
+        false -> RES_ERR_UNPROVED
+    }
+}
+
 machine obs_and(
     a: u64,
     b: u64
 ) -> u64 {
-    transition (a == RES_ERR_UNPROVED || b == RES_ERR_UNPROVED) {
-        true -> RES_ERR_UNPROVED,
-        false -> RES_ERR_ABSENT
+    transition (a == RES_ERR_ABSENT && b == RES_ERR_ABSENT) {
+        true -> RES_ERR_ABSENT,
+        false -> RES_ERR_UNPROVED
     }
 }
 
@@ -137,7 +146,7 @@ machine eval_input(
                     }
                 },
                 false -> {
-                    transition (input.val < limit && input.val < 16u64) {
+                    transition (input.kind == INPUT_PREVIOUS && input.val < limit && input.val < 16u64) {
                         true -> {
                             results[input.val]
                         },
@@ -239,10 +248,10 @@ machine eval_apply_pair(
                 false -> {
                     transition (l.status != RES_OK) {
                         true -> {
-                            CellReading { status: l.status, value: 0u64 }
+                            CellReading { status: sanitize_err_status(l.status), value: 0u64 }
                         },
                         false -> {
-                            CellReading { status: r.status, value: 0u64 }
+                            CellReading { status: sanitize_err_status(r.status), value: 0u64 }
                         }
                     }
                 }
@@ -329,11 +338,8 @@ machine eval_steps_fixed(
                             eval_steps_fixed(steps, step_len, cells, params, results, idx + 1u64)
                         },
                         false -> {
-                            let l: CellReading = eval_input(s.lhs, params, results, idx);
-                            let r: CellReading = eval_input(s.rhs, params, results, idx);
-                            let answer: CellReading = eval_apply_pair(s.op, l, r);
-                            transition (s.can_trap && answer.status != RES_OK) {
-                                true -> {
+                            transition (s.kind == STEP_APPLY) {
+                                false -> {
                                     EvalOutcome {
                                         failed: true,
                                         fail_cause: RES_ERR_UNPROVED,
@@ -341,9 +347,24 @@ machine eval_steps_fixed(
                                         last_value: 0u64
                                     }
                                 },
-                                false -> {
-                                    results[idx] = answer;
-                                    eval_steps_fixed(steps, step_len, cells, params, results, idx + 1u64)
+                                true -> {
+                                    let l: CellReading = eval_input(s.lhs, params, results, idx);
+                                    let r: CellReading = eval_input(s.rhs, params, results, idx);
+                                    let answer: CellReading = eval_apply_pair(s.op, l, r);
+                                    transition (s.can_trap && answer.status != RES_OK) {
+                                        true -> {
+                                            EvalOutcome {
+                                                failed: true,
+                                                fail_cause: RES_ERR_UNPROVED,
+                                                last_status: RES_ERR_UNPROVED,
+                                                last_value: 0u64
+                                            }
+                                        },
+                                        false -> {
+                                            results[idx] = answer;
+                                            eval_steps_fixed(steps, step_len, cells, params, results, idx + 1u64)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -360,7 +381,7 @@ public machine evaluate_expressions(
     cells: @[CellReading; 8],
     params: @[CellReading; 8]
 ) -> EvalOutcome {
-    // Empty-steps fast path matching Rust backport.
+    // Empty-steps fast path matching Rust backport; reject step_len > 16 instead of truncating.
     transition (step_len == 0u64) {
         true -> {
             EvalOutcome {
@@ -371,9 +392,21 @@ public machine evaluate_expressions(
             }
         },
         false -> {
-            let r0: CellReading = CellReading { status: RES_ERR_UNPROVED, value: 0u64 };
-            mutable results: [CellReading; 16] = [r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0];
-            eval_steps_fixed(steps, step_len, cells, params, @mutable results, 0u64)
+            transition (step_len > 16u64) {
+                true -> {
+                    EvalOutcome {
+                        failed: true,
+                        fail_cause: RES_ERR_UNPROVED,
+                        last_status: RES_ERR_UNPROVED,
+                        last_value: 0u64
+                    }
+                },
+                false -> {
+                    let r0: CellReading = CellReading { status: RES_ERR_UNPROVED, value: 0u64 };
+                    mutable results: [CellReading; 16] = [r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0];
+                    eval_steps_fixed(steps, step_len, cells, params, @mutable results, 0u64)
+                }
+            }
         }
     }
 }

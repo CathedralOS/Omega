@@ -659,3 +659,64 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
     check(ranking_of(@symbols, first.root_syms[1]) in |side|::RankingViewSelection::Unresolved);
     selected_declaration(@symbols, first.root_syms[2], bindings[0].root_syms[1]);
 }
+
+public machine test_natural_ranking_signatures_require_the_installed_page()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    invalid("public machine Nat::Descending(value: u64) -> u64;", 15, 30);
+    invalid("public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;", 15, 35);
+    invalid("public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", 15, 32);
+    invalid("machine Nat /*name*/ :: Descending(x: u32) -> u64;", 8, 34);
+
+    machine invalid(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    )
+        crashes? Trap
+    {
+        mutable pages: [|batch|::ParsedSource; 1];
+        mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        check(|syntax|::parse_page(bytes, 7, 1, false, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(bytes, @pages[0].parsed.roots, @mutable symbols);
+        check(symbols.refusal.kind == |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION);
+        check(symbols.refusal.span_start == start && symbols.refusal.span_end == end);
+        // A toolchain origin alone cannot supply a catalog machine either.
+        pages[0].file = file(7, 0, bytes.length);
+        pages[0].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+        match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+            |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                check(source_id == 7 && refusal.kind == |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION);
+                check(refusal.span_start == start && refusal.span_end == end);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+}
+
+public machine test_ordinary_machines_cannot_supply_natural_rankings()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    ordinary("machine Nat::Descending(x: u64) -> u64 { x }", @mutable symbols);
+    ordinary("boundary machine Nat::Descending(x: u64) -> u64;", @mutable symbols);
+
+    machine ordinary(
+        bytes: @[u8],
+        symbols: @mutable |side|::ResolvedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        _ = resolve_views(bytes, symbols);
+        let name: u32 = |side|::lookup_name_id(@symbols.names, "Nat::Descending");
+        let sym: u64 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) as u64;
+        check(sym > 0 && sym <= symbols.natural_ranking_view.length);
+        check(symbols.natural_ranking_view[sym - 1] == |catalog|::RANKING_VIEW_NULL);
+        symbols.natural_ranking_view[sym - 1] = |catalog|::RANKING_VIEW_NAT_DESCENDING;
+    }
+}

@@ -393,12 +393,47 @@ pub(crate) fn named_value_needs_destination(
         }
 }
 
+/// A non-callable still has a carrier for static record schema checks.
+/// Only an actual callable may supply a contract, and that row must be live.
+#[derive(Debug)]
+struct RuntimeCarrier {
+    type_reference: typed::types::TypeReferenceHandle,
+    contract: typed::callable_values::RuntimeCallableContractHandle,
+}
+
+fn peel_runtime_callee_contract(
+    program: &typed::TypedTrees,
+    reference: typed::types::TypeReferenceHandle,
+) -> Result<RuntimeCarrier, Diagnostic> {
+    let type_reference = typed::operator::unconstrained_type_reference(program, reference)
+        .ok_or_else(|| {
+            Diagnostic::error("runtime call callee has an unresolved or cyclic value type")
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+        })?;
+    let contract = match program.type_reference_table.type_reference(type_reference) {
+        typed::types::TypeReferenceNode::Callable { contract } => {
+            if !program.runtime_callable_contracts.is_valid(*contract) {
+                return Err(Diagnostic::error(
+                    "runtime call callee lost its retained structural signature",
+                )
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
+            }
+            *contract
+        }
+        _ => typed::callable_values::RuntimeCallableContractHandle::invalid(),
+    };
+    Ok(RuntimeCarrier {
+        type_reference,
+        contract,
+    })
+}
+
 /// Reject placing a boundary-slot static implementation view into a runtime
 /// value, local, or runtime record (`conformances.md#boundary-slots-as-static-implementations`).
-pub(crate) fn reject_runtime_boundary_slot_view(
+fn reject_runtime_boundary_slot_view(
     program: &typed::TypedTrees,
     value: typed::expression::ExpressionHandle,
-    destination: typed::types::TypeReferenceHandle,
+    carrier: &RuntimeCarrier,
     lexical_owner: symbols::SymbolHandle,
 ) -> Result<(), Diagnostic> {
     if !program.expression_table.expression_is_valid(value) {
@@ -411,28 +446,17 @@ pub(crate) fn reject_runtime_boundary_slot_view(
     {
         return Ok(());
     }
-    let mut carrier = destination;
-    let is_runtime_view_or_callable = loop {
-        if !program.contains_type_reference(carrier) {
-            break false;
-        }
-        match program.type_reference_table.type_reference(carrier) {
-            typed::types::TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
-            typed::types::TypeReferenceNode::Callable { .. } => break true,
-            _ => {
-                break program
-                    .static_record_schema(carrier, lexical_owner)
-                    .is_some();
-            }
-        }
-    };
-    if !is_runtime_view_or_callable {
-        return Ok(());
-    }
     let typed::expression::ExpressionNode::Name(path) = program.expression_table.expression(value)
     else {
         return Ok(());
     };
+    if !carrier.contract.is_valid()
+        && program
+            .static_record_schema(carrier.type_reference, lexical_owner)
+            .is_none()
+    {
+        return Ok(());
+    }
     let boundary_slot_for = |symbol: symbols::SymbolHandle| {
         if !symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(symbol) {
             return None;
@@ -440,7 +464,7 @@ pub(crate) fn reject_runtime_boundary_slot_view(
         match program.symbols.get(symbol).kind {
             symbols::SymbolKind::Trait => program
                 .trait_definition_by_symbol(symbol)
-                .is_some_and(|trait_| trait_.is_boundary)
+                .is_some_and(|definition| definition.is_boundary)
                 .then_some(symbol),
             symbols::SymbolKind::Const => program
                 .const_declaration_by_symbol(symbol)
@@ -473,16 +497,22 @@ pub(crate) fn prepare_named_value(
     destination: typed::types::TypeReferenceHandle,
     lexical_owner: symbols::SymbolHandle,
 ) -> Result<bool, Diagnostic> {
+    let carrier = peel_runtime_callee_contract(program, destination)?;
+    reject_runtime_boundary_slot_view(program, value, &carrier, lexical_owner)?;
+    if !carrier.contract.is_valid() {
+        return Ok(false);
+    }
+    prepare_named_value_for_contract(program, value, destination, lexical_owner, carrier.contract)
+}
+
+fn prepare_named_value_for_contract(
+    program: &mut typed::TypedTrees,
+    value: typed::expression::ExpressionHandle,
+    destination: typed::types::TypeReferenceHandle,
+    lexical_owner: symbols::SymbolHandle,
+    contract: typed::callable_values::RuntimeCallableContractHandle,
+) -> Result<bool, Diagnostic> {
     use typed::expression::{ExpressionNode, StaticMachineArgument};
-    use typed::types::TypeReferenceNode;
-    let mut carrier = destination;
-    let contract = loop {
-        match program.type_reference_table.type_reference(carrier) {
-            TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
-            TypeReferenceNode::Callable { contract } => break *contract,
-            _ => return Ok(false),
-        }
-    };
     let expected = program.runtime_callable_contract(contract).signature.symbol;
     let path = match program.expression_table.expression(value) {
         ExpressionNode::MachineValue(bound) => {
@@ -697,33 +727,21 @@ pub(crate) fn prepare_named_value(
             .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
             .with_source_span(program.expression_table.source_span(value)));
     }
-    let (static_arguments, lifetime_arguments) = if path.static_application.is_valid() {
-        let applied = program
+    let authored = if path.static_application.is_valid() {
+        program
             .expression_table
             .static_member(path.static_application)
             .ok_or_else(|| {
                 Diagnostic::error("applied named machine value lost its static application")
                     .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                     .with_source_span(program.expression_table.source_span(value))
-            })?;
-        match applied.application.as_deref() {
-            Some(app) => (
-                if app.arguments.is_empty() {
-                    Vec::new()
-                } else {
-                    app.arguments.to_vec()
-                },
-                if app.lifetime_arguments.is_empty() {
-                    Vec::new()
-                } else {
-                    app.lifetime_arguments.to_vec()
-                },
-            ),
-            None => (Vec::new(), Vec::new()),
-        }
+            })?
+            .application
+            .as_deref()
     } else {
-        (Vec::new(), Vec::new())
+        None
     };
+    let static_argument_count = authored.map_or(0, |application| application.arguments.len());
     let family = if program
         .runtime_callable_contract(contract)
         .signature
@@ -738,26 +756,30 @@ pub(crate) fn prepare_named_value(
                 .with_source_span(program.expression_table.source_span(value))
         })?
     };
-    let family_params = family.as_ref().map_or(0, |family| family.parameters.len());
-    let machine_params_owned = (!machine.conformance_bounds.is_empty())
-        .then(|| program.machine_callable_parameters(machine));
-    let machine_param_count = machine_params_owned
+    let family_parameters = family
         .as_ref()
-        .map_or_else(|| program.machine_type_parameters(machine).len(), Vec::len);
-    if machine_param_count != static_arguments.len() + family_params {
+        .map_or(&[][..], |family| family.parameters.as_slice());
+    let parameter_count = program.machine_callable_parameter_count(machine);
+    if parameter_count.checked_sub(static_argument_count) != Some(family_parameters.len()) {
         return Err(Diagnostic::error(
             "runtime machine value requires every static argument closed before construction",
         )
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
-    if let Some(family) = &family {
-        let check_param = |machine_param: &typed::data::TypeParameter,
-                           family_param: &typed::finite_family::FiniteFamilyParameter|
-         -> Result<(), Diagnostic> {
-            let (machine_is_const, machine_ty) = match machine_param.kind {
-                typed::data::TypeParameterKind::Const { type_reference } => (true, type_reference),
-                typed::data::TypeParameterKind::Value { type_reference } => (false, type_reference),
+    if !family_parameters.is_empty() {
+        let declared = program.machine_type_parameters(machine);
+        for (family_index, family_parameter) in family_parameters.iter().enumerate() {
+            // Remaining slots beyond the declared rows are implementation evidence.
+            let parameter = declared.get(static_argument_count + family_index);
+            let (machine_is_const, machine_type) = match parameter.map(|parameter| &parameter.kind)
+            {
+                Some(typed::data::TypeParameterKind::Const { type_reference }) => {
+                    (true, *type_reference)
+                }
+                Some(typed::data::TypeParameterKind::Value { type_reference }) => {
+                    (false, *type_reference)
+                }
                 _ => {
                     return Err(Diagnostic::error(
                         "finite-family machine value requires matching value or `const` parameters",
@@ -766,37 +788,19 @@ pub(crate) fn prepare_named_value(
                     .with_source_span(program.expression_table.source_span(value)));
                 }
             };
-            if machine_is_const && !family_param.is_const {
+            if machine_is_const && !family_parameter.is_const {
                 return Err(Diagnostic::error(
                     "a `const`-only machine cannot satisfy a runtime-capable finite value family",
                 )
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value)));
             }
-            if program.finite_family_carrier(machine_ty) != Some(family_param.carrier) {
+            if program.finite_family_carrier(machine_type) != Some(family_parameter.carrier) {
                 return Err(Diagnostic::error(
                     "machine value parameter type does not match the callable signature",
                 )
                 .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value)));
-            }
-            Ok(())
-        };
-        if let Some(machine_params) = &machine_params_owned {
-            for (machine_param, family_param) in machine_params[static_arguments.len()..]
-                .iter()
-                .zip(&family.parameters)
-            {
-                check_param(machine_param, family_param)?;
-            }
-        } else {
-            for (machine_param, family_param) in program
-                .machine_type_parameters(machine)
-                .iter()
-                .skip(static_arguments.len())
-                .zip(&family.parameters)
-            {
-                check_param(machine_param, family_param)?;
             }
         }
     }
@@ -842,51 +846,39 @@ pub(crate) fn prepare_named_value(
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
-    let names = if path.members.is_empty() {
-        Vec::new()
-    } else {
-        program
+    let selected = StaticMachineArgument {
+        path: program
             .expression_table
             .name_path_members(path.members)
-            .to_vec()
-    };
-    let selected = StaticMachineArgument {
-        path: names.into_boxed_slice(),
+            .into(),
         symbol: entry.symbol,
         requirement_binding: requirement_binding.clone(),
         ..Default::default()
     };
     let target = machine.symbol;
     let target_name = machine.name.clone();
-    let lifetime_bindings =
-        (!lifetime_arguments.is_empty() && !machine.lifetime_parameters.is_empty()).then(|| {
-            machine
-                .lifetime_parameters
-                .iter()
-                .zip(lifetime_arguments.iter())
-                .map(|(parameter, argument)| {
-                    typed::static_applications::StaticMachineLifetimeBinding {
-                        parameter: parameter.clone(),
-                        argument: argument.clone(),
-                    }
-                })
-                .collect::<Vec<_>>()
-        });
-    let application = program.expression_table.retain_static_machine_application(
+    // The names borrow both the declaration and the source expression. Own
+    // only the paired bindings before appending to the expression table.
+    let lifetime_arguments =
+        authored.map_or(&[][..], |application| &application.lifetime_arguments);
+    let lifetime_bindings = machine
+        .lifetime_parameters
+        .iter()
+        .zip(lifetime_arguments)
+        .map(
+            |(parameter, argument)| typed::static_applications::StaticMachineLifetimeBinding {
+                parameter: parameter.clone(),
+                argument: argument.clone(),
+            },
+        )
+        .collect::<Vec<_>>();
+    let application = program.expression_table.retain_named_machine_application(
+        path.static_application,
+        lexical_owner,
         target,
         target_name,
-        &static_arguments,
+        lifetime_bindings.into_iter(),
     );
-    if let Some(bindings) = lifetime_bindings {
-        program
-            .expression_table
-            .set_static_machine_application_lifetimes(application, target, &bindings);
-    }
-    let row = program
-        .expression_table
-        .static_machine_application_mut(application);
-    row.lexical_owner = lexical_owner;
-    row.binding_declaration = target;
     let mut first_late_segment = None;
     let mut extra_late_segments = Vec::new();
     for occurrence in program
@@ -939,9 +931,6 @@ pub(crate) fn prepare_named_value(
     program
         .expression_table
         .set_construction_required_type_reference(value, destination);
-    // Construction retains the destination contract; proof checks refinement
-    // against the selected body's effective contract before lowering publishes it.
-    let _ = contract;
     Ok(true)
 }
 
@@ -1946,7 +1935,6 @@ pub(crate) fn bind_calls_in_cohort(
     }
     let admission = inventory.admission;
     let mut indexes = inventory.indexes;
-    let mut seen = Vec::new();
     for (owner, site) in inventory.ordered.into_iter().chain(inventory.statements) {
         let binding = match site {
             CallUse::Expression(expression) => program
@@ -1983,42 +1971,23 @@ pub(crate) fn bind_calls_in_cohort(
             .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
             .with_source_span(program.expression_table.source_span(binding.callee))
         })?;
-        let mut carrier = type_reference;
-        seen.clear();
-        let contract = loop {
-            if !program
-                .type_reference_table
-                .contains_type_reference(carrier)
-                || seen.contains(&carrier)
-            {
-                return Err(Diagnostic::error(
-                    "runtime call callee has an unresolved or cyclic value type",
-                )
-                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid));
-            }
-            seen.push(carrier);
-            match program.type_reference_table.type_reference(carrier) {
-                typed::types::TypeReferenceNode::Constrained { base_type, .. } => {
-                    carrier = *base_type
-                }
-                typed::types::TypeReferenceNode::Callable { contract } => break *contract,
-                _ => {
-                    return Err(Diagnostic::error(
-                        "the evaluated call operand is not a runtime callable",
-                    )
+        let carrier = peel_runtime_callee_contract(program, type_reference)?;
+        let contract = carrier.contract;
+        if !contract.is_valid() {
+            return Err(
+                Diagnostic::error("the evaluated call operand is not a runtime callable")
                     .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
-                    .with_source_span(program.expression_table.source_span(binding.callee)));
-                }
-            }
-        };
-        if !program.runtime_callable_contracts.is_valid(contract) {
-            return Err(Diagnostic::error(
-                "runtime call callee lost its retained structural signature",
-            )
-            .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
+                    .with_source_span(program.expression_table.source_span(binding.callee)),
+            );
         }
         if named_value_needs_destination(program, binding.callee) {
-            prepare_named_value(program, binding.callee, carrier, owner.symbol())?;
+            prepare_named_value_for_contract(
+                program,
+                binding.callee,
+                carrier.type_reference,
+                owner.symbol(),
+                contract,
+            )?;
         }
         let assigned = match site {
             CallUse::Expression(expression) => indexes
@@ -2370,6 +2339,96 @@ pub(crate) fn validate_pending_token_shapes(
 mod named_value_tests {
     use super::*;
     use typed::expression::{ExpressionNode, TableNamePath};
+    use typed::types::{TypeReferenceHandle, TypeReferenceNode};
+
+    fn constrained(base_type: TypeReferenceHandle) -> TypeReferenceNode {
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints: Default::default(),
+        }
+    }
+
+    #[test]
+    fn runtime_carrier_follows_the_full_chain_but_stops_at_a_reference() {
+        let mut program = typed::TypedTrees::default();
+        let contract = program
+            .runtime_callable_contracts
+            .insert(Default::default());
+        let callable = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Callable { contract });
+        let mut destination = callable;
+        for _ in 0..256 {
+            destination = program
+                .type_reference_table
+                .insert(constrained(destination));
+        }
+        let carrier = peel_runtime_callee_contract(&program, destination).unwrap();
+        assert_eq!(carrier.type_reference, callable);
+        assert_eq!(carrier.contract, contract);
+
+        let reference = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: destination,
+                access: language_core::ReferenceAccess::Shared,
+                lifetime: None,
+            });
+        let carrier = peel_runtime_callee_contract(&program, reference).unwrap();
+        assert_eq!(carrier.type_reference, reference);
+        assert!(!carrier.contract.is_valid());
+    }
+
+    #[test]
+    fn runtime_carrier_refuses_cycles_stale_types_and_missing_contracts_before_selection() {
+        use typed::callable_values::RuntimeCallableContractHandle;
+        let mut program = typed::TypedTrees::default();
+        let value = program
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath::default()));
+        let types = &mut program.type_reference_table;
+        let first = types.insert(constrained(TypeReferenceHandle::invalid()));
+        let second = types.insert(constrained(first));
+        types.replace_type_reference(first, constrained(second));
+        let cycle = types.insert(constrained(first));
+        let stale = types.insert(constrained(TypeReferenceHandle::from_arena_index(999)));
+        let missing_contract = types.insert(TypeReferenceNode::Callable {
+            contract: RuntimeCallableContractHandle::invalid(),
+        });
+        let stale_contract = types.insert(TypeReferenceNode::Callable {
+            contract: RuntimeCallableContractHandle::from_arena_index(999),
+        });
+        let wrapped = types.insert(constrained(missing_contract));
+        for (destination, refusal) in [
+            (cycle, TypingRefusalKind::RuntimeCallableInvalid),
+            (stale, TypingRefusalKind::RuntimeCallableInvalid),
+            (wrapped, TypingRefusalKind::TypingStateDefect),
+            (stale_contract, TypingRefusalKind::TypingStateDefect),
+        ] {
+            let error = prepare_named_value(
+                &mut program,
+                value,
+                destination,
+                symbols::SymbolHandle::invalid(),
+            )
+            .expect_err("a malformed destination cannot select a machine");
+            assert_eq!(
+                error.refusal_kind,
+                Some(diagnostics::RefusalKind::Typing(refusal))
+            );
+        }
+        assert!(matches!(
+            program.expression_table.expression(value),
+            ExpressionNode::Name(_)
+        ));
+        assert_eq!(
+            program
+                .expression_table
+                .static_machine_applications()
+                .count(),
+            0
+        );
+    }
 
     #[test]
     fn a_direct_machine_field_value_publishes_only_its_real_declarations() {

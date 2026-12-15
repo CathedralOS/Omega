@@ -53,9 +53,14 @@ machine active_overlays_strictly_sorted(
     overlays: @[|rv|::SliceRange],
     pool: @[u8]
 ) -> bool {
-    transition overlays.length <= 1u64 {
+    transition overlays.length == 0u64 {
         true -> true,
-        _ -> walk(overlays, pool, 0u64)
+        _ -> {
+            transition overlays.length == 1u64 {
+                true -> overlays[0u64].start <= overlays[0u64].end && overlays[0u64].end <= pool.length,
+                _ -> walk(overlays, pool, 0u64)
+            }
+        }
     }
 
     machine walk(
@@ -163,7 +168,7 @@ public machine validate_register_reservation_profile(
     transition profile_name.length == 0u64 {
         true -> fail_res(RES_PROF_ERR_EMPTY_NAME, 0u64),
         _ -> {
-            transition target.architecture != model_architecture {
+            transition target.architecture > |tp|::ARCH_WASM64 || target.object_format > |tp|::FMT_WASM_COMPONENT || target.architecture != model_architecture {
                 true -> fail_res(RES_PROF_ERR_TARGET_ARCH_MISMATCH, 0u64),
                 _ -> {
                     transition !active_overlays_strictly_sorted(active_overlays, active_name_pool) {

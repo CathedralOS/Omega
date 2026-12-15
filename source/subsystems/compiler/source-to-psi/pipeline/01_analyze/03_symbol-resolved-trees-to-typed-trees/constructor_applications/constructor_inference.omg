@@ -47,43 +47,27 @@ public data LocatorParamRow [copy] {
 
 machine scan_array_element_types(
     element_types: @[u32],
-    cursor: u64,
-    has_type: bool,
+    element_index: u64,
     current_type: u32
 ) -> u32
-    requires cursor <= element_types.length
-    terminates by element_types.length - cursor
+    requires element_index <= element_types.length
+    terminates by element_types.length - element_index
 {
-    transition cursor == element_types.length {
-        true -> {
-            transition has_type {
-                true -> current_type,
-                false -> CTOR_INFER_ABSENT
-            }
-        },
+    transition element_index == element_types.length {
+        true -> current_type,
         false -> {
-            let actual: u32 = element_types[cursor];
-            transition actual == CTOR_INFER_ABSENT {
-                true -> CTOR_INFER_ABSENT,
-                false -> {
-                    transition has_type {
-                        false -> scan_array_element_types(element_types, cursor + 1u64, true, actual),
-                        true -> {
-                            transition current_type == actual {
-                                true -> scan_array_element_types(element_types, cursor + 1u64, true, current_type),
-                                false -> CTOR_INFER_ABSENT
-                            }
-                        }
-                    }
-                }
+            let actual: u32 = element_types[element_index];
+            transition {
+                actual == CTOR_INFER_ABSENT -> CTOR_INFER_ABSENT,
+                current_type != CTOR_INFER_ABSENT && current_type != actual -> CTOR_INFER_ABSENT,
+                _ -> scan_array_element_types(element_types, element_index + 1u64, actual)
             }
         }
     }
 }
 
-// Mirrors `infer_array`: validates optional receiving destination, checks closed-type
-// element homogeneity, falls back to receiving element for empty literals, and selects
-// `Slice` or `FixedArray(len)`.
+// Mirrors infer_array. A destination supplies the element type only when
+// the literal is empty. Without a destination the receiving fields are unused.
 public machine infer_array_literal_carrier(
     element_types: @[u32],
     has_destination: bool,
@@ -91,114 +75,73 @@ public machine infer_array_literal_carrier(
     receiving_is_slice: bool,
     receiving_element_type: u32
 ) -> ArrayCarrierResult {
-    let rejected_destination: bool = has_destination && !receiving_valid;
-    transition rejected_destination {
-        true -> ArrayCarrierResult {
+    let element_type: u32 = match {
+        has_destination && (!receiving_valid || receiving_element_type == CTOR_INFER_ABSENT) -> CTOR_INFER_ABSENT,
+        has_destination && element_types.length == 0u64 -> receiving_element_type,
+        _ -> scan_array_element_types(element_types, 0u64, CTOR_INFER_ABSENT)
+    };
+    transition {
+        element_type == CTOR_INFER_ABSENT ->
+            ArrayCarrierResult {
                 carrier_kind: ARRAY_CARRIER_NONE,
                 element_type_identity: CTOR_INFER_ABSENT,
                 fixed_length: 0u64
             },
-        false -> {
-            transition element_types.length == 0u64 {
-                true -> {
-                    let can_use_receiving: bool = receiving_valid && (receiving_element_type != CTOR_INFER_ABSENT);
-                    transition can_use_receiving {
-                        false -> ArrayCarrierResult {
-                                carrier_kind: ARRAY_CARRIER_NONE,
-                                element_type_identity: CTOR_INFER_ABSENT,
-                                fixed_length: 0u64
-                            },
-                        true -> {
-                            transition receiving_is_slice {
-                                true ->
-                                    ArrayCarrierResult {
-                                        carrier_kind: ARRAY_CARRIER_SLICE,
-                                        element_type_identity: receiving_element_type,
-                                        fixed_length: 0u64
-                                    },
-                                false ->
-                                    ArrayCarrierResult {
-                                        carrier_kind: ARRAY_CARRIER_FIXED,
-                                        element_type_identity: receiving_element_type,
-                                        fixed_length: 0u64
-                                    }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    let unified_elem: u32 = scan_array_element_types(element_types, 0u64, false, CTOR_INFER_ABSENT);
-                    transition unified_elem == CTOR_INFER_ABSENT {
-                        true -> ArrayCarrierResult {
-                                carrier_kind: ARRAY_CARRIER_NONE,
-                                element_type_identity: CTOR_INFER_ABSENT,
-                                fixed_length: 0u64
-                            },
-                        false -> {
-                            let use_slice: bool = receiving_valid && receiving_is_slice;
-                            transition use_slice {
-                                true -> ArrayCarrierResult {
-                                        carrier_kind: ARRAY_CARRIER_SLICE,
-                                        element_type_identity: unified_elem,
-                                        fixed_length: 0u64
-                                    },
-                                false ->
-                                    ArrayCarrierResult {
-                                        carrier_kind: ARRAY_CARRIER_FIXED,
-                                        element_type_identity: unified_elem,
-                                        fixed_length: element_types.length
-                                    }
-                            }
-                        }
-                    }
-                }
+        has_destination && receiving_is_slice ->
+            ArrayCarrierResult {
+                carrier_kind: ARRAY_CARRIER_SLICE,
+                element_type_identity: element_type,
+                fixed_length: 0u64
+            },
+        _ -> ArrayCarrierResult {
+                carrier_kind: ARRAY_CARRIER_FIXED,
+                element_type_identity: element_type,
+                fixed_length: element_types.length
             }
-        }
     }
 }
 
-machine scan_call_result_params(
-    params: @[CallResultParamRow],
-    cursor: u64
+machine scan_call_result_parameters(
+    parameters: @[CallResultParamRow],
+    parameter_index: u64
 ) -> bool
-    requires cursor <= params.length
-    terminates by params.length - cursor
+    requires parameter_index <= parameters.length
+    terminates by parameters.length - parameter_index
 {
-    transition cursor == params.length {
+    transition parameter_index == parameters.length {
         true -> true,
         false -> {
-            let row: CallResultParamRow = params[cursor];
-            let kind_ok: bool = (row.kind == PARAM_KIND_TYPE) || (row.kind == PARAM_KIND_CONST) || (row.kind == PARAM_KIND_VALUE);
-            let is_const_or_val: bool = (row.kind == PARAM_KIND_CONST) || (row.kind == PARAM_KIND_VALUE);
-            let literal_ok: bool = !is_const_or_val || row.const_literal_valid;
-            let row_ok: bool = kind_ok && row.operand_type_valid && literal_ok;
-            transition row_ok {
+            let parameter: CallResultParamRow = parameters[parameter_index];
+            let requires_literal: bool = (parameter.kind == PARAM_KIND_CONST) || (parameter.kind == PARAM_KIND_VALUE);
+            let accepts_argument: bool = (parameter.kind == PARAM_KIND_TYPE) || (requires_literal && parameter.const_literal_valid);
+            transition parameter.operand_type_valid && accepts_argument {
                 false -> false,
-                true -> scan_call_result_params(params, cursor + 1u64)
+                true -> scan_call_result_parameters(parameters, parameter_index + 1u64)
             }
         }
     }
 }
 
-// Mirrors `call_result`: checks return validity, monomorphic fast path, parameter/argument
-// arity agreement, parameter kind admission, and const/value integer literal validity.
+// Mirrors `call_result`: a monomorphic result needs no argument substitution.
+// Only const and value binders require a representable integer literal.
 public machine check_call_result_substitution(
     return_type: u32,
-    params: @[CallResultParamRow],
+    parameters: @[CallResultParamRow],
     argument_count: u64
 ) -> CallResultDecision {
+    let unavailable: CallResultDecision = CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT };
     transition return_type == CTOR_INFER_ABSENT {
-        true -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT },
+        true -> unavailable,
         false -> {
-            transition params.length == 0u64 {
+            transition parameters.length == 0u64 {
                 true -> CallResultDecision { status: CALL_RESULT_MONOMORPHIC, return_type: return_type },
                 false -> {
-                    transition params.length != argument_count {
-                        true -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT },
+                    transition parameters.length != argument_count {
+                        true -> unavailable,
                         false -> {
-                            transition scan_call_result_params(params, 0u64) {
+                            transition scan_call_result_parameters(parameters, 0u64) {
                                 true -> CallResultDecision { status: CALL_RESULT_INSTANTIATE, return_type: return_type },
-                                false -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT }
+                                false -> unavailable
                             }
                         }
                     }
@@ -209,48 +152,50 @@ public machine check_call_result_substitution(
 }
 
 machine scan_locator_const_defaults(
-    params: @[LocatorParamRow],
+    parameters: @[LocatorParamRow],
     inferred_slots: @mutable [u32],
     zero_const_handle: u32,
-    cursor: u64,
+    parameter_index: u64,
     filled_count: u64
 ) -> u64
-    requires params.length <= 1048576u64
-    requires cursor <= params.length
-    requires filled_count <= cursor
-    requires params.length == inferred_slots.length
-    terminates by params.length - cursor
+    requires parameters.length <= 1048576u64
+    requires parameter_index <= parameters.length
+    requires filled_count <= parameter_index
+    requires parameters.length == inferred_slots.length
+    terminates by parameters.length - parameter_index
 {
-    transition cursor == params.length {
+    transition parameter_index == parameters.length {
         true -> filled_count,
         false -> {
-            let row: LocatorParamRow = params[cursor];
-            let slot_val: u32 = inferred_slots[cursor];
-            let should_fill: bool = (slot_val == CTOR_INFER_ABSENT) && row.is_const_param && !row.used_in_case_payload;
+            let parameter: LocatorParamRow = parameters[parameter_index];
+            let inferred_argument: u32 = inferred_slots[parameter_index];
+            let should_fill: bool = (inferred_argument == CTOR_INFER_ABSENT) && parameter.is_const_param && !parameter.used_in_case_payload;
             transition should_fill {
                 true -> {
-                    inferred_slots[cursor] = zero_const_handle;
-                    scan_locator_const_defaults(params, inferred_slots, zero_const_handle, cursor + 1u64, filled_count + 1u64)
+                    inferred_slots[parameter_index] = zero_const_handle;
+                    scan_locator_const_defaults(parameters, inferred_slots, zero_const_handle, parameter_index + 1u64, filled_count + 1u64)
                 },
-                false -> scan_locator_const_defaults(params, inferred_slots, zero_const_handle, cursor + 1u64, filled_count)
+                false -> scan_locator_const_defaults(parameters, inferred_slots, zero_const_handle, parameter_index + 1u64, filled_count)
             }
         }
     }
 }
 
-// Mirrors external-binding locator inactive const-parameter zero defaulting in `infer`.
+// ForeignBinding, DllImport and ForeignExport each have three u64 widths.
+// The selected case shares one zero across all unused lengths.
+// Index zero is a valid reference. An absent default cannot complete a slot.
 public machine fill_locator_inactive_const_defaults(
     is_external_binding_locator: bool,
-    params: @[LocatorParamRow],
+    parameters: @[LocatorParamRow],
     inferred_slots: @mutable [u32],
     zero_const_handle: u32
 ) -> u64
-    requires params.length <= 1048576u64
-    requires params.length == inferred_slots.length
+    requires parameters.length <= 1048576u64
+    requires parameters.length == inferred_slots.length
 {
-    transition is_external_binding_locator {
+    transition is_external_binding_locator && (parameters.length == 3u64) && (zero_const_handle != CTOR_INFER_ABSENT) {
         false -> 0u64,
-        true -> scan_locator_const_defaults(params, inferred_slots, zero_const_handle, 0u64, 0u64)
+        true -> scan_locator_const_defaults(parameters, inferred_slots, zero_const_handle, 0u64, 0u64)
     }
 }
 

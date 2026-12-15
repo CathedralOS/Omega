@@ -9,6 +9,7 @@ use crate::source_state::TypedTrees;
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::name::Identifier;
+use crate::source_state::references::StaticArgumentCall;
 use crate::source_state::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 
 pub(super) fn builtin(
@@ -98,11 +99,7 @@ pub(super) fn infer(
         Float(Option<numeric_literals::FloatFormat>),
         Boolean,
         Name(crate::source_state::expression::TableNamePath),
-        Call {
-            target_symbol: symbols::SymbolHandle,
-            authored_machine_application:
-                crate::source_state::static_applications::StaticMachineApplicationHandle,
-        },
+        Call(symbols::SymbolHandle),
         Direct(TypeReferenceHandle),
         Unhandled,
     }
@@ -137,10 +134,7 @@ pub(super) fn infer(
         ExpressionNode::Float(literal) => InferNode::Float(literal.landing()),
         ExpressionNode::Boolean(_) => InferNode::Boolean,
         ExpressionNode::Name(path) => InferNode::Name(*path),
-        ExpressionNode::Call(call) => InferNode::Call {
-            target_symbol: call.target_symbol,
-            authored_machine_application: call.authored_machine_application,
-        },
+        ExpressionNode::Call(call) => InferNode::Call(call.target_symbol),
         ExpressionNode::ZeroValue(reference) | ExpressionNode::TypeExpression(reference) => {
             InferNode::Direct(*reference)
         }
@@ -162,44 +156,37 @@ pub(super) fn infer(
             } else if type_symbol.is_valid()
                 && program.symbols.symbols().nodes().is_valid(type_symbol)
                 && program.symbols.get(type_symbol).kind == symbols::SymbolKind::Data
-                && let Some((data_symbol, data_name, has_lifetimes, parameters)) = program
-                    .unique_data_definition_by_symbol(type_symbol)
-                    .map(|data| {
-                        let has_lifetimes = !data.lifetime_parameters.is_empty();
-                        let type_parameters = program.data_type_parameters(data);
-                        let parameters = if !has_lifetimes && !type_parameters.is_empty() {
-                            Some(type_parameters.to_vec())
-                        } else {
-                            None
-                        };
-                        (
-                            data.symbol,
-                            data.name.clone(),
-                            has_lifetimes,
-                            (type_parameters.is_empty(), parameters),
-                        )
-                    })
+                && let Some(data) = program.unique_data_definition_by_symbol(type_symbol)
             {
-                let (is_non_generic, parameters) = parameters;
                 // Lifetime-bearing data names its declaration here but not
                 // its regions; `infer_operand_bindings_recording` keeps such
                 // a bare name from becoming a generic argument.
-                if is_non_generic {
+                if data.type_parameters.is_empty() {
+                    let name = data.name.clone();
                     Some(
                         program
                             .type_reference_table
                             .insert(TypeReferenceNode::Named {
-                                symbol: data_symbol,
-                                name: data_name,
+                                symbol: type_symbol,
+                                name,
                             }),
                     )
-                } else if !has_lifetimes && let Some(parameters) = parameters {
-                    let mut inferred = vec![None; parameters.len()];
+                } else if data.lifetime_parameters.is_empty() {
+                    let data_name = data.name.clone();
+                    let parameters = program.data_type_parameters(data).to_vec();
+                    let mut inline_arguments = [None; 8];
+                    let mut wide_arguments;
+                    let inferred = if parameters.len() <= inline_arguments.len() {
+                        &mut inline_arguments[..parameters.len()]
+                    } else {
+                        wide_arguments = vec![None; parameters.len()];
+                        wide_arguments.as_mut_slice()
+                    };
                     let field_count = program.expression_table.struct_fields(literal_fields).len();
-                    for index in 0..field_count {
+                    for field_index in 0..field_count {
                         let (field_symbol, field_value) = {
-                            let field =
-                                &program.expression_table.struct_fields(literal_fields)[index];
+                            let field = &program.expression_table.struct_fields(literal_fields)
+                                [field_index];
                             (field.field_symbol, field.value)
                         };
                         if let Some(declared) = crate::types::typing_queries::exact_declared_field(
@@ -213,63 +200,32 @@ pub(super) fn infer(
                                 declared,
                                 field_value,
                                 &parameters,
-                                &mut inferred,
+                                inferred,
                                 active,
                                 mutated.as_deref_mut(),
                             )?;
                         }
                     }
-                    // Only the canonical locator vocabulary defines inactive
-                    // coordinates to be zero. Ordinary generic data must have
-                    // every argument determined by its payload or destination.
                     if inferred.iter().any(Option::is_none)
-                        && matches!(
-                            program.core_vocabulary(data_symbol),
-                            Some(language_core::core_vocabulary::CoreVocabulary::ExternalBinding(
-                                language_core::core_vocabulary::ExternalBindingVocabulary::ForeignBinding
-                                | language_core::core_vocabulary::ExternalBindingVocabulary::DllImport
-                                | language_core::core_vocabulary::ExternalBindingVocabulary::ForeignExport
-                            ))
-                        )
+                        && let Some(case_symbol) = case_symbol
                     {
-                        let used: Vec<_> = program
-                            .unique_data_definition_by_symbol(type_symbol)
-                            .into_iter()
-                            .flat_map(|data| program.data_members(data).iter())
-                            .filter_map(|member| match member {
-                                crate::source_state::data::DataMember::Variant(case)
-                                    if Some(case.symbol) == case_symbol =>
-                                {
-                                    Some(case)
-                                }
-                                _ => None,
-                            })
-                            .flat_map(|case| program.data_payload_fields(case))
-                            .flat_map(|field| {
-                                crate::source_state::references::collect_type_symbol_dependencies(
-                                    program,
-                                    field.type_reference,
-                                )
-                            })
-                            .collect();
-                        for (parameter, argument) in parameters.iter().zip(&mut inferred) {
-                            if argument.is_none()
-                                && !used.contains(&parameter.symbol)
-                                && matches!(parameter.kind, TypeParameterKind::Const { .. })
-                            {
-                                *argument = Some(integer_argument(program, 0));
-                            }
-                        }
+                        fill_locator_inactive_const_defaults(
+                            program,
+                            type_symbol,
+                            case_symbol,
+                            &parameters,
+                            inferred,
+                        );
                     }
-                    if let Some(arguments) = inferred.into_iter().collect::<Option<Vec<_>>>() {
-                        let arguments = program
-                            .type_reference_table
-                            .insert_type_reference_handles(arguments);
+                    if inferred.iter().all(Option::is_some) {
+                        let arguments = program.type_reference_table.insert_type_reference_handles(
+                            inferred.iter().copied().map(Option::unwrap),
+                        );
                         Some(
                             program
                                 .type_reference_table
                                 .insert(TypeReferenceNode::Generic {
-                                    base_symbol: data_symbol,
+                                    base_symbol: type_symbol,
                                     base_name: data_name,
                                     arguments,
                                     lifetime_arguments: Vec::new(),
@@ -372,10 +328,7 @@ pub(super) fn infer(
                 })
             }
         }
-        InferNode::Call {
-            target_symbol,
-            authored_machine_application,
-        } => call_result(program, value, target_symbol, authored_machine_application)?,
+        InferNode::Call(target_symbol) => call_result(program, value, target_symbol)?,
         InferNode::Direct(reference) => Some(reference),
         InferNode::Unhandled => unreachable!("handled before pushing active"),
     };
@@ -458,14 +411,14 @@ pub(super) fn infer_array(
     let ExpressionNode::ArrayLiteral(elements) = program.expression_table.expression(value) else {
         return Ok(None);
     };
-    let elements_span = *elements;
-    let elements_len = program
-        .expression_table
-        .expression_handles(elements_span)
-        .len();
+    // Recursive inference can append to the expression table. Keep the span
+    // and resolve only the current row on each step.
+    let elements = *elements;
     let mut element_type = None;
-    for index in 0..elements_len {
-        let element = program.expression_table.expression_handles(elements_span)[index];
+    for element_index in 0..elements.count() {
+        let element = program
+            .expression_table
+            .expression_handle_at_offset(elements, element_index);
         let actual = if let Some((_, required)) = receiving {
             infer_at_destination(program, element, required, active, mutated.as_deref_mut())?
         } else {
@@ -494,10 +447,64 @@ pub(super) fn infer_array(
     } else {
         TypeReferenceNode::FixedArray {
             element_type,
-            length: FixedArrayLength::Literal(elements_len),
+            length: FixedArrayLength::Literal(elements.len()),
         }
     };
     Ok(Some(program.type_reference_table.insert(node)))
+}
+
+/// Only the installed locator cases define unused byte counts to be zero.
+/// Missing payload inputs must still be inferred from the destination.
+fn fill_locator_inactive_const_defaults(
+    program: &mut TypedTrees,
+    type_symbol: symbols::SymbolHandle,
+    case_symbol: symbols::SymbolHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    inferred: &mut [Option<TypeReferenceHandle>],
+) {
+    use language_core::core_vocabulary::{CoreVocabulary, ExternalBindingVocabulary};
+
+    if !matches!(
+        program.core_vocabulary(type_symbol),
+        Some(CoreVocabulary::ExternalBinding(
+            ExternalBindingVocabulary::ForeignBinding
+                | ExternalBindingVocabulary::DllImport
+                | ExternalBindingVocabulary::ForeignExport
+        ))
+    ) {
+        return;
+    }
+    let Some((owner, variant)) = program.variant_owner(case_symbol) else {
+        return;
+    };
+    if owner.symbol != type_symbol {
+        return;
+    }
+    // ForeignBinding, DllImport and ForeignExport each have three u64 widths.
+    let mut used_in_payload = [false; 3];
+    if parameters.len() != used_in_payload.len() {
+        return;
+    }
+    for field in program.data_payload_fields(variant) {
+        let dependencies = crate::source_state::references::collect_type_symbol_dependencies(
+            program,
+            field.type_reference,
+        );
+        for (parameter, used) in parameters.iter().zip(&mut used_in_payload) {
+            *used |= dependencies.contains(&parameter.symbol);
+        }
+    }
+
+    let mut zero = TypeReferenceHandle::default();
+    for ((parameter, argument), used) in parameters.iter().zip(inferred).zip(used_in_payload) {
+        if !used && argument.is_none() && matches!(parameter.kind, TypeParameterKind::Const { .. })
+        {
+            if !zero.is_valid() {
+                zero = integer_argument(program, 0);
+            }
+            *argument = Some(zero);
+        }
+    }
 }
 
 pub(super) fn integer_argument(program: &mut TypedTrees, value: usize) -> TypeReferenceHandle {
@@ -599,110 +606,113 @@ pub(super) fn call_result(
     program: &mut TypedTrees,
     expression: ExpressionHandle,
     target_symbol: symbols::SymbolHandle,
-    authored_machine_application: crate::source_state::static_applications::StaticMachineApplicationHandle,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
     if !target_symbol.is_valid() {
         return Ok(None);
     }
-    let (result, params_meta) = {
-        let (result, params) =
-            if let Some((_, signature)) = program.trait_machine_signature(target_symbol) {
-                if !signature.return_type.is_valid() {
-                    return Ok(None);
-                }
-                let params = program.state_signature_type_parameters(signature);
-                if params.is_empty() {
-                    return Ok(Some(signature.return_type));
-                }
-                (signature.return_type, params)
-            } else {
-                let machine = if program.symbols.symbols().nodes().is_valid(target_symbol) {
-                    match program.symbols.get(target_symbol).kind {
-                        symbols::SymbolKind::Machine => program.machine_by_symbol(target_symbol),
-                        symbols::SymbolKind::State => {
-                            program.state_by_symbol(target_symbol).and_then(|state| {
-                                program.machine_by_symbol(program.symbols.get(state.symbol).parent)
-                            })
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                let Some(machine) = machine else {
-                    return Ok(None);
-                };
-                let Some(state) = program.machine_states(machine).first() else {
-                    return Ok(None);
-                };
-                if !state.return_type.is_valid() {
-                    return Ok(None);
-                }
-                let params = program.machine_type_parameters(machine);
-                if params.is_empty() {
-                    return Ok(Some(state.return_type));
-                }
-                (state.return_type, params)
-            };
-        let arguments_len = if authored_machine_application.is_valid() {
-            program
-                .expression_table
-                .static_machine_application_arguments(authored_machine_application)
-                .len()
+    let (return_type, parameters) =
+        if let Some((_, signature)) = program.trait_machine_signature(target_symbol) {
+            (signature.return_type, signature.type_parameters)
         } else {
-            let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
-                return Ok(None);
-            };
-            call.machine_arguments.len()
-        };
-        if arguments_len != params.len() {
-            return Ok(None);
-        }
-        let mut params_meta = Vec::with_capacity(params.len());
-        for parameter in params.iter() {
-            if !matches!(
-                parameter.kind,
-                TypeParameterKind::Type
-                    | TypeParameterKind::Const { .. }
-                    | TypeParameterKind::Value { .. }
-            ) {
+            if !program.symbols.symbols().nodes().is_valid(target_symbol) {
                 return Ok(None);
             }
-            params_meta.push((parameter.symbol, parameter.kind.is_const_or_value()));
-        }
-        (result, params_meta)
+            let machine = match program.symbols.get(target_symbol).kind {
+                symbols::SymbolKind::Machine => program.machine_by_symbol(target_symbol),
+                symbols::SymbolKind::State => {
+                    program.state_by_symbol(target_symbol).and_then(|state| {
+                        program.machine_by_symbol(program.symbols.get(state.symbol).parent)
+                    })
+                }
+                _ => None,
+            };
+            let Some(machine) = machine else {
+                return Ok(None);
+            };
+            let Some(state) = program.machine_states(machine).first() else {
+                return Ok(None);
+            };
+            (state.return_type, machine.type_parameters)
+        };
+    if !return_type.is_valid() {
+        return Ok(None);
+    }
+    if parameters.is_empty() {
+        return Ok(Some(return_type));
+    }
+    let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
+        return Ok(None);
     };
-    let mut substitutions = Vec::with_capacity(params_meta.len());
-    for (index, (parameter_symbol, is_const_or_value)) in params_meta.into_iter().enumerate() {
-        let argument = if authored_machine_application.is_valid() {
-            program
-                .expression_table
-                .static_machine_application_arguments(authored_machine_application)[index]
-                .clone()
-        } else {
+    let arguments = StaticArgumentCall::Expression(expression, call).arguments(program);
+    if arguments.len() != parameters.len() {
+        return Ok(None);
+    }
+
+    // Check every binder before materializing any operand into the type table.
+    let empty_binding = (
+        symbols::SymbolHandle::default(),
+        TypeReferenceHandle::default(),
+    );
+    let mut inline_bindings = [empty_binding; 8];
+    let mut wide_bindings;
+    let substitutions = if parameters.len() <= inline_bindings.len() {
+        &mut inline_bindings[..parameters.len()]
+    } else {
+        wide_bindings = vec![empty_binding; parameters.len()];
+        wide_bindings.as_mut_slice()
+    };
+    let parameter_rows = program.data_type_parameters.span_or_empty(parameters);
+    for (((symbol, reference), parameter), argument) in
+        substitutions.iter_mut().zip(parameter_rows).zip(arguments)
+    {
+        if !matches!(
+            parameter.kind,
+            TypeParameterKind::Type
+                | TypeParameterKind::Const { .. }
+                | TypeParameterKind::Value { .. }
+        ) {
+            return Ok(None);
+        }
+        *symbol = parameter.symbol;
+        // Qualified members must still pass the selected operand's owner check.
+        if argument.application.is_none() {
+            *reference = argument.type_reference;
+        }
+    }
+    for (index, (parameter, (_, reference))) in parameters
+        .handles()
+        .zip(substitutions.iter_mut())
+        .enumerate()
+    {
+        if !reference.is_valid() {
             let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
                 return Ok(None);
             };
-            call.machine_arguments[index].clone()
-        };
-        let Ok(reference) = program.static_operand_type_reference(&argument) else {
-            return Ok(None);
-        };
-        if is_const_or_value
+            let argument =
+                StaticArgumentCall::Expression(expression, call).arguments(program)[index].clone();
+            let Ok(materialized) = program.static_operand_type_reference(&argument) else {
+                return Ok(None);
+            };
+            *reference = materialized;
+        }
+        if program
+            .data_type_parameters
+            .get(parameter)
+            .kind
+            .is_const_or_value()
             && program
-                .static_const_literal_from_type_reference(reference)
+                .static_const_literal_from_type_reference(*reference)
                 .and_then(|literal| literal.value_u64())
                 .and_then(|value| usize::try_from(value).ok())
                 .is_none()
         {
             return Ok(None);
         }
-        substitutions.push((parameter_symbol, reference));
     }
     program
         .tables
         .type_reference_table
-        .instantiate(result, &substitutions, &program.tables.expression_table)
+        .instantiate(return_type, substitutions, &program.tables.expression_table)
         .map(Some)
         .map_err(|reason| {
             Diagnostic::error(reason)

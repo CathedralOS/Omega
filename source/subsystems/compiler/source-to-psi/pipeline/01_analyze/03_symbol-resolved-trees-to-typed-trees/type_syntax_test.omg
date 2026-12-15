@@ -1,9 +1,11 @@
+use type_declarations.omg;
 use type_syntax.omg as typer;
 use type_calls_and_items.omg as call_item;
 use type_domains_and_patterns.omg as dom_pat;
 use type_packages_and_borrows.omg as pkg_bor;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -26,7 +28,7 @@ use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
 use {stage03_declarations_and_progress}/traits_providers_and_escapes.omg as decl_trait;
 use {domain_casts_and_queries}/cast_operand_and_view_accounting.omg as cast_view;
 use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
-use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
+use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {domain_constraints_and_aliases}/carrier_qualifications.omg as dom_qual;
 use {domain_constraints_and_aliases}/domain_aliases.omg as dom_alias;
 use {domain_constraints_and_aliases}/domain_constraints_and_qualifications.omg as dom_cons;
@@ -106,9 +108,9 @@ public machine test_mathematical_integer_signatures()
     let a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, left, false, 0, 0, 0);
     let b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, right, false, 1, 0, 0);
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    let signed: u32 = |typer|::get_sym_type(@typed, int_sym);
-    let unsigned: u32 = |typer|::get_sym_type(@typed, uint_sym);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let signed: u32 = |type_declarations|::get_sym_type(@typed, int_sym);
+    let unsigned: u32 = |type_declarations|::get_sym_type(@typed, uint_sym);
     let embedded: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
     require_ok(signed != |tside|::TYPE_NONE && signed == embedded);
     require_ok(|tside|::type_kind(@typed.pool, unsigned) == |tside|::TY_KIND_MATHEMATICAL_INTEGER);
@@ -132,10 +134,10 @@ public machine test_mathematical_integer_signatures()
     parameters.items[1] = |machines|::StateParameterNode { type_reference: make_handle(1), .. };
     parameters.used = 2;
     let declaration: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 2), return_type: make_handle(2), .. };
-    |typer|::type_machine_signature(@tables, @resolved, @parameters, declaration, owner, @mutable typed);
-    let signature: u32 = |typer|::get_sym_type(@typed, owner);
-    require_ok(|typer|::is_ok(@typed) && |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE);
-    require_ok(|typer|::get_sym_type(@typed, a) == signed && |typer|::get_sym_type(@typed, b) == signed);
+    |type_declarations|::type_machine_signature(@tables, @resolved, @parameters, declaration, owner, @mutable typed);
+    let signature: u32 = |type_declarations|::get_sym_type(@typed, owner);
+    require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE);
+    require_ok(|type_declarations|::get_sym_type(@typed, a) == signed && |type_declarations|::get_sym_type(@typed, b) == signed);
     require_ok(typed.pool.args[0] == signed && typed.pool.args[1] == signed);
     require_ok(|tside|::type_data_c(@typed.pool, signature) == signed);
 }
@@ -182,12 +184,12 @@ public machine test_init_builtins_and_type_reference_lowering()
     tables.type_references.count = 4u64;
 
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    require_ok(|typer|::is_ok(@typed));
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
 
-    let ref_slice_ty: u32 = |typer|::lower_type_reference(@tables, @resolved, make_handle(2u64), @mutable typed);
-    let arr_ty: u32 = |typer|::lower_type_reference(@tables, @resolved, make_handle(3u64), @mutable typed);
-    require_ok(|typer|::is_ok(@typed));
+    let ref_slice_ty: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(2u64), @mutable typed);
+    let arr_ty: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(3u64), @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
     require_ok(typed.type_ref_types[0] == |tside|::TYPE_U64);
     require_ok(|tside|::type_kind(@typed.pool, ref_slice_ty) == |tside|::TY_KIND_REFERENCE);
     require_ok(|tside|::type_data_b(@typed.pool, ref_slice_ty) == |tside|::REF_ACCESS_MUTABLE);
@@ -213,12 +215,12 @@ public machine test_init_builtins_and_type_reference_lowering()
     tables.type_references.count = tables.type_references.nodes.length;
     tables.type_references.nodes[last] = tables.type_references.nodes[0];
     resolved.type_syms[last] = u64_sym;
-    require_ok(|typer|::lower_type_reference(@tables, @resolved, make_handle(last), @mutable typed) == |tside|::TYPE_U64);
+    require_ok(|type_declarations|::lower_type_reference(@tables, @resolved, make_handle(last), @mutable typed) == |tside|::TYPE_U64);
     require_ok(typed.type_ref_types[last] == |tside|::TYPE_U64);
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     require_ok(typed.type_ref_types[last] == |tside|::TYPE_NONE);
     tables.type_references.count = last;
-    require_ok(|typer|::lower_type_reference(@tables, @resolved, make_handle(last), @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(|type_declarations|::lower_type_reference(@tables, @resolved, make_handle(last), @mutable typed) == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }
 
@@ -285,10 +287,10 @@ public machine test_type_data_fields_and_const_mismatch()
     tables.expressions.count = tables.expressions.nodes.length;
 
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_data_definition(@tables, @resolved, point_def, point_sym, @mutable typed);
-    require_ok(|typer|::is_ok(@typed));
-    require_ok(|typer|::get_sym_type(@typed, field_x_sym) == |tside|::TYPE_U64);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::type_data_definition(@tables, @resolved, point_def, point_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(|type_declarations|::get_sym_type(@typed, field_x_sym) == |tside|::TYPE_U64);
 
     let bad_const: |decl|::ConstSyntax = |decl|::ConstSyntax {
         is_public: true,
@@ -298,10 +300,303 @@ public machine test_type_data_fields_and_const_mismatch()
         ..
     };
     |typer|::type_const_declaration(source, @tables, @resolved, bad_const, bad_const_sym, @mutable typed);
-    require_ok(!|typer|::is_ok(@typed));
+    require_ok(!|tside|::is_ok(@typed));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
     require_ok(typed.refusal.expected_type == |tside|::TYPE_U64);
     require_ok(typed.refusal.found_type == |tside|::TYPE_BOOL);
+}
+
+public machine test_constants_infer_from_typed_operands_and_earlier_constants()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "const total = 2u8 + 3; const copy = total;";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let total_name: u32 = |rside|::intern_name(@mutable resolved.names, "total");
+    let copy_name: u32 = |rside|::intern_name(@mutable resolved.names, "copy");
+    let total: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, total_name, true, 1, 6, 11);
+    let copy: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, copy_name, true, 0, 29, 33);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let landing: |numbers|::IntegerLanding = |numbers|::IntegerLanding {
+        landed_type: |numbers|::landed_from_name("u8"),
+        domain: |numeric|::ARITH_EXACT
+    };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        value: |numbers|::int_lit_with_landing(|numbers|::int_lit_from_value(2), landing),
+        ..
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(1),
+            operator: |exprs|::BinaryOperator::Add,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { name: make_ident(36, 41), .. };
+    tables.expressions.count = 4;
+    resolved.expr_syms[3] = total;
+    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { name: make_ident(6, 11), initializer: make_handle(2), .. };
+    let alias: |decl|::ConstSyntax = |decl|::ConstSyntax { name: make_ident(29, 33), initializer: make_handle(3), .. };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(|type_declarations|::type_const_signature(@tables, @resolved, declaration, total, @mutable typed) == |tside|::TYPE_NONE);
+    |typer|::type_const_declaration(source, @tables, @resolved, declaration, total, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && |type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_U8);
+    |typer|::type_const_declaration(source, @tables, @resolved, alias, copy, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && |type_declarations|::get_sym_type(@typed, copy) == |tside|::TYPE_U8);
+
+    // Visit the dependent first, then reuse its already resolved dependency.
+    mutable pending: [|typer|::PendingConstant; 2];
+    pending[0] = |typer|::PendingConstant { symbol: copy, initializer: alias.initializer };
+    pending[1] = |typer|::PendingConstant { symbol: total, initializer: declaration.initializer };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::infer_unannotated_types_in_cohort(source, @tables, @resolved, @mutable pending[..], @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.metrics.typed_expressions == 4);
+    require_ok(|type_declarations|::get_sym_type(@typed, copy) == |tside|::TYPE_U8);
+    require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_U8);
+
+    // A different page can assign the same ordinal to a different symbol.
+    pending[0] = |typer|::PendingConstant { symbol: copy, initializer: alias.initializer };
+    pending[1] = |typer|::PendingConstant { symbol: copy, initializer: declaration.initializer };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::infer_unannotated_types_in_cohort(source, @tables, @resolved, @mutable pending[..], @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+
+    let anonymous: |decl|::ConstSyntax = |decl|::ConstSyntax { name: make_ident(6, 11), initializer: make_handle(1), .. };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("const total = 3;", @tables, @resolved, anonymous, total, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_MISSING_ANNOTATION);
+    require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_NONE);
+
+    // Array inference must land earlier elements before publishing the array.
+    tables.expressions.expression_handles[0] = make_handle(1);
+    tables.expressions.expression_handles[1] = make_handle(0);
+    tables.expressions.handle_count = 2;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("const total = [3, 2u8];", @tables, @resolved, declaration, total, @mutable typed);
+    let array_type: u32 = |type_declarations|::get_sym_type(@typed, total);
+    require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, array_type) == |tside|::TY_KIND_ARRAY);
+    require_ok(|tside|::type_data_a(@typed.pool, array_type) == |tside|::TYPE_U8 && typed.expr_types[1] == |tside|::TYPE_U8);
+
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(256), .. };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("const total = [256, 2u8];", @tables, @resolved, declaration, total, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_NONE);
+
+    // Without a suffixed operand the array cannot supply its own element type.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("const total = [256, 2];", @tables, @resolved, declaration, total, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_MISSING_ANNOTATION);
+    require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_NONE);
+}
+
+public machine test_fixed_array_literals_use_their_declared_extent()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "Flags");
+    let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 5);
+    let boolean_name: u32 = |rside|::lookup_name_id(@resolved.names, "bool");
+    resolved.type_syms[0] = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, boolean_name, |rside|::NS_TYPE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.count = 2;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.count = 3;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.expression_handles[1] = make_handle(1);
+    tables.expressions.handle_count = 2;
+    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax {
+        name: make_ident(0, 5),
+        type_reference: make_handle(1),
+        initializer: make_handle(2),
+        ..
+    };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 0 }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: |rel|::PageHandleSpan { .. } };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[2] == typed.type_ref_types[1]);
+    require_ok(|tside|::type_data_a(@typed.pool, typed.expr_types[2]) == |tside|::TYPE_BOOL);
+
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 2 }
+    };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[2] == typed.type_ref_types[1]);
+    tables.expressions.handle_count = 1;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_match_result_uses_every_live_arm()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "choose");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 6);
+    let integer_name: u32 = |rside|::lookup_name_id(@resolved.names, "u32");
+    resolved.type_syms[0] = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, integer_name, |rside|::NS_TYPE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.count = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::ZeroValue { type_reference: make_handle(0) };
+    tables.expressions.count = 3;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.count = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+    fill(@mutable tables.expressions, 1);
+    tables.expressions.subjects[0] = |exprs|::MatchSubjectCapture { subject: make_handle(0), .. };
+    tables.expressions.subject_count = 1;
+    tables.expressions.arms[65] = |exprs|::TableMatchArm { value: make_handle(1), .. };
+    tables.expressions.arm_count = 66;
+    check(@mutable tables, @resolved, owner, make_span(2, 64), |tside|::TYPE_REFUSAL_NONE);
+    check(@mutable tables, @resolved, owner, make_span(1, 65), |tside|::TYPE_REFUSAL_NONE);
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: true };
+    check(@mutable tables, @resolved, owner, make_span(1, 65), |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    tables.expressions.subject_count = 0;
+    check(@mutable tables, @resolved, owner, make_span(1, 65), |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+    tables.expressions.subject_count = 1;
+    tables.expressions.arm_count = 65;
+    check(@mutable tables, @resolved, owner, make_span(1, 65), |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+    check(@mutable tables, @resolved, owner, |rel|::PageHandleSpan { count: 1,.. }, |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+
+    machine fill(
+        expressions: @mutable |exprs|::ExpressionTable,
+        index: u64
+    )
+        requires index <= 65 && 65 <= expressions.arms.length
+        terminates by 65 - index
+    {
+        transition index < 65 {
+            true -> {
+                expressions.arms[index] = |exprs|::TableMatchArm { value: make_handle(0), .. };
+                fill(expressions, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine check(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        arms: |rel|::PageHandleSpan,
+        refusal: u8
+    )
+        crashes? Trap
+    {
+        tables.expressions.nodes[2] = |exprs|::ExpressionNode::Match {
+            value: |exprs|::TableMatchExpression { subjects: make_span(0, 1), arms: arms }
+        };
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |type_declarations|::init_typed_side_table(resolved, @mutable typed);
+        mutable parameters: |machines|::ParameterPage;
+        mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+        let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+        |typer|::type_machine_body("choose", tables, resolved, @parameters, @clauses, declaration, owner, @mutable typed);
+        require_ok(typed.refusal.kind == refusal);
+        match refusal {
+            |tside|::TYPE_REFUSAL_NONE -> require_ok(typed.expr_types[2] == |tside|::TYPE_U32),
+            |tside|::TYPE_REFUSAL_TYPE_MISMATCH ->
+                require_ok(typed.refusal.expected_type == |tside|::TYPE_UNTYPED_INT && typed.refusal.found_type == |tside|::TYPE_BOOL),
+            _ -> {}
+        };
+    }
+}
+
+public machine test_call_arguments_use_their_parameter_destinations()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "accept");
+    let callee: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 6);
+    resolved.expr_syms[2] = callee;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::String { byte_start: 14, byte_end: 17 };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { target: make_ident(0, 6), arguments: make_span(1, 2), .. }
+    };
+    tables.expressions.count = 3;
+    tables.expressions.expression_handles[1] = make_handle(0);
+    tables.expressions.expression_handles[2] = make_handle(1);
+    tables.expressions.handle_count = 3;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.count = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let bytes: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 3 });
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U64));
+    let first_parameter: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_BOOL));
+    let boolean_end: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, bytes));
+    let parameters_end: u32 = typed.pool.args_count;
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, first_parameter, 2, |tside|::TYPE_BOOL);
+    |type_declarations|::set_sym_type(@mutable typed, callee, signature);
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_types[1] == bytes);
+    require_ok(typed.expr_types[2] == |tside|::TYPE_BOOL);
+
+    // Keep the backing rows intact while shortening each live span in turn.
+    typed.pool.args_count = boolean_end;
+    |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    typed.pool.args_count = parameters_end;
+    tables.expressions.handle_count = 2;
+    |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    tables.expressions.handle_count = 3;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            target: make_ident(0, 6),
+            arguments: |rel|::PageHandleSpan { count: 2, .. },
+            ..
+        }
+    };
+    |typer|::type_machine_body("accept(true, \"abc\")", @tables, @resolved, @parameters, @clauses, declaration, callee, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }
 
 public machine test_type_alias_cycle_refusal()
@@ -334,13 +629,13 @@ public machine test_type_alias_cycle_refusal()
     };
 
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     mutable signatures: |machines|::MachinePage;
     mutable parameters: |machines|::ParameterPage;
     signatures.used = 0;
     parameters.used = 0;
-    |typer|::type_type_alias(@tables, @resolved, @signatures, @parameters, alias_def, loop_sym, @mutable typed);
-    require_ok(!|typer|::is_ok(@typed));
+    |type_declarations|::type_type_alias(@tables, @resolved, @signatures, @parameters, alias_def, loop_sym, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ALIAS_CYCLE);
 }
 
@@ -390,9 +685,9 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_USIZE, |tside|::TYPE_U64, false);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_F32, |tside|::TYPE_F64, false);
     mutable seeded: |tside|::TypedSyntaxSideTable;
-    |typer|::init_typed_side_table(@resolved, @mutable seeded);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable seeded);
     let int_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "Int"), |rside|::NS_TYPE);
-    let proof: u32 = |typer|::get_sym_type(@seeded, int_sym);
+    let proof: u32 = |type_declarations|::get_sym_type(@seeded, int_sym);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, proof, proof, false);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Add, proof, proof, false);
     parameters.items[0].type_reference = make_handle(2);
@@ -423,7 +718,7 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
             }
         };
         mutable typed: |tside|::TypedSyntaxSideTable;
-        |typer|::init_typed_side_table(resolved, @mutable typed);
+        |type_declarations|::init_typed_side_table(resolved, @mutable typed);
         let a: u64 = resolved.expr_syms[0] as u64;
         let b: u64 = resolved.expr_syms[1] as u64;
         transition a > 0 && a <= typed.sym_types.length && b > 0 && b <= typed.sym_types.length {
@@ -436,13 +731,52 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
                 |typer|::type_machine_body("compare a b", tables, resolved, parameters, @clauses, declaration, owner, @mutable typed);
                 require_ok(typed.expr_types[0] == lhs && typed.expr_types[1] == rhs);
                 match accepted {
-                    true -> require_ok(|typer|::is_ok(@typed) && typed.expr_types[2] == |tside|::TYPE_BOOL),
+                    true -> require_ok(|tside|::is_ok(@typed) && typed.expr_types[2] == |tside|::TYPE_BOOL),
                     false -> {
                         require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
                         require_ok(typed.refusal.expected_type == lhs && typed.refusal.found_type == rhs);
                     }
                 };
             }
+        }
+    }
+}
+
+public machine test_cyclic_reference_has_no_ranking_default()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "walk");
+    let subject: u32 = |rside|::intern_name(@mutable resolved.names, "n");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 4);
+    let n: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, subject, false, 0, 5, 6);
+    resolved.expr_syms[0] = n;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(5, 6), .. };
+    tables.expressions.count = 1;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.handle_count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { ranking_subjects: make_span(0, 1), .. };
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let reference: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0);
+    let slot: u64 = owner as u64;
+    let index: u64 = reference as u64;
+    transition slot > 0 && slot <= typed.ranking_expression_custody.length && index > 0 && index <= typed.pool.data_a.length {
+        false -> require_ok(false),
+        true -> {
+            typed.pool.data_a[index - 1] = reference;
+            |type_declarations|::set_sym_type(@mutable typed, n, reference);
+            |typer|::type_machine_body("walk n", @tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
+            require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == reference);
+            require_ok(typed.ranking_expression_custody[slot - 1].subjects.count == 1);
+            require_ok(typed.ranking_expression_custody[slot - 1].view in |rside|::RankingViewSelection::Unresolved);
         }
     }
 }
@@ -482,28 +816,28 @@ public machine test_dispatch_subjects_are_expression_handles()
     tables.statements.handle_count = 1;
 
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     mutable parameters: |machines|::ParameterPage;
     parameters.used = 0;
     mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
     |typer|::type_machine_body("choose", @tables, @resolved, @parameters, @clauses, declaration, symbol, @mutable typed);
-    require_ok(|typer|::is_ok(@typed));
+    require_ok(|tside|::is_ok(@typed));
     require_ok(typed.expr_types[0] == |tside|::TYPE_NONE);
     require_ok(typed.expr_types[1] == |tside|::TYPE_BOOL && typed.expr_types[2] == |tside|::TYPE_BOOL);
 
     tables.statements.dispatches.subjects[1] = |rel|::PageHandle { .. };
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |typer|::type_machine_body("choose", @tables, @resolved, @parameters, @clauses, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 
     tables.statements.dispatches.subjects[1] = make_handle(3);
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |typer|::type_machine_body("choose", @tables, @resolved, @parameters, @clauses, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 
     tables.statements.dispatches.subjects[1] = make_handle(2);
     tables.statements.dispatches.used.subjects = 1;
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |typer|::type_machine_body("choose", @tables, @resolved, @parameters, @clauses, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }
@@ -529,59 +863,21 @@ public machine test_undeclared_type_names_and_type_ref_lowering_twins()
     resolved.type_syms[0] = |rside|::SYMBOL_NONE;
 
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    let missing_ty: u32 = |typer|::lower_type_reference(@tables, @resolved, make_handle(0u64), @mutable typed);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let missing_ty: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(0u64), @mutable typed);
     require_ok(missing_ty == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
 
-    // Positive + negative twins for `undeclared_type_names`.
-    let empty_nodes: [|undecl|::TypeRefNode; 0] = [];
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    require_ok(|typer|::validate_undeclared_type_path("Packet", false, @empty_nodes[..], 0u64, 0u64, 6u64, @mutable typed));
-    require_ok(|typer|::is_ok(@typed));
+    require_ok(!|undecl|::should_record_undeclared_type_refusal(0, 6, "Packet", false));
+    require_ok(|undecl|::should_record_undeclared_type_refusal(10, 21, "MissingType", true));
 
-    require_ok(!|typer|::validate_undeclared_type_path("MissingType", true, @empty_nodes[..], 0u64, 10u64, 21u64, @mutable typed));
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
-
-    // Positive + negative twins for `type_reference_lowering` alias argument validation & binding.
     let valid_rows: [|ref_alias|::AliasArgumentCheckRow; 1] = [|ref_alias|::AliasArgumentCheckRow { parameter_kind: |ref_alias|::PARAMETER_KIND_TYPE, actual_names_value: false, actual_is_named_with_invalid_symbol: false }];
     mutable inferred: [|ref_alias|::InferredParameterSlot; 1] = [|ref_alias|::InferredParameterSlot { parameter_symbol: 7u32, has_binding: false, bound_type_handle: 0u32, bound_type_identity: 0u64 }];
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    require_ok(|typer|::validate_type_alias_arguments(
-        1u32,
-        0u32,
-        0u32,
-        @valid_rows[..],
-        @mutable inferred[..],
-        7u32,
-        |tside|::TYPE_U64,
-        |tside|::TYPE_U64 as u64,
-        0u64,
-        4u64,
-        @mutable typed
-    ));
-    require_ok(|typer|::is_ok(@typed));
-
-    // Negative twin: conflicting inferred type for the same parameter must fail closed.
-    require_ok(!|typer|::validate_type_alias_arguments(
-        1u32,
-        0u32,
-        0u32,
-        @valid_rows[..],
-        @mutable inferred[..],
-        7u32,
-        |tside|::TYPE_BOOL,
-        |tside|::TYPE_BOOL as u64,
-        0u64,
-        4u64,
-        @mutable typed
-    ));
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
-
-    // Negative twin: alias arity mismatch must fail closed.
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    require_ok(!|typer|::validate_type_alias_arguments(2u32, 0u32, 0u32, @valid_rows[..], @mutable inferred[..], 0u32, 0u32, 0u64, 0u64, 4u64, @mutable typed));
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+    require_ok(|ref_alias|::validate_type_alias_application_arguments(1, 0, 0, @valid_rows[..]) == |ref_alias|::ALIAS_CHECK_VALID);
+    require_ok(|ref_alias|::validate_type_alias_application_arguments(2, 0, 0, @valid_rows[..]) == |ref_alias|::ALIAS_CHECK_ARITY_MISMATCH);
+    require_ok(|ref_alias|::bind_inferred_type_argument(@mutable inferred[..], 7, |tside|::TYPE_U64, |tside|::TYPE_U64 as u64) == |ref_alias|::BIND_RESULT_BOUND);
+    require_ok(|ref_alias|::bind_inferred_type_argument(@mutable inferred[..], 7, |tside|::TYPE_BOOL, |tside|::TYPE_BOOL as u64) == |ref_alias|::BIND_RESULT_CONFLICTING_TYPE);
+    require_ok(inferred[0].bound_type_handle == |tside|::TYPE_U64);
 }
 
 public machine test_local_types_lowered_index_and_typing_queries_twins()
@@ -637,12 +933,12 @@ public machine test_local_types_lowered_index_and_typing_queries_twins()
 
     let decl_machine: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     mutable parameters: |machines|::ParameterPage;
     parameters.used = 0;
     mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
     |typer|::type_machine_body(source, @tables, @resolved, @parameters, @clauses, decl_machine, step_sym, @mutable typed);
-    require_ok(|typer|::is_ok(@typed));
+    require_ok(|tside|::is_ok(@typed));
     require_ok(typed.metrics.local_bindings_indexed == 1u32);
     require_ok(typed.metrics.lowered_expressions_indexed == 2u32);
     require_ok(typed.metrics.borrow_checks >= 1u32);
@@ -680,41 +976,25 @@ public machine test_local_types_lowered_index_and_typing_queries_twins()
     let proj_fields: [|tq_proj|::ProjectionFieldRow; 1] = [|tq_proj|::ProjectionFieldRow { field_name_hash: 777u64, field_symbol: 11u32, field_type_node: 1u32 }];
     let req_rows: [|tq_res|::TraitRequirementRow; 1] = [|tq_res|::TraitRequirementRow { trait_symbol: 20u32, name_hash: 999u64, requirement_symbol: 21u32, return_type: |tside|::TYPE_U64 }];
     let empty_edges: [|tq_res|::TraitReqParentEdge; 0] = [];
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    let ret_ty: u32 = |typer|::validate_projection_and_conformance_query(
-        @proj_exprs[..],
-        @proj_types[..],
-        @proj_fields[..],
-        1u32,
-        true,
+    mutable spine: [u32; 2];
+    require_ok(|tq_proj|::resolve_projection_spine_type(@proj_exprs[..], @proj_types[..], @proj_fields[..], 1, @mutable spine[..]) == 1);
+    mutable visited: [u32; 1];
+    let selected: |tq_res|::UniqueRequirementResult = |tq_res|::select_unique_conformance_requirement(
         @req_rows[..],
         @empty_edges[..],
-        20u32,
-        999u64,
-        0u64,
-        5u64,
-        @mutable typed
+        20,
+        999,
+        @mutable visited[..]
     );
-    require_ok(|typer|::is_ok(@typed));
-    require_ok(ret_ty == |tside|::TYPE_U64);
-
-    // Negative twin: missing conformance requirement fails closed.
-    |typer|::init_typed_side_table(@resolved, @mutable typed);
-    _ = |typer|::validate_projection_and_conformance_query(
-        @proj_exprs[..],
-        @proj_types[..],
-        @proj_fields[..],
-        1u32,
-        true,
+    require_ok(selected.found_unique && selected.return_type == |tside|::TYPE_U64);
+    let missing: |tq_res|::UniqueRequirementResult = |tq_res|::select_unique_conformance_requirement(
         @req_rows[..],
         @empty_edges[..],
-        20u32,
-        12345u64,
-        0u64,
-        5u64,
-        @mutable typed
+        20,
+        12345,
+        @mutable visited[..]
     );
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+    require_ok(!missing.found_unique);
 }
 
 public machine test_callable_contracts_constructors_selections_and_atomics_twins()
@@ -782,19 +1062,47 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
 
-    // `contracts_and_signatures` membership carrier conflict negative twin.
-    let empty_m_params: [|run_call|::MachineFamilyParamRow; 0] = [];
-    let empty_f_params: [|run_call|::FamilySignatureParamRow; 0] = [];
+    // An ordinary callable must close its type parameter before construction.
+    let machine_parameters: [|run_call|::MachineFamilyParamRow; 1] = [|run_call|::MachineFamilyParamRow { param_kind: |run_call|::TRAIT_PARAM_TYPE, carrier_id: 0u32 }];
+    let empty_family: [|run_call|::FamilySignatureParamRow; 0] = [];
+    let empty_holders: [|mem_doms|::HolderCarrierRow; 0] = [];
+    let empty_lookups: [|mem_doms|::CarrierDomainLookupRow; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(|call_item|::validate_callable_family_and_membership(
+        1u64,
+        @machine_parameters[..],
+        @empty_family[..],
+        @empty_holders[..],
+        @empty_lookups[..],
+        0u32,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(!|call_item|::validate_callable_family_and_membership(
+        0u64,
+        @machine_parameters[..],
+        @empty_family[..],
+        @empty_holders[..],
+        @empty_lookups[..],
+        0u32,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+    require_ok(typed.refusal.expected_type == |run_call|::FAMILY_CHECK_ARITY_MISMATCH);
+
+    // Membership carrier conflict with a fully closed selection.
     let bad_holders: [|mem_doms|::HolderCarrierRow; 2] = [
         |mem_doms|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 1u64 },
         |mem_doms|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 2u64 }
     ];
-    let empty_lookups: [|mem_doms|::CarrierDomainLookupRow; 0] = [];
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(!|call_item|::validate_callable_family_and_membership(
-        0u64,
-        @empty_m_params[..],
-        @empty_f_params[..],
+        1u64,
+        @machine_parameters[..],
+        @empty_family[..],
         @bad_holders[..],
         @empty_lookups[..],
         0u32,
@@ -805,18 +1113,18 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
 
     // 3. `constructor_applications`: unsized package witness fails closed.
-    let empty_cands: [|call_sel|::OverloadCandidateRow; 0] = [];
+    let empty_candidates: [|call_sel|::OverloadCandidateRow; 0] = [];
     let empty_formals: [|call_sel|::FormalParamRow; 0] = [];
-    let empty_args: [|call_sel|::CallArgumentRow; 0] = [];
+    let empty_arguments: [|call_sel|::CallArgumentRow; 0] = [];
     let empty_group: [|call_sel|::OverloadGroupEntry; 0] = [];
     let empty_binders: [u32; 0] = [];
-    let empty_pkg_fields: [|pkg_ctor|::PackageFieldOwnerRow; 0] = [];
+    let empty_package_fields: [|pkg_ctor|::PackageFieldOwnerRow; 0] = [];
     let unsized_witnesses: [|pkg_ctor|::PackageWitnessRow; 1] = [|pkg_ctor|::PackageWitnessRow { is_determined: true, is_unsized: true }];
     |tside|::init_typed_side_table(@mutable typed);
     _ = |call_item|::validate_constructor_and_overload_selection(
-        @empty_cands[..],
+        @empty_candidates[..],
         @empty_formals[..],
-        @empty_args[..],
+        @empty_arguments[..],
         0u32,
         false,
         0u32,
@@ -827,7 +1135,7 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
         true,
         10u32,
         0u32,
-        @empty_pkg_fields[..],
+        @empty_package_fields[..],
         @unsized_witnesses[..],
         0u64,
         4u64,
@@ -835,10 +1143,47 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     );
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_FIELD);
 
+    // Static arguments cannot be assigned to an empty binder list.
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |call_item|::validate_constructor_and_overload_selection(
+        @empty_candidates[..],
+        @empty_formals[..],
+        @empty_arguments[..],
+        0u32,
+        false,
+        0u32,
+        false,
+        @empty_group[..],
+        @empty_binders[..],
+        1u64,
+        true,
+        10u32,
+        0u32,
+        @empty_package_fields[..],
+        @unsized_witnesses[..],
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+    require_ok(typed.refusal.expected_type == 0u32 && typed.refusal.found_type == 1u32);
+
+    // Callable parameters are allocated for either source of generic context.
+    require_ok(!|ctor_inf|::should_allocate_machine_callable_parameters(0, 0));
+    require_ok(|ctor_inf|::should_allocate_machine_callable_parameters(1, 0));
+    require_ok(|ctor_inf|::should_allocate_machine_callable_parameters(0, 1));
+    require_ok(|ctor_inf|::should_allocate_machine_callable_parameters(2, 1));
+
     // Positive array carrier check via `constructor_applications`.
-    let elems: [u32; 3] = [|tside|::TYPE_U32, |tside|::TYPE_U32, |tside|::TYPE_U32];
-    let arr_carrier: |ctor_inf|::ArrayCarrierResult = |call_item|::infer_array_carrier_canonical(@elems[..], false, false, false, |ctor_inf|::CTOR_INFER_ABSENT);
-    require_ok(arr_carrier.carrier_kind == |ctor_inf|::ARRAY_CARRIER_FIXED && arr_carrier.fixed_length == 3u64);
+    let element_types: [u32; 3] = [|tside|::TYPE_U32, |tside|::TYPE_U32, |tside|::TYPE_U32];
+    let array_carrier: |ctor_inf|::ArrayCarrierResult = |call_item|::infer_array_carrier_canonical(
+        @element_types[..],
+        false,
+        false,
+        false,
+        |ctor_inf|::CTOR_INFER_ABSENT
+    );
+    require_ok(array_carrier.carrier_kind == |ctor_inf|::ARRAY_CARRIER_FIXED && array_carrier.fixed_length == 3u64);
 
     // 4. `declarations_and_progress`: refinement adding `suspends` fails closed.
     let base_machines: [|decl_trait|::BaseTraitMachine; 1] = [|decl_trait|::BaseTraitMachine { name_id: 10u32, suspends: false, blocks: false, reaches_open: true, has_nonempty_reach_row: true }];
@@ -1036,7 +1381,7 @@ public machine test_domains_casts_exhaustiveness_and_patterns_twins()
         4u64,
         @mutable typed
     );
-    require_ok(|typer|::is_ok(@typed) && chosen_dom == 5u32);
+    require_ok(|tside|::is_ok(@typed) && chosen_dom == 5u32);
 
     // Negative twin: wrong arity fails closed.
     |tside|::init_typed_side_table(@mutable typed);
@@ -1096,32 +1441,29 @@ public machine test_domains_casts_exhaustiveness_and_patterns_twins()
     // Fixed byte literal landing: positive vs length mismatch negative twin.
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(|dom_pat|::validate_byte_literal_landing(
-        |dom_queries|::ByteLiteralQuery {
-            is_string_literal: true,
-            dest_is_fixed_array: true,
-            elem_is_u8: true,
+        |call_queries|::ByteLiteralQuery {
+            element_is_u8: true,
             has_closed_width: true,
             expected_width: 4u64,
-            actual_bytes: 4u64
+            byte_count: 4u64
         },
         0u64,
         4u64,
         @mutable typed
     ));
     require_ok(!|dom_pat|::validate_byte_literal_landing(
-        |dom_queries|::ByteLiteralQuery {
-            is_string_literal: true,
-            dest_is_fixed_array: true,
-            elem_is_u8: true,
+        |call_queries|::ByteLiteralQuery {
+            element_is_u8: true,
             has_closed_width: true,
             expected_width: 4u64,
-            actual_bytes: 5u64
+            byte_count: 5u64
         },
         0u64,
         4u64,
         @mutable typed
     ));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    require_ok(typed.refusal.expected_type == 4 && typed.refusal.found_type == 5);
 
     // 3. `exhaustiveness`: uncovered variant bit & uncovered matrix cell fail closed.
     let partial_arms: [|exh_arm|::GuardArm; 1] = [|exh_arm|::GuardArm { kind: 1u8, may_change_storage: false, subject_id: 1u32, rhs_id: 0u32, subject_unchanged: true, rhs_unchanged: true, negated: false, variant_mask: 1u64 }];

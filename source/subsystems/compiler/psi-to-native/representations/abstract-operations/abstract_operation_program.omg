@@ -52,6 +52,23 @@ public const ADMIT_OP_STORE_FIELD: u8 = 19u8;
 public const ADMIT_OP_COPY_VALUE: u8 = 20u8;
 public const ADMIT_OP_ZEXT: u8 = 21u8;
 public const ADMIT_OP_SEXT: u8 = 22u8;
+public const ADMIT_OP_MIN: u8 = 23u8;
+public const ADMIT_OP_MAX: u8 = 24u8;
+
+public const ADMIT_OP_TRAPPING_INTEGER: u8 = 25u8;
+
+// The register carrier widens subword integers. Preserve the actual value
+// and count types independently until a target selects the checked form.
+public const TRAPPING_SHIFT_LEFT: u8 = 1u8;
+public const TRAPPING_SHIFT_RIGHT: u8 = 2u8;
+
+public data TrappingInteger [copy] {
+    psi_operation: u64;
+    primitive: u8;
+    value_bits: u16;
+    count_bits: u16;
+    count_signed: bool;
+}
 
 // Block terminator kinds.
 public const ADMIT_TERM_RETURN_VALUE: u8 = 1u8;
@@ -77,8 +94,9 @@ public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
 public const MAX_ABSTRACT_FUNCTIONS: u64 = 8u64;
-public const MAX_ABSTRACT_BLOCKS: u64 = 16u64;
-public const MAX_ABSTRACT_OPERATIONS: u64 = 64u64;
+// Instructions share a flat program table. Value identifiers restart in each function.
+public const MAX_ABSTRACT_OPERATIONS: u64 = MAX_ABSTRACT_FUNCTIONS * 64u64;
+public const MAX_ABSTRACT_BLOCKS: u64 = MAX_ABSTRACT_OPERATIONS;
 public const MAX_ABSTRACT_CALL_ARGS: u64 = 8u64;
 
 public data AdmittedCallingPolicyInput [copy] {
@@ -158,6 +176,7 @@ public data AdmittedOpInput [copy] {
     immediate_negative: bool;
     immediate_magnitude: u64;
     overflow_policy: u8;
+    trapping: TrappingInteger;
     has_obligation: bool;
     scalar_application_kind: u8;
     carrier_matches_result: bool;
@@ -167,6 +186,10 @@ public data AdmittedOpInput [copy] {
     call_arg_1: u64;
     call_arg_2: u64;
     call_arg_3: u64;
+    call_arg_4: u64;
+    call_arg_5: u64;
+    call_arg_6: u64;
+    call_arg_7: u64;
     storage_required_access: u8;
     storage_actual_access: u8;
     storage_multiplicity: u8;
@@ -193,8 +216,8 @@ public data AdmittedNativeInputProgram {
     block_count: u64;
     operation_count: u64;
     functions: [AdmittedFunctionInput; 8];
-    blocks: [AdmittedBlockInput; 16];
-    operations: [AdmittedOpInput; 64];
+    blocks: [AdmittedBlockInput; MAX_ABSTRACT_BLOCKS];
+    operations: [AdmittedOpInput; MAX_ABSTRACT_OPERATIONS];
 }
 
 public data AbstractFunctionEntry [copy] {
@@ -225,6 +248,7 @@ public data AbstractOperationEntry [copy] {
     immediate_negative: bool;
     immediate_magnitude: u64;
     overflow_policy: u8;
+    trapping: TrappingInteger;
     has_obligation: bool;
     call_target_id: u64;
     call_arg_count: u64;
@@ -232,6 +256,10 @@ public data AbstractOperationEntry [copy] {
     call_arg_1: u64;
     call_arg_2: u64;
     call_arg_3: u64;
+    call_arg_4: u64;
+    call_arg_5: u64;
+    call_arg_6: u64;
+    call_arg_7: u64;
     storage_byte_offset: u32;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool;
@@ -262,15 +290,15 @@ public data AbstractOperationProgram {
     block_count: u64;
     operation_count: u64;
     functions: [AbstractFunctionEntry; 8];
-    blocks: [AbstractBlockEntry; 16];
-    operations: [AbstractOperationEntry; 64];
-    terminators: [AbstractTerminatorEntry; 16];
+    blocks: [AbstractBlockEntry; MAX_ABSTRACT_BLOCKS];
+    operations: [AbstractOperationEntry; MAX_ABSTRACT_OPERATIONS];
+    terminators: [AbstractTerminatorEntry; MAX_ABSTRACT_BLOCKS];
 }
 
 public machine abstract_program_total_operations(
     program: @AbstractOperationProgram
 ) -> u64 {
-    mutable block_rows: [|control_defs|::AbstractBlockRow; 16];
+    mutable block_rows: [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS];
     let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
         true -> program.block_count,
         false -> MAX_ABSTRACT_BLOCKS
@@ -280,7 +308,7 @@ public machine abstract_program_total_operations(
 
     machine copy_block_rows(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractBlockRow; 16],
+        destination_rows: @mutable [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS],
         block_index: u64,
         limit: u64
     )
@@ -332,7 +360,7 @@ public machine abstract_program_find_block(
     program: @AbstractOperationProgram,
     block_id: u64
 ) -> |control_defs|::OptIndex {
-    mutable block_rows: [|control_defs|::AbstractBlockRow; 16];
+    mutable block_rows: [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS];
     let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
         true -> program.block_count,
         false -> MAX_ABSTRACT_BLOCKS
@@ -342,7 +370,7 @@ public machine abstract_program_find_block(
 
     machine copy_block_rows(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractBlockRow; 16],
+        destination_rows: @mutable [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS],
         block_index: u64,
         limit: u64
     )

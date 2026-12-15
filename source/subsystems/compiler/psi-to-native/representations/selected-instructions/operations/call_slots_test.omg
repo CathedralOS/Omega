@@ -114,4 +114,13 @@ public machine test_local_storage_slot_identity_and_outgoing_reservations(
         abi_stack_byte_offset: 0u32
     };
     require_true(!|cs|::outgoing_slot_reserved_byte_size(overflow_slot, 16u16).present);
+
+    let bad_role_slot: |cs|::SelectedOutgoingArgumentSlot = |cs|::SelectedOutgoingArgumentSlot {
+        role: 99u8,
+        byte_size: 24u32,
+        alignment: 32u16,
+        abi_stack_byte_offset: 0u32
+    };
+    require_true(!|cs|::outgoing_slot_reserved_byte_size(bad_role_slot, 16u16).present);
+    require_true(|cs|::outgoing_slot_reservation_alignment(bad_role_slot, 16u16) == 0u16);
 }

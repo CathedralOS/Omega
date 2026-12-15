@@ -1,0 +1,392 @@
+// Local source capture exclusion policy (`tree/capture/traversal.rs`),
+// canonical relative path encoding and frozen package summary accounting.
+// The summary commitment covers metadata only. Use tree_identity.omg for
+// the canonical source identity over paths, modes, file bytes and links.
+
+public const POLICY_LOCAL_PACKAGE: u64 = 1u64;
+public const POLICY_EXACT_MATERIALIZED: u64 = 2u64;
+
+public const NODE_DIRECTORY: u64 = 1u64;
+public const NODE_FILE: u64 = 2u64;
+public const NODE_SYMLINK: u64 = 3u64;
+
+public const CANONICAL_DIRECTORY_MODE: u64 = 365u64; // 0555
+
+public const ID_OK: u64 = 0u64;
+public const ID_TOO_MANY_BYTES: u64 = 1u64;
+public const ID_UNSORTED: u64 = 2u64;
+public const ID_INVALID_NODE_KIND: u64 = 3u64;
+
+public data CanonicalPathResult [copy] {
+    ok: bool;
+    bytes: [u8; 64];
+    len: u64;
+    component_heap_allocs: u64;
+}
+
+public data FrozenEntry [copy] {
+    path_key: u64;
+    node_kind: u64;
+    executable: bool;
+    byte_len: u64;
+}
+
+public data FrozenPackageSummary [copy] {
+    err: u64;
+    file_count: u64;
+    byte_count: u64;
+    was_already_sorted: bool;
+    skipped_symlink_pass: bool;
+    cached_selection_identity: bool;
+    commitment: u64;
+}
+
+public machine zero64(
+) -> [u8; 64] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine ascii_lower(
+    b: u8
+) -> u8 {
+    transition (b >= 65u8 && b <= 90u8) {
+        true -> {
+            b + 32u8
+        },
+        false -> b
+    }
+}
+
+machine name_matches(
+    name: @[u8],
+    expected: @[u8],
+    fold_ascii: bool,
+    at: u64
+) -> bool
+    requires at <= name.length
+    terminates by name.length - at
+{
+    transition {
+        name.length != expected.length -> false,
+        at < name.length && at < expected.length -> {
+            let byte: u8 = match fold_ascii {
+                true -> ascii_lower(name[at]),
+                _ -> name[at]
+            };
+            transition byte == expected[at] {
+                true -> name_matches(name, expected, fold_ascii, at + 1),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine is_root_control_file(
+    name: @[u8]
+) -> bool {
+    name_matches(name, "omega.lock", true, 0)
+}
+
+public machine excluded_from_capture(
+    policy: u64,
+    logical_dir_len: u64,
+    name: @[u8]
+) -> bool {
+    policy == POLICY_LOCAL_PACKAGE && (name_matches(name, ".git", false, 0) || (logical_dir_len == 0 && (name_matches(name, "build", false, 0)
+        || is_root_control_file(name))))
+}
+
+machine canonical_path_loop(
+    src: @[u8; 64],
+    pos: u64,
+    len: u64,
+    dst: @mutable [u8; 64],
+    out_pos: u64,
+    prev_sep: bool
+) -> u64
+    requires len <= 64u64
+    requires pos <= len
+    terminates by len - pos
+{
+    transition (pos >= len || pos >= 64u64 || out_pos >= 64u64) {
+        true -> out_pos,
+        false -> {
+            let b: u8 = src[pos];
+            // Normalize both '/' (47) and '\' (92), collapsing redundant separators
+            let is_sep: bool = b == 47u8 || b == 92u8;
+            transition (is_sep) {
+                true -> {
+                    transition (out_pos == 0u64 || prev_sep) {
+                        true -> canonical_path_loop(src, pos + 1u64, len, dst, out_pos, true),
+                        false -> {
+                            dst[out_pos] = 47u8;
+                            canonical_path_loop(src, pos + 1u64, len, dst, out_pos + 1u64, true)
+                        }
+                    }
+                },
+                false -> {
+                    dst[out_pos] = b;
+                    canonical_path_loop(src, pos + 1u64, len, dst, out_pos + 1u64, false)
+                }
+            }
+        }
+    }
+}
+
+public machine canonical_relative_path_bytes(
+    src: @[u8; 64],
+    len: u64
+) -> CanonicalPathResult {
+    mutable dst: [u8; 64] = zero64();
+    transition (len > 64u64) {
+        true -> CanonicalPathResult {
+                ok: false,
+                bytes: dst,
+                len: 0u64,
+                component_heap_allocs: 0u64
+            },
+        false -> {
+            let raw_out: u64 = canonical_path_loop(src, 0u64, len, @mutable dst, 0u64, false) & 127u64;
+            transition (raw_out > 0u64 && raw_out <= 64u64) {
+                true -> {
+                    let last_idx: u64 = (raw_out - 1u64) & 63u64;
+                    transition (dst[last_idx] == 47u8) {
+                        true -> CanonicalPathResult {
+                                ok: true,
+                                bytes: dst,
+                                len: last_idx,
+                                component_heap_allocs: 0u64
+                            },
+                        false -> CanonicalPathResult {
+                                ok: true,
+                                bytes: dst,
+                                len: raw_out,
+                                component_heap_allocs: 0u64
+                            }
+                    }
+                },
+                false -> CanonicalPathResult { ok: true, bytes: dst, len: 0u64, component_heap_allocs: 0u64 }
+            }
+        }
+    }
+}
+
+machine entries_is_sorted_loop(
+    entries: @[FrozenEntry; 4],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx >= 3u64 || idx + 1u64 >= count) {
+        true -> true,
+        false -> {
+            transition (entries[idx].path_key <= entries[idx + 1u64].path_key) {
+                true -> entries_is_sorted_loop(entries, idx + 1u64, count),
+                false -> false
+            }
+        }
+    }
+}
+
+machine mix_commitment(
+    state: u64,
+    value: u64
+) -> u64 {
+    let low_state: u64 = state & 1099511627775u64;
+    let low_val: u64 = value & 1099511627775u64;
+    (low_state * 31u64 + low_val + 17u64) & 1099511627775u64
+}
+
+machine fold_frozen_entries_loop(
+    entries: @[FrozenEntry; 4],
+    idx: u64,
+    count: u64,
+    max_bytes: u64,
+    file_count: u64,
+    byte_count: u64,
+    has_symlink: bool,
+    commitment: u64,
+    already_sorted: bool
+) -> FrozenPackageSummary
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count || idx >= 4u64) {
+        true ->
+            FrozenPackageSummary {
+                err: ID_OK,
+                file_count: file_count,
+                byte_count: byte_count,
+                was_already_sorted: already_sorted,
+                skipped_symlink_pass: !has_symlink,
+                cached_selection_identity: true,
+                commitment: commitment
+            },
+        false -> {
+            let entry: FrozenEntry = entries[idx];
+            let c1: u64 = mix_commitment(commitment, entry.path_key);
+            transition (entry.node_kind == NODE_DIRECTORY) {
+                true -> {
+                    let c2: u64 = mix_commitment(c1, CANONICAL_DIRECTORY_MODE);
+                    fold_frozen_entries_loop(entries, idx + 1u64, count, max_bytes, file_count, byte_count, has_symlink, c2, already_sorted)
+                },
+                false -> {
+                    transition (entry.node_kind == NODE_FILE) {
+                        true -> {
+                            transition (entry.byte_len > max_bytes || byte_count > max_bytes - entry.byte_len) {
+                                true ->
+                                    FrozenPackageSummary {
+                                        err: ID_TOO_MANY_BYTES,
+                                        file_count: file_count,
+                                        byte_count: byte_count,
+                                        was_already_sorted: already_sorted,
+                                        skipped_symlink_pass: !has_symlink,
+                                        cached_selection_identity: true,
+                                        commitment: c1
+                                    },
+                                false -> {
+                                    let exec_bit: u64 = transition_bool_u64(entry.executable);
+                                    let c2: u64 = mix_commitment(mix_commitment(c1, exec_bit), entry.byte_len);
+                                    let next_files: u64 = (file_count & 1023u64) + 1u64;
+                                    fold_frozen_entries_loop(
+                                        entries,
+                                        idx + 1u64,
+                                        count,
+                                        max_bytes,
+                                        next_files,
+                                        byte_count + entry.byte_len,
+                                        has_symlink,
+                                        c2,
+                                        already_sorted
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (entry.node_kind == NODE_SYMLINK) {
+                                true -> {
+                                    let c2: u64 = mix_commitment(c1, NODE_SYMLINK);
+                                    let next_files: u64 = (file_count & 1023u64) + 1u64;
+                                    fold_frozen_entries_loop(entries, idx + 1u64, count, max_bytes, next_files, byte_count, true, c2, already_sorted)
+                                },
+                                false ->
+                                    FrozenPackageSummary {
+                                        err: ID_INVALID_NODE_KIND,
+                                        file_count: 0u64,
+                                        byte_count: 0u64,
+                                        was_already_sorted: already_sorted,
+                                        skipped_symlink_pass: !has_symlink,
+                                        cached_selection_identity: false,
+                                        commitment: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transition_bool_u64(
+    flag: bool
+) -> u64 {
+    transition (flag) {
+        true -> 1u64,
+        false -> 0u64
+    }
+}
+
+public machine summarize_frozen_entries(
+    entries: @[FrozenEntry; 4],
+    count: u64,
+    max_bytes: u64
+) -> FrozenPackageSummary {
+    transition (count > 4u64) {
+        true ->
+            FrozenPackageSummary {
+                err: ID_UNSORTED,
+                file_count: 0u64,
+                byte_count: 0u64,
+                was_already_sorted: false,
+                skipped_symlink_pass: true,
+                cached_selection_identity: true,
+                commitment: 0u64
+            },
+        false -> {
+            let sorted: bool = entries_is_sorted_loop(entries, 0u64, count);
+            let seed: u64 = mix_commitment(4u64, count);
+            fold_frozen_entries_loop(entries, 0u64, count, max_bytes, 0u64, 0u64, false, seed, sorted)
+        }
+    }
+}

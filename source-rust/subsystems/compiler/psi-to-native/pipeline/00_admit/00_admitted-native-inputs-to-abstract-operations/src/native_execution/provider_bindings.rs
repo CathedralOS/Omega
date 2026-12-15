@@ -128,7 +128,7 @@ pub(super) fn bind(
                 ]
             })
     };
-    let mut demands: Vec<String> = Vec::new();
+    let mut demand_names: Vec<&str> = Vec::new();
     let mut direct_demands: Vec<&str> = Vec::new();
     for boundary in module
         .interfaces
@@ -137,7 +137,7 @@ pub(super) fn bind(
         .filter(|boundary| scope.reach().contains_boundary(boundary.id))
     {
         let name = identity(boundary)?;
-        demands.push(name.to_owned());
+        demand_names.push(name);
         if proposal
             .providers()
             .selection
@@ -148,8 +148,9 @@ pub(super) fn bind(
         }
         direct_demands.push(name);
     }
-    demands.sort_unstable();
-    demands.dedup();
+    demand_names.sort_unstable();
+    demand_names.dedup();
+    let mut demands: Vec<String> = demand_names.into_iter().map(str::to_owned).collect();
     direct_demands.sort_unstable();
     direct_demands.dedup();
     let mut direct = Vec::new();

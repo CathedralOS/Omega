@@ -1,5 +1,7 @@
 use {omega}/build/dependency.omg;
 use engine_test.omg as etest;
+use initial_contents_test.omg as contents;
+use initial_scalar_fields_test.omg as initial;
 use values_test.omg as vtest;
 
 machine build(
@@ -60,6 +62,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "terminators" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vm-and-processor" }));
     _ = builder.tests.group::<|vtest|::ValueTests::run>();
+    _ = builder.tests.group::<|initial|::InitialScalarFieldTests::run, |etest|::with_engine_bufs>();
+    _ = builder.tests.group::<|contents|::InitialContentsTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|etest|::EngineTests::run, |etest|::with_engine_bufs>();
     let dispatch_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::dispatch, |etest|::with_engine_bufs>();
     TestGroup::tag(dispatch_tests, "psisync");

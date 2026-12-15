@@ -2,6 +2,151 @@ use typed_trees::data::DataMember;
 use typed_trees::types::TypeReferenceNode;
 
 #[test]
+fn cleanup_subject_uses_declaration_order_independent_of_machine_arguments() {
+    let resolved = crate::resolve_fixture(
+        "data Lease<Resource, Owner> dropped by release<Owner, Resource> { value: Resource; owner: Owner; }
+         machine release<Owner, Resource>(lease: Lease<Resource, Owner>) {}",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let lease = program.data_definition_by_name_str("Lease").expect("Lease");
+    let cleanup = lease.cleanup_selection.expect("Lease cleanup");
+    let application = program
+        .expression_table
+        .static_machine_application(cleanup.application);
+    assert_eq!(application.lexical_owner, lease.symbol);
+    assert_eq!(
+        application.lifetime_binding_declaration,
+        application.binding_declaration
+    );
+    assert!(application.lifetime_bindings.is_empty());
+    assert_eq!(
+        program.symbols.name(application.binding_declaration),
+        "release"
+    );
+    let types = &program.type_reference_table;
+    let TypeReferenceNode::Generic {
+        base_symbol,
+        arguments,
+        ..
+    } = types.type_reference(cleanup.subject)
+    else {
+        panic!("generic cleanup subject");
+    };
+    assert_eq!(*base_symbol, lease.symbol);
+    let [resource, owner] = types.type_reference_handles(*arguments) else {
+        panic!("two subject parameters");
+    };
+    assert_eq!(
+        program.symbols.name(types.type_symbol(*resource)),
+        "Resource"
+    );
+    assert_eq!(program.symbols.name(types.type_symbol(*owner)), "Owner");
+}
+
+#[test]
+fn cleanup_subject_excludes_interleaved_package_witnesses() {
+    let resolved = crate::resolve_fixture(
+        "data Lease<some Resource, Tag, some Owner, Label> dropped by release<Tag, Label> {
+            resource: @Resource; tag: Tag; owner: @Owner; label: Label;
+        }
+        machine release<Tag, Label>(lease: Lease<Tag, Label>) {}",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let lease = program.data_definition_by_name_str("Lease").unwrap();
+    let Some([tag, label]) = program.data_type_parameters(lease).as_array() else {
+        panic!("expected only public parameters");
+    };
+    let Some([resource, owner]) = program
+        .data_type_parameters
+        .span_or_empty(lease.package_parameters)
+        .as_array()
+    else {
+        panic!("expected both package witnesses");
+    };
+    assert_eq!([tag.name.as_str(), label.name.as_str()], ["Tag", "Label"]);
+    assert_eq!(
+        [resource.name.as_str(), owner.name.as_str()],
+        ["Resource", "Owner"]
+    );
+    let types = &program.type_reference_table;
+    let subject = lease.cleanup_selection.unwrap().subject;
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(subject) else {
+        panic!("expected a generic cleanup subject");
+    };
+    let [first, second] = types.type_reference_handles(*arguments) else {
+        panic!("only the two public parameters belong in the subject");
+    };
+    assert_eq!(types.type_symbol(*first), tag.symbol);
+    assert_eq!(types.type_symbol(*second), label.symbol);
+}
+
+#[test]
+fn cleanup_binds_explicit_lifetimes_in_authored_order() {
+    let resolved = crate::resolve_fixture(
+        "data Lease<'storage, 'view> dropped by release<'view, 'storage> { mark: u32; }
+         machine release<'first, 'second>(lease: Lease<'second, 'first>) {}",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let lease = program.data_definition_by_name_str("Lease").unwrap();
+    let selection = lease.cleanup_selection.unwrap();
+    let table = &program.expression_table;
+    let application = table.static_machine_application(selection.application);
+    assert_eq!(
+        program
+            .symbols
+            .name(application.lifetime_binding_declaration),
+        "release"
+    );
+    let [first, second] = table.static_machine_application_lifetimes(selection.application) else {
+        panic!("expected two cleanup lifetime bindings");
+    };
+    assert_eq!(
+        (first.parameter.as_str(), first.argument.as_str()),
+        ("first", "view")
+    );
+    assert_eq!(
+        (second.parameter.as_str(), second.argument.as_str()),
+        ("second", "storage")
+    );
+}
+
+#[test]
+fn cleanup_lifetime_arguments_must_match_the_selected_machine() {
+    let resolved = crate::resolve_fixture(
+        "data Guard<'storage> dropped by release<'storage> { mark: u32; }
+         machine release(guard: Guard) {}",
+    );
+    let diagnostic =
+        crate::lower_symbol_resolved_trees(&resolved).expect_err("extra cleanup lifetime");
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::InvalidLifetimeArgument,
+        )),
+        "{diagnostic:?}"
+    );
+}
+
+#[test]
+fn domain_cleanup_uses_the_carrier_as_its_subject() {
+    let resolved = crate::resolve_fixture(
+        "data Guard { mark: u32; } domain Guard::Held dropped by unlock; machine unlock(guard: Guard) {}",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let held = program.domain_definitions().first().expect("Held");
+    let cleanup = held.cleanup_selection.expect("Held cleanup");
+    let application = program
+        .expression_table
+        .static_machine_application(cleanup.application);
+    assert_eq!(application.lexical_owner, held.symbol);
+    assert_eq!(
+        program.symbols.name(application.binding_declaration),
+        "unlock"
+    );
+    assert_eq!(cleanup.subject, held.target_type);
+}
+
+#[test]
 fn a_named_layout_closes_only_its_own_data_application() {
     let declarations = r#"
 data Word { bits: u64; }

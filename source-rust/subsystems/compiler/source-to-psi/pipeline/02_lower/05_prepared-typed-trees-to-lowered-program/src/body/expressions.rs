@@ -614,6 +614,8 @@ impl ProofSupply {
 /// Target of a mathematical application (`ExpressionKind::Applied`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppliedHead {
+    /// A transparent mathematical definition applied to a prefix of its inputs.
+    Definition(symbols::SymbolHandle),
     /// A type supplied as a term of a universe, with no machine or value arguments.
     Type(ValueType),
     /// Projection from a quotient's underlying type to its equivalence class.

@@ -197,23 +197,18 @@ public machine validate_callable_contract_and_lifetimes(
 // via `contracts_and_signatures`.
 public machine validate_callable_family_and_membership(
     static_argument_count: u64,
-    machine_params: @[|run_call|::MachineFamilyParamRow],
-    family_params: @[|run_call|::FamilySignatureParamRow],
+    machine_parameters: @[|run_call|::MachineFamilyParamRow],
+    family_parameters: @[|run_call|::FamilySignatureParamRow],
     holder_carriers: @[|mem_doms|::HolderCarrierRow],
     carrier_lookups: @[|mem_doms|::CarrierDomainLookupRow],
     supplied_argument_count: u32,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool
-    requires static_argument_count <= 1048576u64
-    requires family_params.length <= 1048576u64
-{
+) -> bool {
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
-    let family_status: u32 = match family_params.length > 0u64 {
-        true -> |run_call|::check_finite_callable_family_parameters(static_argument_count, machine_params, family_params),
-        false -> |run_call|::FAMILY_CHECK_OK
-    };
+    // Without a finite family every machine parameter must already be closed.
+    let family_status: u32 = |run_call|::check_finite_callable_family_parameters(static_argument_count, machine_parameters, family_parameters);
     transition family_status != |run_call|::FAMILY_CHECK_OK {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, family_status, 0u32);
@@ -296,10 +291,7 @@ public machine validate_constructor_and_overload_selection(
             0u32
         },
         false -> {
-            let elision: |ctor_dest|::BinderElisionResult = match binder_kinds.length > 0u64 {
-                true -> |ctor_dest|::check_mathematical_binder_elision(binder_kinds, written_argument_count),
-                false -> |ctor_dest|::BinderElisionResult { valid: true, elided_count: 0u64 }
-            };
+            let elision: |ctor_dest|::BinderElisionResult = |ctor_dest|::check_mathematical_binder_elision(binder_kinds, written_argument_count);
             transition !elision.valid {
                 true -> {
                     |tside|::record_refusal(
@@ -443,9 +435,7 @@ public machine validate_cohort_refinement_and_escapes(
 public machine join_const_types_canonical(
     entries: @[|decl_cohort|::TypeJoinEntry],
     require_all_present: bool
-) -> |decl_cohort|::TypeJoinOutcome
-    requires entries.length <= 4096u64
-{
+) -> |decl_cohort|::TypeJoinOutcome {
     |decl_cohort|::join_constant_expression_types(entries, require_all_present)
 }
 

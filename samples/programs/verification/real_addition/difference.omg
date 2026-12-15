@@ -1,0 +1,7 @@
+use {omega}/language/core/math/real.omg;
+public machine difference(
+    left: |real|::Real,
+    right: |real|::Real
+) -> |real|::Real {
+    |real|::subtract(left, right)
+}

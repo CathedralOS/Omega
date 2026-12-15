@@ -73,7 +73,7 @@ public machine compute_block_domain(
     first_position: u32,
     last_position: u32
 ) -> BlockPointDomain {
-    transition (inst_count == 0u64) {
+    transition (inst_count == 0u64 || first_position > last_position) {
         true -> BlockPointDomain {
                 status: LR_ERR_BLOCK_DOMAIN_MISMATCH,
                 block: block,
@@ -129,7 +129,7 @@ public machine append_point(
             transition (len > 0u64 && len - 1u64 < fragments.length) {
                 true -> {
                     let last: LiveRangeFragment = fragments[len - 1u64];
-                    transition (last.block == block && point <= last.end) {
+                    transition (last.block == block && point >= last.start && point <= last.end) {
                         true -> {
                             fragments[len - 1u64] = LiveRangeFragment {
                                 block: last.block,
@@ -170,8 +170,7 @@ public machine reverse_fragments_range(
 ) {
     transition (lo < hi && hi <= fragments.length) {
         true -> reverse_loop(fragments, lo, hi),
-        false -> {
-        }
+        false -> {}
     }
 
     machine reverse_loop(
@@ -183,13 +182,11 @@ public machine reverse_fragments_range(
         terminates by hi - lo
     {
         transition (lo < hi) {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let right: u64 = hi - 1u64;
                 transition (lo < right) {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         let tmp: LiveRangeFragment = fragments[lo];
                         fragments[lo] = fragments[right];

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -45,6 +44,12 @@ public machine test_activation_claim_establish_and_division()
 
     let div_bad: |ss|::ActivationDivisionPlan = |ss|::plan_activation_division(true, 8u64, true, 2u64, 2u64);
     assert_true(!div_bad.valid);
+
+    // Bound above 2GB that still fits in u32::MAX succeeds; u32 overflow fails closed.
+    let est_large: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 3000000000u64, 2u64, 0u64, 1u64, 1u64, 0u64, true, 8u64);
+    assert_true(est_large.valid && est_large.total_bytes == 3000000032u64);
+    let est_ovf: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 4294967280u64, 2u64, 0u64, 1u64, 1u64, 0u64, true, 8u64);
+    assert_true(!est_ovf.valid);
 }
 
 public machine test_local_storage_native_layout_and_structural_local()

@@ -24,6 +24,7 @@ public data ExternalProviderSummary [copy] {
 public machine validate_external_provider(
     p: ExternalProviderSummary
 ) -> bool {
+    let binding_ok: bool = p.binding_kind == BINDING_COMPILER_INTRINSIC || p.binding_kind == BINDING_DIRECT_SYMBOL;
     let sealed_ok: bool = !p.has_sealed_intrinsic || (!p.has_numeric_intrinsic && p.binding_kind == BINDING_COMPILER_INTRINSIC);
     let numeric_schema_ok: bool = !p.has_numeric_intrinsic || p.has_requirement_schema;
     let schema_ok: bool = !p.has_requirement_schema || p.schema_ids_present;
@@ -31,7 +32,7 @@ public machine validate_external_provider(
     let decl_ok: bool = p.declaration_ids_present && !p.contract_is_zero;
     let spec_ok: bool = !p.has_specialization || p.specialization_valid;
     let prov_ok: bool = !p.has_provider || p.provider_ids_present;
-    sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && decl_ok && spec_ok && prov_ok
+    binding_ok && sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && decl_ok && spec_ok && prov_ok
 }
 
 public const NUM_RES_PRIMITIVE: u8 = 0u8;
@@ -69,7 +70,11 @@ public machine validate_numeric_intrinsic(
                 false ->
                     match c.expected_result_kind == NUM_RES_BOOLEAN {
                         true -> c.result_is_scalar && c.result_scalar_is_bool,
-                        false -> !c.result_is_scalar && c.result_structural_is_float_class
+                        false ->
+                            match c.expected_result_kind == NUM_RES_FLOAT_CLASS {
+                                true -> !c.result_is_scalar && c.result_structural_is_float_class,
+                                false -> false
+                            }
                     }
             };
             sig_ok && res_ok

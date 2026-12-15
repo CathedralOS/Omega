@@ -1,0 +1,8 @@
+use counts_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_checked_output" };
+    _ = builder.tests.group::<|test|::CheckedOutputTests::run>();
+}

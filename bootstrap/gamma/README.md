@@ -1,5 +1,7 @@
 # Gamma
 
+[Bootstrap stages](../README.md) · [Previous — Beta](../beta/README.md) · [Next — Delta](../delta/README.md)
+
 | How a Gamma program runs | Source |
 | --- | --- |
 | Interpret | Beta compiles the [Gamma interpreter](interpreter/gamma_evaluator.beta) into Alpha tape. It reads a Gamma source program and its input. |

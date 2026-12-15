@@ -491,7 +491,7 @@ machine div_guard_of(
     }
 }
 
-machine div_guard_bytes(
+public machine div_guard_bytes(
     guard: u8
 ) -> u16
     ensures result <= 10u16

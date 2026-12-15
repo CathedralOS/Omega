@@ -44,6 +44,20 @@ machine OmegaParser::file_selected_name(@mutable self, source: @[u8], start: i32
         self.selector_alias.start = self.scan.token_start;
         self.selector_alias.end = self.scan.token_end;
         self.cursor = self.scan.next_cursor;
+        // At a token boundary |:: can only be Pipe followed by ColonColon.
+        // Keep trivia, partial spellings and || on the ordinary scanner.
+        transition (source.len - self.cursor >= 3) && (source[self.cursor] == '|') &&
+            (source[self.cursor + 1] == ':') && (source[self.cursor + 2] == ':') {
+            true -> adjacent()
+            _ -> scan_close()
+        }
+    }
+    machine adjacent() {
+        self.scan.token_start = self.cursor + 1;
+        self.scan.set_punctuation(OmegaPunctuationKind::ColonColon, 2);
+        transition true { true -> member() }
+    }
+    machine scan_close() {
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> close()
             _ -> return 0

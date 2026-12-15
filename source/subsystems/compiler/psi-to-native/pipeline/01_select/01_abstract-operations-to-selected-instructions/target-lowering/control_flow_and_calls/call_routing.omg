@@ -43,42 +43,51 @@ public machine resolve_opened_call_argument(
     stored_structural_type: u64,
     path_ends_in_referent: bool
 ) -> OpenedArgumentResolution {
-    match has_opened_override {
-        false ->
-            OpenedArgumentResolution {
-                admitted: true,
-                effective_structural_type: formal_structural_type,
+    match formal_access <= |cfc|::ACCESS_WRITE_ONLY_BORROW {
+        false -> OpenedArgumentResolution {
+                admitted: false,
+                effective_structural_type: 0u64,
                 has_opened_referent: false,
                 opened_referent: 0u64
             },
         true ->
-            match formal_access == |cfc|::ACCESS_OWNED {
-                true ->
-                    match formal_structural_type == stored_structural_type {
-                        true ->
-                            OpenedArgumentResolution {
-                                admitted: true,
-                                effective_structural_type: stored_structural_type,
-                                has_opened_referent: false,
-                                opened_referent: 0u64
-                            },
-                        false ->
-                            OpenedArgumentResolution {
-                                admitted: false,
-                                effective_structural_type: 0u64,
-                                has_opened_referent: false,
-                                opened_referent: 0u64
-                            }
-                    },
+            match has_opened_override {
                 false ->
                     OpenedArgumentResolution {
                         admitted: true,
-                        effective_structural_type: stored_structural_type,
-                        has_opened_referent: path_ends_in_referent,
-                        opened_referent: match path_ends_in_referent {
-                            true -> formal_structural_type,
-                            false -> 0u64
-                        }
+                        effective_structural_type: formal_structural_type,
+                        has_opened_referent: false,
+                        opened_referent: 0u64
+                    },
+                true ->
+                    match formal_access == |cfc|::ACCESS_OWNED {
+                        true ->
+                            match formal_structural_type == stored_structural_type {
+                                true ->
+                                    OpenedArgumentResolution {
+                                        admitted: true,
+                                        effective_structural_type: stored_structural_type,
+                                        has_opened_referent: false,
+                                        opened_referent: 0u64
+                                    },
+                                false ->
+                                    OpenedArgumentResolution {
+                                        admitted: false,
+                                        effective_structural_type: 0u64,
+                                        has_opened_referent: false,
+                                        opened_referent: 0u64
+                                    }
+                            },
+                        false ->
+                            OpenedArgumentResolution {
+                                admitted: true,
+                                effective_structural_type: stored_structural_type,
+                                has_opened_referent: path_ends_in_referent,
+                                opened_referent: match path_ends_in_referent {
+                                    true -> formal_structural_type,
+                                    false -> 0u64
+                                }
+                            }
                     }
             }
     }
@@ -146,8 +155,9 @@ public machine select_structural_argument_route(
                                                 false -> {
                                                     let invocation_projection: bool = !facts.path_empty && !facts.formal_is_byte_sequence && ((facts.has_source_parameter
                                                         && !facts.source_parameter_is_owned) || facts.is_block_view);
+                                                    let is_borrowed_access: bool = facts.argument_access >= |cfc|::ACCESS_SHARED_BORROW && facts.argument_access <= |cfc|::ACCESS_WRITE_ONLY_BORROW;
                                                     let route_storage: bool = (invocation_projection || (!facts.is_byte_or_element_view_formal
-                                                        && facts.is_address_join)) && facts.argument_access != |cfc|::ACCESS_OWNED;
+                                                        && facts.is_address_join)) && is_borrowed_access;
                                                     match route_storage {
                                                         true -> StructuralArgumentRoute::StorageArgument,
                                                         false ->

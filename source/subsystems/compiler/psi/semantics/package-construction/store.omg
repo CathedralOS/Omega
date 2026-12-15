@@ -51,7 +51,7 @@ public machine validate_checked_store(
                     transition inp.same_storage_at_parent && !inp.parent_enters_package {
                         false -> STORE_ERR_OUTSIDE_OPENING,
                         true -> {
-                            transition inp.has_projected_source && inp.source_kind != PROJ_OWNER {
+                            transition inp.has_projected_source && (inp.source_kind == PROJ_DESCRIPTOR || inp.source_kind == PROJ_REFERENCE) {
                                 false -> STORE_ERR_NO_SOURCE_OR_OWNER,
                                 true -> {
                                     transition inp.source_record_matches && inp.source_witnesses_match && inp.same_storage_version {

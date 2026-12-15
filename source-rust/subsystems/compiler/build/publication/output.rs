@@ -80,6 +80,11 @@ impl RetainedPsiProgram {
     fn admit_publication(&self) -> Result<(), String> {
         terminal_codec::admit_psi_publication(self.artifact.semantic_module())?;
         if let Some(execution) = &self.execution_provisions {
+            // A separately supplied plan must name this complete publication.
+            // The same executable module can occur in different manifests.
+            if !execution.matches_artifact(&self.artifact) {
+                return Err("cohort runtime provisions name another Psi publication".into());
+            }
             for component in execution.components()? {
                 terminal_codec::admit_psi_publication(component.artifact().semantic_module())?;
             }
@@ -124,23 +129,15 @@ impl RetainedPsiProgram {
             None => None,
             Some(execution) => {
                 let (plan, components) = execution.into_parts();
-                let spilled_components = match components {
-                    Err(reason) => Err(reason),
-                    Ok(components) => {
-                        let mut spilled = Vec::with_capacity(components.len());
-                        for (index, component) in components.iter().enumerate() {
-                            let component_path =
-                                directory.path().join(format!("component-{index}.psi"));
-                            let component_bytes = component.artifact().to_bytes();
-                            std::fs::write(&component_path, &component_bytes).map_err(|error| {
-                                format!("cannot write temporary component Psi artifact: {error}")
-                            })?;
-                            drop(component_bytes);
-                            spilled.push((component.to_spilled(), component_path));
-                        }
-                        Ok(spilled)
-                    }
-                };
+                let components = components?;
+                let mut spilled_components = Vec::with_capacity(components.len());
+                for (index, component) in components.iter().enumerate() {
+                    let path = directory.path().join(format!("component-{index}.psi"));
+                    std::fs::write(&path, component.artifact().to_bytes()).map_err(|error| {
+                        format!("cannot write temporary component Psi artifact: {error}")
+                    })?;
+                    spilled_components.push((component.to_spilled(), path));
+                }
                 Some(SpilledRuntimeProvisions {
                     plan,
                     components: spilled_components,
@@ -163,13 +160,10 @@ struct SpilledRuntimeProvisions {
     plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<
         published_runtime_input::RuntimeAdapterIdentity,
     >,
-    components: Result<
-        Vec<(
-            published_runtime_input::SpilledRuntimeComponent,
-            std::path::PathBuf,
-        )>,
-        &'static str,
-    >,
+    components: Vec<(
+        published_runtime_input::SpilledRuntimeComponent,
+        std::path::PathBuf,
+    )>,
 }
 
 /// Disk-spilled Psi program retaining only lightweight host execution metadata
@@ -212,72 +206,55 @@ impl SpilledPsiProgram {
     }
 }
 
-fn reload_authorized_psi_artifact(
+fn reload_psi_artifact(
     path: &Path,
     expected_identity: terminal_codec::TerminalArtifactIdentity,
-    expected_semantic: Option<terminal_codec::TerminalPsiIdentity>,
-) -> Result<psi_authorization::AuthorizedTerminalArtifact, String> {
+) -> Result<std::sync::Arc<CanonicalTerminalArtifact>, String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("cannot read temporary Psi artifact: {error}"))?;
     let decoded = CanonicalTerminalArtifact::from_bytes(&bytes)
         .map_err(|error| format!("cannot decode temporary Psi artifact: {error}"))?;
     drop(bytes);
-    if decoded.manifest().identity() != expected_identity
-        || expected_semantic.is_some_and(|semantic| decoded.view().identity() != semantic)
-    {
+    if decoded.manifest().identity() != expected_identity {
         return Err(
             "temporary Psi artifact manifest differs from the host-compiled test program".into(),
         );
     }
-    terminal_codec::admit_psi_publication(decoded.semantic_module())?;
-    let producer =
-        psi_authorization::HostProducerTrust::accept("registered test compilation in this build");
-    psi_authorization::authorize_terminal_artifact(std::sync::Arc::new(decoded), Some(&producer))
-        .map_err(|reason| reason.to_string())
+    Ok(std::sync::Arc::new(decoded))
 }
 
 impl SpilledPsiProgram {
     pub fn reload(&self) -> Result<LoadedPsiProgram, String> {
-        let artifact = reload_authorized_psi_artifact(
-            &self.psi_path,
-            self.expected_identity,
-            Some(self.expected_semantic),
-        )?;
+        let artifact = reload_psi_artifact(&self.psi_path, self.expected_identity)?;
+        if artifact.view().identity() != self.expected_semantic {
+            return Err("temporary Psi program differs from the host-compiled test program".into());
+        }
         let execution_provisions = match &self.provisions {
             None => None,
             Some(provisions) => {
-                let execution = match &provisions.components {
-                    Err(reason) => {
-                        published_runtime_input::RuntimeExecutionProvisions::with_component_error(
-                            provisions.plan.clone(),
-                            reason,
-                        )
-                    }
-                    Ok(items) => {
-                        let mut components = Vec::with_capacity(items.len());
-                        for (spilled, path) in items {
-                            let component_artifact = reload_authorized_psi_artifact(
-                                path,
-                                spilled.expected_identity(),
-                                None,
-                            )?;
-                            let reloaded =
-                                spilled.reload(&component_artifact).map_err(str::to_owned)?;
-                            components.push(std::sync::Arc::new(reloaded));
-                        }
-                        published_runtime_input::RuntimeExecutionProvisions::from_plan(
-                            provisions.plan.clone(),
-                            components,
-                        )
-                    }
-                };
-                Some(execution)
+                let mut components = Vec::with_capacity(provisions.components.len());
+                for (spilled, path) in &provisions.components {
+                    let decoded = reload_psi_artifact(path, spilled.expected_identity())?;
+                    let component =
+                        RetainedPsiProgram::from_cohort_parts(decoded, None).into_loaded()?;
+                    let reloaded = spilled.reload(component.authorized_artifact())?;
+                    components.push(std::sync::Arc::new(reloaded));
+                }
+                Some(
+                    published_runtime_input::RuntimeExecutionProvisions::from_plan(
+                        provisions.plan.clone(),
+                        components,
+                    ),
+                )
             }
         };
-        Ok(LoadedPsiProgram {
+        // Rebuilding a roster can fail. Apply the same publication checks
+        // as an in-memory cohort before exposing the reloaded program.
+        RetainedPsiProgram {
             artifact,
             execution_provisions,
-        })
+        }
+        .into_loaded()
     }
 }
 

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -116,4 +115,61 @@ public machine test_byte_and_element_subslice_plans()
         requires_descriptor: false
     };
     assert_true(!|sc|::plan_subslice_create(bad_ev).valid);
+
+    // Unit-stride element view skips stride scaling (matching Rust subslice.rs).
+    let unit_ev: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+        is_element_view: true,
+        source_matches_kind: true,
+        same_element_type: true,
+        has_view_access: true,
+        projected_quals_ok: true,
+        already_registered: false,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 1u64,
+        elem_align: 1u64,
+        source_path_is_empty: true,
+        has_parent_view: false,
+        requires_descriptor: false
+    };
+    let unit_plan: |sc|::SubsliceCreatePlan = |sc|::plan_subslice_create(unit_ev);
+    assert_true(unit_plan.valid && !unit_plan.needs_stride_scale && unit_plan.element_stride == 1u64);
+
+    // Alignment above u16::MAX or aligned stride overflowing u32::MAX rejected.
+    let bad_align: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+        is_element_view: true,
+        source_matches_kind: true,
+        same_element_type: true,
+        has_view_access: true,
+        projected_quals_ok: true,
+        already_registered: false,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 8u64,
+        elem_align: 65536u64,
+        source_path_is_empty: true,
+        has_parent_view: false,
+        requires_descriptor: false
+    };
+    assert_true(!|sc|::plan_subslice_create(bad_align).valid);
+
+    let ovf_stride: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
+        is_element_view: true,
+        source_matches_kind: true,
+        same_element_type: true,
+        has_view_access: true,
+        projected_quals_ok: true,
+        already_registered: false,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 4294967295u64,
+        elem_align: 8u64,
+        source_path_is_empty: true,
+        has_parent_view: false,
+        requires_descriptor: false
+    };
+    assert_true(!|sc|::plan_subslice_create(ovf_stride).valid);
 }

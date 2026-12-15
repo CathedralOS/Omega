@@ -37,7 +37,7 @@ public machine comparison_signedness(
     match scalar_tag == SCALAR_BOOL && predicate == PRED_EQUAL {
         true -> SignednessResult { ok: true, signed: false },
         false ->
-            match scalar_tag == SCALAR_INT && has_internal_shape {
+            match scalar_tag == SCALAR_INT && has_internal_shape && predicate <= PRED_LESS_OR_EQUAL {
                 true -> SignednessResult { ok: true, signed: is_signed },
                 false -> SignednessResult { ok: false, signed: false }
             }
@@ -137,34 +137,38 @@ public machine eval_mixed_integer_compare(
     right_signed: bool,
     predicate: u64
 ) -> bool {
-    match left_signed == right_signed {
-        true -> eval_cmp_64(left, right, predicate, left_signed),
-        false -> {
-            let signed_val: u64 = match left_signed {
-                true -> left,
-                false -> right
-            };
-            let signed_left_order: bool = left_signed && predicate != PRED_EQUAL;
-            let sign_cond: u64 = match signed_left_order {
-                true ->
-                    match eval_cmp_64(0u64, signed_val, PRED_LESS_OR_EQUAL, true) {
+    match predicate > PRED_LESS_OR_EQUAL {
+        true -> false,
+        false ->
+            match left_signed == right_signed {
+                true -> eval_cmp_64(left, right, predicate, left_signed),
+                false -> {
+                    let signed_val: u64 = match left_signed {
+                        true -> left,
+                        false -> right
+                    };
+                    let signed_left_order: bool = left_signed && predicate != PRED_EQUAL;
+                    let sign_cond: u64 = match signed_left_order {
+                        true ->
+                            match eval_cmp_64(0u64, signed_val, PRED_LESS_OR_EQUAL, true) {
+                                true -> 1u64,
+                                false -> 0u64
+                            },
+                        false ->
+                            match eval_cmp_64(signed_val, 0u64, PRED_LESS_THAN, true) {
+                                true -> 1u64,
+                                false -> 0u64
+                            }
+                    };
+                    let raw: u64 = match eval_cmp_64(left, right, predicate, false) {
                         true -> 1u64,
                         false -> 0u64
-                    },
-                false ->
-                    match eval_cmp_64(signed_val, 0u64, PRED_LESS_THAN, true) {
-                        true -> 1u64,
-                        false -> 0u64
+                    };
+                    match signed_left_order {
+                        true -> sign_cond <= raw,
+                        false -> sign_cond < raw
                     }
-            };
-            let raw: u64 = match eval_cmp_64(left, right, predicate, false) {
-                true -> 1u64,
-                false -> 0u64
-            };
-            match signed_left_order {
-                true -> sign_cond <= raw,
-                false -> sign_cond < raw
+                }
             }
-        }
     }
 }

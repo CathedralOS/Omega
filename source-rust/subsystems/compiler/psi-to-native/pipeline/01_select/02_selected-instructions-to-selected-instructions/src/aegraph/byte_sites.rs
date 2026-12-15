@@ -46,9 +46,9 @@ fn record_opcode(site: u8, kind: &SelectedInstructionKind, calls: bool) -> bool 
         )
 }
 
-// Retain the actual frame opcode and the slot geometry independently
+// Retain local addresses and outgoing frame opcodes and the slot geometry independently
 // of the argument placement on the call contract.
-fn outgoing(
+fn frame_evidence(
     function: &SelectedFunction,
     kind: &SelectedInstructionKind,
     result: &mut String,
@@ -56,6 +56,22 @@ fn outgoing(
     let Some(access) = kind.frame_slot_access() else {
         return false;
     };
+    if let selected_instructions::FrameStorageSlotId::Local(id) = access.slot
+        && (matches!(kind, SelectedInstructionKind::FrameAddress { .. })
+            || matches!(
+                id,
+                selected_instructions::LocalStorageSlotId::Inlined { .. }
+            ))
+    {
+        let mut slots = function
+            .local_storage_slots
+            .iter()
+            .filter(|entry| entry.id == id);
+        let entry = slots.next().expect("missing local slot");
+        assert!(slots.next().is_none(), "duplicate local slot");
+        write!(result, "{kind:?}#{}:{}", entry.byte_size, entry.alignment).unwrap();
+        return true;
+    }
     let selected_instructions::FrameStorageSlotId::Outgoing(id) = access.slot else {
         return false;
     };
@@ -117,12 +133,20 @@ fn bindings(
             .chain([terminator_instruction(&block.terminator)])
         {
             let site = roster.next().unwrap();
-            let recorded = calls && outgoing(function, &instruction.kind, &mut result);
+            let recorded = calls && frame_evidence(function, &instruction.kind, &mut result);
             if !recorded
                 && (record_opcode(site.as_bytes()[0], &instruction.kind, calls)
+                    || calls
+                        && instruction.vreg_defs().any(|register| {
+                            matches!(
+                                function.virtual_registers[register.0 as usize].origin,
+                                super::VirtualRegisterOrigin::AbiTransport { .. }
+                            )
+                        })
                     || matches!(
                         instruction.kind,
-                        super::SelectedInstructionKind::CompareI64Zero
+                        super::SelectedInstructionKind::CompareI64
+                            | super::SelectedInstructionKind::CompareI64Zero
                             | super::SelectedInstructionKind::CompareI64Immediate { .. }
                             | super::SelectedInstructionKind::ConditionalBranchI64LessThan
                             | super::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
@@ -151,8 +175,19 @@ fn bindings(
         }
     }
     result.push('!');
+    let mut edges = String::new();
     for block in &function.blocks {
+        if control {
+            write!(
+                edges,
+                "{}~{}",
+                block.id.0,
+                terminator_instruction(&block.terminator).id.0
+            )
+            .unwrap();
+        }
         for successor in terminator_successors(&block.terminator) {
+            let start = result.len();
             successor_registers(successor, |role, register| {
                 let access = match role {
                     EdgeRegister::Parameter | EdgeRegister::CaseParameter => 'd',
@@ -160,6 +195,37 @@ fn bindings(
                 };
                 write!(result, "{access}{},", register.0).unwrap();
             });
+            if control {
+                // Frame the flat register walk by successor. Record ordinary
+                // scalar transports independently of case and address reads.
+                write!(
+                    edges,
+                    "~{}:{}:{}:",
+                    successor.block.0,
+                    successor.source_target.get(),
+                    result.len() - start
+                )
+                .unwrap();
+                for binding in &successor.bindings {
+                    if let selected_instructions::SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        write!(
+                            edges,
+                            "{},{},{},",
+                            argument.0,
+                            parameter.0,
+                            binding.semantic.parameter.get()
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+        if control {
+            edges.push(';');
         }
     }
     // Optional control-flow evidence is independent of region admission.
@@ -271,6 +337,8 @@ fn bindings(
             )
             .unwrap();
         }
+        result.push_str("!edges1;");
+        result.push_str(&edges);
     }
     result.replace(' ', "")
 }

@@ -824,7 +824,7 @@ public machine entry_order_provenance_has_canonical_identity(
     encoder: @mutable |dde|::DomainDigestEncoder,
     row: EntryContractOrderProvenance
 ) -> bool {
-    match row.left_value_id >= row.right_value_id || digest_is_zero(@row.clause_digest[..]) || row.proved_order.bits == 0u8 {
+    match row.left_value_id >= row.right_value_id || digest_is_zero(@row.clause_digest[..]) || row.proved_order.bits == 0u8 || row.proved_order.bits > |vr|::VALUE_ORDER_ANY {
         true -> false,
         _ -> {
             let invalid_origin: bool = match row.clause_origin.kind {
@@ -2070,11 +2070,19 @@ public machine merge_carrier_origin_batches(
                 @mutable subject_count,
                 @mutable proof_count
             );
-            CarrierMergeResult {
-                ok: ok_flag,
-                entry_count: entry_count,
-                subject_count: subject_count,
-                proof_count: proof_count
+            match ok_flag {
+                true -> CarrierMergeResult {
+                        ok: true,
+                        entry_count: entry_count,
+                        subject_count: subject_count,
+                        proof_count: proof_count
+                    },
+                _ -> CarrierMergeResult {
+                        ok: false,
+                        entry_count: 0u64,
+                        subject_count: 0u64,
+                        proof_count: 0u64
+                    }
             }
         }
     }
@@ -2958,8 +2966,8 @@ public machine verify_table_canonical_identities(
         transition site_index < facts.length {
             true -> {
                 let site_fact: SealedSiteFact = facts[site_index];
-                let invalid: bool = digest_is_zero(@site_fact.accepted_fact[..]) || !|ft|::subject_is_valid_coordinate(site_fact.subject) || |ft|::subject_is_multi(site_fact.subject)
-                    || !|ft|::scope_is_valid_coordinate(site_fact.validity_scope);
+                let invalid: bool = digest_is_zero(@site_fact.accepted_fact[..]) || site_fact.owner.kind > SEALED_OWNER_TERMINATOR || |ft|::fact_family_bit_mask(site_fact.fact_family) == 0u16
+                    || !|ft|::subject_is_valid_coordinate(site_fact.subject) || |ft|::subject_is_multi(site_fact.subject) || !|ft|::scope_is_valid_coordinate(site_fact.validity_scope);
                 match invalid {
                     true ->
                         integrity_err(
@@ -4404,7 +4412,10 @@ public machine account_proved_value_ranges_boundary(
 
     let machine_limit: u64 = match upstream_ranges.count <= |vr|::VR_MAX_MACHINES {
         true -> upstream_ranges.count,
-        _ -> |vr|::VR_MAX_MACHINES
+        _ -> {
+            overflowed = true;
+            |vr|::VR_MAX_MACHINES
+        }
     };
     account_machines_loop(
         encoder,
@@ -4716,7 +4727,10 @@ public machine account_proved_value_ranges_boundary(
                 let row: |vr|::MachineRangesRow = up_ranges.rows[m_idx];
                 let p_limit: u64 = match row.ranges.param_count <= |vr|::VR_MAX_PARAMS {
                     true -> row.ranges.param_count,
-                    _ -> |vr|::VR_MAX_PARAMS
+                    _ -> {
+                        $ovf = true;
+                        |vr|::VR_MAX_PARAMS
+                    }
                 };
                 account_params_loop(enc, row.machine_id, row.ranges, p_limit, 0u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_one_machine_return(enc, row, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
@@ -5714,7 +5728,9 @@ public machine account_proved_value_ranges_boundary(
                     }
                 }
             },
-            _ -> {}
+            _ -> {
+                $ovf = true;
+            }
         }
     }
 

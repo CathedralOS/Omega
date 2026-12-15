@@ -109,7 +109,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
-                    None,
+                    PromotionMode::Baseline,
                 )?;
             }
             Ok(())
@@ -124,7 +124,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
-                    None,
+                    PromotionMode::Baseline,
                 )?;
             }
         }
@@ -187,7 +187,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
             &packed_keys,
             vec128_class,
             gpr64_class,
-            ranges,
+            PromotionMode::Explicit(ranges),
         )
     };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
@@ -1674,6 +1674,11 @@ fn ensure_edge_arg_source_value(
     None
 }
 
+enum PromotionMode<'a> {
+    Baseline,
+    Explicit(Option<crate::aegraph::EntryRanges<'a>>),
+}
+
 fn promote_function(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -1681,8 +1686,12 @@ fn promote_function(
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
     gpr64_class: RegisterClassId,
-    proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
+    mode: PromotionMode<'_>,
 ) -> Result<(), StructuralRewriteError> {
+    let (proved_value_ranges, fold_rotates) = match mode {
+        PromotionMode::Baseline => (None, false),
+        PromotionMode::Explicit(ranges) => (ranges, true),
+    };
     if function.blocks.is_empty() {
         return Ok(());
     }
@@ -1712,6 +1721,10 @@ fn promote_function(
         return Ok(());
     }
 
+    let original_parameters = proved_value_ranges
+        .and_then(crate::aegraph::EntryRanges::selected)
+        .filter(|ranges| !ranges.register_ranges.is_empty())
+        .map(|_| std::sync::Arc::clone(&function.contracts));
     let mut multi_def_vregs_pre = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, |v| {
         multi_def_vregs_pre.contains(&v)
@@ -2877,13 +2890,17 @@ fn promote_function(
             post_addr_mem_remap.insert(load_id, vec![(true, consumer_id)]);
         },
     );
+    let remapped = original_parameters
+        .as_deref()
+        .and_then(|before| proved_value_ranges?.remap_parameters(before, function));
     let strength_reduced =
         crate::aegraph::optimize_function_aegraph(
             function,
             environment,
             keys,
             gpr64_class,
-            proved_value_ranges.and_then(crate::aegraph::EntryRanges::without_selected),
+            proved_value_ranges
+                .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
         ) | strength_reduce::strength_reduce_constant_multiplies(
             function,
             environment,
@@ -2910,12 +2927,13 @@ fn promote_function(
         post_fold = true;
     }
     let pre_ext_multi_def = collect_multi_def_vregs(function);
-    let elided_ext = cleanup::eliminate_redundant_extensions(
+    let elided_ext = cleanup_passes::fold_known_widths(
         function,
         environment,
         keys,
         |v| pre_ext_multi_def.contains(&v),
         proved_value_ranges,
+        fold_rotates,
     );
     post_fold |= elided_ext;
     if post_fold {
@@ -3239,15 +3257,7 @@ pub(crate) fn normalize_baseline_addressing(
     if !any_changed {
         return Ok(());
     }
-    let plan = std::sync::Arc::make_mut(&mut program.plan);
-    *plan = selected_instructions::SelectedInstructionPlan {
-        contracts: std::sync::Arc::clone(&plan.contracts),
-        psi: plan.psi,
-        work_schedule: plan.work_schedule,
-        target: plan.target,
-        entry: plan.entry,
-        functions: functions.into(),
-    };
+    program.plan = std::sync::Arc::new(crate::rewritten_plan(&program.plan, functions));
     Ok(())
 }
 

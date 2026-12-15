@@ -460,15 +460,13 @@ machine parse_nominal_body(
                                                 true -> {
                                                     edits[ec] = EditRec { from: owner_start, to: dig.pos, kind: EDIT_TOOLCHAIN };
                                                     edit_count[0u64] = ec + 1u64;
+                                                    parse_comma_path(text, dig.pos)
                                                 },
-                                                false -> {
-                                                }
-                                            };
+                                                false -> ParseResult { status: ERR_RESOURCE_LIMIT, position: dig.pos }
+                                            }
                                         },
-                                        false -> {
-                                        }
-                                    };
-                                    parse_comma_path(text, dig.pos)
+                                        false -> parse_comma_path(text, dig.pos)
+                                    }
                                 }
                             }
                         },
@@ -585,35 +583,39 @@ machine parse_declared_region(
                                                                                                             match cfg.record_erased_schema && pos > 0u64 {
                                                                                                                 true -> {
                                                                                                                     let rc: u64 = region_count[0u64];
-                                                                                                                    match rc < regions.length {
+                                                                                                                    let ec: u64 = edit_count[0u64];
+                                                                                                                    match rc < regions.length
+                                                                                                                            && ec < edits.length {
                                                                                                                         true -> {
                                                                                                                             regions[rc] = RegionRec {
                                                                                                                                 owner_start: owner_start,
                                                                                                                                 ordinal: ord.value
                                                                                                                             };
                                                                                                                             region_count[0u64] = rc + 1u64;
-                                                                                                                        },
-                                                                                                                        false -> {
-                                                                                                                        }
-                                                                                                                    };
-                                                                                                                    let ec: u64 = edit_count[0u64];
-                                                                                                                    match ec < edits.length {
-                                                                                                                        true -> {
                                                                                                                             edits[ec] = EditRec {
                                                                                                                                 from: pos - 1u64,
                                                                                                                                 to: end_pos,
                                                                                                                                 kind: EDIT_DELETE
                                                                                                                             };
                                                                                                                             edit_count[0u64] = ec + 1u64;
+                                                                                                                            ParseResult {
+                                                                                                                                status: ERR_OK,
+                                                                                                                                position: end_pos
+                                                                                                                            }
                                                                                                                         },
-                                                                                                                        false -> {
-                                                                                                                        }
-                                                                                                                    };
+                                                                                                                        false ->
+                                                                                                                            ParseResult {
+                                                                                                                                status: ERR_RESOURCE_LIMIT,
+                                                                                                                                position: end_pos
+                                                                                                                            }
+                                                                                                                    }
                                                                                                                 },
-                                                                                                                false -> {
-                                                                                                                }
-                                                                                                            };
-                                                                                                            ParseResult { status: ERR_OK, position: end_pos }
+                                                                                                                false ->
+                                                                                                                    ParseResult {
+                                                                                                                        status: ERR_OK,
+                                                                                                                        position: end_pos
+                                                                                                                    }
+                                                                                                            }
                                                                                                         }
                                                                                                     }
                                                                                             }
@@ -1828,56 +1830,72 @@ machine run_type_parser(
                                                                                                 match text[pos] != 41u8 {
                                                                                                     true -> ParseResult { status: ERR_MALFORMED, position: pos },
                                                                                                     false -> {
-                                                                                                        match top.flag_a && !top.flag_b && cfg.record_erased_schema {
-                                                                                                            true -> {
-                                                                                                                let ec: u64 = edit_count[0u64];
-                                                                                                                match ec < edits.length && top.start <= text.length
-                                                                                                                        && text.length - top.start >= 7u64 {
-                                                                                                                    true -> {
-                                                                                                                        edits[ec] = EditRec {
-                                                                                                                            from: top.start,
-                                                                                                                            to: top.start + 7u64,
-                                                                                                                            kind: EDIT_NAMED
-                                                                                                                        };
-                                                                                                                        edit_count[0u64] = ec + 1u64;
-                                                                                                                    },
-                                                                                                                    false -> {
-                                                                                                                    }
-                                                                                                                };
-                                                                                                            },
-                                                                                                            false -> {
-                                                                                                            }
-                                                                                                        };
-                                                                                                        let rk_p: u64 = pos + 1u64;
-                                                                                                        let rk_c: u64 = carrier_rem;
-                                                                                                        let rk_s: u64 = sp - 1u64;
-                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                            text.length,
-                                                                                                            rk_p,
-                                                                                                            rk_c,
-                                                                                                            rk_s
-                                                                                                        );
-                                                                                                        match rk_r < cur_rank {
+                                                                                                        let need_named_edit: bool = top.flag_a
+                                                                                                            && !top.flag_b && cfg.record_erased_schema;
+                                                                                                        let ec: u64 = edit_count[0u64];
+                                                                                                        let span_ok: bool = !need_named_edit || (top.start <= text.length
+                                                                                                            && text.length - top.start >= 7u64);
+                                                                                                        match !span_ok {
                                                                                                             true ->
-                                                                                                                step_loop(
-                                                                                                                    text,
-                                                                                                                    rk_p,
-                                                                                                                    1u32,
-                                                                                                                    rk_c,
-                                                                                                                    cfg,
-                                                                                                                    frames,
-                                                                                                                    rk_s,
-                                                                                                                    regions,
-                                                                                                                    region_count,
-                                                                                                                    edits,
-                                                                                                                    edit_count,
-                                                                                                                    carrier_span,
-                                                                                                                    rk_r
-                                                                                                                ),
-                                                                                                            false ->
                                                                                                                 ParseResult {
                                                                                                                     status: ERR_MALFORMED,
-                                                                                                                    position: rk_p
+                                                                                                                    position: pos
+                                                                                                                },
+                                                                                                            false ->
+                                                                                                                match need_named_edit && ec >= edits.length {
+                                                                                                                    true ->
+                                                                                                                        ParseResult {
+                                                                                                                            status: ERR_RESOURCE_LIMIT,
+                                                                                                                            position: pos
+                                                                                                                        },
+                                                                                                                    false -> {
+                                                                                                                        match need_named_edit
+                                                                                                                                && ec < edits.length
+                                                                                                                                && top.start <= text.length
+                                                                                                                                && text.length - top.start >= 7u64 {
+                                                                                                                            true -> {
+                                                                                                                                edits[ec] = EditRec {
+                                                                                                                                    from: top.start,
+                                                                                                                                    to: top.start + 7u64,
+                                                                                                                                    kind: EDIT_NAMED
+                                                                                                                                };
+                                                                                                                                edit_count[0u64] = ec + 1u64;
+                                                                                                                            },
+                                                                                                                            false -> {}
+                                                                                                                        };
+                                                                                                                        let rk_p: u64 = pos + 1u64;
+                                                                                                                        let rk_c: u64 = carrier_rem;
+                                                                                                                        let rk_s: u64 = sp - 1u64;
+                                                                                                                        let rk_r: u64 = grammar_parser_rank(
+                                                                                                                            text.length,
+                                                                                                                            rk_p,
+                                                                                                                            rk_c,
+                                                                                                                            rk_s
+                                                                                                                        );
+                                                                                                                        match rk_r < cur_rank {
+                                                                                                                            true ->
+                                                                                                                                step_loop(
+                                                                                                                                    text,
+                                                                                                                                    rk_p,
+                                                                                                                                    1u32,
+                                                                                                                                    rk_c,
+                                                                                                                                    cfg,
+                                                                                                                                    frames,
+                                                                                                                                    rk_s,
+                                                                                                                                    regions,
+                                                                                                                                    region_count,
+                                                                                                                                    edits,
+                                                                                                                                    edit_count,
+                                                                                                                                    carrier_span,
+                                                                                                                                    rk_r
+                                                                                                                                ),
+                                                                                                                            false ->
+                                                                                                                                ParseResult {
+                                                                                                                                    status: ERR_MALFORMED,
+                                                                                                                                    position: rk_p
+                                                                                                                                }
+                                                                                                                        }
+                                                                                                                    }
                                                                                                                 }
                                                                                                         }
                                                                                                     }
@@ -1979,59 +1997,67 @@ machine run_type_parser(
                                                                                                         let s_pos: u64 = pos + 1u64;
                                                                                                         let s_tok_end: u64 = peek_token_end(text, s_pos);
                                                                                                         match !token_eq(text, s_pos, s_tok_end, "schema")
-                                                                                                                || s_tok_end >= text.length || sp >= frames.length {
+                                                                                                                || s_tok_end >= text.length {
                                                                                                             true ->
                                                                                                                 ParseResult {
                                                                                                                     status: ERR_MALFORMED,
                                                                                                                     position: s_pos
                                                                                                                 },
                                                                                                             false ->
-                                                                                                                match text[s_tok_end] != 40u8 {
+                                                                                                                match sp >= frames.length {
                                                                                                                     true ->
                                                                                                                         ParseResult {
-                                                                                                                            status: ERR_MALFORMED,
-                                                                                                                            position: s_tok_end
+                                                                                                                            status: ERR_RESOURCE_LIMIT,
+                                                                                                                            position: s_pos
                                                                                                                         },
-                                                                                                                    false -> {
-                                                                                                                        frames[sp] = Frame {
-                                                                                                                            kind: FRAME_EXPECT_CLOSE,
-                                                                                                                            start: s_pos,
-                                                                                                                            flag_a: false,
-                                                                                                                            flag_b: false
-                                                                                                                        };
-                                                                                                                        let rk_p: u64 = s_tok_end + 1u64;
-                                                                                                                        let rk_c: u64 = carrier_rem;
-                                                                                                                        let rk_s: u64 = sp + 1u64;
-                                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                                            text.length,
-                                                                                                                            rk_p,
-                                                                                                                            rk_c,
-                                                                                                                            rk_s
-                                                                                                                        );
-                                                                                                                        match rk_r < cur_rank {
+                                                                                                                    false ->
+                                                                                                                        match text[s_tok_end] != 40u8 {
                                                                                                                             true ->
-                                                                                                                                step_loop(
-                                                                                                                                    text,
-                                                                                                                                    rk_p,
-                                                                                                                                    0u32,
-                                                                                                                                    rk_c,
-                                                                                                                                    cfg,
-                                                                                                                                    frames,
-                                                                                                                                    rk_s,
-                                                                                                                                    regions,
-                                                                                                                                    region_count,
-                                                                                                                                    edits,
-                                                                                                                                    edit_count,
-                                                                                                                                    carrier_span,
-                                                                                                                                    rk_r
-                                                                                                                                ),
-                                                                                                                            false ->
                                                                                                                                 ParseResult {
                                                                                                                                     status: ERR_MALFORMED,
-                                                                                                                                    position: rk_p
+                                                                                                                                    position: s_tok_end
+                                                                                                                                },
+                                                                                                                            false -> {
+                                                                                                                                frames[sp] = Frame {
+                                                                                                                                    kind: FRAME_EXPECT_CLOSE,
+                                                                                                                                    start: s_pos,
+                                                                                                                                    flag_a: false,
+                                                                                                                                    flag_b: false
+                                                                                                                                };
+                                                                                                                                let rk_p: u64 = s_tok_end + 1u64;
+                                                                                                                                let rk_c: u64 = carrier_rem;
+                                                                                                                                let rk_s: u64 = sp + 1u64;
+                                                                                                                                let rk_r: u64 = grammar_parser_rank(
+                                                                                                                                    text.length,
+                                                                                                                                    rk_p,
+                                                                                                                                    rk_c,
+                                                                                                                                    rk_s
+                                                                                                                                );
+                                                                                                                                match rk_r < cur_rank {
+                                                                                                                                    true ->
+                                                                                                                                        step_loop(
+                                                                                                                                            text,
+                                                                                                                                            rk_p,
+                                                                                                                                            0u32,
+                                                                                                                                            rk_c,
+                                                                                                                                            cfg,
+                                                                                                                                            frames,
+                                                                                                                                            rk_s,
+                                                                                                                                            regions,
+                                                                                                                                            region_count,
+                                                                                                                                            edits,
+                                                                                                                                            edit_count,
+                                                                                                                                            carrier_span,
+                                                                                                                                            rk_r
+                                                                                                                                        ),
+                                                                                                                                    false ->
+                                                                                                                                        ParseResult {
+                                                                                                                                            status: ERR_MALFORMED,
+                                                                                                                                            position: rk_p
+                                                                                                                                        }
                                                                                                                                 }
+                                                                                                                            }
                                                                                                                         }
-                                                                                                                    }
                                                                                                                 }
                                                                                                         }
                                                                                                     },
@@ -2103,8 +2129,7 @@ machine sort_regions(
     requires count <= regions.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> outer(regions, count, 1u64)
     }
 
@@ -2118,8 +2143,7 @@ machine sort_regions(
         terminates by count - i
     {
         match i >= count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let key: RegionRec = regions[i];
                 shift_down(regions, key, i);
@@ -2164,8 +2188,7 @@ machine sort_edits(
     requires count <= edits.length
 {
     match count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false -> outer(edits, count, 1u64)
     }
 
@@ -2179,8 +2202,7 @@ machine sort_edits(
         terminates by count - i
     {
         match i >= count {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let key: EditRec = edits[i];
                 shift_down(edits, key, i);
@@ -2285,30 +2307,50 @@ machine matches_with_edits(
                                                             }
                                                         }
                                                     },
-                                                    false -> {
-                                                        // EDIT_TOOLCHAIN: "toolchain-owner" (15 bytes)
-                                                        let tlen: u64 = target.length;
-                                                        match tlen < 15u64 {
-                                                            true -> false,
-                                                            false -> {
-                                                                let max_ap: u64 = tlen - 15u64;
-                                                                match after_prefix > max_ap {
+                                                    false ->
+                                                        match ed.kind == EDIT_TOOLCHAIN {
+                                                            false -> false,
+                                                            true -> {
+                                                                // EDIT_TOOLCHAIN: "toolchain-owner" (15 bytes)
+                                                                let tlen: u64 = target.length;
+                                                                match tlen < 15u64 {
                                                                     true -> false,
                                                                     false -> {
-                                                                        let next_tgt: u64 = after_prefix +% 15u64;
-                                                                        match next_tgt <= target.length && next_tgt >= after_prefix {
-                                                                            false -> false,
-                                                                            true ->
-                                                                                match slice_eq(target, after_prefix, next_tgt, "toolchain-owner", 0u64, 15u64) {
-                                                                                    true -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, next_tgt),
-                                                                                    false -> false
+                                                                        let max_ap: u64 = tlen - 15u64;
+                                                                        match after_prefix > max_ap {
+                                                                            true -> false,
+                                                                            false -> {
+                                                                                let next_tgt: u64 = after_prefix +% 15u64;
+                                                                                match next_tgt <= target.length && next_tgt >= after_prefix {
+                                                                                    false -> false,
+                                                                                    true ->
+                                                                                        match slice_eq(
+                                                                                                target,
+                                                                                                after_prefix,
+                                                                                                next_tgt,
+                                                                                                "toolchain-owner",
+                                                                                                0u64,
+                                                                                                15u64
+                                                                                            ) {
+                                                                                            true ->
+                                                                                                walk(
+                                                                                                    source,
+                                                                                                    target,
+                                                                                                    edits,
+                                                                                                    edit_count,
+                                                                                                    idx + 1u64,
+                                                                                                    ed.to,
+                                                                                                    next_tgt
+                                                                                                ),
+                                                                                            false -> false
+                                                                                        }
                                                                                 }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
                                                             }
                                                         }
-                                                    }
                                                 }
                                         }
                                     }
@@ -2497,7 +2539,13 @@ public machine schema_carrier_region_count(
                                 false -> {
                                     sort_edits(@mutable edits[..], ec);
                                     let eq: bool = matches_with_edits(declared, carrier, @edits[..], ec);
-                                    SchemaCountResult { matched: eq, count: rc as u32 }
+                                    SchemaCountResult {
+                                        matched: eq,
+                                        count: match eq {
+                                            true -> rc as u32,
+                                            false -> 0u32
+                                        }
+                                    }
                                 }
                             }
                         }

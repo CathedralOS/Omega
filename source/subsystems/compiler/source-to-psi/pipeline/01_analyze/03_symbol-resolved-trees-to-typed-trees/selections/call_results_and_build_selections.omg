@@ -304,7 +304,7 @@ public machine plan_build_selection_protocol(
     let receiver: bool = op != PROTO_INVALID && !tests && !describes;
     let second: u8 = match {
         op == |ops|::SEL_PROTO_EXCLUDE -> HELPER_EXCLUSION,
-        op == |ops|::SEL_PROTO_BIND_NATIVE || op == |ops|::SEL_PROTO_EXPORT_NATIVE || op == |ops|::SEL_PROTO_SELECT_PROVIDER -> HELPER_TARGET,
+        |ops|::selection_protocol_uses_target(op) -> HELPER_TARGET,
         _ -> HELPER_NONE
     };
     BuildSelectionPlan {
