@@ -427,6 +427,7 @@ machine parse_data_members(
     let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
+        scope.retired > retired || retired > storage.retired_members.values.length -> DataResult::Incomplete,
         scope.first > slot || slot > storage.data_members.length -> DataResult::Incomplete,
         code == |input|::PUNCT_RIGHT_BRACE -> {
             let verdict: |members|::Verdict = |members|::validate(scope, retired);
@@ -449,7 +450,7 @@ machine parse_data_members(
             transition take_head(source, stream, cursor, generation, false) {
                 Head::Refused { error } -> DataResult::Refused { error: error },
                 Head::Retired { identity, rest } -> {
-                    let next: |members|::Scope = |members|::record(@storage, scope, identity, true, retired);
+                    let next: |members|::Scope = |members|::record(storage, scope, identity, true, retired);
                     transition {
                         |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON ->
                             DataResult::Refused {
@@ -467,7 +468,7 @@ machine parse_data_members(
                                 MemberResult::Incomplete -> DataResult::Incomplete,
                                 MemberResult::Refused { error } -> DataResult::Refused { error: error },
                                 MemberResult::Parsed { entry, rest as tail } -> {
-                                    mutable next: |members|::Scope = |members|::record(@storage, scope, identity, false, retired);
+                                    mutable next: |members|::Scope = |members|::record(storage, scope, identity, false, retired);
                                     next.fields = scope.fields || entry in |decl|::DataMember::Field;
                                     next.cases = scope.cases || entry in |decl|::DataMember::Variant;
                                     storage.data_members[slot] = entry;
@@ -509,7 +510,7 @@ machine parse_member(
     let following: u64 = match {
         |tokens|::compact_is_identifier_for_parser(code) -> |members|::MEMBER_NEXT_NAME,
         code == |input|::PUNCT_LEFT_BRACE -> |members|::MEMBER_NEXT_LEFT_BRACE,
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH -> |members|::MEMBER_NEXT_HASH,
+        code == HASH -> |members|::MEMBER_NEXT_HASH,
         _ -> |members|::MEMBER_NEXT_OTHER
     };
     let action: u64 = |members|::classify_data_member_introducer(head, following, false);
@@ -603,7 +604,8 @@ machine payload_fields(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
-        scope.retired > end || scope.first > slot || slot > table.payload_fields.length -> MemberResult::Incomplete,
+        scope.retired > end || end > table.retired_payload_fields.values.length -> MemberResult::Incomplete,
+        scope.first > slot || slot > table.payload_fields.length -> MemberResult::Incomplete,
         code == |input|::PUNCT_RIGHT_PAREN -> {
             let complete: |members|::Scope = check_retired_payload(table, scope, scope.retired, end);
             let verdict: |members|::Verdict = |members|::validate(complete, end);
@@ -652,7 +654,7 @@ machine payload_fields(
                                     },
                                 slot >= table.payload_fields.length -> MemberResult::Incomplete,
                                 _ -> {
-                                    let updated: |members|::Scope = |members|::record(@table, scope, number, false, scope.retired);
+                                    let updated: |members|::Scope = |members|::record(table, scope, number, false, scope.retired);
                                     table.payload_fields[slot] = field;
                                     table.payload_field_count = slot + 1;
                                     payload_fields(source, stream, after_separator(stream, next), generation, name, identity, updated, table, remaining - 1)
