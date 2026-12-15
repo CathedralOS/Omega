@@ -1518,8 +1518,6 @@ machine primary_path_head(
     }
 }
 
-// Both a bare identifier and a qualified path can open a field pattern.
-// Check its position before rewriting a name bound by an enclosing arm.
 // expressions/parse.rs::is_equality_operand. Parentheses can wrap one
 // side of the comparison. An argument, index or field starts a new chain.
 machine equality_operand(
@@ -1534,8 +1532,9 @@ machine equality_operand(
     transition {
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION_EQUAL -> true,
         depth <= stack.base || depth > stack.frames.length -> false,
-        _ ->
-            match stack.frames[depth - 1] {
+        _ -> {
+            let frame: Frame = stack.frames[depth - 1];
+            transition frame {
                 Frame::Binary { infix,.. } -> (infix.operator in |values|::BinaryOperator::Equal) || (infix.operator in |values|::BinaryOperator::NotEqual),
                 Frame::Prefix { .. } -> equality_operand(stream, stack, depth - 1, rest),
                 Frame::Group -> {
@@ -1547,6 +1546,7 @@ machine equality_operand(
                 },
                 _ -> false
             }
+        }
     }
 }
 
@@ -1629,6 +1629,8 @@ machine primary_name_value(
     }
 }
 
+// Both a bare identifier and a qualified path can open a field pattern.
+// Check its position before rewriting a name bound by an enclosing arm.
 public machine ordinary_name(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
