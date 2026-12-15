@@ -16,7 +16,9 @@ machine check(src: @[u8], expected: u8, error: u64) -> bool {
     mutable st: |acor|::CompilerState;
     load(@mutable st, src, 0);
     st.pkt_len = src.length;
-    st.src_end = src.length;
+    // Register the one in-memory file and select it for entry lookup.
+    // Its synthetic path is the same four bytes as the entry name.
+    |acor|::add_src_unit(@mutable st, 0, src.length, 0, 8, 12, true);
     // All three inputs begin with "machine main".
     st.entry_start = 8;
     st.entry_end = 12;
