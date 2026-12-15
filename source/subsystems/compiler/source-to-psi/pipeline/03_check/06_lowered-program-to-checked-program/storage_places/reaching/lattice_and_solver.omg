@@ -448,9 +448,10 @@ public machine add_seed_supply(
     }
 }
 
-machine zero_u64_step(
+machine fill_u64_step(
     buf: @mutable [u64],
     count: u64,
+    value: u64,
     index: u64
 ) -> u64
     requires count <= buf.length
@@ -460,10 +461,22 @@ machine zero_u64_step(
     match index < count {
         false -> count,
         true -> {
-            buf[index] = 0u64;
-            zero_u64_step(buf, count, index + 1u64)
+            buf[index] = value;
+            fill_u64_step(buf, count, value, index + 1u64)
         }
     }
+}
+
+machine zero_u64_step(
+    buf: @mutable [u64],
+    count: u64,
+    index: u64
+) -> u64
+    requires count <= buf.length
+    requires index <= count
+    terminates by count - index
+{
+    fill_u64_step(buf, count, 0u64, index)
 }
 
 machine count_transfer_sources_step(
@@ -472,29 +485,29 @@ machine count_transfer_sources_step(
     eq_count: u64,
     offsets: @mutable [u64],
     index: u64
-) -> u64
+) -> bool
     requires edge_count <= edges.length
     requires eq_count < offsets.length
     requires index <= edge_count
     terminates by edge_count - index
 {
     match index < edge_count {
-        false -> edge_count,
+        false -> true,
         true -> {
             let e: TransferEdge = edges[index];
-            match e.source < eq_count {
+            match e.source < eq_count && e.destination < eq_count {
+                false -> false,
                 true -> {
                     let next_slot: u64 = e.source + 1u64;
                     match offsets[next_slot] < NO_ID {
+                        false -> false,
                         true -> {
                             offsets[next_slot] = offsets[next_slot] + 1u64;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            count_transfer_sources_step(edges, edge_count, eq_count, offsets, index + 1u64)
+                            count_transfer_sources_step(edges, edge_count, eq_count, offsets, index + 1u64)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -513,15 +526,13 @@ machine prefix_sum_offsets_step(
         true -> {
             let prev: u64 = offsets[index];
             let cur: u64 = offsets[index + 1u64];
-            match cur <= NO_ID - prev {
+            match cur < NO_ID - prev {
+                false -> NO_ID,
                 true -> {
                     offsets[index + 1u64] = prev + cur;
-                },
-                false -> {
-                    offsets[index + 1u64] = NO_ID;
+                    prefix_sum_offsets_step(offsets, eq_count, index + 1u64)
                 }
-            };
-            prefix_sum_offsets_step(offsets, eq_count, index + 1u64)
+            }
         }
     }
 }
@@ -553,35 +564,37 @@ machine scatter_transfers_step(
     cursors: @mutable [u64],
     csr_edges: @mutable [TransferEdge],
     index: u64
-) -> u64
+) -> bool
     requires edge_count <= edges.length
     requires eq_count <= cursors.length
     requires index <= edge_count
     terminates by edge_count - index
 {
     match index < edge_count {
-        false -> edge_count,
+        false -> true,
         true -> {
             let e: TransferEdge = edges[index];
             match e.source < eq_count {
+                false -> false,
                 true -> {
                     let pos: u64 = cursors[e.source];
                     match pos < csr_edges.length {
+                        false -> false,
                         true -> {
                             csr_edges[pos] = e;
                             cursors[e.source] = pos + 1u64;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            scatter_transfers_step(edges, edge_count, eq_count, cursors, csr_edges, index + 1u64)
+                            scatter_transfers_step(edges, edge_count, eq_count, cursors, csr_edges, index + 1u64)
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 // Two-pass flat CSR builder for transfer edges indexed by source equation.
+// Returns `NO_ID` and poisons `offsets[0..eq_count + 1]` with `NO_ID` on malformed
+// inputs, out-of-bounds edge endpoints, prefix-sum overflow, or truncated `csr_edges`.
 public machine build_transfer_csr(
     edges: @[TransferEdge],
     edge_count: u64,
@@ -591,14 +604,44 @@ public machine build_transfer_csr(
     csr_edges: @mutable [TransferEdge]
 ) -> u64 {
     match edge_count <= edges.length && eq_count < offsets.length && eq_count <= cursors.length {
-        false -> 0u64,
+        false -> {
+            match eq_count < offsets.length {
+                true -> {
+                    _ = fill_u64_step(offsets, eq_count + 1u64, NO_ID, 0u64);
+                },
+                false -> {}
+            };
+            NO_ID
+        },
         true -> {
             _ = zero_u64_step(offsets, eq_count + 1u64, 0u64);
-            _ = count_transfer_sources_step(edges, edge_count, eq_count, offsets, 0u64);
-            let total: u64 = prefix_sum_offsets_step(offsets, eq_count, 0u64);
-            _ = copy_u64_step(offsets, cursors, eq_count, 0u64);
-            _ = scatter_transfers_step(edges, edge_count, eq_count, cursors, csr_edges, 0u64);
-            total
+            let counted_ok: bool = count_transfer_sources_step(edges, edge_count, eq_count, offsets, 0u64);
+            match counted_ok {
+                false -> {
+                    _ = fill_u64_step(offsets, eq_count + 1u64, NO_ID, 0u64);
+                    NO_ID
+                },
+                true -> {
+                    let total: u64 = prefix_sum_offsets_step(offsets, eq_count, 0u64);
+                    match total != NO_ID && total <= csr_edges.length {
+                        false -> {
+                            _ = fill_u64_step(offsets, eq_count + 1u64, NO_ID, 0u64);
+                            NO_ID
+                        },
+                        true -> {
+                            _ = copy_u64_step(offsets, cursors, eq_count, 0u64);
+                            let scattered_ok: bool = scatter_transfers_step(edges, edge_count, eq_count, cursors, csr_edges, 0u64);
+                            match scattered_ok {
+                                false -> {
+                                    _ = fill_u64_step(offsets, eq_count + 1u64, NO_ID, 0u64);
+                                    NO_ID
+                                },
+                                true -> total
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -812,6 +855,38 @@ machine solve_worklist_step(
     }
 }
 
+data SolveStepResult [copy] {
+    ok: bool;
+    reached: Reached;
+}
+
+machine solve_equations_checked(
+    equations: @mutable [ReachingEquation],
+    eq_count: u64,
+    offsets: @[u64],
+    csr_edges: @[TransferEdge],
+    queued: @mutable [bool],
+    pending: @mutable [u64],
+    root: u64,
+    max_steps: u64
+) -> SolveStepResult {
+    match eq_count <= equations.length && eq_count < offsets.length && eq_count <= queued.length && eq_count <= pending.length && root < eq_count {
+        false -> SolveStepResult { ok: false, reached: reached_unknown() },
+        true ->
+            match offsets[eq_count] <= csr_edges.length {
+                false -> SolveStepResult { ok: false, reached: reached_unknown() },
+                true -> {
+                    let initial_len: u64 = seed_worklist_step(equations, eq_count, queued, pending, 0u64, 0u64);
+                    let converged: bool = solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, initial_len, max_steps);
+                    match converged {
+                        true -> SolveStepResult { ok: true, reached: equations[root].direct },
+                        false -> SolveStepResult { ok: false, reached: reached_unknown() }
+                    }
+                }
+            }
+    }
+}
+
 // Solves the reaching-definition fixed-point equation graph using caller-owned
 // scratch buffers (zero heap allocation). Conservatively returns `reached_unknown()`
 // on step exhaustion, worklist overflow, out-of-bounds edges, or malformed CSR ranges.
@@ -825,17 +900,8 @@ public machine solve_equations(
     root: u64,
     max_steps: u64
 ) -> Reached {
-    match eq_count <= equations.length && eq_count < offsets.length && eq_count <= queued.length && eq_count <= pending.length && root < eq_count {
-        false -> reached_unknown(),
-        true -> {
-            let initial_len: u64 = seed_worklist_step(equations, eq_count, queued, pending, 0u64, 0u64);
-            let converged: bool = solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, initial_len, max_steps);
-            match converged {
-                true -> equations[root].direct,
-                false -> reached_unknown()
-            }
-        }
-    }
+    let solved: SolveStepResult = solve_equations_checked(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps);
+    solved.reached
 }
 
 machine retire_crossed_observation_seeds_step(
@@ -853,10 +919,19 @@ machine retire_crossed_observation_seeds_step(
         false -> eq_count,
         true -> {
             let eq: ReachingEquation = equations[index];
-            match eq.seed.kind == REACHED_VALUE && eq.seed.primary < value_owner_blocks.length {
+            match eq.seed.kind == REACHED_VALUE {
                 true -> {
-                    let owner: u64 = value_owner_blocks[eq.seed.primary];
-                    match owner < crossed_entries.length && crossed_entries[owner] {
+                    let crossed: bool = match eq.seed.primary < value_owner_blocks.length {
+                        false -> true,
+                        true -> {
+                            let owner: u64 = value_owner_blocks[eq.seed.primary];
+                            match owner < crossed_entries.length {
+                                false -> true,
+                                true -> crossed_entries[owner]
+                            }
+                        }
+                    };
+                    match crossed {
                         true -> {
                             equations[index] = ReachingEquation {
                                 seed: reached_unknown(),
@@ -913,7 +988,7 @@ machine apply_fallbacks_reverse_step(
     max_steps: u64,
     remaining: u64,
     current_solved: Reached
-) -> Reached
+) -> SolveStepResult
     requires eq_count <= equations.length
     requires eq_count < offsets.length
     requires eq_count <= queued.length
@@ -923,12 +998,12 @@ machine apply_fallbacks_reverse_step(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> current_solved,
+        true -> SolveStepResult { ok: true, reached: current_solved },
         false -> {
             let fb_idx: u64 = remaining - 1u64;
             let fb: EntryFallback = fallbacks[fb_idx];
             match fb.upstream < eq_count && fb.destination < eq_count {
-                false -> reached_unknown(),
+                false -> SolveStepResult { ok: false, reached: reached_unknown() },
                 true -> {
                     let up_eq: ReachingEquation = equations[fb.upstream];
                     let up_direct: Reached = up_eq.direct;
@@ -957,22 +1032,26 @@ machine apply_fallbacks_reverse_step(
                         direct: dst_eq.direct,
                         boundary: dst_eq.boundary
                     };
-                    let next_solved: Reached = solve_equations(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps);
-                    apply_fallbacks_reverse_step(
-                        equations,
-                        eq_count,
-                        offsets,
-                        csr_edges,
-                        queued,
-                        pending,
-                        fallbacks,
-                        extent_owner_blocks,
-                        crossed_entries,
-                        root,
-                        max_steps,
-                        fb_idx,
-                        next_solved
-                    )
+                    let next_solved: SolveStepResult = solve_equations_checked(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps);
+                    match next_solved.ok {
+                        false -> SolveStepResult { ok: false, reached: reached_unknown() },
+                        true ->
+                            apply_fallbacks_reverse_step(
+                                equations,
+                                eq_count,
+                                offsets,
+                                csr_edges,
+                                queued,
+                                pending,
+                                fallbacks,
+                                extent_owner_blocks,
+                                crossed_entries,
+                                root,
+                                max_steps,
+                                fb_idx,
+                                next_solved.reached
+                            )
+                    }
                 }
             }
         }
@@ -1005,42 +1084,52 @@ public machine finalize_reaching_equations(
         false -> SolveOutcome { reached: reached_unknown(), boundary: boundary_local() },
         true -> {
             _ = retire_crossed_observation_seeds_step(equations, eq_count, value_owner_blocks, crossed_entries, 0u64);
-            let initial_solved: Reached = solve_equations(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps);
-            let fb_solved: Reached = apply_fallbacks_reverse_step(
-                equations,
-                eq_count,
-                offsets,
-                csr_edges,
-                queued,
-                pending,
-                fallbacks,
-                extent_owner_blocks,
-                crossed_entries,
-                root,
-                max_steps,
-                fallbacks.length,
-                initial_solved
-            );
-            let raw_boundary: BoundaryDepth = boundary_within(equations[root].boundary, root_depth);
-            let selector_crossed: bool = any_selector_entry_crossed_step(selector_entries, crossed_entries, 0u64);
-            let adjusted_reached: Reached = match selector_crossed {
-                true -> reached_without_identity(fb_solved),
-                false -> fb_solved
-            };
-            let final_boundary: BoundaryDepth = match selector_crossed {
-                true -> boundary_local(),
-                false -> raw_boundary
-            };
-            let clamped: Reached = reached_within(adjusted_reached, root_depth);
-            let final_reached: Reached = match clamped.kind == REACHED_CYCLE {
-                false -> clamped,
-                true ->
-                    match asked_kind == ASKED_WINDOW {
-                        true -> reached_unknown(),
-                        false -> reached_unestablished()
+            let initial_solved: SolveStepResult = solve_equations_checked(equations, eq_count, offsets, csr_edges, queued, pending, root, max_steps);
+            match initial_solved.ok {
+                false -> SolveOutcome { reached: reached_unknown(), boundary: boundary_local() },
+                true -> {
+                    let fb_solved: SolveStepResult = apply_fallbacks_reverse_step(
+                        equations,
+                        eq_count,
+                        offsets,
+                        csr_edges,
+                        queued,
+                        pending,
+                        fallbacks,
+                        extent_owner_blocks,
+                        crossed_entries,
+                        root,
+                        max_steps,
+                        fallbacks.length,
+                        initial_solved.reached
+                    );
+                    match fb_solved.ok {
+                        false -> SolveOutcome { reached: reached_unknown(), boundary: boundary_local() },
+                        true -> {
+                            let raw_boundary: BoundaryDepth = boundary_within(equations[root].boundary, root_depth);
+                            let selector_crossed: bool = any_selector_entry_crossed_step(selector_entries, crossed_entries, 0u64);
+                            let adjusted_reached: Reached = match selector_crossed {
+                                true -> reached_without_identity(fb_solved.reached),
+                                false -> fb_solved.reached
+                            };
+                            let final_boundary: BoundaryDepth = match selector_crossed {
+                                true -> boundary_local(),
+                                false -> raw_boundary
+                            };
+                            let clamped: Reached = reached_within(adjusted_reached, root_depth);
+                            let final_reached: Reached = match clamped.kind == REACHED_CYCLE {
+                                false -> clamped,
+                                true ->
+                                    match asked_kind == ASKED_WINDOW {
+                                        true -> reached_unknown(),
+                                        false -> reached_unestablished()
+                                    }
+                            };
+                            SolveOutcome { reached: final_reached, boundary: final_boundary }
+                        }
                     }
-            };
-            SolveOutcome { reached: final_reached, boundary: final_boundary }
+                }
+            }
         }
     }
 }
