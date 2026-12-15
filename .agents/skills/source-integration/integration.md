@@ -4,6 +4,12 @@ A direct file reaches a native executable. An authored Build stops before
 the CLI has an admitted product entry. Keep these routes separate when
 counting progress. Start with the shared entry selection problem.
 
+For a direct-file failure, compare a constant with a mutable local that is
+reassigned before a terminal dispatch. Check the new value by crashing on
+the wrong branch, and keep an immutable-store twin. If checking succeeds
+but both commands stop at publication, compare the application statement
+filter with the lowered instructions and the existing Stage 07 mappings.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with
