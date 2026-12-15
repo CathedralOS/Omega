@@ -15,8 +15,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -37,8 +36,7 @@ machine fill_fingerprint(
             buf[idx] = seed + (idx as u8);
             fill_fingerprint(buf, seed, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -66,8 +64,7 @@ machine zero_bytes(
             buf[idx] = 0u8;
             zero_bytes(buf, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -87,8 +84,7 @@ machine copy_bytes(
             dst[dst_offset + idx] = src[idx];
             copy_bytes(src, dst, dst_offset, count, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -567,4 +563,107 @@ machine test_padding_and_overlap_across_bitset_words()
 
     require_true(|em|::bitset_word_count(72u64) == 2u64 && ok_pad.status == |em|::STATUS_OK && pad_vals_ok && bad_pad.status == |em|::STATUS_NON_ZERO_PADDING
         && overlap_res.status == |em|::STATUS_FIELD_OVERLAP_OR_CARRIER_CHANGE);
+}
+
+machine test_fail_closed_alignment_bounds_padding_and_atomicity()
+    satisfies PsiEntryMemoryTests::run
+    crashes? Trap
+{
+    // Non-power-of-two or zero alignment/modulus rejected.
+    let zero_align: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, true, 0u64, 8u64);
+    let non_pow2_align: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, true, 3u64, 8u64);
+    let non_pow2_mod: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, true, 4u64, 6u64);
+    require_true(zero_align.status == |em|::STATUS_INVALID_EXTENT && non_pow2_align.status == |em|::STATUS_INVALID_EXTENT && non_pow2_mod.status == |em|::STATUS_INVALID_EXTENT);
+
+    // padding_is_canonical_zero fails closed when occupied_words is shorter than needed.
+    mutable zeros: [u8; 8];
+    zero_bytes(@mutable zeros[..], 0u64);
+    mutable empty_words: [u64; 1];
+    empty_words[0] = 0u64;
+    require_true(!|em|::padding_is_canonical_zero(@zeros[..], @empty_words[0..0]));
+
+    // Contradictory scalar bound flags rejected on bool and signed integers.
+    let custody: |em|::RecordCustodySpec = default_custody();
+    mutable empty_ids: [u64; 1];
+    empty_ids[0] = 0u64;
+    mutable occupied: [u64; 1];
+    occupied[0] = 0u64;
+    mutable decoded: [|em|::DecodedScalarField; 2];
+    decoded[0] = |em|::DecodedScalarField {
+        field_id: 999u64,
+        byte_offset: 0u64,
+        byte_width: 0u64,
+        bool_value: false,
+        lo: 777u64,
+        hi: 0u64,
+        is_signed: false
+    };
+    decoded[1] = decoded[0];
+
+    mutable bad_bool_field: [|em|::EntryFieldSpec; 1];
+    bad_bool_field[0] = make_bool_field(1u64, 0u64);
+    bad_bool_field[0].has_unsigned_bounds = true;
+    mutable bbytes: [u8; 2];
+    bbytes[0] = 1u8;
+    bbytes[1] = 0u8;
+    let bool_bound_res: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bad_bool_field[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @bbytes[0..1],
+        @mutable occupied[..],
+        @mutable decoded[0..1]
+    );
+    require_true(bool_bound_res.status == |em|::STATUS_INITIALIZER_VIOLATES_DECLARATION && decoded[0].field_id == 999u64);
+
+    mutable bad_signed_field: [|em|::EntryFieldSpec; 1];
+    bad_signed_field[0] = make_signed_i8_field(2u64, 0u64, false, -10i64, 10i64);
+    bad_signed_field[0].has_unsigned_bounds = true;
+    let signed_bound_res: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bad_signed_field[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @bbytes[0..1],
+        @mutable occupied[..],
+        @mutable decoded[0..1]
+    );
+    require_true(signed_bound_res.status == |em|::STATUS_INITIALIZER_VIOLATES_DECLARATION && decoded[0].field_id == 999u64);
+
+    // Atomic validate_record_fields: failed second field leaves decoded[0] untouched.
+    mutable two_fields: [|em|::EntryFieldSpec; 2];
+    two_fields[0] = make_bool_field(1u64, 0u64);
+    two_fields[1] = make_bool_field(2u64, 1u64);
+    bbytes[1] = 2u8; // non-canonical bool in field 1
+    let partial_rec: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @two_fields[..],
+        @empty_ids[0..0],
+        @empty_ids[0..0],
+        @bbytes[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    require_true(partial_rec.status == |em|::STATUS_NON_CANONICAL_BOOLEAN && decoded[0].field_id == 999u64);
+
+    // Atomic decode_private_entry_observations: trailing byte leaves out[0] untouched.
+    let spec0: |em|::ObservationHeaderSpec = |em|::ObservationHeaderSpec {
+        program_fingerprint: make_test_fingerprint(10u8),
+        placement_commitment: make_test_fingerprint(50u8),
+        position: 2u32,
+        runtime_position: 0u32,
+        contents_len: 1u32
+    };
+    mutable hdr0: [u8; 84];
+    require_true(|em|::write_observation_header(spec0, @mutable hdr0[..]));
+    mutable stream: [u8; 86];
+    zero_bytes(@mutable stream[..], 0u64);
+    copy_bytes(@hdr0[..], @mutable stream[..], 0u64, 84u64, 0u64);
+    mutable specs: [|em|::ObservationHeaderSpec; 1];
+    specs[0] = spec0;
+    mutable slices: [|em|::ObservationSlice; 1];
+    slices[0] = |em|::ObservationSlice { position: 888u32, contents_start: 0u64, contents_len: 0u64 };
+    let trail_res: |em|::DecodeObservationsResult = |em|::decode_private_entry_observations(@specs[..], @stream[..], @mutable slices[..]);
+    require_true(trail_res.status == |em|::STATUS_EXTRA_OBSERVATION_ROW && slices[0].position == 888u32);
 }
