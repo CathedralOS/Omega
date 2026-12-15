@@ -1045,7 +1045,7 @@ machine supported_expressions(
 }
 
 // Stage 05 uses suffix 1 for wrapping and 2 for saturation. Exact arithmetic
-// can use the wrapping operation only when Stage 06 proved the bounds.
+// can use the wrapping operation only when Stage 06 proved no overflow.
 machine publishable_arithmetic(
     workspace: @Stage06Workspace,
     slot: u64
@@ -1060,7 +1060,7 @@ machine publishable_arithmetic(
             let inst: |lpir|::LoweredInst = workspace.lowered.insts[slot];
             let arithmetic: bool = inst.op == |lpir|::OP_ADD || inst.op == |lpir|::OP_SUB || inst.op == |lpir|::OP_MUL;
             transition {
-                arithmetic && inst.imm_u64 != 1 && inst.imm_u64 != 2 && (inst.imm_u64 != 0 || slot >= workspace.verdict.value_has_bounds.length || !workspace.verdict.value_has_bounds[slot]) ->
+                arithmetic && inst.imm_u64 != 1 && inst.imm_u64 != 2 && (inst.imm_u64 != 0 || slot >= workspace.verdict.exact_arithmetic_proved.length || !workspace.verdict.exact_arithmetic_proved[slot]) ->
                     false,
                 _ -> publishable_arithmetic(workspace, slot + 1)
             }
