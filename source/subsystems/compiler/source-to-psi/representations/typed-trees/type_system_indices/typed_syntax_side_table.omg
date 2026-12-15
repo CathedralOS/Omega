@@ -60,6 +60,10 @@ public const TY_KIND_ARRAY: u8 = 13u8;
 public const TY_KIND_TUPLE: u8 = 14u8;
 public const TY_KIND_GENERIC_INSTANCE: u8 = 15u8;
 public const TY_KIND_MACHINE: u8 = 16u8;
+// Proof sorts carry the fixed core symbol in data_a. Mathematical integers
+// have no runtime width or overflow policy.
+public const TY_KIND_MATHEMATICAL_SORT: u8 = 17u8;
+public const TY_KIND_MATHEMATICAL_INTEGER: u8 = 18u8;
 
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
 public const REF_ACCESS_SHARED: u32 = 0u32;

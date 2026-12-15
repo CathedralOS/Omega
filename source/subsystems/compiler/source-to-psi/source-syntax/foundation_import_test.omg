@@ -7,6 +7,9 @@ use {symbol_table}/resolved_syntax_side_table.omg as side;
 use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
 
+use source-syntax/type_source_batch.omg as type_batch;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
+
 public trait FoundationImportTests {
     machine run()
         crashes? Trap;
@@ -166,6 +169,131 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
                     false -> count_uses(rows, symbol, at + 1, tally)
                 },
             false -> tally
+        }
+    }
+}
+
+public machine test_strict_comparison_types_its_own_embedded_integers()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    predicate(
+        "use {omega}/language/core/proof/foundation.omg as proof; public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        190,
+        true
+    );
+    predicate(
+        "use {omega}/language/core/proof/foundation.omg as proof; public let no_wrap(base: address, length: u64): |proof|::Strict<1> = embed(base) + embed(length) <= address::Bound; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        190,
+        false
+    );
+    predicate(
+        "use {omega}/language/core/proof/foundation.omg as proof; public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(true) < address::Bound; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        173,
+        false
+    );
+    predicate(
+        "use {omega}/language/core/proof/foundation.omg as proof; public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) +| embed(length) <= address::Bound; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        191,
+        false
+    );
+    predicate(
+        "use {omega}/language/core/proof/foundation.omg as proof; public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(length); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        158,
+        false
+    );
+}
+
+machine predicate(
+    bytes: @[u8],
+    count: u64,
+    accept: bool
+)
+    crashes? Trap
+{
+    match count > bytes.length || count > 4294967295u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    };
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, count), file(1, count + 34, 157)];
+    files[1].path = |custody|::TextSpan { start: count, len: 34 };
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    let entry: @[u8] = @bytes[..count];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { shared_count: 0, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+        entry,
+        @pages[0].parsed.roots,
+        @first,
+        bytes,
+        @pages[1..],
+        @bindings[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    );
+    match result {
+        |type_batch|::ModuleResult::Complete -> {
+            check(accept);
+            let owner: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "no_wrap"), |side|::NS_MATHEMATICAL);
+            let slot: u64 = match owner == 0 {
+                true -> typed.sym_types.length,
+                false -> (owner - 1) as u64
+            };
+            match slot < typed.sym_types.length {
+                true -> {
+                    let sort: u32 = typed.sym_types[slot];
+                    check(|typed_side|::type_kind(@typed.pool, sort) == |typed_side|::TY_KIND_MATHEMATICAL_SORT);
+                    check(|typed_side|::type_data_a(@typed.pool, sort) == symbols.first_fixed_core +| (|builtin|::CORE_STRICT as u32));
+                    check(contains (@output[0].type_ref_types[..], sort, 0));
+                    check(contains (@output[0].expr_types[..], sort, 0));
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        |type_batch|::ModuleResult::Refused { source_id, refusal } ->
+            check(!accept && source_id == 0 && refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    machine contains(
+        rows: @[u32],
+        value: u32,
+        at: u64
+    ) -> bool
+        requires at <= rows.length
+        terminates by rows.length - at
+    {
+        transition {
+            at == rows.length -> false,
+            rows[at] == value -> true,
+            _ -> contains (rows, value, at + 1)
         }
     }
 }

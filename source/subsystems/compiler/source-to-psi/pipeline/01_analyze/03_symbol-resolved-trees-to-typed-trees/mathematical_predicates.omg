@@ -1,0 +1,292 @@
+// declarations/items/mathematical.rs retains the term with its own binders.
+// Recognize the closed Strict<0> fragment of read/clauses/mathematics.rs.
+// Formation here neither proves a domain fact nor selects a runtime call.
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/mathematics.omg as math;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as side;
+
+machine slot_of(
+    index: u32
+) -> u64 {
+    match index == 0 {
+        true -> 4294967295u64,
+        false -> (index - 1) as u64
+    }
+}
+
+public machine strict_sort(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let row: u64 = slot_of(handle.arena_index);
+    transition {
+        resolved.first_fixed_core == 0 || row >= tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> 0,
+        _ ->
+            match tables.mathematics.types[row] {
+                |math|::TypeNode::Ordinary { reference } -> strict_reference(tables, resolved, slot_of(reference.arena_index), typed),
+                _ -> 0
+            }
+    }
+    machine strict_reference(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        slot: u64,
+        typed: @mutable |side|::TypedSyntaxSideTable
+    ) -> u32 {
+        let strict: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_STRICT);
+        transition {
+            slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length || slot >= typed.type_ref_types.length ->
+                0,
+            !strict.found || resolved.type_syms[slot] > resolved.symbol_count || (resolved.type_syms[slot] as u64) != (resolved.first_fixed_core as u64) +| strict.ordinal ->
+                0,
+            _ ->
+                match tables.type_references.nodes[slot] {
+                    |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+                        let first: u64 = slot_of(arguments.start.arena_index);
+                        transition {
+                            lifetime_arguments.count != 0 || arguments.count != 1 || first >= tables.type_references.arguments.length || first >= tables.type_references.argument_count ->
+                                0,
+                            !level_zero(tables, slot_of(tables.type_references.arguments[first].arena_index)) -> 0,
+                            _ -> {
+                                let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_SORT, resolved.type_syms[slot], 0, 0);
+                                typed.type_ref_types[slot] = result;
+                                result
+                            }
+                        }
+                    },
+                    _ -> 0
+                }
+        }
+    }
+    machine level_zero(
+        tables: @|trees|::SyntaxTreeTables,
+        slot: u64
+    ) -> bool {
+        transition {
+            slot >= tables.type_references.nodes.length || slot >= tables.type_references.count -> false,
+            _ ->
+                match tables.type_references.nodes[slot] {
+                    |types|::TypeReferenceNode::ConstExpression { expression } -> {
+                        let index: u64 = slot_of(expression.arena_index);
+                        transition {
+                            index >= tables.expressions.nodes.length || index >= tables.expressions.count -> false,
+                            _ ->
+                                match tables.expressions.nodes[index] {
+                                    |exprs|::ExpressionNode::Integer { value,.. } -> !value.negative && !value.is_large && value.magnitude == 0,
+                                    _ -> false
+                                }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+}
+
+data IntegerContext [copy] {
+    owner: u32;
+    embed_symbol: u32;
+    bound: u32;
+    integer_type: u32;
+}
+
+machine comparison(
+    op: |exprs|::BinaryOperator
+) -> bool {
+    op in |exprs|::BinaryOperator::Less || op in |exprs|::BinaryOperator::LessOrEqual || op in |exprs|::BinaryOperator::Greater || op in |exprs|::BinaryOperator::GreaterOrEqual
+        || op in |exprs|::BinaryOperator::Equal || op in |exprs|::BinaryOperator::NotEqual
+}
+
+public machine check_predicate(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    term: |rel|::PageHandle,
+    result: u32,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> bool {
+    let root: u64 = slot_of(term.arena_index);
+    transition {
+        root >= tables.expressions.count || root >= tables.expressions.nodes.length || root >= typed.expr_types.length -> false,
+        _ -> {
+            let valid: bool = match tables.expressions.nodes[root] {
+                |exprs|::ExpressionNode::Boolean { .. } -> true,
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    match comparison(expression.operator) && expression.policy == |numeric|::ARITH_EXACT && !expression.negation {
+                        true -> operands(tables, resolved, owner, expression, typed),
+                        false -> false
+                    },
+                _ -> false
+            };
+            match valid {
+                true -> {
+                    typed.expr_types[root] = result;
+                },
+                false -> {}
+            };
+            valid
+        }
+    }
+}
+
+machine operands(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    expression: |exprs|::TableBinaryExpression,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> bool {
+    let embed_fn: u32 = |symbols|::find_direct_child_in_namespace(
+        resolved,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@resolved.names, "embed"),
+        |symbols|::NS_BUILTIN_FUNCTION
+    );
+    let address_id: u32 = |symbols|::lookup_lexical(resolved, |symbols|::ROOT_SYMBOL, |symbols|::lookup_name_id(@resolved.names, "address"), |symbols|::NS_TYPE);
+    let bound: u32 = |symbols|::find_direct_child_in_namespace(
+        resolved,
+        address_id,
+        |symbols|::lookup_name_id(@resolved.names, "Bound"),
+        |symbols|::NS_MATHEMATICAL
+    );
+    let integer_type: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+    let context: IntegerContext = IntegerContext {
+        owner: owner,
+        embed_symbol: embed_fn,
+        bound: bound,
+        integer_type: integer_type
+    };
+    mutable work: [u32; |side|::MAX_EXPR_TYPES];
+    work[0] = expression.right.arena_index;
+    work[1] = expression.left.arena_index;
+    transition {
+        integer_type == 0 || embed_fn == 0 || address_id == 0 || bound == 0 -> false,
+        _ -> walk(tables, resolved, context, typed, @mutable work[..], 2, tables.expressions.nodes.length)
+    }
+}
+
+// All descendants of the comparison must be mathematical integers.
+// The only conversion from a carrier is the resolved builtin embed.
+machine walk(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    context: IntegerContext,
+    typed: @mutable |side|::TypedSyntaxSideTable,
+    work: @mutable [u32],
+    top: u64,
+    fuel: u64
+) -> bool
+    requires top <= work.length
+    terminates by fuel
+{
+    transition {
+        top == 0 -> true,
+        fuel == 0 -> false,
+        _ -> {
+            let slot: u64 = slot_of(work[top - 1]);
+            transition {
+                slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= resolved.expr_syms.length ->
+                    false,
+                _ -> {
+                    let next: u64 = visit_integer(tables, resolved, context, tables.expressions.nodes[slot], resolved.expr_syms[slot], typed, work, top);
+                    transition {
+                        next == top || next > work.length -> false,
+                        _ -> {
+                            typed.expr_types[slot] = context.integer_type;
+                            walk(tables, resolved, context, typed, work, next, fuel - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Consume one leaf or replace a binary node by its two operands.
+// An unchanged stack height signals an unsupported term.
+machine visit_integer(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    context: IntegerContext,
+    node: |exprs|::ExpressionNode,
+    symbol: u32,
+    typed: @mutable |side|::TypedSyntaxSideTable,
+    work: @mutable [u32],
+    top: u64
+) -> u64
+    requires top > 0 && top <= work.length
+{
+    transition node {
+        |exprs|::ExpressionNode::Name { application,.. } ->
+            match symbol == context.bound && !|exprs|::has_application(application) && application.member.arena_index == 0 {
+                true -> top - 1,
+                false -> top
+            },
+        |exprs|::ExpressionNode::Call { value } ->
+            match symbol == context.embed_symbol && embedded_parameter(tables, resolved, context.owner, value, typed) {
+                true -> top - 1,
+                false -> top
+            },
+        |exprs|::ExpressionNode::Binary { expression } ->
+            match top < work.length && expression.policy == |numeric|::ARITH_EXACT && !expression.negation && (expression.operator in |exprs|::BinaryOperator::Add
+                    || expression.operator in |exprs|::BinaryOperator::Subtract) {
+                true -> {
+                    work[top - 1] = expression.right.arena_index;
+                    work[top] = expression.left.arena_index;
+                    top + 1
+                },
+                false -> top
+            },
+        _ -> top
+    }
+}
+
+machine embedded_parameter(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    call: |exprs|::TableCallExpression,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> bool {
+    let arg: u64 = slot_of(call.arguments.start.arena_index);
+    transition {
+        call.receiver.arena_index != 0 || call.arguments.count != 1 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+            false,
+        arg >= tables.expressions.expression_handles.length || arg >= (tables.expressions.handle_count as u64) -> false,
+        _ -> {
+            let slot: u64 = slot_of(tables.expressions.expression_handles[arg].arena_index);
+            transition {
+                slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= resolved.expr_syms.length ->
+                    false,
+                _ ->
+                    match tables.expressions.nodes[slot] {
+                        |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                            let symbol: u32 = resolved.expr_syms[slot];
+                            let index: u64 = slot_of(symbol);
+                            transition {
+                                members.count > 1 || |exprs|::has_application(application) || application.member.arena_index != 0 || symbol > resolved.symbol_count ->
+                                    false,
+                                index >= resolved.symbol_parent.length || index >= resolved.symbol_kind.length || index >= typed.sym_types.length -> false,
+                                resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |symbols|::KIND_PARAMETER || |side|::type_kind(@typed.pool, typed.sym_types[index]) != |side|::TY_KIND_INT ->
+                                    false,
+                                _ -> {
+                                    typed.expr_types[slot] = typed.sym_types[index];
+                                    true
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
