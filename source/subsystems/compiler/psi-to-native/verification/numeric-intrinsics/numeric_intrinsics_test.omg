@@ -505,6 +505,32 @@ machine test_sorted_admission_selection_and_schema_lookups()
     ));
     let dup_p_rows: [|sig|::PlanRowContract; 2] = [sorted_p_rows[1u64], sorted_p_rows[1u64]];
     require_true(!|sig|::boundary_contract_matches_selected_schema_sorted(|sig|::COMPLETION_NORMAL_RETURN, true, @dup_p_rows[..], @sorted_s_methods[..], 100u64));
+
+    // Unsorted non-adjacent duplicates in plan rows or schema methods still fail closed.
+    let unsorted_dup_p_rows: [|sig|::PlanRowContract; 3] = [sorted_p_rows[1u64], sorted_p_rows[0u64], sorted_p_rows[1u64]];
+    require_true(!|sig|::boundary_contract_matches_selected_schema_sorted(
+        |sig|::COMPLETION_NORMAL_RETURN,
+        true,
+        @unsorted_dup_p_rows[..],
+        @sorted_s_methods[..],
+        100u64
+    ));
+
+    // Unsorted ops table with stale is_sorted=true still detects competing executions and provider disagreement.
+    mutable unsorted_ops: [|adm|::AdmittedOperation; 4];
+    mutable r_add_a: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
+    r_add_a.operation = |cat|::OP_ADD;
+    r_add_a.format = |sc|::IEEE_FMT_BINARY64;
+    mutable r_sub_b: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
+    r_sub_b.operation = |cat|::OP_SUBTRACT;
+    r_sub_b.format = |sc|::IEEE_FMT_BINARY64;
+    unsorted_ops[0u64] = |adm|::AdmittedOperation { boundary_id: 20u64, realization: r_add_a };
+    unsorted_ops[1u64] = |adm|::AdmittedOperation { boundary_id: 10u64, realization: r_add_a };
+    mutable op_count: u64 = 2u64;
+    mutable stale_sorted: bool = true;
+    require_true(|adm|::realizes_boundary_sorted(@unsorted_ops[..], op_count, 20u64));
+    require_true(|adm|::record_admitted_operation_sorted(@mutable unsorted_ops[..], @mutable op_count, @mutable stale_sorted, 20u64, r_add_a) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|adm|::merge_direct_numeric_operation_sorted(@mutable unsorted_ops[..], @mutable op_count, @mutable stale_sorted, 20u64, r_sub_b) == |adm|::ADMIT_ERR_PROVIDER_DISAGREES);
 }
 
 machine test_realization_signature_matches_all_operations()
@@ -583,4 +609,22 @@ machine test_realization_signature_matches_all_operations()
     require_true(|cat|::realization_signature_matches(r, @p1_f64[..], i32_s) && !|cat|::realization_signature_matches(r, @p1_i32[..], f64_s));
     r.operation = |cat|::OP_CLASSIFY;
     require_true(!|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+
+    // Invalid format and invalid integer carrier fail closed.
+    let bad_f: |sc|::ScalarTypeDesc = |cat|::scalar_float(99u8);
+    let p2_bad_f: [|sc|::ScalarTypeDesc; 2] = [bad_f, bad_f];
+    r.format = 99u8;
+    r.operation = |cat|::OP_ADD;
+    require_true(!|cat|::realization_signature_matches(r, @p2_bad_f[..], bad_f));
+    r.operation = |cat|::OP_CONVERT_FORMAT;
+    require_true(!|cat|::realization_signature_matches(r, @p1_f32[..], bad_f));
+
+    let bad_c: |sc|::ScalarTypeDesc = |cat|::carrier_to_scalar(|cat|::CARRIER_NONE);
+    let p1_bad_c: [|sc|::ScalarTypeDesc; 1] = [bad_c];
+    r.format = |sc|::IEEE_FMT_BINARY64;
+    r.carrier = |cat|::CARRIER_NONE;
+    r.operation = |cat|::OP_FROM_INTEGER;
+    require_true(!|cat|::realization_signature_matches(r, @p1_bad_c[..], f64_s));
+    r.operation = |cat|::OP_TRUNCATE_TO_INTEGER;
+    require_true(!|cat|::realization_signature_matches(r, @p1_f64[..], bad_c));
 }

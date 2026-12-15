@@ -172,7 +172,10 @@ public machine realizes_boundary_sorted(
 ) -> bool
     requires count <= ops.length
 {
-    find_slot_sorted(ops, count, boundary_id) < count
+    match operations_are_sorted(ops, count) {
+        true -> find_slot_sorted(ops, count, boundary_id) < count,
+        false -> find_slot_linear(ops, count, boundary_id, 0u64) < count
+    }
 }
 
 // Mirrors `reconcile_numeric_meaning`: portable numeric meaning can never
@@ -239,7 +242,7 @@ public machine record_admitted_operation_sorted(
     transition operation_count > ops.length {
         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
         _ -> {
-            let currently_sorted: bool = $is_sorted;
+            let currently_sorted: bool = $is_sorted && operations_are_sorted(@ops[0..operation_count], operation_count);
             let duplicate: bool = match currently_sorted {
                 true ->
                     match operation_count == 0u64 {
@@ -265,7 +268,7 @@ public machine record_admitted_operation_sorted(
                         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
                         _ -> {
                             let next_sorted: bool = match currently_sorted && operation_count > 0u64 {
-                                true -> boundary_id >= ops[operation_count - 1u64].boundary_id,
+                                true -> boundary_id > ops[operation_count - 1u64].boundary_id,
                                 _ -> currently_sorted
                             };
                             $is_sorted = next_sorted;
@@ -331,7 +334,7 @@ public machine merge_direct_numeric_operation_sorted(
     transition operation_count > ops.length {
         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
         _ -> {
-            let currently_sorted: bool = $is_sorted;
+            let currently_sorted: bool = $is_sorted && operations_are_sorted(@ops[0..operation_count], operation_count);
             let slot_index: u64 = match currently_sorted {
                 true -> find_slot_sorted(@ops[0..operation_count], operation_count, boundary_id),
                 _ -> find_slot_linear(@ops[0..operation_count], operation_count, boundary_id, 0u64)
@@ -352,7 +355,7 @@ public machine merge_direct_numeric_operation_sorted(
                         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
                         _ -> {
                             let next_sorted: bool = match currently_sorted && operation_count > 0u64 {
-                                true -> boundary_id >= ops[operation_count - 1u64].boundary_id,
+                                true -> boundary_id > ops[operation_count - 1u64].boundary_id,
                                 _ -> currently_sorted
                             };
                             $is_sorted = next_sorted;

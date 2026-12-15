@@ -292,29 +292,57 @@ public machine admit_runtime_foreign_call(
     scalar_types: @[u8],
     out_scalars: @mutable [ScalarFormalPos]
 ) -> ForeignCallAdmissionResult {
-    let sc_count: u64 = count_scalars(param_order, 0u64, 0u64);
-    match sc_count != scalar_types.length {
+    match !param_order_valid(param_order, 0u64) {
         true -> ForeignCallAdmissionResult {
                 status: PROV_ERR_INVALID_PARAM_ORDER,
                 formal_count: 0u64,
                 scalar_count: 0u64
             },
-        _ ->
-            match sc_count > out_scalars.length {
+        false -> {
+            let sc_count: u64 = count_scalars(param_order, 0u64, 0u64);
+            match sc_count != scalar_types.length {
                 true -> ForeignCallAdmissionResult {
-                        status: PROV_ERR_OUT_TOO_SMALL,
+                        status: PROV_ERR_INVALID_PARAM_ORDER,
                         formal_count: 0u64,
                         scalar_count: 0u64
                     },
-                _ -> {
-                    extract_loop(param_order, scalar_types, out_scalars, 0u64, 0u64);
-                    ForeignCallAdmissionResult {
-                        status: PROV_OK,
-                        formal_count: param_order.length,
-                        scalar_count: sc_count
+                _ ->
+                    match sc_count > out_scalars.length {
+                        true -> ForeignCallAdmissionResult {
+                                status: PROV_ERR_OUT_TOO_SMALL,
+                                formal_count: 0u64,
+                                scalar_count: 0u64
+                            },
+                        _ -> {
+                            extract_loop(param_order, scalar_types, out_scalars, 0u64, 0u64);
+                            ForeignCallAdmissionResult {
+                                status: PROV_OK,
+                                formal_count: param_order.length,
+                                scalar_count: sc_count
+                            }
+                        }
                     }
+            }
+        }
+    }
+
+    machine param_order_valid(
+        order: @[u8],
+        param_index: u64
+    ) -> bool
+        requires param_index <= order.length
+        terminates by order.length - param_index
+    {
+        transition param_index < order.length {
+            false -> true,
+            true -> {
+                let kind: u8 = order[param_index];
+                match kind == PARAM_KIND_SCALAR || kind == PARAM_KIND_STRUCTURAL {
+                    true -> param_order_valid(order, param_index + 1u64),
+                    _ -> false
                 }
             }
+        }
     }
 
     machine count_scalars(
@@ -365,21 +393,75 @@ public machine admit_runtime_foreign_call(
     }
 }
 
-// Mirrors Rust `boundary_index` O(log N) lower-bound + duplicate check over sorted boundary IDs.
+// Mirrors Rust `boundary_index` O(log N) lower-bound + duplicate check over sorted boundary IDs,
+// falling back to linear uniqueness check if `sorted_boundary_ids` is unsorted.
 public machine lookup_unique_boundary_sorted(
     sorted_boundary_ids: @[u64],
     boundary_id: u64
 ) -> u8 {
-    let start: u64 = lower_bound(sorted_boundary_ids, boundary_id, 0u64, sorted_boundary_ids.length, sorted_boundary_ids.length);
-    transition start < sorted_boundary_ids.length && sorted_boundary_ids[start] == boundary_id {
+    match ids_non_decreasing(sorted_boundary_ids, 0u64) {
+        false -> lookup_unique_boundary_linear(sorted_boundary_ids, boundary_id, 0u64, 0u64),
         true -> {
-            let next_index: u64 = start + 1u64;
-            transition next_index < sorted_boundary_ids.length && sorted_boundary_ids[next_index] == boundary_id {
-                true -> PROV_ERR_DUPLICATE_BOUNDARY,
-                _ -> PROV_OK
+            let start: u64 = lower_bound(sorted_boundary_ids, boundary_id, 0u64, sorted_boundary_ids.length, sorted_boundary_ids.length);
+            transition start < sorted_boundary_ids.length && sorted_boundary_ids[start] == boundary_id {
+                true -> {
+                    let next_index: u64 = start + 1u64;
+                    transition next_index < sorted_boundary_ids.length && sorted_boundary_ids[next_index] == boundary_id {
+                        true -> PROV_ERR_DUPLICATE_BOUNDARY,
+                        _ -> PROV_OK
+                    }
+                },
+                _ -> PROV_ERR_MISSING_BOUNDARY
             }
-        },
-        _ -> PROV_ERR_MISSING_BOUNDARY
+        }
+    }
+
+    machine ids_non_decreasing(
+        ids: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition ids.length > 1u64 && idx < ids.length - 1u64 {
+            false -> true,
+            true ->
+                match ids[idx] <= ids[idx + 1u64] {
+                    true -> ids_non_decreasing(ids, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine lookup_unique_boundary_linear(
+        ids: @[u64],
+        target_id: u64,
+        idx: u64,
+        hits: u64
+    ) -> u8
+        requires idx <= ids.length && hits <= 2u64
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            false ->
+                match hits == 1u64 {
+                    true -> PROV_OK,
+                    _ ->
+                        match hits == 0u64 {
+                            true -> PROV_ERR_MISSING_BOUNDARY,
+                            _ -> PROV_ERR_DUPLICATE_BOUNDARY
+                        }
+                },
+            true ->
+                match ids[idx] == target_id {
+                    true ->
+                        match hits >= 1u64 {
+                            true -> PROV_ERR_DUPLICATE_BOUNDARY,
+                            _ -> lookup_unique_boundary_linear(ids, target_id, idx + 1u64, 1u64)
+                        },
+                    _ -> lookup_unique_boundary_linear(ids, target_id, idx + 1u64, hits)
+                }
+        }
     }
 
     machine lower_bound(

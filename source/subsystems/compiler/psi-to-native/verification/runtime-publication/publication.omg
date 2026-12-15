@@ -205,36 +205,6 @@ machine component_matches_call(
     ) && digest32_eq(comp.application_commitment, call.application_commitment)
 }
 
-machine contains_index(
-    indices: @[u64],
-    count: u64,
-    target: u64
-) -> bool
-    requires count <= indices.length
-{
-    scan(indices, count, target, 0u64)
-
-    machine scan(
-        values: @[u64],
-        len: u64,
-        target_value: u64,
-        entry_index: u64
-    ) -> bool
-        requires len <= values.length
-        requires entry_index <= len
-        terminates by len - entry_index
-    {
-        transition entry_index < len {
-            true ->
-                match values[entry_index] == target_value {
-                    true -> true,
-                    _ -> scan(values, len, target_value, entry_index + 1u64)
-                },
-            _ -> false
-        }
-    }
-}
-
 machine find_component_match_linear(
     receiver_psi: [u8; 32],
     call: ComponentCallProvision,
@@ -365,22 +335,27 @@ machine select_component_indices_core(
         _ ->
             match calls.length > out_indices.length {
                 true -> SelectIndicesResult { status: ROSTER_ERR_SCRATCH_SMALL, count: 0u64 },
-                _ -> loop_calls(receiver_psi, calls, components, components_are_sorted, out_indices, 0u64, 0u64)
+                _ -> {
+                    let check_res: SelectIndicesResult = validate_calls(receiver_psi, calls, components, components_are_sorted, 0u64);
+                    match check_res.status == ROSTER_OK {
+                        false -> check_res,
+                        true -> {
+                            write_calls(receiver_psi, calls, components, components_are_sorted, out_indices, 0u64);
+                            SelectIndicesResult { status: ROSTER_OK, count: calls.length }
+                        }
+                    }
+                }
             }
     }
 
-    machine loop_calls(
+    machine validate_calls(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
         comps_sorted: bool,
-        out: @mutable [u64],
-        call_index: u64,
-        written: u64
+        call_index: u64
     ) -> SelectIndicesResult
         requires call_index <= calls.length
-        requires calls.length <= out.length
-        requires written <= call_index
         terminates by calls.length - call_index
     {
         transition call_index < calls.length {
@@ -398,18 +373,67 @@ machine select_component_indices_core(
                                 match !validate_same_stack(comps[match_result.count], calls[call_index]) {
                                     true -> SelectIndicesResult { status: ROSTER_ERR_SAME_STACK, count: 0u64 },
                                     _ ->
-                                        match contains_index(out, written, match_result.count) {
+                                        match earlier_call_matched(receiver_psi, calls, comps, comps_sorted, call_index, match_result.count, 0u64) {
                                             true -> SelectIndicesResult { status: ROSTER_ERR_DUPLICATE_CALL, count: 0u64 },
-                                            _ -> {
-                                                out[written] = match_result.count;
-                                                loop_calls(receiver_psi, calls, comps, comps_sorted, out, call_index + 1u64, written + 1u64)
-                                            }
+                                            _ -> validate_calls(receiver_psi, calls, comps, comps_sorted, call_index + 1u64)
                                         }
                                 }
                         }
                 }
             },
-            _ -> SelectIndicesResult { status: ROSTER_OK, count: written }
+            _ -> SelectIndicesResult { status: ROSTER_OK, count: calls.length }
+        }
+    }
+
+    machine write_calls(
+        receiver_psi: [u8; 32],
+        calls: @[ComponentCallProvision],
+        comps: @[RuntimeComponentView],
+        comps_sorted: bool,
+        out: @mutable [u64],
+        call_index: u64
+    )
+        requires call_index <= calls.length
+        requires calls.length <= out.length
+        terminates by calls.length - call_index
+    {
+        transition call_index < calls.length {
+            true -> {
+                let match_result: SelectIndicesResult = match comps_sorted {
+                    true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
+                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                };
+                out[call_index] = match_result.count;
+                write_calls(receiver_psi, calls, comps, comps_sorted, out, call_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine earlier_call_matched(
+        receiver_psi: [u8; 32],
+        calls: @[ComponentCallProvision],
+        comps: @[RuntimeComponentView],
+        comps_sorted: bool,
+        limit: u64,
+        target_comp: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= calls.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> false,
+            true -> {
+                let prev: SelectIndicesResult = match comps_sorted {
+                    true -> find_component_match_sorted(receiver_psi, calls[idx], comps),
+                    _ -> find_component_match_linear(receiver_psi, calls[idx], comps)
+                };
+                match prev.status == ROSTER_OK && prev.count == target_comp {
+                    true -> true,
+                    _ -> earlier_call_matched(receiver_psi, calls, comps, comps_sorted, limit, target_comp, idx + 1u64)
+                }
+            }
         }
     }
 }
@@ -445,25 +469,34 @@ public machine select_component_indices_indexed(
         _ ->
             match calls.length > out_indices.length {
                 true -> SelectIndicesResult { status: ROSTER_ERR_SCRATCH_SMALL, count: 0u64 },
-                _ -> loop_calls(receiver_psi, calls, components, components_are_sorted, seen_marks, seen_generation, out_indices, 0u64, 0u64)
+                _ -> {
+                    let use_sorted: bool = components_are_sorted && components_sorted_by_lookup_key(components);
+                    let check_res: SelectIndicesResult = validate_calls(receiver_psi, calls, components, use_sorted, seen_marks, seen_generation, 0u64);
+                    match check_res.status == ROSTER_OK {
+                        false -> {
+                            clear_generation_marks(seen_marks, components.length, seen_generation, 0u64);
+                            check_res
+                        },
+                        true -> {
+                            write_calls(receiver_psi, calls, components, use_sorted, out_indices, 0u64);
+                            SelectIndicesResult { status: ROSTER_OK, count: calls.length }
+                        }
+                    }
+                }
             }
     }
 
-    machine loop_calls(
+    machine validate_calls(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
         comps_sorted: bool,
         marks: @mutable [u32],
         mark_generation: u32,
-        out: @mutable [u64],
-        call_index: u64,
-        written: u64
+        call_index: u64
     ) -> SelectIndicesResult
         requires call_index <= calls.length
-        requires calls.length <= out.length
         requires comps.length <= marks.length
-        requires written <= call_index
         terminates by calls.length - call_index
     {
         transition call_index < calls.length {
@@ -485,25 +518,62 @@ public machine select_component_indices_indexed(
                                             true -> SelectIndicesResult { status: ROSTER_ERR_DUPLICATE_CALL, count: 0u64 },
                                             _ -> {
                                                 marks[match_result.count] = mark_generation;
-                                                out[written] = match_result.count;
-                                                loop_calls(
-                                                    receiver_psi,
-                                                    calls,
-                                                    comps,
-                                                    comps_sorted,
-                                                    marks,
-                                                    mark_generation,
-                                                    out,
-                                                    call_index + 1u64,
-                                                    written + 1u64
-                                                )
+                                                validate_calls(receiver_psi, calls, comps, comps_sorted, marks, mark_generation, call_index + 1u64)
                                             }
                                         }
                                 }
                         }
                 }
             },
-            _ -> SelectIndicesResult { status: ROSTER_OK, count: written }
+            _ -> SelectIndicesResult { status: ROSTER_OK, count: calls.length }
+        }
+    }
+
+    machine clear_generation_marks(
+        marks: @mutable [u32],
+        comp_count: u64,
+        mark_generation: u32,
+        idx: u64
+    )
+        requires comp_count <= marks.length && idx <= comp_count
+        terminates by comp_count - idx
+    {
+        transition idx < comp_count {
+            true -> {
+                match marks[idx] == mark_generation {
+                    true -> {
+                        marks[idx] = 0u32;
+                    },
+                    _ -> {}
+                };
+                clear_generation_marks(marks, comp_count, mark_generation, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine write_calls(
+        receiver_psi: [u8; 32],
+        calls: @[ComponentCallProvision],
+        comps: @[RuntimeComponentView],
+        comps_sorted: bool,
+        out: @mutable [u64],
+        call_index: u64
+    )
+        requires call_index <= calls.length
+        requires calls.length <= out.length
+        terminates by calls.length - call_index
+    {
+        transition call_index < calls.length {
+            true -> {
+                let match_result: SelectIndicesResult = match comps_sorted {
+                    true -> find_component_match_sorted(receiver_psi, calls[call_index], comps),
+                    _ -> find_component_match_linear(receiver_psi, calls[call_index], comps)
+                };
+                out[call_index] = match_result.count;
+                write_calls(receiver_psi, calls, comps, comps_sorted, out, call_index + 1u64)
+            },
+            _ -> {}
         }
     }
 }
