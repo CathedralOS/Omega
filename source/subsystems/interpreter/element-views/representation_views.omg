@@ -1,6 +1,9 @@
 // 1:1 Omega port of
 // source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/representation.rs.
 
+use element_views.omg as ev;
+use {wire}/codec_bytes.omg as codec;
+
 public const REP_STORAGE_EMPTY: u8 = 0u8;
 public const REP_STORAGE_ARRAY: u8 = 1u8;
 public const REP_STORAGE_PROVIDER: u8 = 2u8;
@@ -273,49 +276,171 @@ public machine rep_scalar_position(
     closed_bits: u64,
     closed_is_address: bool
 ) -> ScalarPositionResult {
-    let lcount: u64 = rep.leaf_count;
-    transition (lcount > MAX_REP_LEAVES || window_end < window_start) {
+    let pos: ScalarPositionResult = leaf_position(rep, window_start, window_end, index, path_tag, expected_scalar_tag);
+    match !pos.ok || pos.leaf_idx >= MAX_REP_LEAVES {
         true -> fail_scalar_pos(),
         false -> {
-            let view_len: u64 = window_end - window_start;
-            transition (index >= view_len || window_start > U64_MAX_REP - index) {
+            let leaf: RepLeaf = rep.leaves[pos.leaf_idx];
+            match leaf.closed_kind == closed_kind && leaf.closed_bits == closed_bits && leaf.closed_is_address == closed_is_address {
+                true -> pos,
+                false -> fail_scalar_pos()
+            }
+        }
+    }
+}
+
+// Resolve the width from the selected layout leaf for both reads and writes.
+machine leaf_position(
+    rep: RepresentationViewMeta,
+    window_start: u64,
+    window_end: u64,
+    index: u64,
+    path_tag: u64,
+    scalar_tag: u64
+) -> ScalarPositionResult {
+    let count: u64 = rep.leaf_count;
+    match count > MAX_REP_LEAVES || window_end < window_start || window_end > rep.length || index >= window_end - window_start || window_start > U64_MAX_REP - index {
+        true -> fail_scalar_pos(),
+        false -> {
+            let slot: u64 = find_rep_leaf_loop(rep.leaves, count, 0u64, path_tag, scalar_tag);
+            match slot >= count {
                 true -> fail_scalar_pos(),
                 false -> {
-                    let elem: u64 = window_start + index;
-                    transition (elem >= rep.length) {
+                    let leaf: RepLeaf = rep.leaves[slot];
+                    let width: u64 = rep_scalar_width(leaf.closed_kind, leaf.closed_bits, leaf.closed_is_address);
+                    let offset: u64 = leaf.offset;
+                    match width == 0u64 || offset > rep.stride || width > rep.stride - offset {
                         true -> fail_scalar_pos(),
                         false -> {
-                            let lidx: u64 = find_rep_leaf_loop(rep.leaves, lcount, 0u64, path_tag, expected_scalar_tag);
-                            transition (lidx >= lcount) {
+                            let base: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_start + index, rep.start);
+                            match !base.ok || base.value > U64_MAX_REP - offset {
                                 true -> fail_scalar_pos(),
-                                false -> {
-                                    let leaf: RepLeaf = rep.leaves[lidx];
-                                    let width: u64 = rep_scalar_width(closed_kind, closed_bits, closed_is_address);
-                                    let stride: u64 = rep.stride;
-                                    let off: u64 = leaf.offset;
-                                    let r_start: u64 = rep.start;
-                                    transition (width == 0u64 || stride == 0u64 || off > U64_MAX_REP - width || off + width > stride) {
-                                        true -> fail_scalar_pos(),
-                                        false -> {
-                                            let base: CheckedMulRep = checked_mul_rep_loop(stride, elem, r_start);
-                                            transition (!base.ok || base.value > U64_MAX_REP - off) {
-                                                true -> fail_scalar_pos(),
-                                                false -> ScalarPositionResult {
-                                                        ok: true,
-                                                        byte_position: base.value + off,
-                                                        width: width,
-                                                        leaf_idx: lidx
-                                                    }
-                                            }
-                                        }
+                                false -> ScalarPositionResult {
+                                        ok: true,
+                                        byte_position: base.value + offset,
+                                        width: width,
+                                        leaf_idx: slot
                                     }
-                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+// The provider owner supplies the current allocation identity and a borrow
+// of its bytes. A retired allocation cannot serve a retained view.
+public data ProviderAllocation [copy] {
+    allocation_id: u64;
+    live: bool;
+}
+
+machine provider_scalar_position(
+    view: |ev|::ElementViewMeta,
+    rep: RepresentationViewMeta,
+    allocation: ProviderAllocation,
+    index: u64,
+    path_tag: u64,
+    scalar_tag: u64,
+    writing: bool
+) -> ScalarPositionResult {
+    let allowed: bool = match writing {
+        true -> view.access == |ev|::ACCESS_MUTABLE_BORROW,
+        false -> view.access == |ev|::ACCESS_OWNED || |ev|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, view.access)
+    };
+    match !allowed || view.backing_kind != |ev|::BACKING_REPRESENTATION || rep.storage_kind != REP_STORAGE_PROVIDER || !allocation.live || allocation.allocation_id != rep.allocation_id {
+        true -> fail_scalar_pos(),
+        false -> {
+            let pos: ScalarPositionResult = leaf_position(rep, view.window_start, view.window_end, index, path_tag, scalar_tag);
+            let start: u64 = pos.byte_position;
+            match !pos.ok || start > rep.storage_byte_len || pos.width > rep.storage_byte_len - start || rep.storage_offset > U64_MAX_REP - start {
+                true -> fail_scalar_pos(),
+                false -> ScalarPositionResult {
+                        ok: true,
+                        byte_position: rep.storage_offset + start,
+                        width: pos.width,
+                        leaf_idx: pos.leaf_idx
+                    }
+            }
+        }
+    }
+}
+
+// Provider branch of read_representation_element. Signed integers and IEEE
+// floats keep their exact bit patterns in the unsigned carrier.
+public machine read_provider_element(
+    view: |ev|::ElementViewMeta,
+    rep: RepresentationViewMeta,
+    allocation: ProviderAllocation,
+    bytes: @[u8],
+    index: u64,
+    path_tag: u64,
+    scalar_tag: u64
+) -> |codec|::OptU64 {
+    let pos: ScalarPositionResult = provider_scalar_position(view, rep, allocation, index, path_tag, scalar_tag, false);
+    let offset: u64 = pos.byte_position;
+    let invalid: |codec|::OptU64 = |codec|::OptU64 { some: false, value: 0u64 };
+    match !pos.ok {
+        true -> invalid,
+        false ->
+            match pos.width {
+                1u64 ->
+                    match offset < bytes.length {
+                        true -> |codec|::OptU64 { some: true, value: bytes[offset] as u64 },
+                        false -> invalid
+                    },
+                2u64 -> {
+                    let word: |codec|::OptU16 = |codec|::u16_at(bytes, offset);
+                    |codec|::OptU64 { some: word.some, value: word.value as u64 }
+                },
+                4u64 -> {
+                    let word: |codec|::OptU32 = |codec|::u32_at(bytes, offset);
+                    |codec|::OptU64 { some: word.some, value: word.value as u64 }
+                },
+                8u64 -> |codec|::u64_at(bytes, offset),
+                _ -> invalid
+            }
+    }
+}
+
+// Provider branch of write_representation_element. Each codec checks the
+// entire destination range before writing the first byte.
+public machine write_provider_element(
+    view: |ev|::ElementViewMeta,
+    rep: RepresentationViewMeta,
+    allocation: ProviderAllocation,
+    bytes: @mutable [u8],
+    index: u64,
+    path_tag: u64,
+    scalar_tag: u64,
+    bits: u64
+) -> bool {
+    let pos: ScalarPositionResult = provider_scalar_position(view, rep, allocation, index, path_tag, scalar_tag, true);
+    let offset: u64 = pos.byte_position;
+    match !pos.ok {
+        true -> false,
+        false ->
+            match pos.width {
+                1u64 ->
+                    match bits <= 255u64 {
+                        true -> |codec|::write_byte(bytes, offset, bits as u8).ok,
+                        false -> false
+                    },
+                2u64 ->
+                    match bits <= 65535u64 {
+                        true -> |codec|::write_u16(bytes, offset, bits as u16).ok,
+                        false -> false
+                    },
+                4u64 ->
+                    match bits <= 4294967295u64 {
+                        true -> |codec|::write_u32(bytes, offset, bits as u32).ok,
+                        false -> false
+                    },
+                8u64 -> |codec|::write_u64(bytes, offset, bits).ok,
+                _ -> false
+            }
     }
 }
 
