@@ -557,12 +557,13 @@ machine flush_full_block(
         mutable chunk_cv: [u32; 8];
         compress_into(current_cv, words, hasher.chunk_counter, 64u32, start_flag | CHUNK_END, @mutable chunk_cv);
         let next_total: u64 = hasher.chunk_counter + 1u64;
+        // Push while the stack bound is still visible, before the mutable chunk reset.
+        push_chunk_cv(hasher, @mutable chunk_cv, next_total);
         hasher.chunk_counter = next_total;
         set_hasher_iv(hasher);
         hasher.blocks_compressed = 0u64;
         hasher.block_len = 0u64;
         zero_hasher_block(hasher);
-        push_chunk_cv(hasher, @mutable chunk_cv, next_total);
     }
 }
 
