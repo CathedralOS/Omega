@@ -179,3 +179,92 @@ public machine test_prepared_helper_cohort_validation()
     require_true(|hl|::require_answer(@answers[0u64..3u64], site3, |co|::INTERRUPT_OP_FINISH_COMPLETION) == |hl|::HELPER_ERR_WRONG_ACK_APP);
     require_true(|hl|::require_answer(@answers[0u64..3u64], missing, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
 }
+
+public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
+    satisfies ProviderCohortsTests::run
+    crashes? Trap
+{
+    // Destination application kind validation rejects unknown tags.
+    require_true(|pl|::dest_app_kind_valid(|pl|::dest_app_direct(1u64)));
+    require_true(|pl|::dest_app_kind_valid(|pl|::dest_app_field(1u64, 2u64)));
+    let bad_dest: |pl|::PrivateCallbackDestinationApplication = |pl|::PrivateCallbackDestinationApplication {
+        kind: 9u8,
+        application_hash: 0u64,
+        field_placements_hash: 0u64
+    };
+    require_true(!|pl|::dest_app_kind_valid(bad_dest));
+
+    let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    let sorted_scopes: [|co|::AdmittedInstalledInterruptScopeView; 2] = [
+        sample_scope(psi, 1u64, 10u64, 3u32),
+        sample_scope(psi, 2u64, 20u64, 5u32)
+    ];
+    let unsorted_scopes: [|co|::AdmittedInstalledInterruptScopeView; 2] = [
+        sample_scope(psi, 2u64, 20u64, 5u32),
+        sample_scope(psi, 1u64, 10u64, 3u32)
+    ];
+    let sorted_entries: [|co|::AdmittedInstalledInterruptEntryView; 2] = [
+        sample_entry(psi, 1u64, 10u64, 0u64, 3u32),
+        sample_entry(psi, 2u64, 20u64, 1u64, 5u32)
+    ];
+    let unsorted_entries: [|co|::AdmittedInstalledInterruptEntryView; 2] = [
+        sample_entry(psi, 2u64, 20u64, 1u64, 5u32),
+        sample_entry(psi, 1u64, 10u64, 0u64, 3u32)
+    ];
+    let h1: |co|::AdmittedInstalledInterruptHelper = |co|::AdmittedInstalledInterruptHelper {
+        installation_machine: 1u64,
+        installation_operation: 10u64,
+        machine_id: 10u64,
+        callback_application: 3u32,
+        operation_id: 1u64,
+        kind: |co|::INTERRUPT_OP_CONTEXT
+    };
+    let h2: |co|::AdmittedInstalledInterruptHelper = |co|::AdmittedInstalledInterruptHelper {
+        installation_machine: 2u64,
+        installation_operation: 20u64,
+        machine_id: 10u64,
+        callback_application: 5u32,
+        operation_id: 2u64,
+        kind: |co|::INTERRUPT_OP_CONTEXT
+    };
+    let single: [|co|::AdmittedInstalledInterruptHelper; 1] = [h1];
+    let mixed_sites: [|co|::AdmittedInstalledInterruptHelper; 2] = [h1, h2];
+    let unsorted_helpers: [|co|::AdmittedInstalledInterruptHelper; 2] = [h2, h1];
+
+    // Unknown helper kind is refused in validate_helper_group and require_answer.
+    require_true(|hl|::validate_helper_group(@single[..], 9u8, @sorted_scopes[..], @sorted_entries[..]) == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
+
+    // Mixed OperationSite group is refused.
+    require_true(|hl|::validate_helper_group(@mixed_sites[..], |co|::INTERRUPT_OP_CONTEXT, @sorted_scopes[..], @sorted_entries[..]) == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+
+    // Unsorted scopes or entries fail closed.
+    require_true(|hl|::validate_helper_group(@single[..], |co|::INTERRUPT_OP_CONTEXT, @unsorted_scopes[..], @sorted_entries[..]) == |hl|::HELPER_ERR_BAD_SCOPE_COUNT);
+    require_true(|hl|::validate_helper_group(@single[..], |co|::INTERRUPT_OP_CONTEXT, @sorted_scopes[..], @unsorted_entries[..]) == |hl|::HELPER_ERR_BAD_ENTRY_COUNT);
+
+    // Unsorted helpers or insufficient out buffer fails atomically (returns 0 without mutating out).
+    let sentinel_site: |co|::OperationSite = |co|::OperationSite { machine_id: 777u64, operation_id: 888u64 };
+    let sentinel: |hl|::HelperAnswer = |hl|::HelperAnswer { site: sentinel_site, kind: 0u8, status: 99u8 };
+    mutable small_out: [|hl|::HelperAnswer; 1] = [sentinel];
+    require_true(|hl|::checked_helpers(@unsorted_helpers[..], @sorted_scopes[..], @sorted_entries[..], @mutable small_out[..]) == 0u64);
+    require_true(small_out[0u64].status == 99u8);
+    require_true(|hl|::checked_helpers(@mixed_sites[..], @sorted_scopes[..], @sorted_entries[..], @mutable small_out[..]) == 0u64);
+    require_true(small_out[0u64].status == 99u8);
+
+    // require_answer rejects unknown kinds and unsorted answers.
+    let s1: |co|::OperationSite = |co|::OperationSite { machine_id: 10u64, operation_id: 1u64 };
+    let s2: |co|::OperationSite = |co|::OperationSite { machine_id: 10u64, operation_id: 2u64 };
+    let unsorted_answers: [|hl|::HelperAnswer; 2] = [
+        |hl|::HelperAnswer {
+            site: s2,
+            kind: |co|::INTERRUPT_OP_CONTEXT,
+            status: |hl|::HELPER_OK
+        },
+        |hl|::HelperAnswer {
+            site: s1,
+            kind: |co|::INTERRUPT_OP_CONTEXT,
+            status: |hl|::HELPER_OK
+        }
+    ];
+    require_true(|hl|::require_answer(@unsorted_answers[..], s1, 9u8) == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
+    require_true(|hl|::require_answer(@unsorted_answers[..], s1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
+}

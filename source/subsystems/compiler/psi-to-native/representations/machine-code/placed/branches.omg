@@ -163,19 +163,50 @@ public machine sort_branch_spans_by_instruction(
     }
 }
 
+machine branch_spans_strictly_sorted(
+    rows: @[CheckedBranchSpan]
+) -> bool {
+    match rows.length <= 1u64 {
+        true -> true,
+        _ -> scan(rows, 1u64)
+    }
+
+    machine scan(
+        xs: @[CheckedBranchSpan],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= xs.length
+        terminates by xs.length - idx
+    {
+        transition idx < xs.length {
+            false -> true,
+            true ->
+                match xs[idx - 1u64].instruction < xs[idx].instruction {
+                    true -> scan(xs, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+}
+
 // Mirrors `CheckedFunctionBranches::contains` with O(1) dense 0-based instruction probe + binary search.
 public machine checked_branches_contains(
     rows: @[CheckedBranchSpan],
     instruction: u64
 ) -> bool {
-    transition instruction < rows.length {
+    transition branch_spans_strictly_sorted(rows) {
+        false -> false,
         true -> {
-            transition rows[instruction].instruction == instruction {
-                true -> true,
+            transition instruction < rows.length {
+                true -> {
+                    transition rows[instruction].instruction == instruction {
+                        true -> true,
+                        _ -> bsearch(rows, instruction, 0u64, rows.length, rows.length)
+                    }
+                },
                 _ -> bsearch(rows, instruction, 0u64, rows.length, rows.length)
             }
-        },
-        _ -> bsearch(rows, instruction, 0u64, rows.length, rows.length)
+        }
     }
 
     machine bsearch(
@@ -218,7 +249,7 @@ public machine checked_branches_verify_bytes(
     padding_start: u64,
     actual: @[u8]
 ) -> u8 {
-    transition padding_start <= expected_pool.length {
+    transition padding_start <= expected_pool.length && branch_spans_strictly_sorted(rows) {
         false -> VERIFY_BYTES_ERR_INVALID_SPAN,
         true -> {
             transition actual.length < body_length {
@@ -233,7 +264,7 @@ public machine checked_branches_verify_bytes(
                                 false -> VERIFY_BYTES_ERR_PADDING,
                                 true -> {
                                     let body_slice: @[u8] = actual[0u64..body_length];
-                                    check_rows(rows, expected_pool, body_slice, 0u64)
+                                    check_rows(rows, expected_pool, padding_start, body_slice, 0u64)
                                 }
                             }
                         }
@@ -272,22 +303,24 @@ public machine checked_branches_verify_bytes(
     machine check_rows(
         spans: @[CheckedBranchSpan],
         pool: @[u8],
+        branch_pool_limit: u64,
         body_buf: @[u8],
         row_index: u64
     ) -> u8
+        requires branch_pool_limit <= pool.length
         requires row_index <= spans.length
         terminates by spans.length - row_index
     {
         transition row_index < spans.length {
             true -> {
                 let row: CheckedBranchSpan = spans[row_index];
-                transition row.checked_start <= row.checked_end && row.checked_end <= pool.length {
+                transition row.checked_start <= row.checked_end && row.checked_end <= branch_pool_limit && row.checked_end <= pool.length {
                     true -> {
                         let span_len: u64 = row.checked_end - row.checked_start;
                         transition row.offset <= body_buf.length && span_len <= body_buf.length - row.offset {
                             true -> {
                                 transition bytes_match(pool, row.checked_start, body_buf, row.offset, span_len, 0u64) {
-                                    true -> check_rows(spans, pool, body_buf, row_index + 1u64),
+                                    true -> check_rows(spans, pool, branch_pool_limit, body_buf, row_index + 1u64),
                                     _ -> VERIFY_BYTES_ERR_MISMATCH
                                 }
                             },

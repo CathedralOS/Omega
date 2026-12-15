@@ -49,6 +49,12 @@ public machine dest_app_field(
     }
 }
 
+public machine dest_app_kind_valid(
+    app: PrivateCallbackDestinationApplication
+) -> bool {
+    app.kind == DEST_APP_DIRECT || app.kind == DEST_APP_FIELD
+}
+
 public machine dest_app_has_field_placements(
     app: PrivateCallbackDestinationApplication
 ) -> bool {
