@@ -12,17 +12,6 @@ public const REFUSE_RUNTIME_FOR_CONST: u64 = 3u64;
 public const REFUSE_NOT_IN_ROSTER: u64 = 4u64;
 public const REFUSE_INVALID_RUNTIME_EXPR: u64 = 5u64;
 
-public data IdentityEntryRow [copy] {
-    identity_digest: u64;
-    record_id: u64;
-}
-
-public data IdentityLookupOutcome [copy] {
-    found: bool;
-    insert_slot: u64;
-    record_id: u64;
-}
-
 public data TypeReferenceNodeRow [copy] {
     kind: u64;
     base_type_index: u64;
@@ -48,100 +37,6 @@ public data CallArgumentSpec [copy] {
 public data ClassifyCallOutcome [copy] {
     kind: u64;
     row_index: u64;
-}
-
-machine identity_partition_point_loop(
-    entries: @[IdentityEntryRow],
-    entry_count: u64,
-    low_index: u64,
-    remaining_span: u64,
-    identity_digest: u64
-) -> u64
-    requires entry_count <= entries.length
-    requires low_index <= entry_count
-    requires remaining_span <= entry_count - low_index
-    ensures result <= entry_count
-    terminates by remaining_span
-{
-    match remaining_span == 0u64 {
-        true -> low_index,
-        false -> {
-            let remaining_minus_one: u64 = remaining_span - 1u64;
-            let half_span: u64 = remaining_span / 2u64;
-            match half_span <= remaining_minus_one && half_span < entry_count - low_index {
-                false -> low_index,
-                true -> {
-                    let mid_index: u64 = low_index + half_span;
-                    match entries[mid_index].identity_digest < identity_digest {
-                        true -> {
-                            let next_low: u64 = mid_index + 1u64;
-                            let right_span: u64 = remaining_minus_one - half_span;
-                            match next_low <= entry_count && right_span <= entry_count - next_low {
-                                true -> identity_partition_point_loop(entries, entry_count, next_low, right_span, identity_digest),
-                                false -> low_index
-                            }
-                        },
-                        false -> identity_partition_point_loop(entries, entry_count, low_index, half_span, identity_digest)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine lookup_lowered_identity(
-    entries: @[IdentityEntryRow],
-    entry_count: u64,
-    identity_digest: u64
-) -> IdentityLookupOutcome
-    requires entry_count <= entries.length
-    ensures result.insert_slot <= entry_count
-{
-    let slot: u64 = identity_partition_point_loop(entries, entry_count, 0u64, entry_count, identity_digest);
-    match slot < entry_count {
-        false -> IdentityLookupOutcome { found: false, insert_slot: slot, record_id: 0u64 },
-        true -> {
-            let row: IdentityEntryRow = entries[slot];
-            match row.identity_digest == identity_digest {
-                true -> IdentityLookupOutcome { found: true, insert_slot: slot, record_id: row.record_id },
-                false -> IdentityLookupOutcome { found: false, insert_slot: slot, record_id: 0u64 }
-            }
-        }
-    }
-}
-
-machine shift_identity_rows_right_loop(
-    entries: @mutable [IdentityEntryRow],
-    insert_slot: u64,
-    cursor_index: u64
-)
-    requires cursor_index < entries.length
-    requires insert_slot <= cursor_index
-    terminates by cursor_index - insert_slot
-{
-    match cursor_index > insert_slot {
-        false -> {},
-        true -> {
-            entries[cursor_index] = entries[cursor_index - 1u64];
-            shift_identity_rows_right_loop(entries, insert_slot, cursor_index - 1u64)
-        }
-    }
-}
-
-public machine insert_lowered_identity(
-    entries: @mutable [IdentityEntryRow],
-    entry_count: u64,
-    insert_slot: u64,
-    identity_digest: u64,
-    record_id: u64
-) -> u64
-    requires entry_count < entries.length
-    requires insert_slot <= entry_count
-    ensures result == entry_count + 1u64
-{
-    shift_identity_rows_right_loop(entries, insert_slot, entry_count);
-    entries[insert_slot] = IdentityEntryRow { identity_digest: identity_digest, record_id: record_id };
-    entry_count + 1u64
 }
 
 // A chain cannot visit more distinct types than the table holds.

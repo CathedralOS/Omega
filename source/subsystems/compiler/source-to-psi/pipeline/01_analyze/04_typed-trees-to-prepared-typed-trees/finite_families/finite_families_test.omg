@@ -23,26 +23,6 @@ machine assert_true(
     };
 }
 
-public machine test_identity_deduplication()
-    satisfies Stage04FiniteFamiliesTests::run
-    crashes? Trap
-{
-    mutable identities: [|families|::IdentityEntryRow; 16];
-    let miss_first: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], 0u64, 500u64);
-    assert_true(!miss_first.found && miss_first.insert_slot == 0u64);
-    let id_count_one: u64 = |families|::insert_lowered_identity(@mutable identities[..], 0u64, miss_first.insert_slot, 500u64, 10u64);
-
-    let miss_second: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], id_count_one, 200u64);
-    assert_true(!miss_second.found && miss_second.insert_slot == 0u64);
-    let id_count_two: u64 = |families|::insert_lowered_identity(@mutable identities[..], id_count_one, miss_second.insert_slot, 200u64, 20u64);
-    assert_true(id_count_two == 2u64);
-
-    let hit_first: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], id_count_two, 500u64);
-    assert_true(hit_first.found && hit_first.record_id == 10u64);
-    let hit_second: |families|::IdentityLookupOutcome = |families|::lookup_lowered_identity(@identities[..], id_count_two, 200u64);
-    assert_true(hit_second.found && hit_second.record_id == 20u64);
-}
-
 machine fill_constrained_chain(
     nodes: @mutable [|families|::TypeReferenceNodeRow; 41],
     position: u64
