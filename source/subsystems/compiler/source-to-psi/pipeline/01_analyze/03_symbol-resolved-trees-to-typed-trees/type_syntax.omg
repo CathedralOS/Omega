@@ -33,7 +33,6 @@ use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_constructor_applications}/call_selection.omg as call_select;
 use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
 use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
-use {stage03_declarations_and_progress}/cohort_dispatch_and_const_lookup.omg as decl_cohort;
 use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
 use {stage03_local_types}/local_types.omg as local_ty;
 use {stage03_lowered_expression_index}/lowered_expression_index.omg as expr_idx;
@@ -4074,64 +4073,83 @@ machine type_declaration_expression(
     drain_expr_worklist(source, tables, resolved, parameters, stack, @mutable local_ctx, @mutable expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
 }
 
-// Typechecks a `const` declaration's declared type and initializer expression.
+// A written destination checks the initializer through the ordinary worklist.
+// Otherwise only the initializer can supply the constant's type.
 public machine type_const_declaration(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     declaration: |decl|::ConstSyntax,
-    const_sym: u32,
+    constant_symbol: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition !|tside|::is_ok(typed) || const_sym == |rside|::SYMBOL_NONE {
+    transition !|tside|::is_ok(typed) || constant_symbol == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
-            let declared_ty: u32 = |type_declarations|::type_const_signature(tables, resolved, declaration, const_sym, typed);
-            match |tside|::is_ok(typed) && declaration.initializer.arena_index != 0u32 {
+            let declared_type: u32 = |type_declarations|::type_const_signature(tables, resolved, declaration, constant_symbol, typed);
+            let initializer: |rel|::PageHandle = declaration.initializer;
+            transition |tside|::is_ok(typed) && initializer.arena_index != 0 {
+                false -> {},
                 true -> {
-                    let empty: [|machines|::StateParameterNode; 0] = [];
+                    let parameters: [|machines|::StateParameterNode; 0] = [];
                     mutable stack: ExprWorkStack;
-                    push_expr_work(@mutable stack, WORK_CHECK_RETURN, declaration.initializer, declared_ty, 0u32, typed);
-                    type_declaration_expression(source, tables, resolved, @empty[..], declaration.initializer, @mutable stack, typed);
-                    match |tside|::is_ok(typed) {
-                        true -> {
-                            let init_ty: u32 = get_expr_type(typed, declaration.initializer);
-                            let compatible_const: bool = |tside|::types_compatible(@typed.pool, declared_ty, init_ty);
-                            let normalized_init: u64 = match compatible_const {
-                                true -> declared_ty as u64,
-                                false -> init_ty as u64
-                            };
-                            let join_entries: [|decl_cohort|::TypeJoinEntry; 2] = [
-                                |decl_cohort|::TypeJoinEntry {
-                                    present: declared_ty != |tside|::TYPE_NONE,
-                                    type_handle: declared_ty,
-                                    normalized_identity: declared_ty as u64
-                                },
-                                |decl_cohort|::TypeJoinEntry {
-                                    present: init_ty != |tside|::TYPE_NONE,
-                                    type_handle: init_ty,
-                                    normalized_identity: normalized_init
-                                }
-                            ];
-                            let join_outcome: |decl_cohort|::TypeJoinOutcome = |call_item|::join_const_types_canonical(@join_entries[..], true);
-                            match join_outcome.agreed {
-                                true -> {},
-                                false ->
-                                    |tside|::record_refusal(
-                                        typed,
-                                        |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                        expr_span_start(tables, declaration.initializer),
-                                        expr_span_end(tables, declaration.initializer),
-                                        declared_ty,
-                                        init_ty
-                                    )
-                            };
-                        },
+                    let infer: bool = declaration.type_reference.arena_index == 0 && declared_type == |tside|::TYPE_NONE;
+                    match !infer {
+                        true -> push_expr_work(@mutable stack, WORK_CHECK_RETURN, initializer, declared_type, 0, typed),
                         false -> {}
                     };
-                },
-                false -> {}
-            };
+                    type_declaration_expression(source, tables, resolved, @parameters[..], initializer, @mutable stack, typed);
+                    match infer && |tside|::is_ok(typed) {
+                        true -> publish_inferred_type(tables, resolved, initializer, constant_symbol, typed),
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+
+    machine publish_inferred_type(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        initializer: |rel|::PageHandle,
+        constant_symbol: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let inferred: u32 = get_expr_type(typed, initializer);
+        transition {
+            !determined(@typed.pool, inferred, typed.pool.count) ->
+                |tside|::record_refusal(
+                    typed,
+                    |tside|::TYPE_REFUSAL_MISSING_ANNOTATION,
+                    expr_span_start(tables, initializer),
+                    expr_span_end(tables, initializer),
+                    |tside|::TYPE_NONE,
+                    inferred
+                ),
+            |tside|::type_kind(@typed.pool, inferred) == |tside|::TY_KIND_ARRAY -> {
+                // Land anonymous elements before publishing the inferred array.
+                let array_type: u32 = destination_type(tables, resolved, initializer, inferred, typed);
+                match |tside|::is_ok(typed) {
+                    true -> |type_declarations|::set_sym_type(typed, constant_symbol, array_type),
+                    false -> {}
+                }
+            },
+            _ -> |type_declarations|::set_sym_type(typed, constant_symbol, inferred)
+        }
+    }
+
+    machine determined(
+        pool: @|tside|::TypePool,
+        candidate: u32,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        let kind: u8 = |tside|::type_kind(pool, candidate);
+        transition {
+            remaining == 0 || kind == 0 || kind == |tside|::TY_KIND_UNTYPED_INT || kind == |tside|::TY_KIND_UNTYPED_FLOAT -> false,
+            kind == |tside|::TY_KIND_ARRAY -> determined(pool, |tside|::type_data_a(pool, candidate), remaining - 1),
+            _ -> true
         }
     }
 }
