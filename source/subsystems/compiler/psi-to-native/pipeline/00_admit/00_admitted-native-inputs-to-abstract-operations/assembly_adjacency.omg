@@ -82,30 +82,63 @@ public machine validate_and_collapse_adjacency(
     incoming_a: @mutable [ValueBinding],
     incoming_b: @mutable [ValueBinding]
 ) -> AdjacencyResult {
-    transition !has_any_adjacent(blocks, 0u64) {
+    let bad_tag_idx: u64 = first_invalid_tag_block(blocks, 0u64);
+    transition bad_tag_idx < blocks.length {
         true -> AdjacencyResult {
-                status: ADJ_OK_PASSTHROUGH,
+                status: ADJ_ERR_INVALID_CHAIN,
                 resolved_return_value: 0u64,
-                failing_block: 0u64
+                failing_block: blocks[bad_tag_idx].block_id
             },
         _ -> {
-            transition blocks.length == 0u64 {
+            transition !has_any_adjacent(blocks, 0u64) {
                 true -> AdjacencyResult {
-                        status: ADJ_ERR_ENTRY_OR_CLAIMS,
+                        status: ADJ_OK_PASSTHROUGH,
                         resolved_return_value: 0u64,
-                        failing_block: entry_block_id
+                        failing_block: 0u64
                     },
                 _ -> {
-                    transition blocks[0u64].block_id != entry_block_id || block_entry_claim_count != 0u32 {
+                    transition blocks.length == 0u64 {
                         true -> AdjacencyResult {
                                 status: ADJ_ERR_ENTRY_OR_CLAIMS,
                                 resolved_return_value: 0u64,
                                 failing_block: entry_block_id
                             },
-                        _ -> walk(blocks, bindings_pool, incoming_a, incoming_b, 0u64, 0u64)
+                        _ -> {
+                            transition blocks[0u64].block_id != entry_block_id || block_entry_claim_count != 0u32 {
+                                true -> AdjacencyResult {
+                                        status: ADJ_ERR_ENTRY_OR_CLAIMS,
+                                        resolved_return_value: 0u64,
+                                        failing_block: entry_block_id
+                                    },
+                                _ -> walk(blocks, bindings_pool, incoming_a, incoming_b, 0u64, 0u64)
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    machine first_invalid_tag_block(
+        blocks: @[AdjacencyBlockRow],
+        i: u64
+    ) -> u64
+        requires i <=
+        blocks.length
+        ensures result <=
+        blocks.length
+        terminates by
+        blocks.length - i
+    {
+        transition i < blocks.length {
+            true -> {
+                let b: AdjacencyBlockRow = blocks[i];
+                transition b.exit_kind <= EXIT_SCALAR_RETURN && b.term_kind <= TERM_RETURN {
+                    true -> first_invalid_tag_block(blocks, i + 1u64),
+                    _ -> i
+                }
+            },
+            _ -> blocks.length
         }
     }
 
@@ -147,8 +180,7 @@ public machine validate_and_collapse_adjacency(
                 };
                 resolve_bindings(cur_in, src, dst, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -165,8 +197,7 @@ public machine validate_and_collapse_adjacency(
                 dst[i] = src[i];
                 copy_bindings(src, dst, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

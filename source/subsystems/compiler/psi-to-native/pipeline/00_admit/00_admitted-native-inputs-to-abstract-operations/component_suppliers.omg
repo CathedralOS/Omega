@@ -8,6 +8,7 @@ public const CS_ERR_NON_SEMANTIC_FORMAL: u8 = 1u8;
 public const CS_ERR_ROSTER_MISMATCH: u8 = 2u8;
 public const CS_ERR_DUPLICATE_ASSUMPTION: u8 = 3u8;
 public const CS_ERR_CAPACITY: u8 = 4u8;
+public const CS_ERR_INVALID_ASSUMPTION_KIND: u8 = 5u8;
 
 public const ASSUMPTION_BOOTSTRAP: u8 = 0u8;
 public const ASSUMPTION_DELIVERY: u8 = 1u8;
@@ -300,25 +301,29 @@ machine validate_assumptions_loop(
                             }
                     }
                 },
-                false -> {
-                    let pos: u64 = lower_bound_assumption_loop(@delivery[..], d_count, key, 0u64, d_count, d_count);
-                    let is_dup: bool = match pos < d_count && pos < delivery.length {
-                        true -> delivery[pos].entry_machine == key.entry_machine && delivery[pos].installation_op == key.installation_op,
-                        false -> false
-                    };
-                    match is_dup {
-                        true -> CS_ERR_DUPLICATE_ASSUMPTION,
-                        false ->
-                            match d_count < delivery.length && pos <= d_count {
-                                false -> CS_ERR_CAPACITY,
-                                true -> {
-                                    _ = shift_right_assumption_loop(delivery, pos, d_count);
-                                    delivery[pos] = key;
-                                    validate_assumptions_loop(assumptions, bootstrap, b_count, delivery, d_count + 1u64, idx + 1u64)
-                                }
+                false ->
+                    match row.kind == ASSUMPTION_DELIVERY {
+                        false -> CS_ERR_INVALID_ASSUMPTION_KIND,
+                        true -> {
+                            let pos: u64 = lower_bound_assumption_loop(@delivery[..], d_count, key, 0u64, d_count, d_count);
+                            let is_dup: bool = match pos < d_count && pos < delivery.length {
+                                true -> delivery[pos].entry_machine == key.entry_machine && delivery[pos].installation_op == key.installation_op,
+                                false -> false
+                            };
+                            match is_dup {
+                                true -> CS_ERR_DUPLICATE_ASSUMPTION,
+                                false ->
+                                    match d_count < delivery.length && pos <= d_count {
+                                        false -> CS_ERR_CAPACITY,
+                                        true -> {
+                                            _ = shift_right_assumption_loop(delivery, pos, d_count);
+                                            delivery[pos] = key;
+                                            validate_assumptions_loop(assumptions, bootstrap, b_count, delivery, d_count + 1u64, idx + 1u64)
+                                        }
+                                    }
                             }
+                        }
                     }
-                }
             }
         }
     }
