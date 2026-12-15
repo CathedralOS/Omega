@@ -54,6 +54,8 @@ public const ERR_NONCANONICAL_PARAM_POS: u64 = 14;
 public const ERR_STRUCTURAL_CARRIER_NOT_UNIQUE: u64 = 15;
 public const ERR_EMPTY_CARRIER_IDENTITY: u64 = 16;
 public const ERR_POSIX_CONTRACT_REFUSED: u64 = 17;
+public const ERR_CAPACITY: u64 = 18;
+public const ERR_UNKNOWN_SCALAR_KIND: u64 = 19;
 
 public data ScalarParamDesc [copy] {
     kind: u64;
@@ -131,18 +133,6 @@ public data PosixLeaf [copy] {
 public data PosixCheckResult [copy] {
     status: u64;
     checked_contract_digest: u64;
-}
-
-machine clamp_u64(
-    v: u64,
-    lim: u64
-) -> u64
-    ensures result <= lim
-{
-    transition v > lim {
-        true -> lim,
-        _ -> v
-    }
 }
 
 // =========================================================================
@@ -343,7 +333,16 @@ machine encode_scalars_loop(
                                 syscall_number: 0,
                                 contract_commitment: 0
                             },
-                        _ -> encode_scalars_loop(scalars, n, idx + 1, acc ^ s.kind ^ s.signed ^ s.bits)
+                        _ ->
+                            match s.kind == 0 || s.kind > SCALAR_CALLABLE {
+                                true -> SyscallMechanismResult {
+                                        status: ERR_UNKNOWN_SCALAR_KIND,
+                                        target: 0,
+                                        syscall_number: 0,
+                                        contract_commitment: 0
+                                    },
+                                _ -> encode_scalars_loop(scalars, n, idx + 1, acc ^ s.kind ^ s.signed ^ s.bits)
+                            }
                     }
             }
         },
@@ -370,7 +369,7 @@ machine encode_structurals_loop(
     transition idx < n {
         true -> {
             let p: StructuralParamDesc = params[idx];
-            match p.has_root_quals == 1 || p.has_projected_quals == 1 {
+            match p.has_root_quals != 0 || p.has_projected_quals != 0 {
                 true -> SyscallMechanismResult {
                         status: ERR_QUALIFICATIONS_UNSUPPORTED,
                         target: 0,
@@ -460,84 +459,103 @@ public machine conservative_syscall_terminal_mechanism(
                             fail.status = ERR_SYSCALL_NUMBER_RANGE;
                             fail
                         },
-                        _ -> {
-                            let d_n: u64 = clamp_u64(decl_count, MAX_DECLS);
-                            let d_idx: u64 = find_unique_boundary(decls, d_n, boundary, 0, MAX_DECLS, 0);
-                            match d_idx < d_n {
+                        _ ->
+                            match decl_count > MAX_DECLS || call_count > MAX_CALLS || type_count > MAX_TYPES {
                                 true -> {
-                                    let decl: BoundaryDecl = decls[d_idx];
-                                    match decl.identity == 0 {
+                                    fail.status = ERR_CAPACITY;
+                                    fail
+                                },
+                                _ -> {
+                                    let d_idx: u64 = find_unique_boundary(decls, decl_count, boundary, 0, MAX_DECLS, 0);
+                                    match d_idx < decl_count {
                                         true -> {
-                                            fail.status = ERR_EMPTY_BOUNDARY_IDENTITY;
-                                            fail
-                                        },
-                                        _ ->
-                                            match decl.requires_count != 0 {
+                                            let decl: BoundaryDecl = decls[d_idx];
+                                            match decl.identity == 0 {
                                                 true -> {
-                                                    fail.status = ERR_STRUCTURAL_REQS_UNSUPPORTED;
+                                                    fail.status = ERR_EMPTY_BOUNDARY_IDENTITY;
                                                     fail
                                                 },
-                                                _ -> {
-                                                    let c_n: u64 = clamp_u64(call_count, MAX_CALLS);
-                                                    let s_n: u64 = clamp_u64(decl.structural_count, MAX_PARAMS);
-                                                    let sc_n: u64 = clamp_u64(decl.scalar_count, MAX_PARAMS);
-                                                    let ord_n: u64 = clamp_u64(decl.order_len, MAX_PARAMS);
-                                                    let call_rc: u64 = stream_check_syscall_calls(calls, c_n, boundary, @decl, s_n, 0, false);
-                                                    match call_rc != EM_OK {
+                                                _ ->
+                                                    match decl.requires_count != 0 {
                                                         true -> {
-                                                            fail.status = call_rc;
+                                                            fail.status = ERR_STRUCTURAL_REQS_UNSUPPORTED;
                                                             fail
                                                         },
                                                         _ ->
-                                                            match !count_param_lanes(@decl.parameter_order, ord_n, 0, 0, 0, sc_n, s_n) {
+                                                            match decl.structural_count > MAX_PARAMS || decl.scalar_count > MAX_PARAMS || decl.order_len > MAX_PARAMS {
                                                                 true -> {
-                                                                    fail.status = ERR_INVALID_PARAM_ORDER;
+                                                                    fail.status = ERR_CAPACITY;
                                                                     fail
                                                                 },
                                                                 _ -> {
-                                                                    let sr: SyscallMechanismResult = encode_scalars_loop(
-                                                                        @decl.scalars,
-                                                                        sc_n,
+                                                                    let s_n: u64 = decl.structural_count;
+                                                                    let sc_n: u64 = decl.scalar_count;
+                                                                    let ord_n: u64 = decl.order_len;
+                                                                    let call_rc: u64 = stream_check_syscall_calls(
+                                                                        calls,
+                                                                        call_count,
+                                                                        boundary,
+                                                                        @decl,
+                                                                        s_n,
                                                                         0,
-                                                                        target ^ syscall_number ^ ord_n
+                                                                        false
                                                                     );
-                                                                    match sr.status != EM_OK {
-                                                                        true -> sr,
-                                                                        _ -> {
-                                                                            let t_n: u64 = clamp_u64(type_count, MAX_TYPES);
-                                                                            let tr: SyscallMechanismResult = encode_structurals_loop(
-                                                                                @decl.structurals,
-                                                                                s_n,
-                                                                                types,
-                                                                                t_n,
-                                                                                0,
-                                                                                sr.contract_commitment
-                                                                            );
-                                                                            match tr.status != EM_OK {
-                                                                                true -> tr,
-                                                                                _ ->
-                                                                                    SyscallMechanismResult {
-                                                                                        status: EM_OK,
-                                                                                        target: target,
-                                                                                        syscall_number: syscall_number,
-                                                                                        contract_commitment: tr.contract_commitment
+                                                                    match call_rc != EM_OK {
+                                                                        true -> {
+                                                                            fail.status = call_rc;
+                                                                            fail
+                                                                        },
+                                                                        _ ->
+                                                                            match !count_param_lanes(@decl.parameter_order, ord_n, 0, 0, 0, sc_n, s_n) {
+                                                                                true -> {
+                                                                                    fail.status = ERR_INVALID_PARAM_ORDER;
+                                                                                    fail
+                                                                                },
+                                                                                _ -> {
+                                                                                    let sr: SyscallMechanismResult = encode_scalars_loop(
+                                                                                        @decl.scalars,
+                                                                                        sc_n,
+                                                                                        0,
+                                                                                        target ^ syscall_number ^ ord_n
+                                                                                    );
+                                                                                    match sr.status != EM_OK {
+                                                                                        true -> sr,
+                                                                                        _ -> {
+                                                                                            let tr: SyscallMechanismResult = encode_structurals_loop(
+                                                                                                @decl.structurals,
+                                                                                                s_n,
+                                                                                                types,
+                                                                                                type_count,
+                                                                                                0,
+                                                                                                sr.contract_commitment
+                                                                                            );
+                                                                                            match tr.status != EM_OK {
+                                                                                                true -> tr,
+                                                                                                _ ->
+                                                                                                    SyscallMechanismResult {
+                                                                                                        status: EM_OK,
+                                                                                                        target: target,
+                                                                                                        syscall_number: syscall_number,
+                                                                                                        contract_commitment: tr.contract_commitment
+                                                                                                    }
+                                                                                            }
+                                                                                        }
                                                                                     }
+                                                                                }
                                                                             }
-                                                                        }
                                                                     }
                                                                 }
                                                             }
                                                     }
-                                                }
                                             }
+                                        },
+                                        _ -> {
+                                            fail.status = ERR_BOUNDARY_DECL_NOT_UNIQUE;
+                                            fail
+                                        }
                                     }
-                                },
-                                _ -> {
-                                    fail.status = ERR_BOUNDARY_DECL_NOT_UNIQUE;
-                                    fail
                                 }
                             }
-                        }
                     }
             }
     }
@@ -559,7 +577,7 @@ machine verify_posix_pairs_loop(
     transition idx < n {
         true -> {
             let p: PosixCallPair = pairs[idx];
-            match p.selected_site != p.original_site || p.selected_structural_count != 0 || p.original_structural_count != 0 || p.args_admitted == 0 {
+            match p.selected_site != p.original_site || p.selected_structural_count != 0 || p.original_structural_count != 0 || p.args_admitted != 1 {
                 true -> PosixCheckResult {
                         status: ERR_POSIX_CONTRACT_REFUSED,
                         checked_contract_digest: 0
@@ -584,14 +602,13 @@ public machine verify_posix_checked_mechanism(
     pairs: @[PosixCallPair; 16],
     pair_count: u64
 ) -> PosixCheckResult {
-    let n: u64 = clamp_u64(pair_count, MAX_CALLS);
-    match plan_psi != artifact_psi || locator_matches == 0 || impl_contract_matches == 0 || signature_admitted == 0 || unmatched_original_calls != 0
-            || n == 0 {
+    match plan_psi != artifact_psi || locator_matches != 1 || impl_contract_matches != 1 || signature_admitted != 1 || unmatched_original_calls != 0
+            || pair_count == 0 || pair_count > MAX_CALLS {
         true -> PosixCheckResult {
                 status: ERR_POSIX_CONTRACT_REFUSED,
                 checked_contract_digest: 0
             },
-        _ -> verify_posix_pairs_loop(pairs, n, 0, manifest_id ^ entry_id ^ boundary_id)
+        _ -> verify_posix_pairs_loop(pairs, pair_count, 0, manifest_id ^ entry_id ^ boundary_id)
     }
 }
 
@@ -610,7 +627,7 @@ machine classify_posix_leaves_loop(
         true -> {
             let leaf: PosixLeaf = leaves[idx];
             // Short-circuit AdmittedPlan before contract lookup.
-            match leaf.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN || leaf.has_contract == 0 || leaf.supplied_classified == 1 {
+            match leaf.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN || leaf.has_contract != 1 || leaf.supplied_classified != 0 {
                 true -> classify_posix_leaves_loop(leaves, n, idx + 1, checked_digest, checked_ok, upgraded_count),
                 _ ->
                     match checked_ok == 1 {
@@ -633,6 +650,8 @@ public machine classify_checked_posix_calls(
     checked_digest: u64,
     checked_ok: u64
 ) -> u64 {
-    let n: u64 = clamp_u64(leaf_count, MAX_LEAVES);
-    classify_posix_leaves_loop(leaves, n, 0, checked_digest, checked_ok, 0)
+    transition leaf_count > MAX_LEAVES {
+        true -> 0,
+        _ -> classify_posix_leaves_loop(leaves, leaf_count, 0, checked_digest, checked_ok, 0)
+    }
 }

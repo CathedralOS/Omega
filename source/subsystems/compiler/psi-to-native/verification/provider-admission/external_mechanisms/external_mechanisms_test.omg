@@ -188,4 +188,46 @@ public machine test_posix_checked_calls_and_classification()
     require_true(leaves[0].arg_contract_kind == |em|::FOREIGN_ARG_CHECKED);
     require_true(leaves[0].checked_contract_digest == chk.checked_contract_digest);
     require_true(leaves[1].checked_contract_digest == 99);
+
+    // Over-capacity POSIX pairs and leaves fail closed without mutating leaves.
+    let chk_over: |em|::PosixCheckResult = |em|::verify_posix_checked_mechanism(55, 55, 1, 1, 1, 0, 1000, 1, 10, @pairs, 17);
+    require_true(chk_over.status == |em|::ERR_POSIX_CONTRACT_REFUSED);
+    leaves[0].arg_contract_kind = |em|::FOREIGN_ARG_ADMITTED_PLAN;
+    leaves[0].checked_contract_digest = 0;
+    require_true(|em|::classify_checked_posix_calls(@mutable leaves, 9, chk.checked_contract_digest, 1) == 0);
+    require_true(leaves[0].arg_contract_kind == |em|::FOREIGN_ARG_ADMITTED_PLAN);
+
+    // Syscall: over-capacity counts, unknown scalar kind, and non-zero qual flag fail closed.
+    mutable decls: [|em|::BoundaryDecl; 8];
+    decls[0].id = 10;
+    decls[0].identity = 500;
+    decls[0].order_len = 2;
+    decls[0].parameter_order[0] = |em|::LANE_SCALAR;
+    decls[0].parameter_order[1] = |em|::LANE_STRUCTURAL;
+    decls[0].scalar_count = 1;
+    decls[0].scalars[0] = |em|::ScalarParamDesc { kind: 99, signed: 0, bits: 64 };
+    decls[0].structural_count = 1;
+    decls[0].structurals[0] = |em|::StructuralParamDesc {
+        position: 0,
+        structural_type: 30,
+        multiplicity: 1,
+        access: 2,
+        has_root_quals: 0,
+        has_projected_quals: 0
+    };
+    mutable calls: [|em|::SyscallCallSite; 16];
+    calls[0].boundary = 10;
+    calls[0].scalar_arg_count = 1;
+    calls[0].structural_arg_count = 1;
+    calls[0].structural_accesses[0] = 2;
+    mutable types: [|em|::StructuralTypeDecl; 8];
+    types[0] = |em|::StructuralTypeDecl { id: 30, identity: 901 };
+
+    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls, 9, @calls, 1, @types, 1).status == |em|::ERR_CAPACITY);
+    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls, 1, @calls, 17, @types, 1).status == |em|::ERR_CAPACITY);
+    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls, 1, @calls, 1, @types, 1).status == |em|::ERR_UNKNOWN_SCALAR_KIND);
+
+    decls[0].scalars[0].kind = |em|::SCALAR_INT_FIXED;
+    decls[0].structurals[0].has_root_quals = 2;
+    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls, 1, @calls, 1, @types, 1).status == |em|::ERR_QUALIFICATIONS_UNSUPPORTED);
 }
