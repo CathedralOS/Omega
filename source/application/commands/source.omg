@@ -209,16 +209,10 @@ public machine write_rewrite_roster_usage(
 {
     let header: @[u8] = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\n";
     mutable roster: [u8; 512];
-    let written: |src|::RewriteExecutionOutcome = |src|::RewriteExecutionOutcome {
-        status: 0u8,
-        plan_status: 0u8,
-        edit_count: 0u64,
-        written_length: |src|::write_rewrite_rule_roster(@mutable roster[..]).written_length,
-        changed: false
-    };
-    let roster_len: u64 = match written.written_length <= roster.length {
+    let written: |src|::RewriteRosterResult = |src|::write_rewrite_rule_roster(@mutable roster[..]);
+    let roster_len: u64 = match written.ok && written.written_length <= roster.length {
         true -> written.written_length,
-        false -> roster.length
+        false -> 0u64
     };
     match error {
         true -> {
