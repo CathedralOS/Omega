@@ -21,6 +21,7 @@ use {ordinary_layout_and_fallthrough}/ordinary_fixups_and_fallthrough.omg as ord
 use {pgo_layout}/branch_flip.omg as pgo_flip;
 use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
 use {encoding_and_layout_text_section_and_imports}/text_section_and_imports.omg as text_sec;
+use {encoding_and_layout_x86_peephole}/x86_peephole.omg as xp;
 use {wire}/digest_encoder.omg as de;
 
 public trait EncodingAndLayoutTests {
@@ -688,17 +689,17 @@ public machine test_branch_patching_widening_and_order()
                 let bid: u64 = 40u64 - i;
                 rows[i] = match bid > 1u64 {
                     true -> |oo|::OrderBlock {
-                        block_id: bid,
-                        term_kind: |oo|::TERM_JUMP,
-                        taken_or_jump_target: bid - 1u64,
-                        fallthrough_target: 0u64
-                    },
+                            block_id: bid,
+                            term_kind: |oo|::TERM_JUMP,
+                            taken_or_jump_target: bid - 1u64,
+                            fallthrough_target: 0u64
+                        },
                     false -> |oo|::OrderBlock {
-                        block_id: bid,
-                        term_kind: |oo|::TERM_RETURN,
-                        taken_or_jump_target: 0u64,
-                        fallthrough_target: 0u64
-                    }
+                            block_id: bid,
+                            term_kind: |oo|::TERM_RETURN,
+                            taken_or_jump_target: 0u64,
+                            fallthrough_target: 0u64
+                        }
                 };
                 fill_wide_order_blocks(rows, i + 1u64)
             }
@@ -2898,7 +2899,8 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
         exits: @mutable [|jt|::DestinationEntry],
         i: u64
     )
-        requires blocks.length == 36u64 && insts.length == 36u64 && exits.length == 36u64 && i <= 36u64
+        requires
+        blocks.length == 36u64 && insts.length == 36u64 && exits.length == 36u64 && i <= 36u64
         terminates by 36u64 - i
     {
         transition i < 36u64 {
@@ -2951,7 +2953,8 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
         insertions: @mutable [|bp|::InsertionPoint],
         i: u64
     )
-        requires blocks.length == 36u64 && insts.length == 34u64 && insertions.length == 34u64 && i <= 34u64
+        requires
+        blocks.length == 36u64 && insts.length == 34u64 && insertions.length == 34u64 && i <= 34u64
         terminates by 34u64 - i
     {
         match i == 0u64 {
@@ -2993,14 +2996,133 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
                     fallthrough_offset: i * 2u64 + 2u64,
                     displacement: 0i64
                 };
-                insertions[i] = |bp|::InsertionPoint {
-                    position: 999u64,
-                    growth: 999u64,
-                    cumulative_growth: 999u64
-                };
+                insertions[i] = |bp|::InsertionPoint { position: 999u64, growth: 999u64, cumulative_growth: 999u64 };
                 init_patch_case(blocks, insts, insertions, i + 1u64)
             },
             _ -> {}
+        }
+    }
+}
+
+// Mirrors `tests.rs::{fused_product_ends_carry_lifetime_but_preserves_its_inputs,
+// high_limb_carry_through_flag_preserving_bmi2}` and `x86_decode.rs` ADC/SBB + imm ALU checks (`#16751`).
+public machine test_x86_liveness_decode_and_bmi2_carry_fold()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. MUL/IMUL r64 (`[0x49, 0xf7, 0xe1|0xe9]`) reads RAX|r9, writes RAX|RDX|FLAGS;
+    //    DIV (`0xf1`) stays a barrier.
+    let mul_r9: [u8; 3] = [0x49u8, 0xf7u8, 0xe1u8];
+    let imul_r9: [u8; 3] = [0x49u8, 0xf7u8, 0xe9u8];
+    let div_r9: [u8; 3] = [0x49u8, 0xf7u8, 0xf1u8];
+    let d_mul: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@mul_r9[..]);
+    let d_imul: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@imul_r9[..]);
+    let d_div: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@div_r9[..]);
+    require_true(!d_mul.is_barrier && d_mul.reads_gpr == (1u16 | (1u16 << 9u16)) && d_mul.writes_gpr == 5u16 && !d_mul.reads_flags && d_mul.writes_flags
+        && d_mul.latency == 4u16);
+    require_true(!d_imul.is_barrier && d_imul.reads_gpr == (1u16 | (1u16 << 9u16)) && d_imul.writes_gpr == 5u16 && !d_imul.reads_flags && d_imul.writes_flags
+        && d_imul.latency == 4u16);
+    require_true(d_div.is_barrier);
+
+    // 2. ADC/SBB r64,r64 (`0x11` / `0x19`) consume carry + write flags; 32-bit stays barrier.
+    let adc_r9_rdx: [u8; 3] = [0x4cu8, 0x11u8, 0xcau8];
+    let sbb_r10_rdx: [u8; 3] = [0x4cu8, 0x19u8, 0xd2u8];
+    let adc_32: [u8; 2] = [0x11u8, 0xcau8];
+    let d_adc: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@adc_r9_rdx[..]);
+    let d_sbb: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@sbb_r10_rdx[..]);
+    require_true(!d_adc.is_barrier && d_adc.reads_gpr == ((1u16 << 9u16) | (1u16 << 2u16)) && d_adc.writes_gpr == (1u16 << 2u16) && d_adc.reads_flags
+        && d_adc.writes_flags);
+    require_true(!d_sbb.is_barrier && d_sbb.reads_gpr == ((1u16 << 10u16) | (1u16 << 2u16)) && d_sbb.writes_gpr == (1u16 << 2u16) && d_sbb.reads_flags
+        && d_sbb.writes_flags);
+    require_true(|pdl|::decode_x86_64_insn(@adc_32[..]).is_barrier);
+
+    // 3. Immediate ALU (`0x83 /2` adc $0, rcx reads carry; `0x83 /0` add does not;
+    //    `0x83 /7` cmp writes only flags; `0xc1 /4` shl does not read carry; `0xc1 /2` rcl is barrier).
+    let adc_imm: [u8; 4] = [0x48u8, 0x83u8, 0xd1u8, 0u8];
+    let add_imm: [u8; 4] = [0x48u8, 0x83u8, 0xc1u8, 1u8];
+    let cmp_imm: [u8; 4] = [0x48u8, 0x83u8, 0xf9u8, 0u8];
+    let shl_imm: [u8; 4] = [0x48u8, 0xc1u8, 0xe1u8, 3u8];
+    let rcl_imm: [u8; 4] = [0x48u8, 0xc1u8, 0xd1u8, 1u8];
+    let d_adci: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@adc_imm[..]);
+    let d_addi: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@add_imm[..]);
+    let d_cmpi: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@cmp_imm[..]);
+    let d_shli: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@shl_imm[..]);
+    require_true(!d_adci.is_barrier && d_adci.reads_flags && d_adci.writes_flags && d_adci.writes_gpr == (1u16 << 1u16));
+    require_true(!d_addi.is_barrier && !d_addi.reads_flags && d_addi.writes_flags && d_addi.writes_gpr == (1u16 << 1u16));
+    require_true(!d_cmpi.is_barrier && !d_cmpi.reads_flags && d_cmpi.writes_flags && d_cmpi.writes_gpr == 0u16);
+    require_true(!d_shli.is_barrier && !d_shli.reads_flags && d_shli.writes_flags && d_shli.writes_gpr == (1u16 << 1u16));
+    require_true(|pdl|::decode_x86_64_insn(@rcl_imm[..]).is_barrier);
+
+    // 4. BMI2 register-only shift (`shrx r8, rax, r9`: `c4 62 bb f7 c8`) preserves flags,
+    //    and `decode_x86_64_liveness` + `fuse_carry_window` folds high-limb carry through it.
+    let shrx_bytes: [u8; 5] = [0xc4u8, 0x62u8, 0xbbu8, 0xf7u8, 0xc8u8];
+    let d_shrx: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@shrx_bytes[..]);
+    require_true(!d_shrx.is_barrier && d_shrx.reads_gpr == ((1u16 << 8u16) | 1u16) && d_shrx.writes_gpr == (1u16 << 9u16) && !d_shrx.reads_flags
+        && !d_shrx.writes_flags);
+    // Scheduling decoder keeps VEX as a barrier while liveness sees through BMI2.
+    require_true(|pdl|::decode_x86_64_insn(@shrx_bytes[..]).is_barrier);
+
+    mutable rows: [|xp|::PeepholeSpanRow; 9] = [
+        make_carry_row(4u8, 0x41u8, 0x0fu8, 0x92u8, 0xc0u8, 0u8, 0u8),
+        make_carry_row(4u8, 0x45u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8),
+        make_carry_row(4u8, 0x49u8, 0x8du8, 0x04u8, 0x02u8, 0u8, 0u8),
+        make_carry_row(4u8, 0x4au8, 0x8du8, 0x04u8, 0x00u8, 0u8, 0u8),
+        make_carry_row(4u8, 0x48u8, 0x89u8, 0x14u8, 0x24u8, 0u8, 0u8),
+        make_carry_row(5u8, 0x48u8, 0x89u8, 0x44u8, 0x24u8, 8u8, 0u8),
+        make_carry_row(6u8, 0x41u8, 0xb8u8, 64u8, 0u8, 0u8, 0u8),
+        make_carry_row(5u8, 0xc4u8, 0x62u8, 0xbbu8, 0xf7u8, 0xc8u8, 0u8),
+        make_carry_row(3u8, 0x48u8, 0x21u8, 0xc8u8, 0u8, 0u8, 0u8)
+    ];
+    mutable liv: [|xp|::CarryRowLiveness; 9];
+    decode_carry_liveness_rows(@rows[..], @mutable liv[..], 0u64);
+    require_true(|xp|::fuse_carry_window(@mutable rows[..], @liv[..], false, 0xffffu16));
+    require_true(rows[2u64].len == 3u8 && rows[2u64].bytes[0u64] == 0x4cu8 && rows[2u64].bytes[1u64] == 0x11u8 && rows[2u64].bytes[2u64] == 0xd0u8);
+
+    machine make_carry_row(
+        len: u8,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        b3: u8,
+        b4: u8,
+        b5: u8
+    ) -> |xp|::PeepholeSpanRow {
+        mutable bytes: [u8; 16];
+        bytes[0u64] = b0;
+        bytes[1u64] = b1;
+        bytes[2u64] = b2;
+        bytes[3u64] = b3;
+        bytes[4u64] = b4;
+        bytes[5u64] = b5;
+        |xp|::PeepholeSpanRow { len: len, bytes: bytes, is_vex_simd: false }
+    }
+
+    machine decode_carry_liveness_rows(
+        rows: @[|xp|::PeepholeSpanRow],
+        out: @mutable [|xp|::CarryRowLiveness],
+        idx: u64
+    )
+        requires idx <= rows.length && out.length >= rows.length
+        terminates by rows.length - idx
+    {
+        match idx >= rows.length {
+            true -> {},
+            false -> {
+                let row: |xp|::PeepholeSpanRow = rows[idx];
+                let rlen: u64 = match (row.len as u64) <= 16u64 {
+                    true -> row.len as u64,
+                    false -> 16u64
+                };
+                let d: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@row.bytes[0u64..rlen]);
+                out[idx] = |xp|::CarryRowLiveness {
+                    is_barrier: d.is_barrier,
+                    reads_gpr: d.reads_gpr,
+                    writes_gpr: d.writes_gpr,
+                    reads_flags: d.reads_flags,
+                    writes_flags: d.writes_flags
+                };
+                decode_carry_liveness_rows(rows, out, idx + 1u64)
+            }
         }
     }
 }
