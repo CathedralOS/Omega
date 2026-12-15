@@ -2401,13 +2401,7 @@ machine push_match_children(
             true -> {
                 let arm: |exprs|::TableMatchArm = tables.expressions.arms[base + offset];
                 push_expr_work(stack, WORK_EXPR_EXPAND, arm.value, 0u32, 0u32, typed);
-                match arm.guard.arena_index != 0u32 {
-                    true -> {
-                        push_expr_work(stack, WORK_CHECK_BOOL, arm.guard, |tside|::TYPE_BOOL, 0u32, typed);
-                        push_expr_work(stack, WORK_EXPR_EXPAND, arm.guard, 0u32, 0u32, typed);
-                    },
-                    false -> {}
-                };
+                push_condition(arm.guard, stack, typed);
                 push_values(@tables.expressions, arm.patterns, arm.patterns.count, stack, typed);
                 arm_loop(tables, base, offset + 1u64, count, stack, typed)
             },
@@ -2415,8 +2409,20 @@ machine push_match_children(
         }
     }
 
-    // Value patterns are expressions on the same page as the guard and
-    // result. Complete them on the ordinary expression worklist.
+    machine push_condition(
+        handle: |rel|::PageHandle,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        match handle.arena_index != 0 {
+            true -> {
+                push_expr_work(stack, WORK_CHECK_BOOL, handle, |tside|::TYPE_BOOL, 0, typed);
+                push_expr_work(stack, WORK_EXPR_EXPAND, handle, 0, 0, typed);
+            },
+            false -> {}
+        };
+    }
+
     machine push_values(
         table: @|exprs|::ExpressionTable,
         patterns: |rel|::PageHandleSpan,
@@ -2433,9 +2439,10 @@ machine push_match_children(
                 transition at < table.pattern_count as u64 && at < table.patterns.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     true -> {
-                        let pattern: |exprs|::MatchPattern = table.patterns[at];
-                        match pattern {
+                        let component: |exprs|::MatchPattern = table.patterns[at];
+                        match component {
                             |exprs|::MatchPattern::Value { value } -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                            |exprs|::MatchPattern::Destructure { pattern } -> push_condition(pattern.condition, stack, typed),
                             _ -> {}
                         };
                         push_values(table, patterns, remaining - 1, stack, typed)

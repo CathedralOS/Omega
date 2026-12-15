@@ -32,35 +32,22 @@ public machine test_decision_arms_and_short_circuit_chain()
     assert_true(!|cond|::complements(1, 1) && !|cond|::complements(2, 2));
     assert_true(!|cond|::complements(0, 2) && !|cond|::complements(1, 0));
 
-    // Single-operand chain allocates no rest block parameter and reuses value_id.
-    mutable ops1: [|cond|::ChainOperand; 8];
-    ops1[0u64] = |cond|::ChainOperand { value_id: 7u64, diverges: false };
-    let res1: |cond|::ChainLoweringResult = |cond|::lower_match_condition(@ops1, 1u64, true, 2u64, 99u64);
-    assert_true((res1.status == 1u64) && (!res1.rest_has_param) && (res1.remaining_value == 7u64));
-    assert_true((res1.blocks_allocated == 2u64) && (res1.branches_emitted == 1u64) && (res1.path_len_after == 3u64));
-
-    // 3-operand && chain allocates rest block parameter (99), 4 blocks, 3 branches.
-    mutable ops3: [|cond|::ChainOperand; 8];
-    ops3[0u64] = |cond|::ChainOperand { value_id: 1u64, diverges: false };
-    ops3[1u64] = |cond|::ChainOperand { value_id: 2u64, diverges: false };
-    ops3[2u64] = |cond|::ChainOperand { value_id: 3u64, diverges: false };
-    let res3: |cond|::ChainLoweringResult = |cond|::lower_match_condition(@ops3, 3u64, true, 1u64, 99u64);
-    assert_true((res3.status == 1u64) && res3.rest_has_param && (res3.remaining_value == 99u64));
-    assert_true((res3.blocks_allocated == 4u64) && (res3.branches_emitted == 3u64) && (!res3.final_path_decision_truth));
+    let first: |cond|::DecisionArms = |cond|::left_edges(true, 30, 10, 20);
+    let second: |cond|::DecisionArms = |cond|::left_edges(true, 40, 10, 20);
+    assert_true(first.on_true == 30 && second.on_true == 40);
+    assert_true(first.on_false == 20 && second.on_false == 20);
 }
 
-public machine test_diverging_condition_chain_returns_remaining_subject()
+public machine test_short_circuit_edges_bypass_a_diverging_right_operand()
     satisfies Stage05LowerConditionsContentJoinsTests::run
     crashes? Trap
 {
-    // Second operand diverges -> selected arm is NOT emitted, returns RemainingSubject (status=2).
-    mutable ops: [|cond|::ChainOperand; 8];
-    ops[0u64] = |cond|::ChainOperand { value_id: 11u64, diverges: false };
-    ops[1u64] = |cond|::ChainOperand { value_id: 12u64, diverges: true };
-    let res: |cond|::ChainLoweringResult = |cond|::lower_match_condition(@ops, 2u64, false, 4u64, 55u64);
-    assert_true((res.status == 2u64) && (!res.selected_emitted) && res.rest_has_param);
-    assert_true((res.remaining_value == 55u64) && (res.branches_emitted == 1u64) && (res.path_len_after == 4u64));
-    assert_true(res.final_path_decision_truth);
+    // Even when block 3 has no successor, the other edge reaches the
+    // selected arm for disjunction or the remaining arm for conjunction.
+    let either: |cond|::DecisionArms = |cond|::left_edges(false, 3, 1, 2);
+    let both: |cond|::DecisionArms = |cond|::left_edges(true, 3, 1, 2);
+    assert_true(either.on_true == 1 && either.on_false == 3);
+    assert_true(both.on_true == 3 && both.on_false == 2);
 }
 
 public machine test_qualify_content_equations_fast_paths_and_refusals()

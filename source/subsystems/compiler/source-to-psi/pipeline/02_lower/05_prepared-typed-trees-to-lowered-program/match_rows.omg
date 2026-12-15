@@ -10,9 +10,16 @@ use {stage05_lower_conditions_content_joins}/conditions.omg;
 public data Row [copy] {
     comparison: |rel|::PageHandle;
     destructure: bool;
+    condition: |rel|::PageHandle;
     guard: |rel|::PageHandle;
     value: |rel|::PageHandle;
     refusal: u8;
+}
+
+public machine guarded(
+    row: Row
+) -> bool {
+    row.guard.arena_index != 0 || row.condition.arena_index != 0
 }
 
 machine valid(
@@ -71,10 +78,12 @@ public machine read(
                             match {
                                 pattern.proof_selectors.count != 0 || pattern.guard.arena_index != 0 -> unsupported,
                                 pattern.head.arena_index != 0 && !valid(table, pattern.head, generation) -> invalid,
-                                !bindings_only(table, pattern.fields, generation, pattern.fields.count) -> unsupported,
+                                pattern.condition.arena_index != 0 && !valid(table, pattern.condition, generation) -> invalid,
+                                !valid_fields(table, pattern.fields, generation, pattern.fields.count, pattern.condition.arena_index != 0) -> invalid,
                                 _ -> Row {
                                         comparison: pattern.head,
                                         destructure: true,
+                                        condition: pattern.condition,
                                         guard: arm.guard,
                                         value: arm.value,
                                         ..
@@ -109,7 +118,7 @@ machine remaining_boolean(
         false -> {
             let prior: Row = read(table, arms, remaining - 1);
             let tag: u8 = boolean_pattern(table, prior.comparison);
-            transition prior.guard.arena_index == 0 && tag != 0 {
+            transition !guarded(prior) && tag != 0 {
                 true -> {
                     |conditions|::complements(tag, last)
                 },
@@ -145,13 +154,13 @@ public machine boolean_pattern(
     }
 }
 
-// A field equality is a further test. Until it has its own comparison
-// edge it must not be mistaken for an unconditional binding.
-machine bindings_only(
+// A missing comparison must never turn an equality into a binding.
+machine valid_fields(
     table: @|exprs|::ExpressionTable,
     fields: |rel|::PageHandleSpan,
     generation: u32,
-    remaining: u32
+    remaining: u32,
+    tested: bool
 ) -> bool
     terminates by remaining
 {
@@ -166,9 +175,9 @@ machine bindings_only(
                 false -> false,
                 true -> {
                     let entry: |exprs|::TableMatchField = table.match_fields[at];
-                    transition entry.action {
-                        |exprs|::MatchFieldAction::Equal { .. } -> false,
-                        _ -> bindings_only(table, fields, generation, remaining - 1)
+                    transition tested || !(entry.action in |exprs|::MatchFieldAction::Equal) {
+                        true -> valid_fields(table, fields, generation, remaining - 1, tested),
+                        false -> false
                     }
                 }
             }
@@ -225,7 +234,7 @@ public machine covered(
             true -> {
                 let row: Row = read(table, arms, remaining - 1);
                 let symbol: u64 = head_symbol(resolved, row.comparison) as u64;
-                match row.guard.arena_index == 0 && symbol > 0 && symbol <= seen.length {
+                match !guarded(row) && symbol > 0 && symbol <= seen.length {
                     true -> {
                         seen[symbol - 1] = true;
                     },

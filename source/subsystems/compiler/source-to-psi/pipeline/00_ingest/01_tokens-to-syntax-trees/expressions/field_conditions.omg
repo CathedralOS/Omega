@@ -1,0 +1,97 @@
+// lowering/bodies/expression.rs::lower_destructure_pattern builds ordinary
+// member comparisons. Materialize them beside the saved subject before the
+// syntax page freezes. The original field action retains its written operand.
+use {compiler_foundation}/numerics/arithmetic.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/relocation.omg as rel;
+
+public machine build(
+    table: @mutable |values|::ExpressionTable,
+    saved: |rel|::PageHandle,
+    fields: |rel|::PageHandleSpan,
+    result: @mutable |rel|::PageHandle
+) -> bool {
+    let first: u64 = fields.start.arena_index as u64;
+    transition {
+        fields.count == 0 -> true,
+        first > 0 && saved.arena_index > 0 -> collect(table, saved, first - 1, fields.count, result),
+        _ -> false
+    }
+}
+
+machine collect(
+    table: @mutable |values|::ExpressionTable,
+    saved: |rel|::PageHandle,
+    slot: u64,
+    remaining: u32,
+    result: @mutable |rel|::PageHandle
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        slot < table.match_fields.length && remaining > 0 -> {
+            let field: |values|::TableMatchField = table.match_fields[slot];
+            let ok: bool = match field.action {
+                |values|::MatchFieldAction::Equal { value } -> append(table, saved, field, value, result),
+                _ -> true
+            };
+            transition ok {
+                true -> collect(table, saved, slot + 1, remaining - 1, result),
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine append(
+    table: @mutable |values|::ExpressionTable,
+    saved: |rel|::PageHandle,
+    field: |values|::TableMatchField,
+    expected: |rel|::PageHandle,
+    result: @mutable |rel|::PageHandle
+) -> bool {
+    let span: |rel|::SyntaxSourceSpan = field.member.source_span;
+    let projection: |values|::TableMemberExpression = |values|::TableMemberExpression {
+        receiver: saved,
+        member: field.member,
+        selector: field.selector,
+        ..
+    };
+    let left: |rel|::PageHandle = |values|::insert(table, saved.generation, span, |values|::ExpressionNode::Member { value: projection });
+    let equality: |rel|::PageHandle = binary(table, span, left, |values|::BinaryOperator::Equal, expected);
+    let prior: |rel|::PageHandle = |rel|::PageHandle {
+        arena_index: result.arena_index,
+        generation: result.generation
+    };
+    let combined: |rel|::PageHandle = match prior.arena_index == 0 {
+        true -> equality,
+        false -> binary(table, span, prior, |values|::BinaryOperator::And, equality)
+    };
+    result.arena_index = combined.arena_index;
+    result.generation = combined.generation;
+    combined.arena_index != 0
+}
+
+machine binary(
+    table: @mutable |values|::ExpressionTable,
+    span: |rel|::SyntaxSourceSpan,
+    left: |rel|::PageHandle,
+    operator: |values|::BinaryOperator,
+    right: |rel|::PageHandle
+) -> |rel|::PageHandle {
+    transition left.arena_index != 0 && right.arena_index != 0 && left.generation == right.generation {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let expression: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+                left: left,
+                operator: operator,
+                right: right,
+                policy: |arithmetic|::ARITH_EXACT,
+                negation: false
+            };
+            |values|::insert(table, left.generation, span, |values|::ExpressionNode::Binary { expression: expression })
+        }
+    }
+}

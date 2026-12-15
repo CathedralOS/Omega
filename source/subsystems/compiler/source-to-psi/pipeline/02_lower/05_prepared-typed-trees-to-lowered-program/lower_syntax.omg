@@ -53,6 +53,7 @@ const WORK_DOMAIN_FOLD: u8 = 14u8;
 const WORK_DOMAIN_RETURN: u8 = 15u8;
 const WORK_INDEX_RETURN: u8 = 16u8;
 const WORK_MATCH_ROW: u8 = 17u8;
+const WORK_MATCH_GUARD: u8 = 18u8;
 
 data LowerWorkItem [copy] {
     kind: u8;
@@ -1129,6 +1130,49 @@ machine finish_lower_expr(
     }
 }
 
+// lower/control/conditions.rs::branch_condition_chain. Each operand
+// inherits its two continuations. Only an undecided edge enters the
+// right operand, including when a comparison calls a machine.
+machine expand_guard(
+    table: @|exprs|::ExpressionTable,
+    work: LowerWorkItem,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let id: u64 = work.handle.arena_index as u64;
+    let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
+    transition id > 0 && id <= table.count && id <= table.nodes.length {
+        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        true -> {
+            let node: |exprs|::ExpressionNode = table.nodes[id - 1];
+            let split: bool = match node {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let conjunction: bool = expression.operator in |exprs|::BinaryOperator::And;
+                    match conjunction || (expression.operator in |exprs|::BinaryOperator::Or) {
+                        false -> false,
+                        true -> {
+                            let right: u32 = |lpir|::append_block(program);
+                            let edges: |s5_cond|::DecisionArms = |s5_cond|::left_edges(conjunction, right, work.local_id, work.aux_u32);
+                            push_work_ext(stack, WORK_MATCH_GUARD, expression.right, empty, work.local_id, work.aux_u32, program);
+                            push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, right, 0, program);
+                            push_work_ext(stack, WORK_MATCH_GUARD, expression.left, empty, edges.on_true, edges.on_false, program);
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            };
+            match !split {
+                true -> {
+                    push_work_ext(stack, WORK_MATCH_BRANCH, work.handle, empty, work.local_id, work.aux_u32, program);
+                    push_work(stack, WORK_EXPR_EXPAND, work.handle, 0, program);
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
 // Schedule one authored row at a time. The miss edge resumes the same
 // match at the next row. All paths consume the subject's original SSA
 // value and deliver their selected result to the same block parameter.
@@ -1159,7 +1203,7 @@ machine expand_match_expr(
     let target: u32 = |rows|::head_symbol(resolved, row.comparison);
     let variant: bool = |tside|::is_variant(typed, target);
     let tests_value: bool = variant || (!row.destructure && row.comparison.arena_index != 0);
-    let guarded: bool = row.guard.arena_index != 0;
+    let guarded: bool = |rows|::guarded(row);
     let tag: u8 = |rows|::boolean_pattern(table, row.comparison);
     let last: bool = (offset as u64) + 1 == arms.count as u64 || (!tests_value && !guarded);
     transition {
@@ -1210,15 +1254,28 @@ machine expand_match_expr(
                         true -> |lpir|::append_block(program),
                         false -> selected
                     };
-                    match guarded {
-                        true -> {
-                            push_work_ext(stack, WORK_MATCH_BRANCH, row.guard, empty, selected, missed, program);
-                            push_work(stack, WORK_EXPR_EXPAND, row.guard, 0, program);
-                            match tests_value {
-                                true -> push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, hit, 0, program),
-                                false -> {}
-                            };
-                        },
+                    // Run the case test, then field equalities, then the
+                    // authored guard. A failure always continues at the next row.
+                    let has_guard: bool = row.guard.arena_index != 0;
+                    let tested: bool = row.condition.arena_index != 0;
+                    let after_fields: u32 = match tested && has_guard {
+                        true -> |lpir|::append_block(program),
+                        false -> selected
+                    };
+                    match has_guard {
+                        true -> push_work_ext(stack, WORK_MATCH_GUARD, row.guard, empty, selected, missed, program),
+                        false -> {}
+                    };
+                    match tested && has_guard {
+                        true -> push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, after_fields, 0, program),
+                        false -> {}
+                    };
+                    match tested {
+                        true -> push_work_ext(stack, WORK_MATCH_GUARD, row.condition, empty, after_fields, missed, program),
+                        false -> {}
+                    };
+                    match tests_value && guarded {
+                        true -> push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, hit, 0, program),
                         false -> {}
                     };
                     match {
@@ -1943,6 +2000,10 @@ machine drain_lower_worklist(
                         work.kind == WORK_SWITCH_BLOCK -> {
                             |lpir|::begin_block_insts(program, work.local_id);
                             work.local_id
+                        },
+                        work.kind == WORK_MATCH_GUARD -> {
+                            expand_guard(@tables.expressions, work, stack, program);
+                            block_id
                         },
                         work.kind == WORK_MATCH_BRANCH -> {
                             let subj_val: u32 = get_expr_val(val_map, work.handle);

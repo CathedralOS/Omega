@@ -2009,3 +2009,57 @@ public machine test_case_fallback_requires_all_other_tags_to_be_excluded()
     require_ok(|envelope|::parse_through_check_text(conditional, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
+
+public machine test_match_field_conditions_follow_the_case_test()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Packet { case Hit(flag: bool, ready: bool, item: u64); case Empty; } machine take(x: Packet, ok: bool) -> u64 { match x { Packet::Hit { flag: true, ready: false, item } if ok -> item, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+    require_ok(workspace.verdict.admitted && ir.block_count == 7);
+    // Entry tests the tag. Either failed comparison skips the guard and the payload.
+    require_ok(ir.insts[3].op == |lpir|::OP_CASE_TEST && ir.blocks[0].term_target_true == 5);
+    require_ok(ir.insts[4].op == |lpir|::OP_FIELD_READ && ir.insts[4].arg_a == ir.insts[3].arg_a && ir.insts[4].arg_b == 0);
+    require_ok(ir.insts[6].op == |lpir|::OP_EQ && ir.blocks[4].term_val_a == 7 && ir.blocks[4].term_target_true == 7);
+    require_ok(ir.insts[7].op == |lpir|::OP_FIELD_READ && ir.insts[7].arg_a == ir.insts[3].arg_a && ir.insts[7].arg_b == 1);
+    require_ok(ir.insts[9].op == |lpir|::OP_EQ && ir.blocks[6].term_val_a == 10 && ir.blocks[6].term_target_true == 6);
+    require_ok(ir.blocks[5].term_target_true == 2 && ir.insts[11].op == |lpir|::OP_FIELD_READ && ir.insts[11].arg_b == 2);
+    require_ok(ir.blocks[0].term_target_false == 3 && ir.blocks[4].term_target_false == 3);
+    require_ok(ir.blocks[6].term_target_false == 3 && ir.blocks[5].term_target_false == 3);
+}
+
+public machine test_match_field_operands_use_the_enclosing_scope()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let record: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair, expected: u64) -> u64 { match x { Pair { a: expected, b } -> b, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(record, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[5].op == |lpir|::OP_EQ && workspace.lowered.blocks[0].term_val_a == 6);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[6].arg_b == 1);
+    let conflict: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair, b: u64) -> u64 { match x { Pair { a: b, b } -> b, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(conflict, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
+    let sibling: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair) -> u64 { match x { Pair { a: b, b } -> b, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(sibling, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
+    let wrong: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair) -> u64 { match x { Pair { a: false, b } -> b, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    let incomplete: @[u8] = "data Packet { case Hit(flag: bool, item: u64); case Empty; } machine take(x: Packet) -> u64 { match x { Packet::Hit { flag: true, item } -> item, Packet::Empty -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(incomplete, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+}
+
+public machine test_match_guard_short_circuits_nested_boolean_conditions()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "machine choose(x: bool, a: bool, b: bool, c: bool) -> u64 { match x { true if a || b && c -> 1u64, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+    require_ok(ir.block_count == 7 && ir.blocks[0].term_target_true == 5);
+    require_ok(ir.blocks[4].term_target_true == 2 && ir.blocks[4].term_target_false == 6);
+    require_ok(ir.blocks[5].term_target_true == 7 && ir.blocks[5].term_target_false == 3);
+    require_ok(ir.blocks[6].term_target_true == 2 && ir.blocks[6].term_target_false == 3);
+}

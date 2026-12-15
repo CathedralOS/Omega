@@ -465,10 +465,36 @@ public machine test_named_transition_fields_and_tuple_scope()
     let tuple: @[u8] = "machine choose() { transition (message, response) { (Request { ready }, Reply { active: ready, payload }) if ready -> payload } }";
     check(|syntax|::parse_text(tuple, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.dispatches.arms[0].guard in |flow|::TransitionGuardNode::When);
-    check(file.roots.tables.expressions.match_fields[1].action in |values|::MatchFieldAction::Equal);
-    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
-    projection(file.roots.tables.expressions.nodes[7], 4u32, 63);
-    projection(file.roots.tables.expressions.nodes[8], 7u32, 95);
+    let expected: |spans|::PageHandle = match file.roots.tables.expressions.match_fields[1].action {
+        |values|::MatchFieldAction::Equal { value } -> value,
+        _ -> {
+            crash Trap;
+        }
+    };
+    match expression_node(@file.roots.tables.expressions, expected) {
+        |values|::ExpressionNode::Name { name,.. } -> check(name.source_span.span.start == 88),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let condition: |spans|::PageHandle = match file.roots.tables.statements.dispatches.patterns[1].pattern {
+        |values|::MatchPattern::Destructure { pattern } -> pattern.condition,
+        _ -> {
+            crash Trap;
+        }
+    };
+    match expression_node(@file.roots.tables.expressions, condition) {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Equal);
+            check(expression.right.arena_index == expected.arena_index);
+            projection(expression_node(@file.roots.tables.expressions, expression.left), 7u32, 80);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    projection(file.roots.tables.expressions.nodes[9], 4u32, 63);
+    projection(file.roots.tables.expressions.nodes[10], 7u32, 95);
 
     check(|syntax|::parse_text("machine choose() { transition result { |outcomes|::Outcome::Success -> accepted } } use outcomes.omg;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.qualifiers.used == 1 && file.roots.tables.expressions.match_field_count == 0);
