@@ -8,6 +8,7 @@ public const SPLIT_OK: u64 = 0u64;
 public const ERR_UNSUPPORTED_VALUE: u64 = 1u64;
 public const ERR_UNSUPPORTED_USE: u64 = 2u64;
 public const ERR_BUDGET_EXCEEDED: u64 = 3u64;
+public const ERR_IDENTITY_OVERFLOW: u64 = 4u64;
 
 public const SCALAR_INT: u64 = 0u64;
 public const SCALAR_BOOL: u64 = 1u64;
@@ -265,24 +266,14 @@ machine scan_operand_uses_step(
                                     },
                                 false -> {
                                     let rec: RecordUseBlockResult = record_use_block_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
-                                    match !rec.ok {
+                                    match !rec.ok || uses == U64_MAX {
                                         true -> UseScanResult {
                                                 ok: false,
                                                 overflow: true,
                                                 uses: uses,
                                                 use_blocks_len: rec.len
                                             },
-                                        false ->
-                                            scan_operand_uses_step(
-                                                operands,
-                                                idx + 1u64,
-                                                victim,
-                                                def_block,
-                                                def_instr,
-                                                use_blocks,
-                                                rec.len,
-                                                sat_add_u64(uses, 1u64)
-                                            )
+                                        false -> scan_operand_uses_step(operands, idx + 1u64, victim, def_block, def_instr, use_blocks, rec.len, uses + 1u64)
                                     }
                                 }
                             }
@@ -334,14 +325,14 @@ machine scan_edge_uses_step(
                                     },
                                 false -> {
                                     let rec: RecordUseBlockResult = record_use_block_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
-                                    match !rec.ok {
+                                    match !rec.ok || uses == U64_MAX {
                                         true -> UseScanResult {
                                                 ok: false,
                                                 overflow: true,
                                                 uses: uses,
                                                 use_blocks_len: rec.len
                                             },
-                                        false -> scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, rec.len, sat_add_u64(uses, 1u64))
+                                        false -> scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, rec.len, uses + 1u64)
                                     }
                                 }
                             }
@@ -363,22 +354,26 @@ machine verify_dominated_uses_step(
     requires idx <= use_blocks_len
     terminates by use_blocks_len - idx
 {
-    match idx < use_blocks_len && idx < use_blocks.length {
+    match idx < use_blocks_len {
         false -> true,
-        true -> {
-            let ub: u64 = use_blocks[idx];
-            let dom_ok: bool = match def_block < num_blocks && ub < num_blocks && num_blocks <= 1024u64 {
-                true -> {
-                    let pos: u64 = sat_add_u64(def_block * num_blocks, ub);
-                    pos < dom_matrix.length && dom_matrix[pos]
-                },
-                false -> false
-            };
-            match dom_ok {
+        true ->
+            match idx < use_blocks.length {
                 false -> false,
-                true -> verify_dominated_uses_step(use_blocks, use_blocks_len, idx + 1u64, def_block, num_blocks, dom_matrix)
+                true -> {
+                    let ub: u64 = use_blocks[idx];
+                    let dom_ok: bool = match def_block < num_blocks && ub < num_blocks && num_blocks <= 1024u64 {
+                        true -> {
+                            let pos: u64 = sat_add_u64(def_block * num_blocks, ub);
+                            pos < dom_matrix.length && dom_matrix[pos]
+                        },
+                        false -> false
+                    };
+                    match dom_ok {
+                        false -> false,
+                        true -> verify_dominated_uses_step(use_blocks, use_blocks_len, idx + 1u64, def_block, num_blocks, dom_matrix)
+                    }
+                }
             }
-        }
     }
 }
 
@@ -416,89 +411,101 @@ public machine admit_def_split(
     };
     match !victim.origin_is_instr_result || !payload_ok || victim.has_entry_fixed_view || !victim.valid_def_site || !victim.has_fixed_def {
         true -> split_err(ERR_UNSUPPORTED_VALUE),
-        false -> {
-            let def_op_idx: u64 = find_def_operand_step(operands, victim.vreg, 0u64);
-            match def_op_idx < operands.length {
-                false -> split_err(ERR_UNSUPPORTED_VALUE),
-                true -> {
-                    let def_op: SplitOperandRow = operands[def_op_idx];
-                    let naming: u64 = count_instr_naming_step(operands, def_op.block_idx, def_op.instr_idx, victim.vreg, 0u64, 0u64);
-                    match naming != 1u64 || def_op.access != ACCESS_DEF || !def_op.has_fixed_view || def_op.has_tied_to || def_op.early_clobber
-                            || def_op.reg_class != victim.reg_class {
-                        true -> split_err(ERR_UNSUPPORTED_VALUE),
-                        false ->
-                            match names_structurally_step(structural_refs, victim.vreg, 0u64) {
-                                true -> split_err(ERR_UNSUPPORTED_USE),
-                                false -> {
-                                    let op_scan: UseScanResult = scan_operand_uses_step(
-                                        operands,
-                                        0u64,
-                                        victim,
-                                        def_op.block_idx,
-                                        def_op.instr_idx,
-                                        out_use_blocks,
-                                        0u64,
-                                        0u64
-                                    );
-                                    match !op_scan.ok {
-                                        true ->
-                                            match op_scan.overflow {
-                                                true -> split_err(ERR_BUDGET_EXCEEDED),
-                                                false -> split_err(ERR_UNSUPPORTED_USE)
-                                            },
-                                        false -> {
-                                            let edge_scan: UseScanResult = scan_edge_uses_step(
-                                                edges,
-                                                0u64,
-                                                victim,
-                                                out_use_blocks,
-                                                op_scan.use_blocks_len,
-                                                op_scan.uses
-                                            );
-                                            match !edge_scan.ok {
-                                                true ->
-                                                    match edge_scan.overflow {
-                                                        true -> split_err(ERR_BUDGET_EXCEEDED),
-                                                        false -> split_err(ERR_UNSUPPORTED_USE)
-                                                    },
+        false ->
+            match next_vreg_id == victim.vreg {
+                true -> split_err(ERR_UNSUPPORTED_VALUE),
+                false ->
+                    match next_instr_id == U64_MAX || next_vreg_id == U64_MAX {
+                        true -> split_err(ERR_IDENTITY_OVERFLOW),
+                        false -> {
+                            let def_op_idx: u64 = find_def_operand_step(operands, victim.vreg, 0u64);
+                            match def_op_idx < operands.length {
+                                false -> split_err(ERR_UNSUPPORTED_VALUE),
+                                true -> {
+                                    let def_op: SplitOperandRow = operands[def_op_idx];
+                                    let naming: u64 = count_instr_naming_step(operands, def_op.block_idx, def_op.instr_idx, victim.vreg, 0u64, 0u64);
+                                    match naming != 1u64 || def_op.access != ACCESS_DEF || !def_op.has_fixed_view || def_op.has_tied_to || def_op.early_clobber
+                                            || def_op.reg_class != victim.reg_class {
+                                        true -> split_err(ERR_UNSUPPORTED_VALUE),
+                                        false ->
+                                            match def_op.instr_idx == U64_MAX {
+                                                true -> split_err(ERR_IDENTITY_OVERFLOW),
                                                 false ->
-                                                    match edge_scan.uses == 0u64 {
-                                                        true -> split_err(ERR_UNSUPPORTED_VALUE),
-                                                        false ->
-                                                            match edge_scan.uses > max_use_budget {
-                                                                true -> split_err(ERR_BUDGET_EXCEEDED),
-                                                                false ->
-                                                                    match !verify_dominated_uses_step(
-                                                                            out_use_blocks,
-                                                                            edge_scan.use_blocks_len,
-                                                                            0u64,
-                                                                            def_op.block_idx,
-                                                                            num_blocks,
-                                                                            dom_matrix
-                                                                        ) {
-                                                                        true -> split_err(ERR_UNSUPPORTED_USE),
+                                                    match names_structurally_step(structural_refs, victim.vreg, 0u64) {
+                                                        true -> split_err(ERR_UNSUPPORTED_USE),
+                                                        false -> {
+                                                            let op_scan: UseScanResult = scan_operand_uses_step(
+                                                                operands,
+                                                                0u64,
+                                                                victim,
+                                                                def_op.block_idx,
+                                                                def_op.instr_idx,
+                                                                out_use_blocks,
+                                                                0u64,
+                                                                0u64
+                                                            );
+                                                            match !op_scan.ok {
+                                                                true ->
+                                                                    match op_scan.overflow {
+                                                                        true -> split_err(ERR_BUDGET_EXCEEDED),
+                                                                        false -> split_err(ERR_UNSUPPORTED_USE)
+                                                                    },
+                                                                false -> {
+                                                                    let edge_scan: UseScanResult = scan_edge_uses_step(
+                                                                        edges,
+                                                                        0u64,
+                                                                        victim,
+                                                                        out_use_blocks,
+                                                                        op_scan.use_blocks_len,
+                                                                        op_scan.uses
+                                                                    );
+                                                                    match !edge_scan.ok {
+                                                                        true ->
+                                                                            match edge_scan.overflow {
+                                                                                true -> split_err(ERR_BUDGET_EXCEEDED),
+                                                                                false -> split_err(ERR_UNSUPPORTED_USE)
+                                                                            },
                                                                         false ->
-                                                                            SplitAdmissionResult {
-                                                                                status: SPLIT_OK,
-                                                                                copy_kind: copy_kind,
-                                                                                def_block_idx: def_op.block_idx,
-                                                                                def_instr_idx: def_op.instr_idx,
-                                                                                use_count: edge_scan.uses,
-                                                                                use_blocks_len: edge_scan.use_blocks_len,
-                                                                                fresh_instr_id: next_instr_id,
-                                                                                fresh_vreg_id: next_vreg_id
+                                                                            match edge_scan.uses == 0u64 {
+                                                                                true -> split_err(ERR_UNSUPPORTED_VALUE),
+                                                                                false ->
+                                                                                    match edge_scan.uses > max_use_budget {
+                                                                                        true -> split_err(ERR_BUDGET_EXCEEDED),
+                                                                                        false ->
+                                                                                            match !verify_dominated_uses_step(
+                                                                                                    out_use_blocks,
+                                                                                                    edge_scan.use_blocks_len,
+                                                                                                    0u64,
+                                                                                                    def_op.block_idx,
+                                                                                                    num_blocks,
+                                                                                                    dom_matrix
+                                                                                                ) {
+                                                                                                true -> split_err(ERR_UNSUPPORTED_USE),
+                                                                                                false ->
+                                                                                                    SplitAdmissionResult {
+                                                                                                        status: SPLIT_OK,
+                                                                                                        copy_kind: copy_kind,
+                                                                                                        def_block_idx: def_op.block_idx,
+                                                                                                        def_instr_idx: def_op.instr_idx,
+                                                                                                        use_count: edge_scan.uses,
+                                                                                                        use_blocks_len: edge_scan.use_blocks_len,
+                                                                                                        fresh_instr_id: next_instr_id,
+                                                                                                        fresh_vreg_id: next_vreg_id
+                                                                                                    }
+                                                                                            }
+                                                                                    }
                                                                             }
                                                                     }
+                                                                }
                                                             }
+                                                        }
                                                     }
                                             }
-                                        }
                                     }
                                 }
                             }
+                        }
                     }
-                }
             }
-        }
     }
 }
