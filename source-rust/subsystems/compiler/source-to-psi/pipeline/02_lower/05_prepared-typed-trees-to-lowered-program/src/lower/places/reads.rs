@@ -809,6 +809,22 @@ impl<'a> Lowering<'a> {
         Ok(Reached::Value(Value::Scalar(result)))
     }
 
+    // A runtime-index obligation belongs to one execution site. Capture
+    // the selected element on a shared edge before observing the pair:
+    // both adjacent lengths and the equality can then refer to the same
+    // descriptors without reusing a length operation's selector proof.
+    fn byte_comparison_operand(&mut self, expression: &Expression) -> Evaluation<Located> {
+        let mut at = continuing!(self.located(expression));
+        (at.root, at.path, at.place) = self.capture_view_element(
+            at.root,
+            at.path,
+            at.place,
+            StructuralAccess::SharedBorrow,
+            expression.source,
+        )?;
+        Ok(Reached::Value(at))
+    }
+
     /// `left == right` on two borrowed byte views. Each operand is located
     /// in source order, then each is measured, then the two are compared:
     /// the comparison names each measurement as the length of its operand
@@ -820,8 +836,8 @@ impl<'a> Lowering<'a> {
         right: &Expression,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
-        let left = continuing!(self.located(left));
-        let right = continuing!(self.located(right));
+        let left = continuing!(self.byte_comparison_operand(left));
+        let right = continuing!(self.byte_comparison_operand(right));
         let left = self.measured_byte_view(&left, source)?;
         let right = self.measured_byte_view(&right, source)?;
         let operation = self.operation_identity(source);
