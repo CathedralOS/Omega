@@ -1,0 +1,240 @@
+// service_schema_wire.rs::Schema and SharedSurface. Index the entire row
+// before re-encoding, retaining text spans only for this surface.
+use {psi_declaration_encoding}/error.omg as codec;
+use service_schema_wire.omg as wire;
+use schema_header.omg as header;
+use receiver.omg;
+use method_body.omg as method;
+
+public data Decoded [copy] {
+    status: u8;
+    offset: u64;
+    header: |header|::Decoded;
+    root_application: |wire|::ByteSpan;
+    method_count: u32;
+    first_method: u64;
+    // The largest single receiver or method determines reusable scratch.
+    required_indices: u64;
+}
+
+public machine decode(
+    input: @[u8],
+    offset: u64,
+    identities: @mutable [|wire|::ByteSpan]
+) -> Decoded {
+    let head: |header|::Decoded = |header|::decode(input, offset, identities);
+    let count: u64 = head.value.receiver_count as u64;
+    transition {
+        head.code != |wire|::OK -> Decoded {
+                status: |method|::service_wire_status(head.code),
+                offset: offset,
+                ..
+            },
+        head.offset > input.length || count > input.length - head.offset -> Decoded { status: |codec|::CODEC_ERR_UNEXPECTED_END, offset: offset, .. },
+        _ -> {
+            mutable row: Decoded = Decoded {
+                status: |codec|::CODEC_OK,
+                offset: head.offset,
+                header: head,
+                ..
+            };
+            let status: u8 = read_receivers(input, identities, count, @mutable row);
+            transition status != |codec|::CODEC_OK {
+                true -> Decoded { status: status, offset: offset, .. },
+                false -> {
+                    let methods: |wire|::ReadU32 = |wire|::read_u32_le(input, row.offset);
+                    transition methods.code == |wire|::OK && methods.offset <= input.length && (methods.value as u64) <= input.length - methods.offset {
+                        false -> Decoded { status: |codec|::CODEC_ERR_UNEXPECTED_END, offset: offset, .. },
+                        true -> {
+                            row.method_count = methods.value;
+                            row.first_method = methods.offset;
+                            row.offset = methods.offset;
+                            let checked: u8 = read_methods(input, methods.value, @mutable row);
+                            match checked == |codec|::CODEC_OK {
+                                true -> row,
+                                false -> Decoded { status: checked, offset: offset, .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_receivers(
+    input: @[u8],
+    identities: @[|wire|::ByteSpan],
+    remaining: u64,
+    row: @mutable Decoded
+) -> u8
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let app: |receiver|::Decoded = |receiver|::decode(input, row.offset);
+            transition app.code == |wire|::OK {
+                false -> |method|::service_wire_status(app.code),
+                true -> {
+                    // Keep the first receiver's local, one-based application
+                    // identity before the scratch table is reused.
+                    let id: u64 = app.value.application as u64;
+                    match remaining == (row.header.value.receiver_count as u64) && id > 0 && id <= (row.header.identity_count as u64) && id <= identities.length {
+                        true -> {
+                            row.root_application = identities[id - 1];
+                        },
+                        false -> {}
+                    };
+                    let needed: u64 = (app.arguments.count as u64) + (app.lifetimes.count as u64) + (app.requirements.count as u64);
+                    match needed > row.required_indices {
+                        true -> {
+                            row.required_indices = needed;
+                        },
+                        false -> {}
+                    };
+                    row.offset = app.offset;
+                    read_receivers(input, identities, remaining - 1, row)
+                }
+            }
+        }
+    }
+}
+
+machine read_methods(
+    input: @[u8],
+    remaining: u32,
+    row: @mutable Decoded
+) -> u8
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let item: |method|::Decoded = |method|::decode(input, row.offset);
+            transition item.status == |codec|::CODEC_OK {
+                false -> item.status,
+                true -> {
+                    let needed: u64 = item.header.parameter_types.count as u64;
+                    match needed > row.required_indices {
+                        true -> {
+                            row.required_indices = needed;
+                        },
+                        false -> {}
+                    };
+                    row.offset = item.offset;
+                    read_methods(input, remaining - 1, row)
+                }
+            }
+        }
+    }
+}
+
+public machine reencode(
+    output: @mutable [u8],
+    destination: u64,
+    input: @[u8],
+    source: u64,
+    identities: @mutable [|wire|::ByteSpan],
+    indices: @mutable [u32]
+) -> |method|::Written {
+    let row: Decoded = decode(input, source, identities);
+    let names: u64 = row.header.identity_count as u64;
+    transition {
+        row.status != |codec|::CODEC_OK -> |method|::Written { status: row.status, offset: destination, .. },
+        names > identities.length || row.required_indices > indices.length ->
+            |method|::Written {
+                status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                offset: destination,
+                ..
+            },
+        row.offset < source || row.offset > input.length || destination > output.length || row.offset - source > output.length - destination ->
+            |method|::Written {
+                status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                offset: destination,
+                ..
+            },
+        _ -> {
+            let head: |wire|::WireCursor = |header|::encode(output, destination, @row.header.value, input, @identities[..names]);
+            mutable cursor: |method|::Written = |method|::Written {
+                offset: head.offset,
+                source_end: row.header.offset,
+                status: |method|::service_wire_status(head.code)
+            };
+            write_receivers(output, input, indices, row.header.value.receiver_count, @mutable cursor);
+            transition cursor.status != |codec|::CODEC_OK {
+                true -> |method|::Written { status: cursor.status, offset: destination, .. },
+                false -> {
+                    let wrote: |wire|::WireCursor = |wire|::write_u32_le(output, cursor.offset, row.method_count);
+                    cursor.source_end = row.first_method;
+                    cursor.offset = wrote.offset;
+                    cursor.status = |method|::service_wire_status(wrote.code);
+                    write_methods(output, input, indices, row.method_count, @mutable cursor);
+                    match cursor.status == |codec|::CODEC_OK {
+                        true -> cursor,
+                        false -> |method|::Written { status: cursor.status, offset: destination, .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_receivers(
+    output: @mutable [u8],
+    input: @[u8],
+    ids: @mutable [u32],
+    remaining: u32,
+    cursor: @mutable |method|::Written
+)
+    terminates by remaining
+{
+    transition remaining > 0 && cursor.status == |codec|::CODEC_OK {
+        false -> {},
+        true -> {
+            let app: |receiver|::Decoded = |receiver|::decode(input, cursor.source_end);
+            let a: u64 = app.arguments.count as u64;
+            let b: u64 = a + (app.lifetimes.count as u64);
+            let c: u64 = b + (app.requirements.count as u64);
+            transition {
+                app.code != |wire|::OK -> {
+                    cursor.status = |method|::service_wire_status(app.code);
+                },
+                a > b || b > c || c > ids.length -> {
+                    cursor.status = |codec|::CODEC_ERR_COLLECTION_TOO_LONG;
+                },
+                |wire|::load_identity_values(input, app.arguments.start, @mutable ids[..a], 0) != |wire|::OK || |wire|::load_identity_values(input, app.lifetimes.start, @mutable ids[a..b], 0) != |wire|::OK || |wire|::load_identity_values(input, app.requirements.start, @mutable ids[b..c], 0) != |wire|::OK -> {
+                    cursor.status = |codec|::CODEC_ERR_UNEXPECTED_END;
+                },
+                _ -> {
+                    let next: |wire|::WireCursor = |receiver|::encode(output, cursor.offset, @app.value, @ids[..a], @ids[a..b], @ids[b..c]);
+                    cursor.offset = next.offset;
+                    cursor.source_end = app.offset;
+                    cursor.status = |method|::service_wire_status(next.code);
+                    write_receivers(output, input, ids, remaining - 1, cursor)
+                }
+            }
+        }
+    }
+}
+
+machine write_methods(
+    output: @mutable [u8],
+    input: @[u8],
+    ids: @mutable [u32],
+    remaining: u32,
+    cursor: @mutable |method|::Written
+)
+    terminates by remaining
+{
+    transition remaining > 0 && cursor.status == |codec|::CODEC_OK {
+        false -> {},
+        true -> {
+            let next: |method|::Written = |method|::reencode(output, cursor.offset, input, cursor.source_end, ids);
+            cursor.offset = next.offset;
+            cursor.source_end = next.source_end;
+            cursor.status = next.status;
+            write_methods(output, input, ids, remaining - 1, cursor)
+        }
+    }
+}

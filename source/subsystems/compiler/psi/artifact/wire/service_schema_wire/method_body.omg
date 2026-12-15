@@ -31,6 +31,7 @@ public data Decoded [copy] {
 
 public data Written [copy] {
     status: u8;
+    source_end: u64;
     offset: u64;
 }
 
@@ -586,20 +587,22 @@ public machine reencode(
     let row: Decoded = decode(input, source);
     let count: u64 = row.header.parameter_types.count as u64;
     transition {
-        row.status != |codec|::CODEC_OK -> Written { status: row.status, offset: destination },
+        row.status != |codec|::CODEC_OK -> Written { status: row.status, offset: destination, .. },
         count > parameters.length -> Written {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-                offset: destination
+                offset: destination,
+                ..
             },
         source > row.offset || row.offset > input.length || destination > output.length || row.offset - source > output.length - destination ->
             Written {
                 status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                offset: destination
+                offset: destination,
+                ..
             },
         _ -> {
-            let status: u8 = read_parameters(input, row.header.parameter_types.start, @mutable parameters[..count], 0);
+            let status: u8 = service_wire_status(|schema_wire|::load_identity_values(input, row.header.parameter_types.start, @mutable parameters[..count], 0));
             transition status == |codec|::CODEC_OK {
-                false -> Written { status: status, offset: destination },
+                false -> Written { status: status, offset: destination, .. },
                 true -> {
                     let header: Written = write_header(output, destination, input, @row.header, @parameters[..count]);
                     match header.status == |codec|::CODEC_OK {
@@ -609,35 +612,11 @@ public machine reencode(
                             writer.offset = header.offset;
                             let body: u8 = write_fields(@mutable writer, output, input, @row);
                             match body == |codec|::CODEC_OK {
-                                true -> Written { status: body, offset: writer.offset },
-                                false -> Written { status: body, offset: destination }
+                                true -> Written { status: body, offset: writer.offset, source_end: row.offset },
+                                false -> Written { status: body, offset: destination, .. }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-machine read_parameters(
-    input: @[u8],
-    offset: u64,
-    ids: @mutable [u32],
-    index: u64
-) -> u8
-    requires index <= ids.length
-    terminates by ids.length - index
-{
-    transition index == ids.length {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let item: |schema_wire|::ReadU32 = |schema_wire|::read_u32_le(input, offset);
-            match item.code == |schema_wire|::OK {
-                false -> service_wire_status(item.code),
-                true -> {
-                    ids[index] = item.value;
-                    read_parameters(input, item.offset, ids, index + 1)
                 }
             }
         }
@@ -659,7 +638,8 @@ machine write_header(
             && owner <= 18446744073709551615u64 - length {
         false -> Written {
                 status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                offset: destination
+                offset: destination,
+                ..
             },
         true -> {
             let result: |schema_wire|::WireCursor = |method|::encode_header(
@@ -672,7 +652,8 @@ machine write_header(
             );
             Written {
                 status: service_wire_status(result.code),
-                offset: result.offset
+                offset: result.offset,
+                ..
             }
         }
     }

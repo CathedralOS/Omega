@@ -21,9 +21,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/invocations.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema_wire;
-use {psi_wire_service_schema_wire}/receiver.omg;
-use {psi_wire_service_schema_wire}/schema_header.omg;
-use {psi_wire_service_schema_wire}/method_body.omg;
+use {psi_wire_service_schema_wire}/schema.omg as service_schema;
 use {psi_wire_external_provider_wire}/external_provider_wire.omg as external_wire;
 
 const ORDER_LESS: u8 = 0u8;
@@ -663,133 +661,24 @@ machine decode_service_schema_row(
     identity_scratch: @mutable [|schema_wire|::ByteSpan]
 ) -> u8 {
     let start: u64 = wire_reader.offset;
-    let header: |schema_header|::Decoded = |schema_header|::decode(bytes, start, identity_scratch);
-    let count: u64 = header.value.receiver_count as u64;
-    transition {
-        header.code != |schema_wire|::OK -> |method_body|::service_wire_status(header.code),
-        header.offset > bytes.length || count > bytes.length - header.offset -> |codec|::CODEC_ERR_UNEXPECTED_END,
-        _ -> {
-            wire_reader.offset = header.offset;
-            mutable root: |schema_wire|::ByteSpan = |schema_wire|::ByteSpan { .. };
-            let receivers: u8 = decode_receiver_applications(
-                wire_reader,
-                bytes,
-                count,
-                true,
-                @identity_scratch[..],
-                header.identity_count as u64,
-                @mutable root
-            );
-            transition receivers != |codec|::CODEC_OK {
-                true -> receivers,
-                false -> {
-                    let methods: ReadCountResult = decode_service_method_list(wire_reader, bytes);
-                    match methods.status == |codec|::CODEC_OK {
-                        false -> methods.status,
-                        true -> {
-                            row.start = start;
-                            row.end = wire_reader.offset;
-                            row.declaration = header.value.declaration;
-                            row.application = header.value.application;
-                            row.trait_name = header.value.trait_name;
-                            row.identity_count = header.identity_count as u64;
-                            row.has_trait_package = header.value.has_trait_package;
-                            row.receiver_count = count;
-                            row.root_application = root;
-                            row.method_count = methods.count;
-                            |codec|::CODEC_OK
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decode_receiver_applications(
-    wire_reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_receivers: u64,
-    first: bool,
-    identities: @[|schema_wire|::ByteSpan],
-    identity_count: u64,
-    root: @mutable |schema_wire|::ByteSpan
-) -> u8
-    terminates by remaining_receivers
-{
-    match remaining_receivers == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let row: |receiver|::Decoded = |receiver|::decode(bytes, wire_reader.offset);
-            transition {
-                row.code != |schema_wire|::OK -> |method_body|::service_wire_status(row.code),
-                _ -> {
-                    wire_reader.offset = row.offset;
-                    // Service identities are one-based and local to this schema.
-                    // Keep the first receiver's text before the scratch table is reused.
-                    let id: u64 = row.value.application as u64;
-                    match first && id > 0 && id <= identity_count && id <= identities.length {
-                        true -> {
-                            root.start = identities[id - 1].start;
-                            root.len = identities[id - 1].len;
-                        },
-                        _ -> {}
-                    };
-                    decode_receiver_applications(wire_reader, bytes, remaining_receivers - 1u64, false, identities, identity_count, root)
-                }
-            }
-        }
-    }
-}
-
-machine decode_service_method_list(
-    wire_reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> ReadCountResult {
-    let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 1u64);
-    match count_read.status == |codec|::CODEC_OK {
-        false -> ReadCountResult { status: count_read.status, count: 0u64 },
-        true -> {
-            let status: u8 = decode_service_methods(wire_reader, bytes, count_read.value);
-            match status == |codec|::CODEC_OK {
-                false -> ReadCountResult { status: status, count: 0u64 },
-                true -> ReadCountResult { status: |codec|::CODEC_OK, count: count_read.value }
-            }
-        }
-    }
-}
-
-machine decode_service_methods(
-    wire_reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_methods: u64
-) -> u8
-    terminates by remaining_methods
-{
-    match remaining_methods == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let status: u8 = decode_service_method(wire_reader, bytes);
-            match status == |codec|::CODEC_OK {
-                false -> status,
-                true -> decode_service_methods(wire_reader, bytes, remaining_methods - 1u64)
-            }
-        }
-    }
-}
-
-machine decode_service_method(
-    wire_reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let read: |method_body|::Decoded = |method_body|::decode(bytes, wire_reader.offset);
-    match read.status == |codec|::CODEC_OK {
+    let read: |service_schema|::Decoded = |service_schema|::decode(bytes, start, identity_scratch);
+    transition read.status == |codec|::CODEC_OK {
+        false -> read.status,
         true -> {
             wire_reader.offset = read.offset;
-        },
-        false -> {}
-    };
-    read.status
+            row.start = start;
+            row.end = read.offset;
+            row.declaration = read.header.value.declaration;
+            row.application = read.header.value.application;
+            row.trait_name = read.header.value.trait_name;
+            row.identity_count = read.header.identity_count as u64;
+            row.has_trait_package = read.header.value.has_trait_package;
+            row.receiver_count = read.header.value.receiver_count as u64;
+            row.root_application = read.root_application;
+            row.method_count = read.method_count as u64;
+            |codec|::CODEC_OK
+        }
+    }
 }
 
 // ============================================================================

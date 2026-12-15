@@ -997,6 +997,30 @@ public machine read_identity_list(
     }
 }
 
+public machine load_identity_values(
+    input: @[u8],
+    offset: u64,
+    ids: @mutable [u32],
+    index: u64
+) -> u32
+    requires index <= ids.length
+    terminates by ids.length - index
+{
+    transition index == ids.length {
+        true -> OK,
+        false -> {
+            let item: ReadU32 = read_u32_le(input, offset);
+            match item.code == OK {
+                false -> item.code,
+                true -> {
+                    ids[index] = item.value;
+                    load_identity_values(input, item.offset, ids, index + 1)
+                }
+            }
+        }
+    }
+}
+
 public machine write_identity_list(
     output: @mutable [u8],
     offset: u64,
