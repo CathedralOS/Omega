@@ -70,7 +70,7 @@ machine admit_machine(
     let first: u64 = declaration.parameters.start.arena_index as u64;
     let empty: [|receiver|::TypeRefEntry; 0] = [];
     transition entry.entry_param_count == 1 && first > 0 && first <= (roots.parameters.used as u64) && first <= roots.parameters.items.length
-            && declaration.parameters.start.generation == page.generation {
+            && declaration.parameters.start.generation == page.generation && slot < info.sym_types.length {
         false -> |receiver|::source_receiver(entry, @empty[..]),
         true -> {
             let parameter: |machines|::StateParameterNode = roots.parameters.items[first - 1];
