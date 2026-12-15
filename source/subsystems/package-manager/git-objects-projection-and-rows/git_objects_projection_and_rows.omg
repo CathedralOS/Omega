@@ -12,6 +12,9 @@ public const KIND_SYMLINK: u64 = 3u64;
 public const ENTRY_OK: u64 = 0u64;
 public const ENTRY_ERR_GITLINK: u64 = 1u64;
 public const ENTRY_ERR_GITMODULES: u64 = 2u64;
+public const ENTRY_ERR_INVALID_KIND: u64 = 3u64;
+
+public const CATALOG_ERR_INVALID_INPUT: u64 = 18446744073709551615u64;
 
 public const PROJ_OK: u64 = 0u64;
 public const PROJ_ERR_ROOT_ABSENT: u64 = 1u64;
@@ -19,9 +22,11 @@ public const PROJ_ERR_ROOT_NOT_TREE: u64 = 2u64;
 public const PROJ_ERR_SUBMODULE: u64 = 3u64;
 public const PROJ_ERR_TOO_DEEP: u64 = 4u64;
 public const PROJ_ERR_TOO_MANY_FILES: u64 = 5u64;
+public const PROJ_ERR_INVALID_INPUT: u64 = 6u64;
 
 public const SELECT_OK: u64 = 0u64;
 public const SELECT_ERR_TOO_MANY_FILES: u64 = 1u64;
+public const SELECT_ERR_INVALID_INPUT: u64 = 2u64;
 
 public data GraphRow [copy] {
     prefix_id: u64;
@@ -42,15 +47,61 @@ public data PayloadSelectPlan [copy] {
     unique_count: u64;
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
+machine is_valid_kind(
+    kind: u64
+) -> bool {
+    kind <= KIND_SYMLINK
+}
+
+machine is_strictly_ascending_loop(
+    arr: @[u64; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64
+    requires idx >= 1u64 && idx <= count
+    terminates by count - idx
 {
-    transition (value > limit) {
-        true -> limit,
-        false -> value
+    transition (idx == count) {
+        true -> true,
+        false -> {
+            transition (arr[idx - 1u64] < arr[idx]) {
+                true -> is_strictly_ascending_loop(arr, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine is_strictly_ascending(
+    arr: @[u64; 8],
+    count: u64
+) -> bool
+    requires count <= 8u64
+{
+    transition (count <= 1u64) {
+        true -> true,
+        false -> is_strictly_ascending_loop(arr, count, 1u64)
+    }
+}
+
+machine all_member_kinds_valid_loop(
+    kinds: @[u64; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx == count) {
+        true -> true,
+        false -> {
+            transition (is_valid_kind(kinds[idx])) {
+                true -> all_member_kinds_valid_loop(kinds, count, idx + 1u64),
+                false -> false
+            }
+        }
     }
 }
 
@@ -65,15 +116,20 @@ public machine validate_source_entry_policy(
     path_len: u64,
     has_gitmodules_component: bool
 ) -> u64 {
-    transition (kind == KIND_GITLINK) {
-        true -> ENTRY_ERR_GITLINK,
+    transition (!is_valid_kind(kind)) {
+        true -> ENTRY_ERR_INVALID_KIND,
         false -> {
-            transition (path_len < GITMODULES_LEN) {
-                true -> ENTRY_OK,
+            transition (kind == KIND_GITLINK) {
+                true -> ENTRY_ERR_GITLINK,
                 false -> {
-                    transition (has_gitmodules_component) {
-                        true -> ENTRY_ERR_GITMODULES,
-                        false -> ENTRY_OK
+                    transition (path_len < GITMODULES_LEN) {
+                        true -> ENTRY_OK,
+                        false -> {
+                            transition (has_gitmodules_component) {
+                                true -> ENTRY_ERR_GITMODULES,
+                                false -> ENTRY_OK
+                            }
+                        }
                     }
                 }
             }
@@ -88,14 +144,21 @@ machine filter_catalog_loop(
     kept: u64
 ) -> u64
     requires idx <= count, count <= 8u64
+    requires kept <= idx
     terminates by count - idx
 {
     transition (idx >= count) {
         true -> kept,
         false -> {
-            transition (kinds[idx] == KIND_GITLINK) {
-                true -> filter_catalog_loop(kinds, count, idx + 1u64, kept),
-                false -> filter_catalog_loop(kinds, count, idx + 1u64, (kept & 255u64) + 1u64)
+            let kind: u64 = kinds[idx];
+            transition (!is_valid_kind(kind)) {
+                true -> CATALOG_ERR_INVALID_INPUT,
+                false -> {
+                    transition (kind == KIND_GITLINK) {
+                        true -> filter_catalog_loop(kinds, count, idx + 1u64, kept),
+                        false -> filter_catalog_loop(kinds, count, idx + 1u64, kept + 1u64)
+                    }
+                }
             }
         }
     }
@@ -105,22 +168,29 @@ public machine filter_catalog_inventory(
     kinds: @[u64; 8],
     raw_count: u64
 ) -> u64 {
-    let count: u64 = cap_u64(raw_count, 8u64);
-    filter_catalog_loop(kinds, count, 0u64, 0u64)
+    transition (raw_count > 8u64) {
+        true -> CATALOG_ERR_INVALID_INPUT,
+        false -> filter_catalog_loop(kinds, raw_count, 0u64, 0u64)
+    }
 }
 
+// `prefix_state`: 0 = before matching prefix, 1 = inside matching prefix, 2 = exited matching prefix.
+// Continues scanning after exiting the prefix so non-contiguous rows revisiting `member_prefix_id`
+// fail closed instead of silently dropping later rows (including submodules).
 machine project_member_loop(
     entries: @[GraphRow; 8],
     count: u64,
     idx: u64,
     member_prefix_id: u64,
-    in_prefix: bool,
+    prefix_state: u64,
     max_depth: u64,
     max_entries: u64,
     projected: u64,
     blobs: u64
 ) -> MemberProjectPlan
     requires idx <= count, count <= 8u64
+    requires projected <= idx
+    requires blobs <= projected
     terminates by count - idx
 {
     transition (idx >= count) {
@@ -134,51 +204,70 @@ machine project_member_loop(
             let matches_prefix: bool = member_prefix_id == 0u64 || row.prefix_id == member_prefix_id;
             transition (!matches_prefix) {
                 true -> {
-                    transition (in_prefix) {
-                        true -> MemberProjectPlan {
-                                status: PROJ_OK,
-                                projected_entries: projected,
-                                projected_blobs: blobs
-                            },
-                        false -> project_member_loop(entries, count, idx + 1u64, member_prefix_id, false, max_depth, max_entries, projected, blobs)
-                    }
+                    let next_state: u64 = match prefix_state == 1u64 {
+                        true -> 2u64,
+                        false -> prefix_state
+                    };
+                    project_member_loop(entries, count, idx + 1u64, member_prefix_id, next_state, max_depth, max_entries, projected, blobs)
                 },
                 false -> {
-                    let entry_status: u64 = validate_source_entry_policy(row.kind, row.path_len, row.has_gitmodules);
-                    transition (entry_status != ENTRY_OK) {
+                    transition (prefix_state == 2u64) {
                         true -> MemberProjectPlan {
-                                status: PROJ_ERR_SUBMODULE,
+                                status: PROJ_ERR_INVALID_INPUT,
                                 projected_entries: projected,
                                 projected_blobs: blobs
                             },
                         false -> {
-                            transition (row.projected_depth > max_depth) {
+                            let entry_status: u64 = validate_source_entry_policy(row.kind, row.path_len, row.has_gitmodules);
+                            transition (entry_status == ENTRY_ERR_INVALID_KIND) {
                                 true -> MemberProjectPlan {
-                                        status: PROJ_ERR_TOO_DEEP,
+                                        status: PROJ_ERR_INVALID_INPUT,
                                         projected_entries: projected,
                                         projected_blobs: blobs
                                     },
                                 false -> {
-                                    let next_projected: u64 = (projected & 255u64) + 1u64;
-                                    transition (next_projected > max_entries) {
+                                    transition (entry_status != ENTRY_OK) {
                                         true -> MemberProjectPlan {
-                                                status: PROJ_ERR_TOO_MANY_FILES,
+                                                status: PROJ_ERR_SUBMODULE,
                                                 projected_entries: projected,
                                                 projected_blobs: blobs
                                             },
                                         false -> {
-                                            let next_blobs: u64 = inc_if_blob(blobs, row.kind);
-                                            project_member_loop(
-                                                entries,
-                                                count,
-                                                idx + 1u64,
-                                                member_prefix_id,
-                                                true,
-                                                max_depth,
-                                                max_entries,
-                                                next_projected,
-                                                next_blobs
-                                            )
+                                            transition (row.projected_depth > max_depth) {
+                                                true -> MemberProjectPlan {
+                                                        status: PROJ_ERR_TOO_DEEP,
+                                                        projected_entries: projected,
+                                                        projected_blobs: blobs
+                                                    },
+                                                false -> {
+                                                    let next_projected: u64 = projected + 1u64;
+                                                    transition (next_projected > max_entries) {
+                                                        true ->
+                                                            MemberProjectPlan {
+                                                                status: PROJ_ERR_TOO_MANY_FILES,
+                                                                projected_entries: projected,
+                                                                projected_blobs: blobs
+                                                            },
+                                                        false -> {
+                                                            let next_blobs: u64 = match carries_blob(row.kind) {
+                                                                true -> blobs + 1u64,
+                                                                false -> blobs
+                                                            };
+                                                            project_member_loop(
+                                                                entries,
+                                                                count,
+                                                                idx + 1u64,
+                                                                member_prefix_id,
+                                                                1u64,
+                                                                max_depth,
+                                                                max_entries,
+                                                                next_projected,
+                                                                next_blobs
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -191,18 +280,6 @@ machine project_member_loop(
     }
 }
 
-machine inc_if_blob(
-    blobs: u64,
-    kind: u64
-) -> u64 {
-    transition (carries_blob(kind)) {
-        true -> {
-            (blobs & 255u64) + 1u64
-        },
-        false -> blobs
-    }
-}
-
 public machine plan_member_projection(
     entries: @[GraphRow; 8],
     raw_count: u64,
@@ -212,22 +289,28 @@ public machine plan_member_projection(
     max_depth: u64,
     max_entries: u64
 ) -> MemberProjectPlan {
-    transition (member_prefix_id != 0u64 && !member_root_exists) {
+    transition (raw_count > 8u64) {
         true -> MemberProjectPlan {
-                status: PROJ_ERR_ROOT_ABSENT,
+                status: PROJ_ERR_INVALID_INPUT,
                 projected_entries: 0u64,
                 projected_blobs: 0u64
             },
         false -> {
-            transition (member_prefix_id != 0u64 && !member_root_is_tree) {
+            transition (member_prefix_id != 0u64 && !member_root_exists) {
                 true -> MemberProjectPlan {
-                        status: PROJ_ERR_ROOT_NOT_TREE,
+                        status: PROJ_ERR_ROOT_ABSENT,
                         projected_entries: 0u64,
                         projected_blobs: 0u64
                     },
                 false -> {
-                    let count: u64 = cap_u64(raw_count, 8u64);
-                    project_member_loop(entries, count, 0u64, member_prefix_id, false, max_depth, max_entries, 0u64, 0u64)
+                    transition (member_prefix_id != 0u64 && !member_root_is_tree) {
+                        true -> MemberProjectPlan {
+                                status: PROJ_ERR_ROOT_NOT_TREE,
+                                projected_entries: 0u64,
+                                projected_blobs: 0u64
+                            },
+                        false -> project_member_loop(entries, raw_count, 0u64, member_prefix_id, 0u64, max_depth, max_entries, 0u64, 0u64)
+                    }
                 }
             }
         }
@@ -245,6 +328,7 @@ machine merge_sorted_union_loop(
 ) -> u64
     requires declaration_index <= declaration_count, declaration_count <= 8u64
     requires member_index <= member_count, member_count <= 8u64
+    requires unique_count <= declaration_index + member_index
     terminates by declaration_count - declaration_index + (member_count - member_index)
 {
     let has_decl: bool = declaration_index < declaration_count;
@@ -265,7 +349,7 @@ machine merge_sorted_union_loop(
                                 member_blob_ids,
                                 member_count,
                                 member_index,
-                                (unique_count & 255u64) + 1u64
+                                unique_count + 1u64
                             ),
                         false -> {
                             transition (decl_id > member_id) {
@@ -277,7 +361,7 @@ machine merge_sorted_union_loop(
                                         member_blob_ids,
                                         member_count,
                                         member_index + 1u64,
-                                        (unique_count & 255u64) + 1u64
+                                        unique_count + 1u64
                                     ),
                                 false ->
                                     merge_sorted_union_loop(
@@ -287,7 +371,7 @@ machine merge_sorted_union_loop(
                                         member_blob_ids,
                                         member_count,
                                         member_index + 1u64,
-                                        (unique_count & 255u64) + 1u64
+                                        unique_count + 1u64
                                     )
                             }
                         }
@@ -303,7 +387,7 @@ machine merge_sorted_union_loop(
                                 member_blob_ids,
                                 member_count,
                                 member_index,
-                                (unique_count & 255u64) + 1u64
+                                unique_count + 1u64
                             ),
                         false ->
                             merge_sorted_union_loop(
@@ -313,7 +397,7 @@ machine merge_sorted_union_loop(
                                 member_blob_ids,
                                 member_count,
                                 member_index + 1u64,
-                                (unique_count & 255u64) + 1u64
+                                unique_count + 1u64
                             )
                     }
                 }
@@ -330,17 +414,26 @@ public machine merge_selected_payload_paths(
     raw_member_count: u64,
     max_entries: u64
 ) -> PayloadSelectPlan {
-    let decl_count: u64 = cap_u64(raw_decl_count, 8u64);
-    let member_count: u64 = cap_u64(raw_member_count, 8u64);
-    let unique: u64 = merge_sorted_union_loop(decl_ids, decl_count, 0u64, member_blob_ids, member_count, 0u64, 0u64);
-    transition (unique > max_entries) {
-        true -> PayloadSelectPlan { status: SELECT_ERR_TOO_MANY_FILES, unique_count: unique },
-        false -> PayloadSelectPlan { status: SELECT_OK, unique_count: unique }
+    transition (raw_decl_count > 8u64 || raw_member_count > 8u64) {
+        true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
+        false -> {
+            transition (!is_strictly_ascending(decl_ids, raw_decl_count) || !is_strictly_ascending(member_blob_ids, raw_member_count)) {
+                true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
+                false -> {
+                    let unique: u64 = merge_sorted_union_loop(decl_ids, raw_decl_count, 0u64, member_blob_ids, raw_member_count, 0u64, 0u64);
+                    transition (unique > max_entries) {
+                        true -> PayloadSelectPlan { status: SELECT_ERR_TOO_MANY_FILES, unique_count: unique },
+                        false -> PayloadSelectPlan { status: SELECT_OK, unique_count: unique }
+                    }
+                }
+            }
+        }
     }
 }
 
 public const HYDRATE_OK: u64 = 0u64;
 public const HYDRATE_ERR_MISSING_BLOB: u64 = 1u64;
+public const HYDRATE_ERR_INVALID_INPUT: u64 = 2u64;
 
 public data HydrationResult [copy] {
     status: u64;
@@ -359,6 +452,7 @@ machine hydrate_member_merge_loop(
 ) -> HydrationResult
     requires member_index <= member_count, member_count <= 8u64
     requires opened_index <= opened_count, opened_count <= 8u64
+    requires hydrated_blobs <= member_index
     terminates by member_count - member_index + (opened_count - opened_index)
 {
     transition (member_index >= member_count) {
@@ -408,7 +502,7 @@ machine hydrate_member_merge_loop(
                                                 opened_ids,
                                                 opened_count,
                                                 opened_index + 1u64,
-                                                (hydrated_blobs & 255u64) + 1u64
+                                                hydrated_blobs + 1u64
                                             ),
                                         false -> HydrationResult {
                                                 status: HYDRATE_ERR_MISSING_BLOB,
@@ -433,7 +527,17 @@ public machine hydrate_projected_member_entries(
     opened_ids: @[u64; 8],
     raw_opened_count: u64
 ) -> HydrationResult {
-    let member_count: u64 = cap_u64(raw_member_count, 8u64);
-    let opened_count: u64 = cap_u64(raw_opened_count, 8u64);
-    hydrate_member_merge_loop(member_ids, member_kinds, member_count, 0u64, opened_ids, opened_count, 0u64, 0u64)
+    transition (raw_member_count > 8u64 || raw_opened_count > 8u64) {
+        true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
+        false -> {
+            transition (!is_strictly_ascending(member_ids, raw_member_count) || !is_strictly_ascending(opened_ids, raw_opened_count) || !all_member_kinds_valid_loop(
+                    member_kinds,
+                    raw_member_count,
+                    0u64
+                )) {
+                true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
+                false -> hydrate_member_merge_loop(member_ids, member_kinds, raw_member_count, 0u64, opened_ids, raw_opened_count, 0u64, 0u64)
+            }
+        }
+    }
 }
