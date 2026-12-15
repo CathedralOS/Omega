@@ -13,7 +13,7 @@
 //   invalid handles, or table capacity overflow.
 
 use spelled_integers.omg;
-use root_bindings.omg as root_bindings;
+use root_bindings.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/builtin_function.omg as functions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -2271,7 +2271,10 @@ machine visible_member(
     member: u32,
     allow_private: bool
 ) -> Candidate {
-    transition member > 0 && (member as u64) <= MAX_SYMBOLS && (allow_private || resolved.symbol_is_public[(member - 1) as u64] || |rside|::overloaded(resolved, member)) {
+    transition member > 0 && (member as u64) <= MAX_SYMBOLS && (allow_private || resolved.symbol_is_public[(member - 1) as u64] || |rside|::overloaded(
+            resolved,
+            member
+        )) {
         true -> Candidate { symbol: member, public_only: !allow_private },
         false -> Candidate { .. }
     }
@@ -2306,7 +2309,8 @@ machine resolve_namespace_call(
     let receiver: u64 = call.receiver.arena_index as u64;
     let callee: u64 = call.callee.arena_index as u64;
     transition {
-        !resolved.has_file_selection || !call.target_is_static || receiver == 0 || receiver > tables.expressions.count || receiver > tables.expressions.nodes.length -> false,
+        !resolved.has_file_selection || !call.target_is_static || receiver == 0 || receiver > tables.expressions.count || receiver > tables.expressions.nodes.length ->
+            false,
         callee == 0 || callee > tables.expressions.count || callee > MAX_EXPR_SYMS -> false,
         _ ->
             match tables.expressions.nodes[receiver - 1] {
@@ -3165,8 +3169,7 @@ machine resolve_statement_call(
         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         true -> {
             let binding: |root_bindings|::Binding = match tables.expressions.nodes[at - 1] {
-                |exprs|::ExpressionNode::Call { value } ->
-                    select(source, tables, value, statement.discards_result, scope, block_value, resolved),
+                |exprs|::ExpressionNode::Call { value } -> select(source, tables, value, statement.discards_result, scope, block_value, resolved),
                 _ -> |root_bindings|::Binding::Ordinary
             };
             transition binding {
@@ -3645,8 +3648,7 @@ machine drain_worklist(
                                 push_work(stack, WORK_EXPR, value.value, scope_symbol, resolved);
                                 push_work(stack, WORK_EXPR, value.target, scope_symbol, resolved);
                             },
-                            |flow|::StatementNode::Call { value } ->
-                                resolve_statement_call(source, tables, value, scope_symbol, block_value, stack, resolved),
+                            |flow|::StatementNode::Call { value } -> resolve_statement_call(source, tables, value, scope_symbol, block_value, stack, resolved),
                             |flow|::StatementNode::Expression { expression } -> {
                                 push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
                             },
@@ -4053,7 +4055,7 @@ public machine resolve_domain_declaration(
             let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
             enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, sym, @mutable stack, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
-            resolve_domain_facts(source, tables, signatures, parameters, clauses, declaration.requires_facts, sym, 0, 0, @mutable stack, resolved);
+            resolve_predicate_facts(source, tables, signatures, parameters, clauses, declaration.requires_facts, sym, 0, 0, @mutable stack, resolved);
             resolve_access_policy(source, @tables.expressions, declaration.access_policy, sym, resolved);
         }
     }
@@ -4093,7 +4095,7 @@ machine enqueue_const_annotations(
     }
 }
 
-machine resolve_domain_facts(
+machine resolve_predicate_facts(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
@@ -4111,7 +4113,8 @@ machine resolve_domain_facts(
 {
     transition {
         offset == facts.count || !is_ok(resolved) -> {},
-        facts.start.arena_index == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+        facts.start.arena_index == 0 || facts.start.generation != tables.text.sources[0].generation || (clauses.fact_count as u64) > clauses.facts.length ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
         _ -> {
             let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
             transition {
@@ -4129,12 +4132,13 @@ machine resolve_domain_facts(
                     };
                     // The parser shares one subject across the rows of 'x in A & B'.
                     match {
-                        value.arena_index == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+                        value.arena_index == 0 || value.generation != facts.start.generation ->
+                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
                         value.arena_index != previous -> push_work(stack, WORK_EXPR, value, sym, resolved),
                         _ -> {}
                     };
                     drain_worklist(source, tables, signatures, parameters, stack, resolved);
-                    resolve_domain_facts(source, tables, signatures, parameters, clauses, facts, sym, offset + 1, value.arena_index, stack, resolved)
+                    resolve_predicate_facts(source, tables, signatures, parameters, clauses, facts, sym, offset + 1, value.arena_index, stack, resolved)
                 }
             }
         }
@@ -4208,11 +4212,43 @@ machine resolve_single_machine_body(
             };
         }
     };
-    enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, WORK_STMT, machine_sym, @mutable stack, resolved);
     enqueue_signature(source, tables, parameters, declaration, machine_sym, @mutable stack, resolved);
     let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
     enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, machine_sym, @mutable stack, resolved);
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+    // Preconditions can name parameters but cannot see locals introduced in the body.
+    resolve_preconditions(source, tables, signatures, parameters, clauses, declaration.clauses, machine_sym, 0, @mutable stack, resolved);
+    enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, WORK_STMT, machine_sym, @mutable stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+}
+
+machine resolve_preconditions(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    span: |rel|::PageHandleSpan,
+    owner: u32,
+    offset: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    requires offset <= span.count
+    terminates by span.count - offset
+{
+    transition offset < span.count && is_ok(resolved) {
+        false -> {},
+        true -> {
+            match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
+                |machines|::Precondition::Invalid -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                |machines|::Precondition::Requires { facts } ->
+                    resolve_predicate_facts(source, tables, signatures, parameters, clauses, facts, owner, 0, 0, stack, resolved),
+                |machines|::Precondition::Other -> {}
+            };
+            resolve_preconditions(source, tables, signatures, parameters, clauses, span, owner, offset + 1, stack, resolved)
+        }
+    }
 }
 
 public machine resolve_proposition(

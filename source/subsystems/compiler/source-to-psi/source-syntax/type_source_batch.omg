@@ -129,8 +129,7 @@ machine type_signatures(
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         transition {
             offset == signatures.count || !|tside|::is_ok(typed) -> {},
-            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation
-                || at == 0 || at > (roots.signatures.used as u64) ->
+            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.signatures.used as u64) ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
             _ -> {
                 let slot: u64 = at - 1;
@@ -171,7 +170,7 @@ machine type_bodies(
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
+                    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
                 },
                 _ -> {}
             };
@@ -239,6 +238,7 @@ public data TypedPage {
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
     call_targets: [u32; |tside|::MAX_EXPR_TYPES];
     membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
+    fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_targets: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
     expr_meaning_kinds: [u8; |tside|::MAX_EXPR_TYPES];
@@ -296,6 +296,7 @@ public machine save_page(
     page.expr_types = typed.expr_types;
     page.call_targets = typed.call_targets;
     page.membership_domains = typed.membership_domains;
+    page.fact_indices = typed.fact_indices;
     page.fact_values = typed.fact_values;
     page.fact_targets = typed.fact_targets;
     page.expr_meaning_kinds = typed.expr_meaning_kinds;
@@ -311,6 +312,7 @@ public machine load_page(
     typed.expr_types = page.expr_types;
     typed.call_targets = page.call_targets;
     typed.membership_domains = page.membership_domains;
+    typed.fact_indices = page.fact_indices;
     typed.fact_values = page.fact_values;
     typed.fact_targets = page.fact_targets;
     typed.expr_meaning_kinds = page.expr_meaning_kinds;

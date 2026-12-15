@@ -1,3 +1,4 @@
+use source-syntax/source_syntax.omg as syntax;
 use source-syntax/type_source_batch.omg as type_batch;
 use source-syntax/prepare_source_batch.omg as prepare;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -119,4 +120,101 @@ public machine test_prepare_calls_across_pages()
                 }
         }
     }
+}
+
+public machine test_prepare_machine_preconditions_on_their_own_pages()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine f(x: u64) requires x <= 10u64 + 1u64 requires x in AtMost::<11> {}machine g(x: u64) requires x <= 20u64 + 2u64 {} domain<const Bound: u64> u64::AtMost<Bound>;";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 74), file(1, 74, 92)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..74],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    check(output[0].fact_indices[1].count == 1 && output[0].fact_indices[1].start.generation == 5);
+    check(output[1].fact_indices[1].count == 0 && typed.fact_indices[1].count == 0);
+    check(|prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..]
+    ) in |prepare|::ModuleResult::Complete);
+    check(facts[0].expr_const[3].kind == |prep|::CONST_UINT && facts[0].expr_const[3].u64_val == 11);
+    check(facts[1].expr_const[3].kind == |prep|::CONST_UINT && facts[1].expr_const[3].u64_val == 22);
+    check(typed.fact_indices[1].count == 0 && prepared.expr_const[3].kind == |prep|::CONST_NONE);
+}
+
+public machine test_requires_facts_bind_before_machine_locals()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine f(x: u64) requires x >= 10 && x <= 100 {} machine g(x: u64) requires x < 20 requires x > 0 {}";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    let x: u32 = |side|::lookup_name_id(@symbols.names, "x");
+    let a: u32 = |side|::lookup_lexical(
+        @symbols,
+        |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "f"), |side|::NS_VALUE),
+        x,
+        |side|::NS_VALUE
+    );
+    let b: u32 = |side|::lookup_lexical(
+        @symbols,
+        |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "g"), |side|::NS_VALUE),
+        x,
+        |side|::NS_VALUE
+    );
+    check(a != 0 && b != 0 && a != b);
+    check(symbols.expr_syms[0] == a && symbols.expr_syms[3] == a);
+    check(symbols.expr_syms[7] == b && symbols.expr_syms[10] == b);
+
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    check(typed.expr_types[0] == |types|::TYPE_U64 && typed.expr_types[6] == |types|::TYPE_BOOL);
+    check(typed.fact_values[0].arena_index == 7 && typed.fact_values[1].arena_index == 10 && typed.fact_values[2].arena_index == 13);
+
+    file.roots.clauses.items[0].facts.start.generation = 0;
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+    let later_source: @[u8] = "machine f() requires later > 0 { let later: u64 = 1; }";
+    check(|syntax|::parse_text(later_source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(later_source, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    file.roots.clauses.used = 0;
+    |resolve_batch|::resolve_parsed_file(later_source, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+
+    let invalid: @[u8] = "machine outer() { machine inner(x: u64) requires x {} }";
+    check(|syntax|::parse_text(invalid, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(invalid, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(invalid, @file.roots, @symbols, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
 }
