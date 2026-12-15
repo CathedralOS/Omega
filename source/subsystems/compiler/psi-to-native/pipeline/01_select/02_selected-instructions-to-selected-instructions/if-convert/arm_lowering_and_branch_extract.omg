@@ -338,11 +338,11 @@ public machine extract_conditional_branch(
 
 machine remap_use_vreg(
     vreg: u32,
-    remap_valid: @[bool; 32],
-    remap_vreg: @[u32; 32]
+    remap_valid: @[bool],
+    remap_vreg: @[u32]
 ) -> u32 {
     let idx: u64 = vreg as u64;
-    match idx < MAX_VREGS {
+    match idx < remap_valid.length && idx < remap_vreg.length {
         true -> {
             match remap_valid[idx] {
                 true -> remap_vreg[idx],
@@ -363,17 +363,17 @@ machine bit_if_vreg(
 }
 
 machine lower_arm_shared_defs_loop(
-    insts: @[LowerArmInstruction; 16],
+    insts: @[LowerArmInstruction],
     inst_count: u64,
     inst_index: u64,
     shared_mdefs_mask: u64,
-    origin_vregs_by_inst: @[InstOriginVregs; 32],
+    origin_vregs_by_inst: @[InstOriginVregs],
     out_res: @mutable LowerArmSharedDefsResult,
     out_count: u64,
     elided_count: u64,
     next_vreg_id: u32
 )
-    requires inst_count <= MAX_ARM_INSTS && inst_index <= inst_count && out_count <= inst_index && elided_count <= inst_index
+    requires inst_count <= MAX_ARM_INSTS && inst_count <= insts.length && inst_index <= inst_count && out_count <= inst_index && elided_count <= inst_index
     terminates by inst_count - inst_index
 {
     transition inst_index < inst_count {
@@ -381,13 +381,13 @@ machine lower_arm_shared_defs_loop(
             mutable inst: LowerArmInstruction = insts[inst_index];
             match inst.has_use_0 {
                 true -> {
-                    inst.use_0 = remap_use_vreg(inst.use_0, @out_res.remap_valid, @out_res.remap_vreg);
+                    inst.use_0 = remap_use_vreg(inst.use_0, @out_res.remap_valid[..], @out_res.remap_vreg[..]);
                 },
                 _ -> {}
             };
             match inst.has_use_1 {
                 true -> {
-                    inst.use_1 = remap_use_vreg(inst.use_1, @out_res.remap_valid, @out_res.remap_vreg);
+                    inst.use_1 = remap_use_vreg(inst.use_1, @out_res.remap_valid[..], @out_res.remap_vreg[..]);
                 },
                 _ -> {}
             };
@@ -418,7 +418,7 @@ machine lower_arm_shared_defs_loop(
                         },
                         false -> {
                             let inst_id_u64: u64 = inst.instruction_id as u64;
-                            let other_origin_depends: bool = match inst_id_u64 < MAX_TRACKED_INSTS {
+                            let other_origin_depends: bool = match inst_id_u64 < origin_vregs_by_inst.length {
                                 true -> origin_has_other_than(origin_vregs_by_inst[inst_id_u64], inst.def_vreg),
                                 false -> true
                             };
@@ -486,14 +486,14 @@ machine lower_arm_shared_defs_loop(
 }
 
 public machine lower_arm_shared_defs(
-    insts: @[LowerArmInstruction; 16],
+    insts: @[LowerArmInstruction],
     inst_count: u64,
     shared_mdefs_mask: u64,
-    origin_vregs_by_inst: @[InstOriginVregs; 32],
+    origin_vregs_by_inst: @[InstOriginVregs],
     initial_provenance_mask: u64,
     next_vreg_id: u32
 ) -> LowerArmSharedDefsResult
-    requires inst_count <= MAX_ARM_INSTS
+    requires inst_count <= MAX_ARM_INSTS && inst_count <= insts.length
 {
     mutable out_res: LowerArmSharedDefsResult;
     out_res.merged_provenance_mask = initial_provenance_mask;
