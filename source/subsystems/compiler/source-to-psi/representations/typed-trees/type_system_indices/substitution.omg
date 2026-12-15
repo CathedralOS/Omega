@@ -105,6 +105,29 @@ machine child(
     }
 }
 
+// A field may depend on the receiver through the element, the extent,
+// or both. Only the declaration owning the binder may replace its length.
+machine substitute_array(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    receiver: u32,
+    pool: @mutable |types|::TypePool,
+    original: u32,
+    element: u32
+) -> u32 {
+    let length: |types|::FixedArrayLength = |types|::array_length(pool, original);
+    let applied: |types|::FixedArrayLength = match length {
+        |types|::FixedArrayLength::ConstParameter { symbol } -> {
+            let binding: u32 = parameter(resolved, pool, receiver, symbol, |types|::TYPE_NONE);
+            match |types|::argument_extent(pool, binding) {
+                |types|::FixedArrayLength::Missing -> length,
+                _ -> |types|::argument_extent(pool, binding)
+            }
+        },
+        _ -> length
+    };
+    |types|::intern_array(pool, element, applied)
+}
+
 machine visit(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     receiver: u32,
@@ -126,6 +149,7 @@ machine visit(
             let inner: u32 = child(ids, slot, a, mark);
             match {
                 inner == 0 -> |types|::TYPE_NONE,
+                kind == |types|::TY_KIND_ARRAY && !mark -> substitute_array(resolved, receiver, pool, original, inner),
                 inner == a -> original,
                 _ -> |types|::intern_type(pool, kind, inner, b, c)
             }

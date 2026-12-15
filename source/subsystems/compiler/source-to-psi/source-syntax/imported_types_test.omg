@@ -351,6 +351,61 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
     );
 }
 
+public machine test_imported_constructor_width_inferred()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\", y: \"123\" } } }public data Blob<const N: u64> { x: [u8; N]; y: [u8; N]; } public data Outer { body: Blob<3>; }",
+        110,
+        ConstructorResult::Inferred
+    );
+}
+
+public machine test_imported_constructor_width_conflicting()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\", y: \"12\" } } }public data Blob<const N: u64> { x: [u8; N]; y: [u8; N]; } public data Outer { body: Blob<3>; }",
+        109,
+        ConstructorResult::Mismatch
+    );
+}
+
+public machine test_imported_constructor_width_nonbyte()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\" } } }public data Blob<const N: u64> { x: [u16; N]; } public data Outer { body: Blob<3>; }",
+        100,
+        ConstructorResult::Mismatch
+    );
+}
+
+public machine test_imported_constructor_width_matching()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"a\\nb\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
+        94,
+        ConstructorResult::Width
+    );
+}
+
+public machine test_imported_constructor_width_mismatch()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"abcd\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
+        94,
+        ConstructorResult::Mismatch
+    );
+}
+
 public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments()
     satisfies ImportedTypesTests::run
     crashes? Trap
@@ -604,6 +659,8 @@ data ConstructorResult [copy] {
     case Missing;
     case InvalidApplication;
     case Arrays;
+    case Width;
+    case Inferred;
     case Records;
     case CaseValue(argument: u32);
     case Payload;
@@ -678,6 +735,35 @@ machine constructor_fixture(
                 ConstructorResult::Lifetime { slot } -> {
                     check(result in |type_batch|::ModuleResult::Complete);
                     check_lifetime_instance(@typed.pool, @output[0], bindings[0].root_syms[0], slot);
+                },
+                ConstructorResult::Inferred -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let id: u32 = output[0].expr_types[2];
+                    check(|types|::type_kind(@typed.pool, id) == |types|::TY_KIND_GENERIC_INSTANCE);
+                    check(|types|::type_data_c(@typed.pool, id) == 1);
+                    let offset: u64 = |types|::type_data_b(@typed.pool, id) as u64;
+                    let arg: u32 = match offset < typed.pool.args.length {
+                        true -> typed.pool.args[offset],
+                        false -> |types|::TYPE_NONE
+                    };
+                    match |types|::argument_extent(@typed.pool, arg) {
+                        |types|::FixedArrayLength::Literal { value } -> check(value == 3),
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
+                    check(output[0].expr_types[1] == output[0].expr_types[0]);
+                },
+                ConstructorResult::Width -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let id: u32 = output[0].expr_types[1];
+                    check(|types|::type_kind(@typed.pool, id) == |types|::TY_KIND_ARRAY);
+                    match |types|::array_length(@typed.pool, id) {
+                        |types|::FixedArrayLength::Literal { value } -> check(value == 3),
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                 },
                 ConstructorResult::Arrays -> {
                     check(result in |type_batch|::ModuleResult::Complete);
