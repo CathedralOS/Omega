@@ -18,6 +18,7 @@ public const ERR_DUPLICATE_FINAL_OP: u8 = 5u8;
 public const ERR_ORIGINAL_NAMESPACE: u8 = 6u8;
 public const ERR_ORIGINAL_DUPLICATE: u8 = 7u8;
 public const ERR_ORIGINAL_ABSENT_BODY: u8 = 8u8;
+public const ERR_CAPACITY: u8 = 9u8;
 
 // ---------------------------------------------------------------------------
 // 1. Optimized physical projection scope validation (`physical/projection.rs`)
@@ -47,13 +48,13 @@ public data BSearchHit [copy] {
 }
 
 machine bsearch_u64_loop(
-    arr: @[u64; 16],
+    arr: @[u64],
     lo: u64,
     span: u64,
     needle: u64
 ) -> BSearchHit
-    requires lo <= MAX_ITEMS
-    requires span <= MAX_ITEMS - lo
+    requires lo <= arr.length
+    requires span <= arr.length - lo
     terminates by span
 {
     match span == 0u64 {
@@ -61,7 +62,7 @@ machine bsearch_u64_loop(
         _ -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 {
+            match half <= span_m1 && half < arr.length - lo {
                 false -> BSearchHit { found: false, idx: 0u64 },
                 _ -> {
                     let mid: u64 = lo + half;
@@ -81,22 +82,20 @@ machine bsearch_u64_loop(
 }
 
 machine check_d29_refs_loop(
-    refs: @[D29RefRow; 16],
+    refs: @[D29RefRow],
     idx: u64,
-    remaining: u64,
     authority_terminal: u64,
     has_prev: bool,
     prev_op: u64,
-    ops_out: @mutable [u64; 16]
+    ops_out: @mutable [u64]
 ) -> u8
-    requires idx <= MAX_ITEMS
-    requires remaining <= MAX_ITEMS
-    requires idx + remaining <= MAX_ITEMS
-    terminates by remaining
+    requires idx <= refs.length
+    requires refs.length <= ops_out.length
+    terminates by refs.length - idx
 {
-    match remaining == 0u64 {
-        true -> ERR_OK,
-        _ -> {
+    transition idx < refs.length {
+        false -> ERR_OK,
+        true -> {
             let r: D29RefRow = refs[idx];
             match r.terminal != authority_terminal {
                 true -> ERR_DETACHED_D29_REF,
@@ -105,7 +104,7 @@ machine check_d29_refs_loop(
                         true -> ERR_DUPLICATE_D29_REF,
                         _ -> {
                             ops_out[idx] = r.operation;
-                            check_d29_refs_loop(refs, idx + 1u64, remaining - 1u64, authority_terminal, true, r.operation, ops_out)
+                            check_d29_refs_loop(refs, idx + 1u64, authority_terminal, true, r.operation, ops_out)
                         }
                     }
             }
@@ -113,14 +112,33 @@ machine check_d29_refs_loop(
     }
 }
 
+machine clear_bool_prefix_loop(
+    buf: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count <= buf.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bool_prefix_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
 machine has_pair_in_prefix_loop(
-    machines: @[u64; 16],
-    ops: @[u64; 16],
+    machines: @[u64],
+    ops: @[u64],
     remaining: u64,
     machine: u64,
     op: u64
 ) -> bool
-    requires remaining <= MAX_ITEMS
+    requires remaining <= machines.length
+    requires remaining <= ops.length
     terminates by remaining
 {
     match remaining == 0u64 {
@@ -136,35 +154,34 @@ machine has_pair_in_prefix_loop(
 }
 
 machine scan_occurrences_loop(
-    occs: @[SourceOccurrenceRow; 16],
+    occs: @[SourceOccurrenceRow],
     idx: u64,
-    remaining: u64,
-    d29_ops: @[u64; 16],
+    d29_ops: @[u64],
     d29_count: u64,
-    surviving_d29: @mutable [bool; 16],
-    seen_machines: @mutable [u64; 16],
-    seen_ops: @mutable [u64; 16],
+    surviving_d29: @mutable [bool],
+    seen_machines: @mutable [u64],
+    seen_ops: @mutable [u64],
     seen_count: u64,
     op_hits: u64,
     boundary_hits: u64
 ) -> ProjectionSummary
-    requires idx <= MAX_ITEMS
-    requires remaining <= MAX_ITEMS
-    requires idx + remaining <= MAX_ITEMS
-    requires d29_count <= MAX_ITEMS
-    requires seen_count <= MAX_ITEMS
+    requires idx <= occs.length
+    requires d29_count <= d29_ops.length
+    requires d29_count <= surviving_d29.length
+    requires occs.length <= seen_machines.length
+    requires occs.length <= seen_ops.length
     requires seen_count <= idx
     requires op_hits <= idx
     requires boundary_hits <= idx
-    terminates by remaining
+    terminates by occs.length - idx
 {
-    match remaining == 0u64 {
-        true -> ProjectionSummary {
+    transition idx < occs.length {
+        false -> ProjectionSummary {
                 status: ERR_OK,
                 surviving_operators: op_hits,
                 surviving_boundaries: boundary_hits
             },
-        _ -> {
+        true -> {
             let row: SourceOccurrenceRow = occs[idx];
             let next_b: u64 = match row.has_boundary {
                 true -> boundary_hits + 1u64,
@@ -175,7 +192,6 @@ machine scan_occurrences_loop(
                     scan_occurrences_loop(
                         occs,
                         idx + 1u64,
-                        remaining - 1u64,
                         d29_ops,
                         d29_count,
                         surviving_d29,
@@ -193,8 +209,7 @@ machine scan_occurrences_loop(
                                 surviving_boundaries: 0u64
                             },
                         _ -> {
-                            seen_machines[seen_count] = row.
-                            machine;
+                            seen_machines[seen_count] = row.machine;
                             seen_ops[seen_count] = row.operation;
                             let hit: BSearchHit = match d29_count > 0u64 {
                                 true -> bsearch_u64_loop(d29_ops, 0u64, d29_count, row.operation),
@@ -213,7 +228,6 @@ machine scan_occurrences_loop(
                                             scan_occurrences_loop(
                                                 occs,
                                                 idx + 1u64,
-                                                remaining - 1u64,
                                                 d29_ops,
                                                 d29_count,
                                                 surviving_d29,
@@ -229,7 +243,6 @@ machine scan_occurrences_loop(
                                     scan_occurrences_loop(
                                         occs,
                                         idx + 1u64,
-                                        remaining - 1u64,
                                         d29_ops,
                                         d29_count,
                                         surviving_d29,
@@ -247,120 +260,113 @@ machine scan_occurrences_loop(
     }
 }
 
-public machine validate_optimized_projection(
+public machine validate_optimized_projection_with_scratch(
     authority_terminal: u64,
     final_plan_psi: u64,
-    sorted_d29_refs: @[D29RefRow; 16],
-    d29_count: u64,
-    occurrences: @[SourceOccurrenceRow; 16],
-    occ_count: u64
-) -> ProjectionSummary
-    requires d29_count <= MAX_ITEMS
-    requires occ_count <= MAX_ITEMS
-{
+    sorted_d29_refs: @[D29RefRow],
+    occurrences: @[SourceOccurrenceRow],
+    d29_ops_scratch: @mutable [u64],
+    surviving_d29_scratch: @mutable [bool],
+    seen_machines_scratch: @mutable [u64],
+    seen_ops_scratch: @mutable [u64]
+) -> ProjectionSummary {
     match final_plan_psi != authority_terminal {
         true -> ProjectionSummary {
                 status: ERR_DETACHED_PLAN,
                 surviving_operators: 0u64,
                 surviving_boundaries: 0u64
             },
-        _ -> {
-            mutable d29_ops: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let ref_status: u8 = check_d29_refs_loop(sorted_d29_refs, 0u64, d29_count, authority_terminal, false, 0u64, @mutable d29_ops);
-            match ref_status != ERR_OK {
+        _ ->
+            match d29_ops_scratch.length < sorted_d29_refs.length || surviving_d29_scratch.length < sorted_d29_refs.length || seen_machines_scratch.length < occurrences.length || seen_ops_scratch.length < occurrences.length {
                 true -> ProjectionSummary {
-                        status: ref_status,
+                        status: ERR_CAPACITY,
                         surviving_operators: 0u64,
                         surviving_boundaries: 0u64
                     },
                 _ -> {
+                    let ref_status: u8 = check_d29_refs_loop(
+                        sorted_d29_refs,
+                        0u64,
+                        authority_terminal,
+                        false,
+                        0u64,
+                        d29_ops_scratch
+                    );
+                    match ref_status != ERR_OK {
+                        true -> ProjectionSummary {
+                                status: ref_status,
+                                surviving_operators: 0u64,
+                                surviving_boundaries: 0u64
+                            },
+                        _ -> {
+                            clear_bool_prefix_loop(surviving_d29_scratch, 0u64, sorted_d29_refs.length);
+                            scan_occurrences_loop(
+                                occurrences,
+                                0u64,
+                                d29_ops_scratch,
+                                sorted_d29_refs.length,
+                                surviving_d29_scratch,
+                                seen_machines_scratch,
+                                seen_ops_scratch,
+                                0u64,
+                                0u64,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_optimized_projection(
+    authority_terminal: u64,
+    final_plan_psi: u64,
+    sorted_d29_refs: @[D29RefRow],
+    occurrences: @[SourceOccurrenceRow]
+) -> ProjectionSummary {
+    match final_plan_psi != authority_terminal {
+        true -> ProjectionSummary {
+                status: ERR_DETACHED_PLAN,
+                surviving_operators: 0u64,
+                surviving_boundaries: 0u64
+            },
+        _ ->
+            match sorted_d29_refs.length > MAX_ITEMS || occurrences.length > MAX_ITEMS {
+                true -> ProjectionSummary {
+                        status: ERR_CAPACITY,
+                        surviving_operators: 0u64,
+                        surviving_boundaries: 0u64
+                    },
+                _ -> {
+                    mutable d29_ops: [u64; 16] = [
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+                    ];
                     mutable surviving_d29: [bool; 16] = [
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false
+                        false, false, false, false, false, false, false, false,
+                        false, false, false, false, false, false, false, false
                     ];
                     mutable seen_machines: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
                     mutable seen_ops: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
                     ];
-                    scan_occurrences_loop(
+                    validate_optimized_projection_with_scratch(
+                        authority_terminal,
+                        final_plan_psi,
+                        sorted_d29_refs,
                         occurrences,
-                        0u64,
-                        occ_count,
-                        @d29_ops,
-                        d29_count,
-                        @mutable surviving_d29,
-                        @mutable seen_machines,
-                        @mutable seen_ops,
-                        0u64,
-                        0u64,
-                        0u64
+                        @mutable d29_ops[..],
+                        @mutable surviving_d29[..],
+                        @mutable seen_machines[..],
+                        @mutable seen_ops[..]
                     )
                 }
             }
-        }
     }
 }
 
@@ -380,11 +386,11 @@ public machine validate_private_original(
 }
 
 machine contains_u64_prefix_loop(
-    arr: @[u64; 16],
+    arr: @[u64],
     remaining: u64,
     needle: u64
 ) -> bool
-    requires remaining <= MAX_ITEMS
+    requires remaining <= arr.length
     terminates by remaining
 {
     match remaining == 0u64 {
@@ -400,54 +406,46 @@ machine contains_u64_prefix_loop(
 }
 
 machine check_unique_ids_loop(
-    ids: @[u64; 16],
-    idx: u64,
-    remaining: u64
+    ids: @[u64],
+    idx: u64
 ) -> u8
-    requires idx <= MAX_ITEMS
-    requires remaining <= MAX_ITEMS
-    requires idx + remaining <= MAX_ITEMS
-    terminates by remaining
+    requires idx <= ids.length
+    terminates by ids.length - idx
 {
-    match remaining == 0u64 {
-        true -> ERR_OK,
-        _ ->
+    transition idx < ids.length {
+        false -> ERR_OK,
+        true ->
             match contains_u64_prefix_loop(ids, idx, ids[idx]) {
                 true -> ERR_ORIGINAL_DUPLICATE,
-                _ -> check_unique_ids_loop(ids, idx + 1u64, remaining - 1u64)
+                _ -> check_unique_ids_loop(ids, idx + 1u64)
             }
     }
 }
 
 public machine validate_originals_unique(
-    ids: @[u64; 16],
-    count: u64
-) -> u8
-    requires count <= MAX_ITEMS
-{
+    ids: @[u64]
+) -> u8 {
     // O(1) fast path for empty or singleton originals roster.
-    match count <= 1u64 {
+    match ids.length <= 1u64 {
         true -> ERR_OK,
-        _ -> check_unique_ids_loop(ids, 0u64, count)
+        _ -> check_unique_ids_loop(ids, 0u64)
     }
 }
 
 machine check_roster_subset_loop(
-    originals: @[u64; 16],
+    originals: @[u64],
     remaining: u64,
-    emitted: @[u64; 16],
-    emitted_count: u64
+    emitted: @[u64]
 ) -> u8
-    requires remaining <= MAX_ITEMS
-    requires emitted_count <= MAX_ITEMS
+    requires remaining <= originals.length
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
             let idx: u64 = remaining - 1u64;
-            match contains_u64_prefix_loop(emitted, emitted_count, originals[idx]) {
-                true -> check_roster_subset_loop(originals, idx, emitted, emitted_count),
+            match contains_u64_prefix_loop(emitted, emitted.length, originals[idx]) {
+                true -> check_roster_subset_loop(originals, idx, emitted),
                 _ -> ERR_ORIGINAL_ABSENT_BODY
             }
         }
@@ -455,17 +453,12 @@ machine check_roster_subset_loop(
 }
 
 public machine require_originals_roster(
-    originals: @[u64; 16],
-    orig_count: u64,
-    emitted_private: @[u64; 16],
-    emitted_count: u64
-) -> u8
-    requires orig_count <= MAX_ITEMS
-    requires emitted_count <= MAX_ITEMS
-{
-    match orig_count == 0u64 {
+    originals: @[u64],
+    emitted_private: @[u64]
+) -> u8 {
+    match originals.length == 0u64 {
         true -> ERR_OK,
-        _ -> check_roster_subset_loop(originals, orig_count, emitted_private, emitted_count)
+        _ -> check_roster_subset_loop(originals, originals.length, emitted_private)
     }
 }
 

@@ -33,34 +33,13 @@ public machine test_optimized_projection_and_d29_scoping()
     crashes? Trap
     reaches none
 {
-    let empty_ref: |php|::D29RefRow = |php|::D29RefRow { terminal: 0u64, operation: 0u64 };
-    let refs: [|php|::D29RefRow; 16] = [
+    let refs: [|php|::D29RefRow; 2] = [
         |php|::D29RefRow { terminal: 99u64, operation: 10u64 },
-        |php|::D29RefRow { terminal: 99u64, operation: 20u64 },
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref,
-        empty_ref
+        |php|::D29RefRow { terminal: 99u64, operation: 20u64 }
     ];
 
-    let empty_occ: |php|::SourceOccurrenceRow = |php|::SourceOccurrenceRow {
-        machine: 0u64,
-        has_operation: false,
-        operation: 0u64,
-        has_boundary: false
-    };
     // Ordinary op 5 can appear in machine 1 and machine 2; D29 op 10 appears uniquely.
-    let ok_occs: [|php|::SourceOccurrenceRow; 16] = [
+    let ok_occs: [|php|::SourceOccurrenceRow; 3] = [
         |php|::SourceOccurrenceRow {
             machine: 1u64,
             has_operation: true,
@@ -78,37 +57,105 @@ public machine test_optimized_projection_and_d29_scoping()
             has_operation: true,
             operation: 5u64,
             has_boundary: false
-        },
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ,
-        empty_occ
+        }
     ];
-    let res: |php|::ProjectionSummary = |php|::validate_optimized_projection(99u64, 99u64, @refs, 2u64, @ok_occs, 3u64);
+    let res: |php|::ProjectionSummary = |php|::validate_optimized_projection(99u64, 99u64, @refs[..], @ok_occs[..]);
     require_true(res.status == |php|::ERR_OK && res.surviving_operators == 1u64 && res.surviving_boundaries == 1u64);
 
     // Detached final plan rejected.
-    require_true(|php|::validate_optimized_projection(99u64, 100u64, @refs, 2u64, @ok_occs, 3u64).status == |php|::ERR_DETACHED_PLAN);
+    require_true(|php|::validate_optimized_projection(99u64, 100u64, @refs[..], @ok_occs[..]).status == |php|::ERR_DETACHED_PLAN);
 
     // Ambiguous surviving D29 op across machines rejected.
-    mutable ambig_d29: [|php|::SourceOccurrenceRow; 16] = ok_occs;
+    mutable ambig_d29: [|php|::SourceOccurrenceRow; 3] = ok_occs;
     ambig_d29[2u64].operation = 10u64;
-    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs, 2u64, @ambig_d29, 3u64).status == |php|::ERR_REPEATED_SURVIVING_D29);
+    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs[..], @ambig_d29[..]).status == |php|::ERR_REPEATED_SURVIVING_D29);
 
     // Duplicate (machine, operation) in same machine rejected.
-    mutable dup_local: [|php|::SourceOccurrenceRow; 16] = ok_occs;
-    dup_local[2u64].
-    machine = 1u64;
-    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs, 2u64, @dup_local, 3u64).status == |php|::ERR_DUPLICATE_FINAL_OP);
+    mutable dup_local: [|php|::SourceOccurrenceRow; 3] = ok_occs;
+    dup_local[2u64].machine = 1u64;
+    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs[..], @dup_local[..]).status == |php|::ERR_DUPLICATE_FINAL_OP);
+
+    // 18-element slice coverage beyond MAX_ITEMS = 16 via caller-provided scratch,
+    // including dirty scratch reuse and ERR_CAPACITY on the 16-element wrapper.
+    let refs18: [|php|::D29RefRow; 18] = [
+        |php|::D29RefRow { terminal: 99u64, operation: 1u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 2u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 3u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 4u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 5u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 6u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 7u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 8u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 9u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 10u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 11u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 12u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 13u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 14u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 15u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 16u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 17u64 },
+        |php|::D29RefRow { terminal: 99u64, operation: 18u64 }
+    ];
+    let occs18: [|php|::SourceOccurrenceRow; 18] = [
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 1u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 2u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 3u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 4u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 5u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 6u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 7u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 8u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 9u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 10u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 11u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 12u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 13u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 14u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 15u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 16u64, has_boundary: false },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 17u64, has_boundary: true },
+        |php|::SourceOccurrenceRow { machine: 1u64, has_operation: true, operation: 18u64, has_boundary: true }
+    ];
+    require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs18[..], @occs18[..]).status == |php|::ERR_CAPACITY);
+
+    mutable d29_ops_scratch: [u64; 18] = [
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+    ];
+    mutable surviving_d29_scratch: [bool; 18] = [
+        true, true, true, true, true, true, true, true, true,
+        true, true, true, true, true, true, true, true, true
+    ];
+    mutable seen_machines_scratch: [u64; 18] = [
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+    ];
+    mutable seen_ops_scratch: [u64; 18] = [
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+    ];
+    let res18: |php|::ProjectionSummary = |php|::validate_optimized_projection_with_scratch(
+        99u64,
+        99u64,
+        @refs18[..],
+        @occs18[..],
+        @mutable d29_ops_scratch[..],
+        @mutable surviving_d29_scratch[..],
+        @mutable seen_machines_scratch[..],
+        @mutable seen_ops_scratch[..]
+    );
+    require_true(res18.status == |php|::ERR_OK && res18.surviving_operators == 18u64 && res18.surviving_boundaries == 2u64);
+    require_true(|php|::validate_optimized_projection_with_scratch(
+        99u64,
+        99u64,
+        @refs18[..],
+        @occs18[..],
+        @mutable d29_ops_scratch[0u64..17u64],
+        @mutable surviving_d29_scratch[..],
+        @mutable seen_machines_scratch[..],
+        @mutable seen_ops_scratch[..]
+    ).status == |php|::ERR_CAPACITY);
 }
 
 public machine test_originals_roster_and_hashing_tags()
@@ -119,67 +166,29 @@ public machine test_originals_roster_and_hashing_tags()
     require_true(|php|::validate_private_original(7u64, 7u64, true) == |php|::ERR_OK);
     require_true(|php|::validate_private_original(7u64, 8u64, true) == |php|::ERR_ORIGINAL_NAMESPACE);
 
-    let uniq_ids: [u64; 16] = [
-        101u64,
-        202u64,
-        303u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let dup_ids: [u64; 16] = [
-        101u64,
-        202u64,
-        101u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let emitted: [u64; 16] = [
-        303u64,
-        101u64,
-        202u64,
-        404u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    require_true(|php|::validate_originals_unique(@uniq_ids, 1u64) == |php|::ERR_OK);
-    require_true(|php|::validate_originals_unique(@uniq_ids, 3u64) == |php|::ERR_OK);
-    require_true(|php|::validate_originals_unique(@dup_ids, 3u64) == |php|::ERR_ORIGINAL_DUPLICATE);
+    let uniq_ids: [u64; 3] = [101u64, 202u64, 303u64];
+    let dup_ids: [u64; 3] = [101u64, 202u64, 101u64];
+    let emitted: [u64; 4] = [303u64, 101u64, 202u64, 404u64];
+    require_true(|php|::validate_originals_unique(@uniq_ids[0u64..1u64]) == |php|::ERR_OK);
+    require_true(|php|::validate_originals_unique(@uniq_ids[..]) == |php|::ERR_OK);
+    require_true(|php|::validate_originals_unique(@dup_ids[..]) == |php|::ERR_ORIGINAL_DUPLICATE);
 
-    require_true(|php|::require_originals_roster(@uniq_ids, 0u64, @emitted, 0u64) == |php|::ERR_OK);
-    require_true(|php|::require_originals_roster(@uniq_ids, 3u64, @emitted, 4u64) == |php|::ERR_OK);
-    require_true(|php|::require_originals_roster(@uniq_ids, 3u64, @emitted, 2u64) == |php|::ERR_ORIGINAL_ABSENT_BODY);
+    let empty_ids: [u64; 0] = [];
+    require_true(|php|::require_originals_roster(@empty_ids[..], @empty_ids[..]) == |php|::ERR_OK);
+    require_true(|php|::require_originals_roster(@uniq_ids[..], @emitted[..]) == |php|::ERR_OK);
+    require_true(|php|::require_originals_roster(@uniq_ids[..], @emitted[0u64..2u64]) == |php|::ERR_ORIGINAL_ABSENT_BODY);
+
+    // 18-element slice coverage beyond MAX_ITEMS = 16.
+    let ids18: [u64; 18] = [
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64,
+        10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
+    ];
+    mutable dup18: [u64; 18] = ids18;
+    dup18[17u64] = 1u64;
+    require_true(|php|::validate_originals_unique(@ids18[..]) == |php|::ERR_OK);
+    require_true(|php|::validate_originals_unique(@dup18[..]) == |php|::ERR_ORIGINAL_DUPLICATE);
+    require_true(|php|::require_originals_roster(@ids18[..], @ids18[..]) == |php|::ERR_OK);
+    require_true(|php|::require_originals_roster(@ids18[..], @ids18[0u64..17u64]) == |php|::ERR_ORIGINAL_ABSENT_BODY);
 
     // Distinctness of StaticInterrupt vs EmptyRunRelease tags & float builtin tags (`tag_tests`).
     require_true(|php|::BUILTIN_STATIC_INTERRUPT != |php|::BUILTIN_EMPTY_RUN_RELEASE);

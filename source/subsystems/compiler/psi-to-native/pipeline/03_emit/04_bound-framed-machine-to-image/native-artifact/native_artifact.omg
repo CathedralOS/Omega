@@ -60,8 +60,7 @@ public machine admit_and_validate_native_artifact(
     object_offset: u64,
     object_end: u64,
     relocation: |op_app|::RelocationRecord,
-    original_ids: @[u64; 16],
-    original_count: u64,
+    original_ids: @[u64],
     port_write_bytes: @[u8],
     expected_port: u16,
     expected_port_value: u8,
@@ -77,9 +76,7 @@ public machine admit_and_validate_native_artifact(
     selection_candidate: u64,
     image_target: u32,
     application_target: u32
-) -> NativeArtifactAdmissionResult
-    requires original_count <= |phys_proj|::MAX_ITEMS
-{
+) -> NativeArtifactAdmissionResult {
     let abi_ok: bool = |abi_val|::matches_terminal_machine_abi(
         declared_attachment,
         retained_attachment,
@@ -142,7 +139,7 @@ public machine admit_and_validate_native_artifact(
                                         internal_call_present: true
                                     },
                                 true -> {
-                                    let uniq_err: u8 = |phys_proj|::validate_originals_unique(original_ids, original_count);
+                                    let uniq_err: u8 = |phys_proj|::validate_originals_unique(original_ids);
                                     match uniq_err == |phys_proj|::ERR_OK {
                                         false ->
                                             NativeArtifactAdmissionResult {
