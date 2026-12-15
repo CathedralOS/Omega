@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -184,4 +183,30 @@ public machine test_writable_path_referent_crossings()
     // Crossing a SharedBorrow referent blocks any subsequent referent crossing
     let p_shared_then_mut: [|wto|::PathAccessStep; 8] = [ref_shared, ref_mut, inl, inl, inl, inl, inl, inl];
     assert_true(!|wto|::path_is_writable(0u64, p_shared_then_mut, 2u64));
+}
+
+public machine test_fail_closed_slot_inventory_and_writability()
+    satisfies DescriptorDataflowSlotInventoryTests::run
+    crashes? Trap
+{
+    // 1. Unknown slot_kind >= 4 maps to invalid Referent scope (2) rejected by slot_inventory_key.
+    let bad_scope: u64 = |sk|::entry_inventory_scope(4u64);
+    assert_true(bad_scope == 2u64 && !|sk|::slot_inventory_key(4u64, bad_scope).valid);
+
+    // 2. Unknown StructSeg.kind >= 5 conservatively overlaps any resident slot so invalidation is never skipped.
+    let z: |wto|::StructSeg = |wto|::sseg_field(0u64);
+    let unk_seg: |wto|::StructSeg = |wto|::StructSeg { kind: 5u64, val: 1u64 };
+    let dest_unk: [|wto|::StructSeg; 8] = [unk_seg, z, z, z, z, z, z, z];
+    let res_field: [|wto|::StructSeg; 8] = [|wto|::sseg_field(1u64), z, z, z, z, z, z, z];
+    assert_true(|wto|::destination_overwrites_resident(dest_unk, 1u64, res_field, 1u64));
+    assert_true(|wto|::destination_overwrites_resident(res_field, 1u64, dest_unk, 1u64));
+
+    // 3. Unknown root_access or ref_access >= 5 fails closed (not writable).
+    let inl: |wto|::PathAccessStep = |wto|::step_inline();
+    let ref_mut: |wto|::PathAccessStep = |wto|::step_referent(2u64);
+    let ref_unk: |wto|::PathAccessStep = |wto|::step_referent(99u64);
+    let p_ref_mut: [|wto|::PathAccessStep; 8] = [ref_mut, inl, inl, inl, inl, inl, inl, inl];
+    let p_unk_then_mut: [|wto|::PathAccessStep; 8] = [ref_unk, ref_mut, inl, inl, inl, inl, inl, inl];
+    assert_true(!|wto|::path_is_writable(99u64, p_ref_mut, 1u64));
+    assert_true(!|wto|::path_is_writable(0u64, p_unk_then_mut, 2u64));
 }

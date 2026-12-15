@@ -38,17 +38,6 @@ public data CycleWaitOutcome [copy] {
     unresolved: bool;
 }
 
-machine select_u64(
-    cond: bool,
-    when_true: u64,
-    when_false: u64
-) -> u64 {
-    transition cond {
-        true -> when_true,
-        false -> when_false
-    }
-}
-
 // 1:1 with `is_zero_scalar`.
 public machine is_zero_scalar(
     kind: u64,
@@ -75,13 +64,32 @@ public machine compose_write_effect(
     existing: WriteEffectEntry,
     incoming: WriteEffectEntry
 ) -> WriteEffectEntry {
-    transition existing.kind == WRITE_EFFECT_FETCH_OR && incoming.kind == WRITE_EFFECT_FETCH_OR {
-        true -> WriteEffectEntry {
+    let valid: bool = existing.kind <= WRITE_EFFECT_FETCH_OR && incoming.kind <= WRITE_EFFECT_FETCH_OR && existing.resource == incoming.resource;
+    transition valid {
+        false -> WriteEffectEntry {
                 resource: existing.resource,
-                kind: WRITE_EFFECT_FETCH_OR,
-                bits: existing.bits | incoming.bits
+                kind: WRITE_EFFECT_ANY,
+                bits: 0u64
             },
-        false -> incoming
+        true -> {
+            transition existing.kind == WRITE_EFFECT_FETCH_OR && incoming.kind == WRITE_EFFECT_FETCH_OR {
+                true -> WriteEffectEntry {
+                        resource: existing.resource,
+                        kind: WRITE_EFFECT_FETCH_OR,
+                        bits: existing.bits | incoming.bits
+                    },
+                false -> {
+                    transition incoming.kind == WRITE_EFFECT_ANY {
+                        true -> WriteEffectEntry {
+                                resource: incoming.resource,
+                                kind: WRITE_EFFECT_ANY,
+                                bits: 0u64
+                            },
+                        false -> incoming
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -90,22 +98,33 @@ public machine meet_write_effect(
     left: WriteEffectEntry,
     right: WriteEffectEntry
 ) -> WriteEffectEntry {
-    transition left.kind == right.kind && left.bits == right.bits {
-        true -> left,
-        false -> {
-            transition left.kind == WRITE_EFFECT_FETCH_OR && right.kind == WRITE_EFFECT_FETCH_OR {
-                true -> {
-                    let common: u64 = left.bits & right.bits;
-                    transition common != 0u64 {
-                        true -> WriteEffectEntry {
-                                resource: left.resource,
-                                kind: WRITE_EFFECT_FETCH_OR,
-                                bits: common
-                            },
-                        false -> WriteEffectEntry { resource: left.resource, kind: WRITE_EFFECT_ANY, bits: 0u64 }
+    let valid: bool = left.kind <= WRITE_EFFECT_FETCH_OR && right.kind <= WRITE_EFFECT_FETCH_OR && left.resource == right.resource;
+    transition valid {
+        false -> WriteEffectEntry { resource: left.resource, kind: WRITE_EFFECT_ANY, bits: 0u64 },
+        true -> {
+            transition left.kind == WRITE_EFFECT_ANY || right.kind == WRITE_EFFECT_ANY {
+                true -> WriteEffectEntry { resource: left.resource, kind: WRITE_EFFECT_ANY, bits: 0u64 },
+                false -> {
+                    transition left.kind == right.kind && left.bits == right.bits {
+                        true -> left,
+                        false -> {
+                            transition left.kind == WRITE_EFFECT_FETCH_OR && right.kind == WRITE_EFFECT_FETCH_OR {
+                                true -> {
+                                    let common: u64 = left.bits & right.bits;
+                                    transition common != 0u64 {
+                                        true -> WriteEffectEntry {
+                                                resource: left.resource,
+                                                kind: WRITE_EFFECT_FETCH_OR,
+                                                bits: common
+                                            },
+                                        false -> WriteEffectEntry { resource: left.resource, kind: WRITE_EFFECT_ANY, bits: 0u64 }
+                                    }
+                                },
+                                false -> WriteEffectEntry { resource: left.resource, kind: WRITE_EFFECT_ANY, bits: 0u64 }
+                            }
+                        }
                     }
-                },
-                false -> WriteEffectEntry { resource: left.resource, kind: WRITE_EFFECT_ANY, bits: 0u64 }
+                }
             }
         }
     }
@@ -116,17 +135,42 @@ machine contains_u64_loop(
     items: [u64; 8],
     count: u64,
     needle: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> bool
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+    transition idx >= count {
         true -> false,
         false -> {
             transition items[idx] == needle {
                 true -> true,
-                false -> contains_u64_loop(items, count, needle, idx + 1u64, rem - 1u64)
+                false -> contains_u64_loop(items, count, needle, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine count_distinct_resources_loop(
+    items: [u64; 8],
+    count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires count <= 8u64
+    requires idx <= count
+    requires acc <= idx
+    ensures result <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> acc,
+        false -> {
+            let seen_before: bool = contains_u64_loop(items, idx, items[idx], 0u64);
+            match seen_before {
+                true -> count_distinct_resources_loop(items, count, idx + 1u64, acc),
+                false -> count_distinct_resources_loop(items, count, idx + 1u64, acc + 1u64)
             }
         }
     }
@@ -138,18 +182,25 @@ machine count_retained_resources_loop(
     incoming: [u64; 8],
     incoming_count: u64,
     idx: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires existing_count <= 8u64
+    requires incoming_count <= 8u64
+    requires idx <= existing_count
+    requires acc <= idx
+    ensures result <= existing_count
+    terminates by existing_count - idx
 {
-    transition rem == 0u64 || idx >= existing_count || idx >= 8u64 {
+    transition idx >= existing_count {
         true -> acc,
         false -> {
-            let kept: bool = contains_u64_loop(incoming, incoming_count, existing[idx], 0u64, 8u64);
-            let add: u64 = select_u64(kept, 1u64, 0u64) & 1u64;
-            let next_acc: u64 = (acc & 15u64) + add;
-            count_retained_resources_loop(existing, existing_count, incoming, incoming_count, idx + 1u64, next_acc, rem - 1u64)
+            let item: u64 = existing[idx];
+            let dup_existing: bool = contains_u64_loop(existing, idx, item, 0u64);
+            let kept: bool = !dup_existing && contains_u64_loop(incoming, incoming_count, item, 0u64);
+            match kept {
+                true -> count_retained_resources_loop(existing, existing_count, incoming, incoming_count, idx + 1u64, acc + 1u64),
+                false -> count_retained_resources_loop(existing, existing_count, incoming, incoming_count, idx + 1u64, acc)
+            }
         }
     }
 }
@@ -161,11 +212,19 @@ public machine intersect_resources_step(
     incoming: [u64; 8],
     incoming_count: u64
 ) -> IntersectResult {
-    transition !slot_initialized {
-        true -> IntersectResult { changed: true, remaining: incoming_count },
+    transition existing_count > 8u64 || incoming_count > 8u64 {
+        true -> IntersectResult { changed: true, remaining: 0u64 },
         false -> {
-            let kept: u64 = count_retained_resources_loop(existing, existing_count, incoming, incoming_count, 0u64, 0u64, 8u64);
-            IntersectResult { changed: kept != existing_count, remaining: kept }
+            transition !slot_initialized {
+                true -> {
+                    let distinct_in: u64 = count_distinct_resources_loop(incoming, incoming_count, 0u64, 0u64);
+                    IntersectResult { changed: true, remaining: distinct_in }
+                },
+                false -> {
+                    let kept: u64 = count_retained_resources_loop(existing, existing_count, incoming, incoming_count, 0u64, 0u64);
+                    IntersectResult { changed: kept != existing_count, remaining: kept }
+                }
+            }
         }
     }
 }

@@ -59,15 +59,21 @@ machine overwrite_overlap_loop(
         false -> true,
         true -> {
             let d: StructSeg = dest[idx];
-            transition (d.kind == 3u64) {
+            transition (d.kind == 3u64 || d.kind > 4u64) {
                 true -> true,
                 false -> {
                     transition (idx < res_len) {
                         false -> false,
                         true -> {
-                            transition (seg_overwrite_matches(d, res[idx])) {
-                                false -> false,
-                                true -> overwrite_overlap_loop(dest, dest_len, res, res_len, idx + 1u64)
+                            let r: StructSeg = res[idx];
+                            transition (r.kind > 4u64) {
+                                true -> true,
+                                false -> {
+                                    transition (seg_overwrite_matches(d, r)) {
+                                        false -> false,
+                                        true -> overwrite_overlap_loop(dest, dest_len, res, res_len, idx + 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -189,9 +195,10 @@ machine writable_path_loop(
             transition (st.is_referent) {
                 false -> writable_path_loop(steps, len, idx + 1u64, external, permission),
                 true -> {
-                    transition (permission == 1u64 || permission == 3u64) {
-                        true -> false,
-                        false -> writable_path_loop(steps, len, idx + 1u64, true, st.ref_access)
+                    let can_cross: bool = (permission == 0u64 || permission == 2u64 || permission == 4u64) && st.ref_access <= 4u64;
+                    transition (can_cross) {
+                        false -> false,
+                        true -> writable_path_loop(steps, len, idx + 1u64, true, st.ref_access)
                     }
                 }
             }
@@ -206,7 +213,7 @@ public machine path_is_writable(
 ) -> bool
     requires len <= 8u64
 {
-    transition (root_access == 1u64) {
+    transition (root_access > 4u64 || root_access == 1u64) {
         true -> false,
         false -> writable_path_loop(steps, len, 0u64, root_access != 0u64, root_access)
     }
