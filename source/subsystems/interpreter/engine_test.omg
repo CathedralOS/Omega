@@ -12,6 +12,7 @@
 //     ElementViewSubslice tag 114, ElementViewFixedArray tag 144, FixedArrayLength tag 147)
 //   - `interpreter_scalar_array_init_loans` (PackedFloatUnary tag 153 F16<->F32 & Hmin/Hmax)
 
+use {compiler_foundation}/language-core/cpu_features.omg as cpu;
 use {psi_artifact_codec}/module_inspection.omg as mi;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
@@ -21,6 +22,7 @@ use {terminal_work}/schedule.omg;
 use {terminal_work}/meter.omg;
 use engine.omg as eng;
 use storage.omg as st;
+use values.omg as vals;
 
 public data EngineTestBufs {
     semantic: [u8; 4096];
@@ -853,10 +855,6 @@ public machine test_c_numeric_boundaries_positive_and_negative(
     require_ok(is_trap_crash(run_module(bufs, end_off_2, 1u64, 1u64)));
 }
 
-// ============================================================================
-// Test 3: Byte sequences (95, 104, 105, 113, 151, 152, 58, 59, 60, 86)
-// ============================================================================
-
 machine run_cpu_supports(
     bufs: @mutable EngineTestBufs,
     architecture_tag: u8,
@@ -900,6 +898,20 @@ machine require_unavailable_feature(
     require_ok(!result.found);
 }
 
+machine check_feature_result(
+    bufs: @mutable EngineTestBufs,
+    architecture_tag: u8,
+    feature_tag: u8,
+    expected: bool
+)
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_cpu_supports(bufs, architecture_tag, feature_tag, scalar_bool_type())));
+    let result: |vals|::ScalarVal = bufs.vm.scalar_vals[0u64];
+    require_ok(result.tag == |vals|::VAL_BOOL && result.lo == |vals|::bool_val(expected).lo);
+}
+
 public machine test_cpu_supports_requires_observations(
     bufs: @mutable EngineTestBufs
 )
@@ -907,8 +919,30 @@ public machine test_cpu_supports_requires_observations(
     terminates?
     crashes? Trap
 {
+    bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Absent;
     require_unavailable_feature(bufs);
+    bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Observed {
+        features: |cpu|::cpu_feature_set_x86_64(|cpu|::x86_feature_set_empty())
+    };
+    check_feature_result(bufs, 0u8, 8u8, false);
+    bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Observed {
+        features: |cpu|::cpu_feature_set_x86_64(|cpu|::x86_feature_set_from_feature(|cpu|::X86_FEATURE_AVX2))
+    };
+    check_feature_result(bufs, 0u8, 8u8, true); // AVX2
+    check_feature_result(bufs, 0u8, 1u8, true); // implied AVX
+    check_feature_result(bufs, 0u8, 11u8, false); // AVX512BW
+    require_ok(is_malformed(run_cpu_supports(bufs, 0u8, 8u8, scalar_u8_type())));
+    bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Observed {
+        features: |cpu|::cpu_feature_set_aarch64(|cpu|::aarch64_feature_set_from_feature(|cpu|::AARCH64_FEATURE_DOT_PROD))
+    };
+    check_feature_result(bufs, 1u8, 2u8, true); // DotProd
+    require_unavailable_feature(bufs);
+    bufs.vm.cpu_observations = |st|::CpuFeatureObservations::Absent;
 }
+
+// ============================================================================
+// Test 3: Byte sequences (95, 104, 105, 113, 151, 152, 58, 59, 60, 86)
+// ============================================================================
 
 machine run_byte_read(
     bufs: @mutable EngineTestBufs,

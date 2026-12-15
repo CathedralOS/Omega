@@ -3,6 +3,7 @@
 // `VirtualMemoryHost` + `Run::initialize_zeroed` so execution stays well under
 // Linux's default 8 MiB stack limit.
 
+use {compiler_foundation}/language-core/cpu_features.omg as cpu;
 use {interpreter_byte_sequences}/byte_sequences.omg as bs_view;
 use {interpreter_byte_sequences}/equality.omg as bs_eq;
 use {interpreter_byte_sequences}/predicate.omg as bs_pred;
@@ -92,7 +93,16 @@ public data CallFrame [copy] {
     place_count: u64;
 }
 
+public data CpuFeatureObservations [copy] {
+    case Absent;
+    case Observed(features: |cpu|::CpuFeatureSet);
+}
+
 public data InterpreterState {
+    // Supplied by the embedding for this VM, independent of execution scratch.
+    // A zeroed VM has no observations. Replace them when changing targets.
+    cpu_observations: CpuFeatureObservations;
+
     machine_block_starts: [u64; 512];
     machine_block_counts: [u64; 512];
     block_ids: [u64; 8192];

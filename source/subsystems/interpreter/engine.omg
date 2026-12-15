@@ -3,6 +3,7 @@
 // immutable artifact. The caller supplies scratch space, never a live frame
 // or an independently prepared catalog.
 
+use {compiler_foundation}/language-core/cpu_features.omg as cpu;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomics;
 use {interpreter_byte_sequences}/field_store.omg as bs_fstore;
@@ -2282,11 +2283,7 @@ machine exec_op_payload(
         // 112: ElementViewLength
         112u8 -> exec_collection_length(r, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         // 159: CpuSupports
-        159u8 ->
-            match has_sres && |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(false)) {
-                true -> cont_op(),
-                false -> yield_op(RunEvent::Malformed { code: 74u8 })
-            },
+        159u8 -> exec_cpu_supports(r, semantic, vm, has_sres && sres_ty.tag == |places|::SCALAR_BOOLEAN, sres_id),
         // Binary scalar ops (3..8, 10..18, 22..32)
         _ ->
             match (tag >= 3u8 && tag <= 8u8) || (tag >= 10u8 && tag <= 18u8) || (tag >= 22u8 && tag <= 32u8) {
@@ -2312,6 +2309,34 @@ machine exec_op_payload(
                                     }
                             }
                         }
+                    }
+                }
+            }
+    }
+}
+
+machine exec_cpu_supports(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    has_boolean_result: bool,
+    result_id: u64
+) -> OpOutcome {
+    let architecture: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    let feature_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    let feature: |cpu|::CpuFeatureResult = |cpu|::cpu_feature_from_tags(architecture.value, feature_tag.value);
+    transition {
+        !has_boolean_result || architecture.status != |codec|::CODEC_OK || feature_tag.status != |codec|::CODEC_OK || !feature.found ->
+            yield_op(RunEvent::Malformed { code: 74u8 }),
+        _ ->
+            match vm.cpu_observations {
+                |st|::CpuFeatureObservations::Absent -> yield_op(RunEvent::Unavailable),
+                |st|::CpuFeatureObservations::Observed { features } -> {
+                    let support: |cpu|::CpuFeatureSupportResult = |cpu|::cpu_feature_set_supports(features, feature.value);
+                    transition {
+                        !support.resolved -> yield_op(RunEvent::Unavailable),
+                        !|st|::frame_set_scalar(vm, result_id, |vals|::bool_val(support.supported)) -> yield_op(RunEvent::Malformed { code: 74u8 }),
+                        _ -> cont_op()
                     }
                 }
             }
