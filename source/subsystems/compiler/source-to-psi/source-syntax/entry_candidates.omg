@@ -1,0 +1,212 @@
+// driver/compile_product/entries/entry_contracts.rs::select_program_entry_contract.
+// The selected syntax and its Stage 02 trait symbols stay together. The
+// symbol is local to this page, prior to applied trait or ABI projection.
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {psi_tokens}/keywords.omg;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
+use {compiler_driver_entry_targets_and_contracts}/entry_contracts.omg as contracts;
+
+public data Workspace {
+    page: |syntax|::ParsedText;
+    symbols: |resolve|::ResolvedSyntaxSideTable;
+    candidates: [|contracts|::BoundaryTraitCandidate; |resolve|::MAX_SYMBOLS];
+}
+
+public data Selection [copy] {
+    case InvalidSource;
+    case InvalidSyntax;
+    case InvalidDeclaration;
+    case Selected(source_id: u32, symbol: u32, root_index: u64, physical_source_digest: [u8; 32]);
+}
+
+public machine select_owned_entry(
+    profile: |targets|::SourceTargetProfile,
+    schema: @[u8],
+    input: @[u8],
+    files: @[|targets|::EntryContractSourceFile],
+    generation: u32,
+    workspace: @mutable Workspace
+) -> Selection
+    crashes? Trap
+{
+    let file_index: u64 = owned_file(profile.entry_contract, files, input, 0, files.length);
+    let path_start: u64 = profile.entry_contract.relative_source.offset;
+    let path_size: u64 = profile.entry_contract.relative_source.length;
+    transition {
+        !profile.has_entry_contract || generation == 0 || file_index >= files.length -> Selection::InvalidSource,
+        path_start > input.length || path_size > input.length - path_start -> Selection::InvalidSource,
+        _ -> {
+            let file: |targets|::EntryContractSourceFile = files[file_index];
+            let start: u64 = file.source.offset;
+            let size: u64 = file.source.length;
+            transition {
+                file.source_id > 4294967295 || !unique_id(files, file_index, file.source_id, 0) -> Selection::InvalidSource,
+                start > input.length || size > input.length - start -> Selection::InvalidSource,
+                _ -> {
+                    let source: @[u8] = @input[start..start + size];
+                    transition |syntax|::parse_page(source, file.source_id as u32, generation, @mutable workspace.page) {
+                        |syntax|::ParseResult::Complete -> {
+                            let leaf: u64 = module_prefix(@input[path_start..path_start + path_size], schema, 0, 0);
+                            transition leaf < schema.length {
+                                false -> Selection::InvalidDeclaration,
+                                true -> select_declaration(profile, input, files, file.source_id, @schema[leaf..], source, workspace)
+                            }
+                        },
+                        _ -> Selection::InvalidSyntax
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine owned_file(
+    contract: |targets|::SourceEntryContractDescriptor,
+    files: @[|targets|::EntryContractSourceFile],
+    input: @[u8],
+    index: u64,
+    selected: u64
+) -> u64
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition index < files.length {
+        false -> selected,
+        true -> {
+            let file: |targets|::EntryContractSourceFile = files[index];
+            transition file.is_selected && |targets|::entry_contract_owns_file(contract, file, input) {
+                false -> owned_file(contract, files, input, index + 1, selected),
+                true ->
+                    match selected == files.length {
+                        true -> owned_file(contract, files, input, index + 1, index),
+                        false -> files.length
+                    }
+            }
+        }
+    }
+}
+
+// A source ID from another selected page cannot own this trait.
+machine unique_id(
+    files: @[|targets|::EntryContractSourceFile],
+    owner: u64,
+    source_id: u64,
+    index: u64
+) -> bool
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition {
+        index == files.length -> true,
+        index != owner && files[index].is_selected && files[index].source_id == source_id -> false,
+        _ -> unique_id(files, owner, source_id, index + 1)
+    }
+}
+
+// All declarations on this page share the same module path. Check its
+// complete prefix before comparing leaf names in one Stage 02 name pool.
+machine module_prefix(
+    relative: @[u8],
+    schema: @[u8],
+    i: u64,
+    j: u64
+) -> u64
+    requires i <= relative.length && j <= schema.length
+    terminates by relative.length - i
+{
+    transition {
+        |keywords|::lexeme_equals(@relative[i..], "entry.omg") -> j,
+        i >= relative.length || j >= schema.length -> schema.length,
+        relative[i] == 47 ->
+            match j + 1 < schema.length && schema[j] == 58 && schema[j + 1] == 58 {
+                true -> module_prefix(relative, schema, i + 1, j + 2),
+                false -> schema.length
+            },
+        relative[i] != schema[j] -> schema.length,
+        _ -> module_prefix(relative, schema, i + 1, j + 1)
+    }
+}
+
+machine select_declaration(
+    profile: |targets|::SourceTargetProfile,
+    input: @[u8],
+    files: @[|targets|::EntryContractSourceFile],
+    source_id: u64,
+    leaf: @[u8],
+    source: @[u8],
+    workspace: @mutable Workspace
+) -> Selection
+    requires source_id <= 4294967295
+{
+    |resolve|::init_side_table(@mutable workspace.symbols);
+    let count: u64 = index_traits(source, source_id, @workspace.page.roots, @mutable workspace.symbols, @mutable workspace.candidates[..], 0, 0);
+    let expected: u64 = |resolve|::lookup_name_id(@workspace.symbols.names, leaf) as u64;
+    transition count == 0 || count > workspace.candidates.length || expected == 0 || !|resolve|::is_ok(@workspace.symbols) {
+        true -> Selection::InvalidDeclaration,
+        false -> {
+            let result: |contracts|::SchemaSelectionResult = |contracts|::select_entry_contract_schema(
+                profile,
+                true,
+                expected,
+                input,
+                files,
+                @workspace.candidates[..count]
+            );
+            let id: u64 = result.schema_symbol_id;
+            match result.status == |contracts|::SCHEMA_SELECT_OK && id > 0 && id <= workspace.symbols.symbol_count as u64 && id <= workspace.symbols.symbol_decl_index.length {
+                true ->
+                    Selection::Selected {
+                        source_id: source_id as u32,
+                        symbol: id as u32,
+                        root_index: workspace.symbols.symbol_decl_index[id - 1] as u64,
+                        physical_source_digest: profile.entry_contract.source_digest
+                    },
+                false -> Selection::InvalidDeclaration
+            }
+        }
+    }
+}
+
+machine index_traits(
+    source: @[u8],
+    source_id: u64,
+    roots: @|parser|::ParsedRootItems,
+    symbols: @mutable |resolve|::ResolvedSyntaxSideTable,
+    output: @mutable [|contracts|::BoundaryTraitCandidate],
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> count,
+        index >= roots.items.length -> 0,
+        _ -> {
+            let item: |parser|::Root = roots.items[index];
+            match item {
+                |parser|::Root::Trait { declaration } -> {
+                    let symbol: u64 = |resolve|::index_trait_declaration(source, @roots.tables, declaration, index as u32, symbols) as u64;
+                    match symbol > 0 && symbol <= symbols.symbol_name.length && symbol <= symbols.symbol_parent.length && count < output.length
+                            && declaration.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && declaration.name.source_span.source_id == source_id {
+                        true -> {
+                            output[count] = |contracts|::BoundaryTraitCandidate {
+                                symbol_id: symbol,
+                                is_boundary: declaration.is_boundary,
+                                source_id: declaration.name.source_span.source_id,
+                                has_top_level_parent: symbols.symbol_parent[symbol - 1] == |resolve|::ROOT_SYMBOL,
+                                declaration_path_id: symbols.symbol_name[symbol - 1] as u64
+                            };
+                            index_traits(source, source_id, roots, symbols, output, index + 1, count + 1)
+                        },
+                        false -> 0
+                    }
+                },
+                _ -> index_traits(source, source_id, roots, symbols, output, index + 1, count)
+            }
+        }
+    }
+}
