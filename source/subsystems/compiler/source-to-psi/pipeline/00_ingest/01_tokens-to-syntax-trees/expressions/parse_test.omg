@@ -272,26 +272,29 @@ machine test_nested_static_arguments_respect_the_available_page_tail()
     // successful retry can consume its pending rows or parent frames.
     static_lists.count = 2;
     static_lists.depth = 1;
-    table.static_count = 125u32;
+    // The nested argument publishes first, followed by three outer rows.
+    let capacity: u32 = table.static_arguments.length as u32;
+    let first: u32 = capacity - 4u32;
+    table.static_count = first + 1u32;
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
     check(|static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Incomplete);
     check(static_lists.count == 2 && static_lists.depth == 1);
     |values|::rewind(@mutable table, saved);
-    check(table.static_count == 125 && table.path_count == 0);
-    table.static_count = 124u32;
+    check(table.static_count == first + 1u32 && table.path_count == 0);
+    table.static_count = first;
     match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable static_lists, @mutable table, callee) {
         |static_calls|::Result::Call { items,.. } -> {
-            check(items.arguments.start.arena_index == 126 && items.arguments.count == 3);
-            check(table.static_count == 128 && table.path_count == 4);
+            check(items.arguments.start.arena_index == first + 2u32 && items.arguments.count == 3);
+            check(table.static_count == capacity && table.path_count == 4);
         },
         _ -> {
             crash Trap;
         }
     };
     check(static_lists.count == 2 && static_lists.depth == 1);
-    match table.static_arguments[126] {
+    match table.static_arguments[(first as u64) + 2] {
         |values|::StaticMachineArgument::Name { application,.. } -> {
-            check(application.arguments.start.arena_index == 125 && application.arguments.count == 1);
+            check(application.arguments.start.arena_index == first + 1u32 && application.arguments.count == 1);
         },
         _ -> {
             crash Trap;
