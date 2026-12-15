@@ -555,7 +555,7 @@ public machine test_opt_zero_materialization_dead_flags_and_later_reader()
     let run1: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan1,
         @effects1,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -570,7 +570,7 @@ public machine test_opt_zero_materialization_dead_flags_and_later_reader()
     let run2: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan2,
         @effects1,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -613,7 +613,7 @@ public machine test_opt_flag_kill_frame_address_and_loop_back_edge()
     let run_fa: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan_fa,
         @effects_fa,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -623,7 +623,7 @@ public machine test_opt_flag_kill_frame_address_and_loop_back_edge()
     let run_def: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan_fa,
         @effects_fa,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -668,7 +668,7 @@ public machine test_opt_flag_kill_frame_address_and_loop_back_edge()
     let run_loop: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan_loop,
         @effects_loop,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -714,7 +714,7 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
     let run_reuse: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -725,7 +725,7 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
     let run_again: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -736,7 +736,7 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
     let run_missing: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -747,7 +747,7 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
     let run_no_exec: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @bad_rules,
+        @bad_rules[..],
         1u64,
         make_generous_budget()
     );
@@ -755,14 +755,14 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
     let run_arch: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
     let run_empty: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         0u64,
         make_generous_budget()
     );
@@ -774,7 +774,7 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
     let run_budget: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         tight_budget
     );
@@ -833,7 +833,7 @@ public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
     let run_cap: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -848,7 +848,7 @@ public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
     let run_oob_blk: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -865,7 +865,7 @@ public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
     let run_alt_cap: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -880,7 +880,7 @@ public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
     let run_budget_rb: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         zero_commit_budget
     );
@@ -1023,7 +1023,7 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
     let run_fn_cnt: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -1034,7 +1034,7 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
     let run_inst_id: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan,
         @effects,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
@@ -1100,9 +1100,56 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
     let run_inv: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
         @mutable plan_inv,
         @effects_inv,
-        @rules,
+        @rules[..],
         1u64,
         make_generous_budget()
     );
     require_ok(run_inv.status == |opt|::OPT_STATUS_OK && run_inv.executions[0u64].action_count == 2u64 && run_inv.liveness_table_builds == 2u64);
+}
+
+public machine test_find_declared_form_wide_slice_and_single_rule_slice()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    let flags_bit: u64 = 1u64;
+    // 6-element alternatives slice (> MAX_ALTERNATIVES = 4) finds optimization-selected form at index 5.
+    mutable alts: [|opt|::AlternativeFormDesc; 6];
+    alts[0u64] = make_opt_baseline_form();
+    alts[1u64] = make_opt_baseline_form();
+    alts[2u64] = make_opt_baseline_form();
+    alts[3u64] = make_opt_baseline_form();
+    alts[4u64] = make_opt_baseline_form();
+    alts[5u64] = make_opt_xor_zero_form(flags_bit);
+    let found: |opt|::DeclaredFormLookup = |opt|::find_declared_form(|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION, @alts[..], 6u64);
+    require_ok(found.found && found.form.variant == 1u32 && found.form.implicit_unit_clobbers_mask == flags_bit);
+    let miss: |opt|::DeclaredFormLookup = |opt|::find_declared_form(|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION, @alts[..], 5u64);
+    require_ok(!miss.found);
+
+    // 1-element rule slice (shorter than MAX_RULES = 4) executes cleanly without padding.
+    let single_rule: [u16; 1] = [|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION];
+    mutable plan: |opt|::PostAllocationPlan;
+    plan.target_architecture = |opt|::ARCH_X86_64;
+    plan.function_count = 1u64;
+    plan.functions[0u64].machine_id = 1u32;
+    plan.functions[0u64].block_count = 1u64;
+    plan.functions[0u64].successor_block_count = 1u64;
+    plan.functions[0u64].blocks[0u64].block_id = 0u32;
+    plan.functions[0u64].blocks[0u64].instruction_count = 1u64;
+    plan.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
+    mutable effects: |opt|::PreAllocationEffectPlan;
+    effects.function_count = 1u64;
+    effects.functions[0u64].machine_id = 1u32;
+    effects.functions[0u64].block_count = 1u64;
+    effects.functions[0u64].blocks[0u64].block_id = 0u32;
+    effects.functions[0u64].blocks[0u64].instruction_count = 1u64;
+    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
+    let run_one: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan,
+        @effects,
+        @single_rule[..],
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(run_one.status == |opt|::OPT_STATUS_OK && run_one.executions[0u64].action_count == 1u64
+        && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32);
 }

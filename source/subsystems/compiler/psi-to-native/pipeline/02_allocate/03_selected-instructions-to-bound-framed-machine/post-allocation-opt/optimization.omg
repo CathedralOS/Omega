@@ -223,11 +223,11 @@ public machine materializes_exact_zero(
 
 machine find_declared_form_loop(
     optimization: u16,
-    alternatives: @[AlternativeFormDesc; 4],
+    alternatives: @[AlternativeFormDesc],
     alternative_count: u64,
     alternative_index: u64
 ) -> DeclaredFormLookup
-    requires alternative_count <= MAX_ALTERNATIVES && alternative_index <= alternative_count
+    requires alternative_count <= alternatives.length && alternative_index <= alternative_count
     terminates by alternative_count - alternative_index
 {
     transition alternative_index < alternative_count {
@@ -247,10 +247,10 @@ machine find_declared_form_loop(
 
 public machine find_declared_form(
     optimization: u16,
-    alternatives: @[AlternativeFormDesc; 4],
+    alternatives: @[AlternativeFormDesc],
     alternative_count: u64
 ) -> DeclaredFormLookup
-    requires alternative_count <= MAX_ALTERNATIVES
+    requires alternative_count <= alternatives.length
 {
     find_declared_form_loop(optimization, alternatives, alternative_count, 0u64)
 }
@@ -273,9 +273,9 @@ machine build_block_inst_descs_loop(
     block: @PostAllocationBlock,
     instruction_count: u64,
     instruction_index: u64,
-    descs_out: @mutable [|unit_liveness|::InstUnitDesc; 8]
+    descs_out: @mutable [|unit_liveness|::InstUnitDesc]
 )
-    requires instruction_count <= MAX_INSTRUCTIONS && instruction_index <= instruction_count
+    requires instruction_count <= MAX_INSTRUCTIONS && instruction_count <= descs_out.length && instruction_index <= instruction_count
     terminates by instruction_count - instruction_index
 {
     transition instruction_index < instruction_count {
@@ -297,10 +297,14 @@ machine copy_block_suffixes_loop(
     block_index: u64,
     instruction_count: u64,
     instruction_index: u64,
-    block_suffixes: @[u8; 8],
-    table_suffixes: @mutable [u8; 64]
+    block_suffixes: @[u8],
+    table_suffixes: @mutable [u8]
 )
-    requires block_index < MAX_BLOCKS && instruction_count <= MAX_INSTRUCTIONS && instruction_index <= instruction_count
+    requires block_index < MAX_BLOCKS
+        && instruction_count <= MAX_INSTRUCTIONS
+        && instruction_count <= block_suffixes.length
+        && MAX_BLOCKS * MAX_INSTRUCTIONS <= table_suffixes.length
+        && instruction_index <= instruction_count
     terminates by instruction_count - instruction_index
 {
     transition instruction_index < instruction_count {
@@ -318,10 +322,13 @@ machine compute_all_block_effects_loop(
     block_count: u64,
     block_index: u64,
     units_mask: u64,
-    block_effects_out: @mutable [u8; 8],
-    table_suffixes: @mutable [u8; 64]
+    block_effects_out: @mutable [u8],
+    table_suffixes: @mutable [u8]
 )
-    requires block_count <= MAX_BLOCKS && block_index <= block_count
+    requires block_count <= MAX_BLOCKS
+        && block_count <= block_effects_out.length
+        && MAX_BLOCKS * MAX_INSTRUCTIONS <= table_suffixes.length
+        && block_index <= block_count
     terminates by block_count - block_index
 {
     transition block_index < block_count {
@@ -333,14 +340,14 @@ machine compute_all_block_effects_loop(
             };
             mutable descs: [|unit_liveness|::InstUnitDesc; 8];
             mutable block_suffixes: [u8; 8];
-            build_block_inst_descs_loop(@block, clamped_count, 0u64, @mutable descs);
+            build_block_inst_descs_loop(@block, clamped_count, 0u64, @mutable descs[..]);
             let block_effect: u8 = |unit_liveness|::compute_block_and_suffix_effects(
                 @descs[0u64..clamped_count],
                 units_mask,
                 @mutable block_suffixes[0u64..clamped_count]
             );
             block_effects_out[block_index] = block_effect;
-            copy_block_suffixes_loop(block_index, clamped_count, 0u64, @block_suffixes, table_suffixes);
+            copy_block_suffixes_loop(block_index, clamped_count, 0u64, @block_suffixes[..], table_suffixes);
             compute_all_block_effects_loop(function, block_count, block_index + 1u64, units_mask, block_effects_out, table_suffixes)
         },
         _ -> {}
@@ -360,7 +367,14 @@ machine compute_function_liveness_table(
         true -> table,
         _ -> {
             mutable block_effects: [u8; 8];
-            compute_all_block_effects_loop(function, function.block_count, 0u64, units_mask, @mutable block_effects, @mutable table.suffix_effects);
+            compute_all_block_effects_loop(
+                function,
+                function.block_count,
+                0u64,
+                units_mask,
+                @mutable block_effects[..],
+                @mutable table.suffix_effects[..]
+            );
             |unit_liveness|::compute_unit_liveness_worklist(
                 @block_effects[0u64..function.block_count],
                 @function.edges[0u64..function.edge_count],
@@ -389,7 +403,7 @@ machine rewrite_block_instructions_loop(
     function: @mutable PostAllocationFunction,
     effect_block: @BlockEffectsRow,
     table: @mutable FunctionLivenessTable,
-    actions: @mutable [PostAllocationAction; 16],
+    actions: @mutable [PostAllocationAction],
     candidates: u64,
     action_count: u64,
     usage: OptimizationWorkUsage,
@@ -400,7 +414,7 @@ machine rewrite_block_instructions_loop(
         && block_index < function.block_count
         && instruction_count <= MAX_INSTRUCTIONS
         && instruction_index <= instruction_count
-        && action_count <= MAX_ACTIONS
+        && action_count <= actions.length
     terminates by instruction_count - instruction_index
 {
     transition instruction_index < instruction_count {
@@ -444,7 +458,11 @@ machine rewrite_block_instructions_loop(
                                 liveness_table_builds: liveness_table_builds
                             },
                         false -> {
-                            let form_lookup: DeclaredFormLookup = find_declared_form(optimization, @effect_row.alternatives, effect_row.alternative_count);
+                            let form_lookup: DeclaredFormLookup = find_declared_form(
+                                optimization,
+                                @effect_row.alternatives[..],
+                                effect_row.alternative_count
+                            );
                             match form_lookup.found {
                                 false ->
                                     InstructionLoopOutcome {
@@ -538,7 +556,7 @@ machine rewrite_block_instructions_loop(
                                                         next_builds
                                                     ),
                                                 false -> {
-                                                    transition action_count < MAX_ACTIONS {
+                                                    transition action_count < actions.length {
                                                         false ->
                                                             InstructionLoopOutcome {
                                                                 status: OPT_ERR_CAPACITY_EXCEEDED,
@@ -627,7 +645,7 @@ machine rewrite_function_blocks_loop(
     function: @mutable PostAllocationFunction,
     effect_function: @FunctionEffectsRow,
     table: @mutable FunctionLivenessTable,
-    actions: @mutable [PostAllocationAction; 16],
+    actions: @mutable [PostAllocationAction],
     candidates: u64,
     action_count: u64,
     usage: OptimizationWorkUsage,
@@ -637,7 +655,7 @@ machine rewrite_function_blocks_loop(
         && block_count <= MAX_BLOCKS
         && function.edge_count <= MAX_EDGES
         && block_index <= block_count
-        && action_count <= MAX_ACTIONS
+        && action_count <= actions.length
     terminates by block_count - block_index
 {
     transition block_index < block_count {
@@ -683,26 +701,39 @@ machine rewrite_function_blocks_loop(
                                 usage: inst_outcome.usage,
                                 liveness_table_builds: inst_outcome.liveness_table_builds
                             },
-                        false -> {
-                            let safe_action_count: u64 = match inst_outcome.action_count <= MAX_ACTIONS {
-                                true -> inst_outcome.action_count,
-                                _ -> MAX_ACTIONS
-                            };
-                            rewrite_function_blocks_loop(
-                                optimization,
-                                function_index,
-                                block_count,
-                                block_index + 1u64,
-                                function,
-                                effect_function,
-                                table,
-                                actions,
-                                inst_outcome.candidates,
-                                safe_action_count,
-                                inst_outcome.usage,
-                                inst_outcome.liveness_table_builds
-                            )
-                        }
+                        false ->
+                            match function.block_count == block_count && function.edge_count <= MAX_EDGES {
+                                false ->
+                                    BlockLoopOutcome {
+                                        status: OPT_ERR_ROSTER_MISMATCH,
+                                        error_block_index: block_index,
+                                        error_instruction_id: 0u32,
+                                        candidates: inst_outcome.candidates,
+                                        action_count: inst_outcome.action_count,
+                                        usage: inst_outcome.usage,
+                                        liveness_table_builds: inst_outcome.liveness_table_builds
+                                    },
+                                true -> {
+                                    let safe_action_count: u64 = match inst_outcome.action_count <= actions.length {
+                                        true -> inst_outcome.action_count,
+                                        _ -> actions.length
+                                    };
+                                    rewrite_function_blocks_loop(
+                                        optimization,
+                                        function_index,
+                                        block_count,
+                                        block_index + 1u64,
+                                        function,
+                                        effect_function,
+                                        table,
+                                        actions,
+                                        inst_outcome.candidates,
+                                        safe_action_count,
+                                        inst_outcome.usage,
+                                        inst_outcome.liveness_table_builds
+                                    )
+                                }
+                            }
                     }
                 }
             }
@@ -783,13 +814,13 @@ machine rewrite_plan_functions_loop(
     function_index: u64,
     plan: @mutable PostAllocationPlan,
     effects: @PreAllocationEffectPlan,
-    actions: @mutable [PostAllocationAction; 16],
+    actions: @mutable [PostAllocationAction],
     candidates: u64,
     action_count: u64,
     usage: OptimizationWorkUsage,
     liveness_table_builds: u64
 ) -> FunctionLoopOutcome
-    requires function_count <= MAX_FUNCTIONS && function_index <= function_count && action_count <= MAX_ACTIONS
+    requires function_count <= MAX_FUNCTIONS && function_index <= function_count && action_count <= actions.length
     terminates by function_count - function_index
 {
     transition function_index < function_count {
@@ -868,9 +899,9 @@ machine rewrite_plan_functions_loop(
                                                 liveness_table_builds: block_outcome.liveness_table_builds
                                             },
                                         false -> {
-                                            let safe_action_count: u64 = match block_outcome.action_count <= MAX_ACTIONS {
+                                            let safe_action_count: u64 = match block_outcome.action_count <= actions.length {
                                                 true -> block_outcome.action_count,
-                                                _ -> MAX_ACTIONS
+                                                _ -> actions.length
                                             };
                                             rewrite_plan_functions_loop(
                                                 optimization,
@@ -988,14 +1019,14 @@ public machine usage_within_budget(
 }
 
 machine execute_rules_loop(
-    rules: @[u16; 4],
+    rules: @[u16],
     rule_count: u64,
     rule_index: u64,
     plan: @mutable PostAllocationPlan,
     effects: @PreAllocationEffectPlan,
     run_out: @mutable PostAllocationOptimizationRun
 )
-    requires rule_count <= MAX_RULES && rule_index <= rule_count && plan.function_count <= MAX_FUNCTIONS
+    requires rule_count <= MAX_RULES && rule_count <= rules.length && rule_index <= rule_count && plan.function_count <= MAX_FUNCTIONS
     terminates by rule_count - rule_index
 {
     transition rule_index < rule_count {
@@ -1027,7 +1058,7 @@ machine execute_rules_loop(
                                 0u64,
                                 plan,
                                 effects,
-                                @mutable actions,
+                                @mutable actions[..],
                                 0u64,
                                 0u64,
                                 run_out.usage,
@@ -1051,7 +1082,12 @@ machine execute_rules_loop(
                                         actions: actions
                                     };
                                     run_out.execution_count = rule_index + 1u64;
-                                    execute_rules_loop(rules, rule_count, rule_index + 1u64, plan, effects, run_out)
+                                    match plan.function_count <= MAX_FUNCTIONS {
+                                        true -> execute_rules_loop(rules, rule_count, rule_index + 1u64, plan, effects, run_out),
+                                        false -> {
+                                            run_out.status = OPT_ERR_ROSTER_MISMATCH;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1066,11 +1102,11 @@ machine execute_rules_loop(
 public machine execute_post_allocation_machine_optimizations(
     plan: @mutable PostAllocationPlan,
     effects: @PreAllocationEffectPlan,
-    rules: @[u16; 4],
+    rules: @[u16],
     rule_count: u64,
     budget: OptimizationWorkBudget
 ) -> PostAllocationOptimizationRun
-    requires rule_count <= MAX_RULES
+    requires rule_count <= MAX_RULES && rule_count <= rules.length
 {
     mutable run_out: PostAllocationOptimizationRun;
     run_out.status = OPT_STATUS_OK;
@@ -1088,26 +1124,38 @@ public machine execute_post_allocation_machine_optimizations(
                     execute_rules_loop(rules, rule_count, 0u64, @mutable working_plan, effects, @mutable run_out);
                     match run_out.status != OPT_STATUS_OK {
                         true -> run_out,
-                        false -> {
-                            let extent_res: InstructionCountResult = count_plan_instructions_loop(@working_plan, working_plan.function_count, 0u64, 0u64);
-                            match !extent_res.ok {
+                        false ->
+                            match working_plan.function_count > MAX_FUNCTIONS {
                                 true -> {
-                                    run_out.status = OPT_ERR_COUNT_OVERFLOW;
+                                    run_out.status = OPT_ERR_ROSTER_MISMATCH;
                                     run_out
                                 },
-                                false ->
-                                    match !usage_within_budget(run_out.usage, budget, extent_res.total) {
+                                false -> {
+                                    let extent_res: InstructionCountResult = count_plan_instructions_loop(
+                                        @working_plan,
+                                        working_plan.function_count,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match !extent_res.ok {
                                         true -> {
-                                            run_out.status = OPT_ERR_BUDGET_EXHAUSTED;
+                                            run_out.status = OPT_ERR_COUNT_OVERFLOW;
                                             run_out
                                         },
-                                        false -> {
-                                            $plan = working_plan;
-                                            run_out
-                                        }
+                                        false ->
+                                            match !usage_within_budget(run_out.usage, budget, extent_res.total) {
+                                                true -> {
+                                                    run_out.status = OPT_ERR_BUDGET_EXHAUSTED;
+                                                    run_out
+                                                },
+                                                false -> {
+                                                    $plan = working_plan;
+                                                    run_out
+                                                }
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
                 }
             }
