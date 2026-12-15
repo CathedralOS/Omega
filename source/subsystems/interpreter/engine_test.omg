@@ -2286,6 +2286,44 @@ machine no_normal_fixture(
     writer.offset
 }
 
+machine check_no_normal_call(
+    bufs: @mutable EngineTestBufs,
+    callee: u64,
+    returns: bool,
+    transfer: bool
+)
+    terminates?
+    crashes? Trap
+{
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
+    summary.counts.machine_count = 2u64;
+    let length: u64 = no_normal_fixture(bufs, callee, returns, transfer);
+    transition length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            let status: u8 = |eng|::init(semantic, @summary, @bufs.tables, 10u64, @mutable bufs.vm);
+            match callee != 2u64 || transfer {
+                true -> require_ok(status == |eng|::INIT_ERR_MALFORMED && bufs.vm.frame_depth == 0u64),
+                false -> {
+                    require_ok(status == |eng|::INIT_OK);
+                    let call: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+                    require_ok(call.kind == 1u8 && bufs.vm.frame_depth == 2u64);
+                    require_ok(bufs.vm.frames[1u64].no_normal && bufs.vm.frames[1u64].machine_id == 2u64);
+                    let result: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+                    require_ok(result.kind == 2u8);
+                    match returns {
+                        true -> require_ok(is_malformed(result.event)),
+                        false -> require_ok(is_trap_crash(result.event))
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine test_invoke_no_normal_checks_target_and_suspends_caller(
     bufs: @mutable EngineTestBufs
 )
@@ -2293,28 +2331,8 @@ public machine test_invoke_no_normal_checks_target_and_suspends_caller(
     terminates?
     crashes? Trap
 {
-    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
-    summary.counts.machine_count = 2u64;
-    let missing: u64 = no_normal_fixture(bufs, 3u64, false, false);
-    require_ok(missing <= 4096u64);
-    require_ok(|eng|::init(@bufs.semantic[..missing], @summary, @bufs.tables, 10u64, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
-    let unsupported: u64 = no_normal_fixture(bufs, 2u64, false, true);
-    require_ok(unsupported <= 4096u64);
-    require_ok(|eng|::init(@bufs.semantic[..unsupported], @summary, @bufs.tables, 10u64, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
-    let length: u64 = no_normal_fixture(bufs, 2u64, false, false);
-    require_ok(length <= 4096u64);
-    let semantic: @[u8] = @bufs.semantic[..length];
-    require_ok(|eng|::init(semantic, @summary, @bufs.tables, 10u64, @mutable bufs.vm) == |eng|::INIT_OK);
-    let call: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
-    require_ok(call.kind == 1u8 && bufs.vm.frame_depth == 2u64);
-    require_ok(bufs.vm.frames[1u64].no_normal && bufs.vm.frames[1u64].machine_id == 2u64);
-    let trap: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
-    require_ok(trap.kind == 2u8 && is_trap_crash(trap.event));
-    let invalid: u64 = no_normal_fixture(bufs, 2u64, true, false);
-    require_ok(invalid <= 4096u64);
-    let bad: @[u8] = @bufs.semantic[..invalid];
-    require_ok(|eng|::init(bad, @summary, @bufs.tables, 10u64, @mutable bufs.vm) == |eng|::INIT_OK);
-    require_ok(|eng|::exec_terminator(bad, @summary, @bufs.tables, @mutable bufs.vm).kind == 1u8);
-    let returned: |eng|::OpOutcome = |eng|::exec_terminator(bad, @summary, @bufs.tables, @mutable bufs.vm);
-    require_ok(returned.kind == 2u8 && is_malformed(returned.event));
+    check_no_normal_call(bufs, 3u64, false, false);
+    check_no_normal_call(bufs, 2u64, false, true);
+    check_no_normal_call(bufs, 2u64, false, false);
+    check_no_normal_call(bufs, 2u64, true, false);
 }

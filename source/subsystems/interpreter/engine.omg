@@ -198,10 +198,68 @@ machine indexable_operation(
     }
 }
 
-machine admitted_terminator(
-    tag: u8
-) -> bool {
-    tag == 2u8 || tag == 4u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || tag == 18u8
+// Indexing and execution must agree on the first argument after the optional
+// reach binding and contract. The EdgeId is charged separately by charge_exit.
+machine read_no_normal_callee(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> |wire|::ReadU64Result {
+    let edge: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let reach: u8 = match edge.status == |codec|::CODEC_OK {
+        true -> skip_optional_u32(reader, semantic),
+        false -> edge.status
+    };
+    let contract: u8 = match reach == |codec|::CODEC_OK {
+        true -> |wire|::read_optional_id(reader, semantic).status,
+        false -> reach
+    };
+    match contract == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: contract, value: 0u64 }
+    }
+}
+
+// Check every direct edge, including dormant branches. The frame binder can
+// pass scalar and structural arguments but cannot transfer ownership claims.
+machine index_no_normal_call(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow]
+) -> u8 {
+    let callee: |wire|::ReadU64Result = read_no_normal_callee(reader, semantic);
+    transition {
+        callee.status != |codec|::CODEC_OK -> callee.status,
+        !|st|::find_machine_index(machines, callee.value).found -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_counted_ids_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_scalar_terms_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_proof_terms_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |machine_body|::skip_structural_arguments_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let transfers: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+            transition {
+                transfers.status != |codec|::CODEC_OK -> transfers.status,
+                transfers.value != 0u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                |machine_body|::skip_counted_ids_pub(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> |machine_body|::skip_crash_routes_pub(reader, semantic)
+            }
+        }
+    }
+}
+
+machine index_terminator(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow]
+) -> u8 {
+    let kind: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    let tag: u8 = kind.value;
+    transition {
+        kind.status != |codec|::CODEC_OK -> kind.status,
+        tag == 19u8 -> index_no_normal_call(reader, semantic, machines),
+        tag == 2u8 || tag == 4u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || tag == 18u8 ->
+            |machine_body|::skip_terminator_payload_pub(reader, semantic, tag),
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
 }
 
 machine skip_ops_for_index(
@@ -310,11 +368,7 @@ machine index_machine_blocks_loop(
                             match os != |codec|::CODEC_OK {
                                 true -> INIT_ERR_MALFORMED,
                                 false -> {
-                                    let ttag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                                    let ts: u8 = match ttag.status == |codec|::CODEC_OK && admitted_terminator(ttag.value) {
-                                        true -> |machine_body|::skip_terminator_payload_pub(reader, semantic, ttag.value),
-                                        false -> |codec|::CODEC_ERR_INVALID_TAG
-                                    };
+                                    let ts: u8 = index_terminator(reader, semantic, machines);
                                     let as_s: u8 = match ts == |codec|::CODEC_OK {
                                         true -> |machine_body|::skip_optional_assembly_exit_pub(reader, semantic),
                                         false -> ts
@@ -5240,19 +5294,7 @@ machine exec_terminator(
                                 },
                                 // 19: InvokeNoNormal
                                 19u8 -> {
-                                    let s0: u8 = |wire|::read_id(@mutable r, semantic).status;
-                                    let s1: u8 = match s0 == |codec|::CODEC_OK {
-                                        true -> skip_optional_u32(@mutable r, semantic),
-                                        false -> s0
-                                    };
-                                    let s2: u8 = match s1 == |codec|::CODEC_OK {
-                                        true -> |wire|::read_optional_id(@mutable r, semantic).status,
-                                        false -> s1
-                                    };
-                                    let callee: |wire|::ReadU64Result = match s2 == |codec|::CODEC_OK {
-                                        true -> |wire|::read_id(@mutable r, semantic),
-                                        false -> |wire|::ReadU64Result { status: s2, value: 0u64 }
-                                    };
+                                    let callee: |wire|::ReadU64Result = read_no_normal_callee(@mutable r, semantic);
                                     let scnt: |wire|::ReadU32Result = match callee.status == |codec|::CODEC_OK {
                                         true -> |wire|::read_u32(@mutable r, semantic),
                                         false -> |wire|::ReadU32Result { status: callee.status, value: 0u32 }
