@@ -72,6 +72,16 @@ Then keep the publication and both records **unchanged**. In a scratch copy, sho
 
 Check the bytes already held by each validated installation. Reopening the path can compare a different snapshot. A record is evidence for the checker and grants no permission to execute. If a previous compiler omitted it, keep that earlier result scoped to its original checks and capture a fresh pair.
 
+## Change a call without changing the machine list
+
+An ordered machine directory tells you which machines exist. To test who calls whom, start with a passing direct and saved pair. Keep the images, entry, identity records, row counts, providers and indexed VM fixed. Work on scratch copies of the reports.
+
+1. Pick a dormant machine with a direct call. Replace the target with another existing machine in the control, row layout and both dispatch graphs. Use a site whose VM entry records only generic dispatch. The original must pass, the coordinated edit must fail for a call target mismatch, and the restored pair must pass.
+2. Swap two calls from one caller. Then change which target repeats while preserving the set of targets. The mandatory regression in `psi_compiler.py` runs all three edits with `--psi-mandatory`. Look for `targets=checked` on the original and `Refused coordinated call replacement` on the edits.
+3. For a service Build, replace one boundary with another permitted by the same grant. Run `--service-translation` with the same Build and image. Require `Unsupported or mismatched Psi call targets`. A policy refusal alone cannot distinguish two permitted calls.
+
+Before writing a new decoder, inspect the existing reader for discarded fields. Here the semantic proof scope already lists callees by declaration. Resolve the declaration map before comparing IDs. Check order and duplicates per caller, separately for machine and boundary calls. Those lists can interleave differently in the emitted blocks. To prove individual instruction positions, trace the block and operation IDs through the body decoder. The call summary alone cannot establish them.
+
 ## Test a coordinated control change
 
 Use this when a compiler inlines machines, reorders branches or turns a tail call into a jump. A direct call count can change legitimately. First hold the original publication and source fixed. Require a full source check with `--psi-workload` on `samples/programs/arithmetic/wrapping_collatz_max/main.omg`. Look for `loop-source=checked` on the paired result. A zero obligation count alone gives no control guarantee.
