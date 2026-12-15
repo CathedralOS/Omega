@@ -202,16 +202,15 @@ fn lower_data_definition_contents(
                 .data_type_parameters
                 .span_or_empty(typed_data_definition.type_parameters);
             let type_reference_table = &mut tables.type_reference_table;
-            let arguments = parameters
-                .iter()
-                .map(|parameter| {
+            let mut arguments = HandleSpan::empty();
+            for parameter in parameters {
+                let argument =
                     type_reference_table.insert(typed::types::TypeReferenceNode::Named {
                         symbol: parameter.symbol,
                         name: parameter.name.clone(),
-                    })
-                })
-                .collect::<Vec<_>>();
-            let arguments = type_reference_table.insert_type_reference_handles(arguments);
+                    });
+                type_reference_table.push_type_reference_handle(&mut arguments, argument);
+            }
             type_reference_table.insert(typed::types::TypeReferenceNode::Generic {
                 base_symbol: typed_data_definition.symbol,
                 base_name: typed_data_definition.name.clone(),
