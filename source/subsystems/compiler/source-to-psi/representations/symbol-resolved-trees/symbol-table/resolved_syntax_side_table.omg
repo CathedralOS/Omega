@@ -4,6 +4,7 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_declarations}/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -213,8 +214,8 @@ public data ResolvedSyntaxSideTable {
     // Installed signatures participate in lookup. This does not authorize
     // a primitive implementation or supply a body for an ordinary call.
     installed_machine_header: [bool; MAX_SYMBOLS];
-    // Only authenticated binding constructors default inactive widths.
-    external_binding_locator: [bool; MAX_SYMBOLS];
+    // Declaration identity from an authenticated bundled page, indexed by symbol.
+    core_vocabulary: [|vocabulary|::CoreVocabularyResult; MAX_SYMBOLS];
     machine_attached_data: [u32; MAX_SYMBOLS];
     machine_bodies: [MachineBody; MAX_SYMBOLS];
     demand_imported_bodies: bool;
@@ -255,6 +256,17 @@ public data ResolvedSyntaxSideTable {
     scalar_guarantee_owner: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     refusal: ResolveRefusal;
+}
+
+public machine symbol_vocabulary(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> |vocabulary|::CoreVocabularyResult {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id >(resolved.symbol_count as u64) || id > resolved.core_vocabulary.length -> |vocabulary|::CoreVocabularyResult { found: false, .. },
+        _ -> resolved.core_vocabulary[id - 1]
+    }
 }
 
 public machine scalar_guarantee(
@@ -772,7 +784,7 @@ public machine insert_symbol_raw(
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
             resolved.stored_view_owner[slot] = SYMBOL_NONE;
             resolved.installed_machine_header[slot] = false;
-            resolved.external_binding_locator[slot] = false;
+            resolved.core_vocabulary[slot] = |vocabulary|::CoreVocabularyResult { found: false, .. };
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
             resolved.machine_bodies[slot] = MachineBody::Complete;
             resolved.machine_overloads[slot] = MachineOverload { .. };

@@ -226,6 +226,8 @@ public data WaitingContract [copy] {
 public data BuildSelection [copy] {
     route: |symbols|::CallRoute;
     protocol: u8;
+    // Used by enable_unsafe only. RawMemoryRead has atom number zero.
+    unsafe_atom: u8;
     receiver: u32;
     // IDs in boundary_applications, shared by checking and lowering.
     prepare: u32;

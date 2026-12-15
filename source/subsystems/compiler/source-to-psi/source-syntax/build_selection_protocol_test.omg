@@ -130,6 +130,17 @@ public machine test_product_calls_commit_by_ordinary_arity()
     product("machine f(b: @mutable Plan) -> Service { Build::service::<|app|::Channel>(b) }", "describe_service", 0);
 }
 
+public machine test_enable_unsafe_refuses_a_user_boundary_with_the_core_name()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    product(
+        "public boundary trait ForeignCodeExecution {} machine f(b: @mutable Plan) { Build::enable_unsafe::<ForeignCodeExecution>(b); }",
+        "",
+        |types|::TYPE_REFUSAL_NOT_CALLABLE
+    );
+}
+
 public machine test_product_arguments_obey_the_installed_signatures()
     satisfies BuildSelectionProtocolTests::run
     crashes? Trap
@@ -150,7 +161,7 @@ machine product(
 )
     crashes? Trap
 {
-    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 }";
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 }";
     verify_pages(entry, true, operation, error, bytes, 50, true, 0);
 }
 

@@ -1,5 +1,6 @@
 // declarations/constructor_applications/inference.rs. Collect value
 // arguments from the selected fields before checking their destinations.
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {stage03_constructor_applications}/constructor_inference.omg as inference;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -163,11 +164,13 @@ public machine finish(
 ) -> u32 {
     let count: u64 = arguments.parameters.count as u64;
     let id: u64 = arguments.owner as u64;
+    let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, arguments.owner);
+    let locator: bool = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
     transition {
-        id == 0 || id > resolved.external_binding_locator.length || count == 0 || !|types|::is_ok(typed) -> receiver,
-        !arguments.inferred && !resolved.external_binding_locator[id - 1] -> receiver,
+        id == 0 || id > resolved.symbol_kind.length || count == 0 || !|types|::is_ok(typed) -> receiver,
+        !arguments.inferred && !locator -> receiver,
         _ -> {
-            match resolved.external_binding_locator[id - 1] && count == 3 {
+            match locator && count == 3 {
                 true -> inactive(typed, arguments),
                 false -> {}
             };

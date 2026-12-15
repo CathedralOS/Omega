@@ -63,26 +63,7 @@ machine index_roots(
                     match item {
                         |records|::DataItem::Definition { definition } -> {
                             let id: u32 = |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved);
-                            match origin {
-                                PageOrigin::ExternalBindings { source_id } -> {
-                                    let span: |syntax_ids|::Identifier = definition.name;
-                                    let start: u64 = span.source_span.span.start;
-                                    let end: u64 = span.source_span.span.end;
-                                    match id > 0 && (id as u64) <= resolved.external_binding_locator.length && span.source_span.source_id == source_id
-                                            && start < end && end <= source.length {
-                                        false -> {},
-                                        true -> {
-                                            let selected: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(
-                                                |core_files|::BF_CORE_EXTERNAL_BINDING,
-                                                @source[start..end]
-                                            );
-                                            resolved.external_binding_locator[(id - 1) as u64] = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING
-                                                && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
-                                        }
-                                    };
-                                },
-                                _ -> {}
-                            };
+                            index_vocabulary(source, origin, definition.name, id, resolved);
                             id
                         },
                         |records|::DataItem::Alias { definition } ->
@@ -98,8 +79,19 @@ machine index_roots(
                     |stage02_resolve|::index_mathematical_definition(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Conformance { declaration } ->
                     |stage02_resolve|::index_conformance(source, @roots.tables, declaration, root_index as u32, resolved),
-                |parser|::Root::Trait { declaration } ->
-                    |stage02_resolve|::index_trait_declaration(source, @roots.tables, @roots.signatures, members, declaration, root_index as u32, resolved),
+                |parser|::Root::Trait { declaration } -> {
+                    let id: u32 = |stage02_resolve|::index_trait_declaration(
+                        source,
+                        @roots.tables,
+                        @roots.signatures,
+                        members,
+                        declaration,
+                        root_index as u32,
+                        resolved
+                    );
+                    index_vocabulary(source, origin, declaration.name, id, resolved);
+                    id
+                },
                 |parser|::Root::Capability { declaration } ->
                     |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Machine { declaration } -> {
@@ -437,10 +429,33 @@ data PageOrigin [copy] {
     case User;
     case Toolchain;
     case NaturalRankings(source_id: u64);
-    case ExternalBindings(source_id: u64);
+    case Bundled(source_id: u64, file: u8);
     case BuildPrelude;
     case PreludeModule;
     case BuildNamespace;
+}
+
+machine index_vocabulary(
+    source: @[u8],
+    origin: PageOrigin,
+    name: |syntax_ids|::Identifier,
+    symbol: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    match origin {
+        PageOrigin::Bundled { source_id, file } -> {
+            let start: u64 = name.source_span.span.start;
+            let end: u64 = name.source_span.span.end;
+            let id: u64 = symbol as u64;
+            match id > 0 && id <= resolved.core_vocabulary.length && name.source_span.source_id == source_id && start < end && end <= source.length {
+                true -> {
+                    resolved.core_vocabulary[id - 1] = |vocabulary|::core_vocabulary_classify_bundled(file, @source[start..end]);
+                },
+                false -> {}
+            };
+        },
+        _ -> {}
+    };
 }
 
 // Only the installed declaration page can own the Build selection protocol.
@@ -455,7 +470,16 @@ machine page_origin(
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
-        indexing && |foundation|::is_external_binding(bytes, file) -> PageOrigin::ExternalBindings { source_id: file.source_id.index },
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_EXTERNAL_BINDING) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_EXTERNAL_BINDING
+            },
+        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_UNSAFE) ->
+            PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_UNSAFE
+            },
         indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::NaturalRankings { source_id: file.source_id.index },
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,
