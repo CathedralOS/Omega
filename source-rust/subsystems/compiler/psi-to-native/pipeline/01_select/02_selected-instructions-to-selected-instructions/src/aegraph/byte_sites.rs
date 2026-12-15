@@ -170,8 +170,19 @@ fn bindings(
         }
     }
     result.push('!');
+    let mut edges = String::new();
     for block in &function.blocks {
+        if control {
+            write!(
+                edges,
+                "{}~{}",
+                block.id.0,
+                terminator_instruction(&block.terminator).id.0
+            )
+            .unwrap();
+        }
         for successor in terminator_successors(&block.terminator) {
+            let start = result.len();
             successor_registers(successor, |role, register| {
                 let access = match role {
                     EdgeRegister::Parameter | EdgeRegister::CaseParameter => 'd',
@@ -179,6 +190,37 @@ fn bindings(
                 };
                 write!(result, "{access}{},", register.0).unwrap();
             });
+            if control {
+                // Frame the flat register walk by successor. Record ordinary
+                // scalar transports independently of case and address reads.
+                write!(
+                    edges,
+                    "~{}:{}:{}:",
+                    successor.block.0,
+                    successor.source_target.get(),
+                    result.len() - start
+                )
+                .unwrap();
+                for binding in &successor.bindings {
+                    if let selected_instructions::SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        write!(
+                            edges,
+                            "{},{},{},",
+                            argument.0,
+                            parameter.0,
+                            binding.semantic.parameter.get()
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+        if control {
+            edges.push(';');
         }
     }
     // Optional control-flow evidence is independent of region admission.
@@ -290,6 +332,8 @@ fn bindings(
             )
             .unwrap();
         }
+        result.push_str("!edges1;");
+        result.push_str(&edges);
     }
     result.replace(' ', "")
 }

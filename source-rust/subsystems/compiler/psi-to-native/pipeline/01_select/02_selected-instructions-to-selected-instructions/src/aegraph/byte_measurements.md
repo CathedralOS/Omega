@@ -84,10 +84,24 @@ the Rust verifier also checks whether a branch forces a sufficient
 lower bound on the original word. It follows up to 64 unique predecessor
 edges. The compare must use the same register and set the flags read by
 the adjacent branch. Its non-less arm must lead to the subtraction.
-The register's sole instruction writer must precede the compare in its
-block or dominate that block. A join along the path, a register written
-on an edge, a signed comparison or missing control evidence cannot
-supply this proof. An unused result alone earns no discharge.
+An instruction writer must be unique and precede the compare in its
+block or dominate that block. A block parameter can also supply the
+word if the comparison runs in the parameter's own non-entry block.
+Every incoming edge must assign the same parameter exactly once. The
+arguments may differ because the comparison observes the selected value.
+No instruction or other edge may write the register.
+
+The optional `edges1` section follows `flow2`. Each block records its
+selected identity and terminator, then one frame per successor in control
+order. Each frame gives the selected destination, source block target,
+byte length in the flat edge register stream and ordinary scalar triples
+(argument register, parameter register, parameter value ID). The verifier
+checks those pairs against the register walk and the target against the
+control graph. It matches the declaration's selected block, source block,
+parameter position and value ID. Older captures without these frames
+earn no parameter discharge. A join after the comparison, a signed
+comparison or missing control evidence cannot supply this proof. An
+unused result alone earns no discharge.
 
 The Rust report keeps `absent = input - retained`. The `exact_disposition` line splits that count into `discharged` and `unresolved`. A commutation is a subset of retained occurrences. With `OMEGA_DAG_EVIDENCE=1`, a direct check with absent tokens also emits `DAGDISCHARGE1 <file-index> <line-number> <discharged> <unresolved>` using the same coordinates as `DAGEVIDENCE1`. Conditional and unsupported regions earn no discharge credit.
 
