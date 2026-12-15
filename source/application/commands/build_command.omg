@@ -5,7 +5,6 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
 use commands/build_sources.omg;
 use {compiler_source_to_psi}/source-syntax/parse_source_batch.omg as batch;
-use commands/saved_psi.omg as saved;
 // Parse once and retain the checked workspace for every requested target.
 use commands/read_file.omg as input;
 use commands/source_diagnostics.omg as diagnostics;
@@ -37,7 +36,6 @@ public data Project {
     workspace: |frontend|::Stage06Workspace;
     emission: |executable|::Workspace;
     portable: |executable|::SharedPsi;
-    artifact: |saved|::Artifact;
     image: [u8; 65536];
     manifest: |planner|::ParsedBuildManifest;
 }
@@ -529,7 +527,6 @@ public machine plan_target(
 public machine compile_saved(
     project: @mutable Project,
     directory: @|output|::Directory,
-    options: |compile|::PsiInput,
     batch: bool
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -537,13 +534,13 @@ public machine compile_saved(
     terminates?
     crashes? Trap
 {
-    let length: u64 = project.artifact.length;
-    transition options.trusted && length > 0 && length <= project.artifact.bytes.length {
+    let length: u64 = project.portable.length;
+    transition !project.portable.disagree && length > 0 && length <= project.portable.bytes.length {
         false -> failure("error: missing trusted Psi artifact"),
         true -> {
             let product: |executable|::Outcome = |executable|::emit_saved_application(
-                @project.artifact.bytes[..length],
-                options.identity,
+                @project.portable.bytes[..length],
+                project.portable.manifest,
                 directory.target,
                 @mutable project.emission,
                 @mutable project.image[..]

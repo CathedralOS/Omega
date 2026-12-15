@@ -303,7 +303,7 @@ machine prepare_targets(
     let ready: bool = match slots.length > 0 && request.input.saved {
         true -> {
             let slot: @mutable |build|::Project = @mutable slots[0];
-            blocks? |saved|::load(entry, request.input, @mutable slot.artifact, @mutable slot.emission)
+            blocks? |saved|::load(entry, request.input, @mutable slot.portable, @mutable slot.emission)
         },
         false -> true
     };
@@ -455,7 +455,7 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], request.input, batch),
+                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end as _, name_start, end } ->
