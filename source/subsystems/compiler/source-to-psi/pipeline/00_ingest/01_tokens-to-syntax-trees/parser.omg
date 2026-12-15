@@ -40,7 +40,7 @@ public data Root [copy] {
 
 // Constant-heavy files can have many more declarations than import paths.
 // Keep the root page independent of the import and path-member pages.
-public const ROOT_ITEM_CAPACITY: u64 = 320u64;
+public const ROOT_ITEM_CAPACITY: u64 = 640u64;
 
 public data ParsedRootItems {
     items: [Root; ROOT_ITEM_CAPACITY];

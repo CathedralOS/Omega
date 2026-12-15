@@ -6,6 +6,7 @@ use relocation.omg as spans;
 use identifiers.omg as ids;
 use declarations.omg as decl;
 use expressions/values.omg;
+use types.omg;
 
 // Contract keyword sites share one source-ordered page per parsed file.
 public data ClauseKind [copy] {
@@ -74,7 +75,9 @@ public data NativeCallbackParameterNode [copy] {
 public data ParameterPage {
     callbacks: [NativeCallbackParameterNode; 128];
     callback_count: u32;
-    items: [StateParameterNode; 512];
+    // Each ordinary parameter publishes its type on the same file page.
+    // Top-level machines, nested bodies and signatures share these slots.
+    items: [StateParameterNode; |types|::TYPE_NODE_CAPACITY];
     used: u32;
 }
 

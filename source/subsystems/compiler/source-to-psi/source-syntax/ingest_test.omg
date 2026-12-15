@@ -559,22 +559,60 @@ public machine test_capability_state_contract_errors()
     }
 }
 
+public machine test_root_constants_fill_the_file_and_rewind()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 12288];
+    let capacity: u64 = file.roots.items.length;
+    let full: u64 = write_constants(@mutable source[..], 0, capacity);
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const extra:u8=0;");
+    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == capacity && file.roots.items[capacity - 1] in |parser|::Root::Constant);
+    check(file.roots.tables.type_references.count == capacity && file.roots.tables.expressions.count == capacity);
+
+    machine write_constants(
+        output: @mutable [u8],
+        start: u64,
+        remaining: u64
+    ) -> u64
+        requires start <= output.length
+        ensures result <= output.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> start,
+            false -> {
+                let prefix: u64 = |src|::append_bytes(output, start, "const N");
+                let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
+                let next: u64 = |src|::append_bytes(output, name, ":u8=0;");
+                write_constants(output, next, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine test_parameters_fill_across_machine_bodies()
     satisfies IngestTests::run
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    mutable source: [u8; 4096];
-    let full: u64 = write_machines(@mutable source[..], 0, 32);
+    mutable source: [u8; 12288];
+    let capacity: u64 = file.roots.parameters.items.length;
+    let pairs: u64 = capacity / 16;
+    let full: u64 = write_machines(@mutable source[..], 0, pairs);
     let extra: u64 = |src|::append_bytes(@mutable source[..], full, "machine extra(x:u8) {}");
     check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.count == 0 && file.roots.parameters.used == 0);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.nested_machines.used == 0);
     check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 32 && file.roots.tables.nested_machines.used == 32);
-    check(file.roots.parameters.used == 512 && file.roots.parameters.items[511].type_reference.arena_index == 512);
-    let child: |signatures|::Machine = file.roots.tables.nested_machines.items[31];
-    check(child.parameters.start.arena_index == 505 && child.parameters.start.generation == 1 && child.parameters.count == 8);
+    check(file.roots.count == pairs && (file.roots.tables.nested_machines.used as u64) == pairs);
+    check((file.roots.parameters.used as u64) == capacity && (file.roots.parameters.items[capacity - 1].type_reference.arena_index as u64) == capacity);
+    let child: |signatures|::Machine = file.roots.tables.nested_machines.items[pairs - 1];
+    check((child.parameters.start.arena_index as u64) == capacity - 7 && child.parameters.start.generation == 1 && child.parameters.count == 8);
 
     machine write_machines(
         output: @mutable [u8],
