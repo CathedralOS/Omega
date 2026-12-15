@@ -384,6 +384,11 @@ public data CompilerState {
     op_b: [u64; 64];
     op_c: [u64; 64];
     op_sp: u64;
+    // Domain casts are erased during lowering. Until Alpha can
+    // track their qualifications, keep them separate from policy
+    // operators, which require unqualified operands.
+    expr_domain_cast: bool;
+    expr_wrapping: bool;
     arg_origin: [u8; 3072];
     arg_explicit: [u8; 3072];
     blk_k: [u64; 32];
@@ -6130,7 +6135,8 @@ machine apply_top_op_ok(
     };
     match k >= OPK_EQ && k <= OPK_MOD {
         true -> {
-            apply_binop(st, k, a);
+            let wrapping: bool = st.op_b[idx] != 0;
+            apply_binop(st, k, a, wrapping);
         },
         _ -> {}
     };
@@ -6218,17 +6224,51 @@ machine arithmetic_kind(
     }
 }
 
+// The operator suffix selects wrapping without changing precedence.
+// One operand must supply the byte type. A bare literal on the other
+// side still has to fit before evaluating the operation.
+machine emit_wrapping_byte(
+    st: @mutable CompilerState,
+    k: u64,
+    left: u64,
+    right: u64
+) {
+    let lhs: bool = scalar_shape(left) == SCALAR_U8;
+    let rhs: bool = scalar_shape(right) == SCALAR_U8;
+    st.expr_wrapping = true;
+    transition {
+        st.expr_domain_cast -> set_err(st, ERR_UNSUPPORTED),
+        (lhs && rhs) || (lhs && small_literal(right)) || (rhs && small_literal(left)) -> {
+            let operation: u8 = arithmetic_opcode(k);
+            emit_rr(st, operation, 1, 0);
+            // Alpha remainder is signed. Shift the subtraction range
+            // from [-255,255] to [1,511] before reducing modulo 256.
+            emit_imm(st, 0, 256);
+            match k == OPK_SUB {
+                true -> emit_rr(st, OP_ADD, 1, 0),
+                _ -> {}
+            };
+            emit_rr(st, OP_MOD, 1, 0);
+            emit_rr(st, OP_MOV, 0, 1);
+            st.last_expr_kind = SCALAR_U8;
+        },
+        _ -> set_err(st, ERR_TYPING)
+    }
+}
+
 machine apply_binop(
     st: @mutable CompilerState,
     k: u64,
-    left: u64
+    left: u64,
+    wrapping: bool
 ) {
     let right: u64 = binary_operand(st);
     emit_pop(st, 1);
     // Comparisons allow different integer carriers. Only arithmetic
     // needs a common carrier before the operand kinds are consumed.
-    transition k >= OPK_EQ && k <= OPK_GE {
-        true -> emit_comparison(st, k, left, right),
+    transition {
+        k >= OPK_EQ && k <= OPK_GE -> emit_comparison(st, k, left, right),
+        wrapping -> emit_wrapping_byte(st, k, integer_range(left), integer_range(right)),
         _ -> {
             let result: u64 = arithmetic_kind(k, integer_range(left), integer_range(right));
             transition {
@@ -6812,6 +6852,11 @@ machine compile_cast_step(
     next_tok(st);
     match st.tok_kind == TK_PLUS || st.tok_kind == TK_MINUS {
         true -> {
+            st.expr_domain_cast = true;
+            match st.expr_wrapping {
+                true -> set_err(st, ERR_UNSUPPORTED),
+                _ -> {}
+            };
             next_tok(st);
             match st.tok_kind == TK_PIPE {
                 true -> {

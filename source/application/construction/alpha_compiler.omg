@@ -24,6 +24,8 @@ machine compile_value(
     st: @mutable |acor|::CompilerState
 ) {
     let base: u64 = st.op_sp;
+    st.expr_domain_cast = false;
+    st.expr_wrapping = false;
     expr_want_val(st, base, EXPR_FUEL);
 }
 
@@ -1073,6 +1075,16 @@ machine expr_field_index(
     }
 }
 
+// A field statement has already loaded the first operand.
+machine compile_field_tail(
+    st: @mutable |acor|::CompilerState,
+    base: u64
+) {
+    st.expr_domain_cast = false;
+    st.expr_wrapping = false;
+    expr_have_val(st, base, EXPR_FUEL);
+}
+
 machine expr_have_val(
     st: @mutable |acor|::CompilerState,
     base: u64,
@@ -1134,6 +1146,7 @@ machine expr_push_binop(
     terminates by 24 * fuel + 21
 {
     |acor|::reduce_ops(st, base, |acor|::op_prec(bop));
+    let end: u64 = st.pos;
     |acor|::next_tok(st);
     // Check the reduced left operand before parsing the right one.
     match bop == |acor|::OPK_AND || bop == |acor|::OPK_OR {
@@ -1149,7 +1162,12 @@ machine expr_push_binop(
         _ -> {
             |acor|::emit_push(st, 0);
             let left: u64 = |acor|::binary_operand(st);
-            |acor|::op_push(st, bop, left, 0, 0);
+            let wrapping: bool = st.tok_start == end && st.tok_kind == |acor|::TK_PCT && (bop == |acor|::OPK_ADD || bop == |acor|::OPK_SUB || bop == |acor|::OPK_MUL);
+            match wrapping {
+                true -> |acor|::next_tok(st),
+                _ -> {}
+            };
+            |acor|::op_push(st, bop, left, wrapping as u64, 0);
         }
     };
     transition {
@@ -2496,7 +2514,7 @@ machine compile_field_assign(
                     |acor|::emit_rr(st, |acor|::OP_LOAD, 0, 1);
                     st.last_expr_kind = scalar_read_kind(fkind);
                     let base: u64 = st.op_sp;
-                    expr_have_val(st, base, EXPR_FUEL);
+                    compile_field_tail(st, base);
                     finish_expression_statement(st, false);
                 }
             };
@@ -2545,7 +2563,7 @@ machine compile_field_assign(
                     };
                     st.last_expr_kind = indexed_scalar(fkind);
                     let base: u64 = st.op_sp;
-                    expr_have_val(st, base, EXPR_FUEL);
+                    compile_field_tail(st, base);
                     finish_expression_statement(st, false);
                 }
             };

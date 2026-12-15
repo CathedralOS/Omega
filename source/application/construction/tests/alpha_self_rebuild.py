@@ -2240,6 +2240,38 @@ machine main() -> u8 {{
             check_resolution(native, rebuilt, packet, 0, 42, f"{expr} {pattern}")
 
 
+def verify_wrapping_bytes(binary: Path, rebuilt: Path) -> None:
+    # A wrapping operator needs a typed carrier and the suffix must
+    # touch the operator. The next ordinary operation is still exact.
+    supported = {
+        "u8-wrap-add", "u8-wrap-subtract", "u8-wrap-multiply", "untyped-left",
+        "untyped-right", "precedence", "left-associative", "right-call-mutates-left",
+    }
+    failures = {"needs-one-typed-operand": 249, "whitespace-breaks-suffix": 250, "boolean": 249}
+    seen = set()
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/wrapping_operators"
+    for name, packet, outcome, expected in fixture_rows(directory):
+        if name in supported or name in failures:
+            status = failures.get(name, 0)
+            assert (outcome == "exit") == (status == 0)
+            check_resolution(binary, rebuilt, packet, status, None if status else expected, name)
+            seen.add(name)
+    assert seen == supported | set(failures)
+
+    for expression, status, value in (
+        ("0u8 -% 255", 0, 1), ("1 -% 255u8", 0, 2),
+        ("17u8 *% (0u8 -% 1)", 0, 239),
+        ("255u8 +% 256", 249, None), ("0u8 *% 256", 249, None),
+        ("1u8 +% 2u8 + 255u8", 249, None),
+        ("(1u8 as + Wrapping) +% 41u8", 246, None),
+        ("1u8 +% (41u8 as + Wrapping)", 246, None),
+        ("(1u8 +% 41u8) as + Wrapping", 246, None),
+    ):
+        source = f"machine main()->u8 {{ {expression} }}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, rebuilt, packet, status, value, expression)
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2758,6 +2790,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_constant_limits(binary, g2_exe)
         verify_short_circuit_calls(binary, g2_exe)
         verify_comparison_arms(binary, g2_exe)
+        verify_wrapping_bytes(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)
