@@ -138,7 +138,10 @@ machine names_plan(
                 |types|::TypeReferenceNode::Named { .. } -> true,
                 |types|::TypeReferenceNode::Reference { referee,.. } -> {
                     let target: u64 = referee.arena_index as u64;
-                    referee.generation == generation && target > 0 && target <= table.count && target <= table.nodes.length && table.nodes[target -1] in |types|::TypeReferenceNode::Named
+                    transition {
+                        referee.generation != generation || target == 0 || target > table.count || target > table.nodes.length -> false,
+                        _ -> table.nodes[target -1] in |types|::TypeReferenceNode::Named
+                    }
                 },
                 _ -> false
             }
