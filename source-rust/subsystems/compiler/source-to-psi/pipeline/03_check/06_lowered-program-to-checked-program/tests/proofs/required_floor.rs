@@ -875,3 +875,45 @@ machine main() {{ _ = doubled(2u{width}); }}"
         );
     }
 }
+
+#[test]
+fn an_indexed_conjunct_keeps_the_range_of_its_index() {
+    let source = "data Rows { seen: [bool; 32]; indices: [u64; 64]; }
+        machine f(rows: @Rows, edge: u64) -> u32 {
+            transition edge < 64 {
+                false -> 0u32,
+                true -> {
+                    let index: u64 = rows.indices[edge];
+                    transition index < 32 && rows.seen[index] {
+                        true -> index as u32, false -> 0u32
+                    }
+                }
+            }
+        }";
+    // Both the ordinary checker and the required floor must carry the
+    // guard past the indexed read. Its false edge offers no such bound.
+    let program = Program::of(source);
+    program.judged(|_| {}).accepted();
+    program.judged_floor_only().accepted();
+    let other = source.replace(
+        "index < 32 && rows.seen[index]",
+        "edge < 32 && rows.seen[edge]",
+    );
+    let wrong_edge = source.replace(
+        "true -> index as u32, false -> 0u32",
+        "true -> 0u32, false -> index as u32",
+    );
+    for unsafe_cast in [other, wrong_edge] {
+        let program = Program::of(&unsafe_cast);
+        for refusal in [
+            program.judged(|_| {}).rejected(),
+            program.judged_floor_only().rejected(),
+        ] {
+            assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+            assert!(
+                refusal.unproved[0].starts_with("OperationSafety"),
+                "{refusal:?}"
+            );
+        }
+    }
+}

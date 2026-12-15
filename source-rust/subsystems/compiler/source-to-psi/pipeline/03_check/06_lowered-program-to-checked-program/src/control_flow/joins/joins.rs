@@ -58,10 +58,11 @@ same join as a guard over the formal itself.
 A part that still names a value outside the scope is left out, which only
 weakens the disjunct. Each arrival's obligation is then that predicate under
 its parameter-to-argument substitution, proved by the one prover and decided
-by the kernel. When some arrival cannot be proved, the inferred facts are
-discarded and the join is reported in `MachineDischarge::weakened_joins`.
-The original declared predicate, if any, stays mandatory and its arrivals are
-checked again. A join that dominates one of its arrivals needs an induction
+by the kernel. If an arrival cannot be proved, retry the direct facts of
+every path without their nested case splits. A single arrival may still
+retain parameter identities. Each weakening is reported in
+`MachineDischarge::weakened_joins`. The declared predicate stays mandatory
+and every affected arrival is checked again. A join that dominates one of its arrivals needs an induction
 hypothesis. A ranked recursive head may take the input expression of a return
 equality as a candidate, checked on entry and on every backedge. A dispatch arm's payload parameters are
 bound by `DispatchBinding` rows, and lowering mints no arrival for them.
