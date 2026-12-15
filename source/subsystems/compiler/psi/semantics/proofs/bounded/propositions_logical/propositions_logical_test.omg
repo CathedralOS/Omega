@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -319,4 +318,81 @@ public machine test_arity_validation_rejects_unary_connectives()
         @mutable term_count[..]
     );
     require_true(bad_disj.status == |pl|::LOGICAL_ERR_DISJUNCTION_ARITY);
+}
+
+public machine test_unknown_prop_kind_rejected()
+    satisfies PropositionsLogicalTests::run
+    crashes? Trap
+{
+    let props: [|pl|::PropNode; 3] = [
+        |pl|::PropNode {
+            kind: 99u8,
+            atom_tag: 7u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_ATOM,
+            atom_tag: 1u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_IMPLICATION,
+            atom_tag: 0u32,
+            lhs: 1u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        }
+    ];
+    let prop_children: [u32; 1] = [0u32];
+    mutable atoms: [|pl|::AtomInternRow; 8];
+    mutable atom_len: [u32; 1] = [0u32];
+    mutable compounds: [|pl|::CompoundInternRow; 8];
+    mutable compound_len: [u32; 1] = [0u32];
+    mutable key_pool: [u32; 16];
+    mutable key_pool_len: [u32; 1] = [0u32];
+    mutable key_terms: [u32; 16];
+    mutable key_count: [u32; 1] = [0u32];
+    mutable terms: [|pl|::LogicalTerm; 16];
+    mutable term_count: [u32; 1] = [0u32];
+
+    let bad_root: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        0u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(bad_root.status == |pl|::LOGICAL_ERR_INVALID_NODE);
+
+    let bad_child: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        2u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(bad_child.status != |pl|::LOGICAL_OK);
 }

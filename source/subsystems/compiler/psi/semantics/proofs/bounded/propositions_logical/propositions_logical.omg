@@ -667,7 +667,7 @@ machine prepare_loop(
                                                 }
                                             }
                                         },
-                                        _ -> {
+                                        0u8 -> {
                                             let sk: u32 = intern_atom(atoms, atom_len, key_terms, key_count, p.atom_tag);
                                             let n_idx: u32 = prepared_len[0u64];
                                             match sk == INVALID_U32 || (n_idx as u64) >= prepared.length || n_idx >= INVALID_U32 || (done_len as u64) >= done_stack.length
@@ -705,7 +705,8 @@ machine prepare_loop(
                                                     )
                                                 }
                                             }
-                                        }
+                                        },
+                                        _ -> INVALID_U32
                                     }
                                 }
                             }
@@ -982,7 +983,7 @@ machine denote_enter_loop(
                                             )
                                         }
                                     },
-                                _ -> {
+                                0u8 -> {
                                     let leaf_term: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: p.atom_tag, b: 0u32 });
                                     match leaf_term == INVALID_U32 || node.syntax_key == INVALID_U32 || (node.syntax_key as u64) >= key_terms.length {
                                         true ->
@@ -1015,7 +1016,16 @@ machine denote_enter_loop(
                                             )
                                         }
                                     }
-                                }
+                                },
+                                _ ->
+                                    DenoteOutcome {
+                                        status: LOGICAL_ERR_INVALID_NODE,
+                                        term_id: INVALID_U32,
+                                        leaf_denotations: leaf_count,
+                                        cache_hits: cache_hits,
+                                        syntax_keys_allocated: key_count[0u64],
+                                        terms_allocated: term_count[0u64]
+                                    }
                             }
                         }
                     }
@@ -1209,127 +1219,139 @@ public machine denote_proposition(
             },
         _ -> {
             let root: PropNode = props[root_prop as u64];
-            // Single-probe leaf fast path (avoids prepare + stacks + duplicate hash lookup).
-            match root.kind == PROP_ATOM {
-                true -> {
-                    let sk: u32 = intern_atom(atoms, atom_len, key_terms, key_count, root.atom_tag);
-                    match sk == INVALID_U32 || (sk as u64) >= key_terms.length {
-                        true ->
-                            DenoteOutcome {
-                                status: LOGICAL_ERR_POOL_OVERFLOW,
-                                term_id: INVALID_U32,
-                                leaf_denotations: 0u32,
-                                cache_hits: 0u32,
-                                syntax_keys_allocated: key_count[0u64],
-                                terms_allocated: term_count[0u64]
-                            },
-                        _ -> {
-                            let existing: u32 = key_terms[sk as u64];
-                            match existing != INVALID_U32 {
+            match root.kind > PROP_IMPLICATION {
+                true ->
+                    DenoteOutcome {
+                        status: LOGICAL_ERR_INVALID_NODE,
+                        term_id: INVALID_U32,
+                        leaf_denotations: 0u32,
+                        cache_hits: 0u32,
+                        syntax_keys_allocated: key_count[0u64],
+                        terms_allocated: term_count[0u64]
+                    },
+                _ ->
+                    // Single-probe leaf fast path (avoids prepare + stacks + duplicate hash lookup).
+                    match root.kind == PROP_ATOM {
+                        true -> {
+                            let sk: u32 = intern_atom(atoms, atom_len, key_terms, key_count, root.atom_tag);
+                            match sk == INVALID_U32 || (sk as u64) >= key_terms.length {
                                 true ->
                                     DenoteOutcome {
-                                        status: LOGICAL_OK,
-                                        term_id: existing,
+                                        status: LOGICAL_ERR_POOL_OVERFLOW,
+                                        term_id: INVALID_U32,
                                         leaf_denotations: 0u32,
-                                        cache_hits: 1u32,
+                                        cache_hits: 0u32,
                                         syntax_keys_allocated: key_count[0u64],
                                         terms_allocated: term_count[0u64]
                                     },
                                 _ -> {
-                                    let t: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: root.atom_tag, b: 0u32 });
-                                    match t == INVALID_U32 {
+                                    let existing: u32 = key_terms[sk as u64];
+                                    match existing != INVALID_U32 {
                                         true ->
                                             DenoteOutcome {
-                                                status: LOGICAL_ERR_POOL_OVERFLOW,
-                                                term_id: INVALID_U32,
+                                                status: LOGICAL_OK,
+                                                term_id: existing,
                                                 leaf_denotations: 0u32,
-                                                cache_hits: 0u32,
+                                                cache_hits: 1u32,
                                                 syntax_keys_allocated: key_count[0u64],
                                                 terms_allocated: term_count[0u64]
                                             },
                                         _ -> {
-                                            key_terms[sk as u64] = t;
-                                            DenoteOutcome {
-                                                status: LOGICAL_OK,
-                                                term_id: t,
-                                                leaf_denotations: 1u32,
-                                                cache_hits: 0u32,
-                                                syntax_keys_allocated: key_count[0u64],
-                                                terms_allocated: term_count[0u64]
+                                            let t: u32 = alloc_term(terms, term_count, LogicalTerm { kind: TERM_ATOM, a: root.atom_tag, b: 0u32 });
+                                            match t == INVALID_U32 {
+                                                true ->
+                                                    DenoteOutcome {
+                                                        status: LOGICAL_ERR_POOL_OVERFLOW,
+                                                        term_id: INVALID_U32,
+                                                        leaf_denotations: 0u32,
+                                                        cache_hits: 0u32,
+                                                        syntax_keys_allocated: key_count[0u64],
+                                                        terms_allocated: term_count[0u64]
+                                                    },
+                                                _ -> {
+                                                    key_terms[sk as u64] = t;
+                                                    DenoteOutcome {
+                                                        status: LOGICAL_OK,
+                                                        term_id: t,
+                                                        leaf_denotations: 1u32,
+                                                        cache_hits: 0u32,
+                                                        syntax_keys_allocated: key_count[0u64],
+                                                        terms_allocated: term_count[0u64]
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-                },
-                _ -> {
-                    mutable prepared: [PreparedNode; 32];
-                    mutable prepared_len: [u32; 1] = [0u32];
-                    mutable child_pool: [u32; 64];
-                    mutable child_pool_len: [u32; 1] = [0u32];
-                    mutable done_stack: [u32; 32];
-                    mutable work: [WorkItem; 64];
-                    work[0u64] = WorkItem { is_close: false, prop_id: root_prop, count: 0u32 };
-                    let prep_root: u32 = prepare_loop(
-                        props,
-                        prop_children,
-                        atoms,
-                        atom_len,
-                        compounds,
-                        compound_len,
-                        key_pool,
-                        key_pool_len,
-                        key_terms,
-                        key_count,
-                        @mutable prepared[..],
-                        @mutable prepared_len[..],
-                        @mutable child_pool[..],
-                        @mutable child_pool_len[..],
-                        @mutable done_stack[..],
-                        @mutable work[..],
-                        0u32,
-                        1u32,
-                        32u32
-                    );
-                    match prep_root == INVALID_U32 {
-                        true ->
-                            DenoteOutcome {
-                                status: LOGICAL_ERR_POOL_OVERFLOW,
-                                term_id: INVALID_U32,
-                                leaf_denotations: 0u32,
-                                cache_hits: 0u32,
-                                syntax_keys_allocated: key_count[0u64],
-                                terms_allocated: term_count[0u64]
-                            },
+                        },
                         _ -> {
-                            mutable pending: [PendingDenote; 32];
-                            mutable child_term_stack: [u32; 64];
-                            let init_enters: u32 = match prepared_len[0u64] <= 32u32 {
-                                true -> prepared_len[0u64],
-                                _ -> 32u32
-                            };
-                            denote_enter_loop(
+                            mutable prepared: [PreparedNode; 32];
+                            mutable prepared_len: [u32; 1] = [0u32];
+                            mutable child_pool: [u32; 64];
+                            mutable child_pool_len: [u32; 1] = [0u32];
+                            mutable done_stack: [u32; 32];
+                            mutable work: [WorkItem; 64];
+                            work[0u64] = WorkItem { is_close: false, prop_id: root_prop, count: 0u32 };
+                            let prep_root: u32 = prepare_loop(
                                 props,
-                                @prepared[..],
-                                @child_pool[..],
+                                prop_children,
+                                atoms,
+                                atom_len,
+                                compounds,
+                                compound_len,
+                                key_pool,
+                                key_pool_len,
                                 key_terms,
                                 key_count,
-                                terms,
-                                term_count,
-                                @mutable pending[..],
-                                @mutable child_term_stack[..],
-                                prep_root,
+                                @mutable prepared[..],
+                                @mutable prepared_len[..],
+                                @mutable child_pool[..],
+                                @mutable child_pool_len[..],
+                                @mutable done_stack[..],
+                                @mutable work[..],
                                 0u32,
-                                0u32,
-                                0u32,
-                                0u32,
-                                init_enters
-                            )
+                                1u32,
+                                32u32
+                            );
+                            match prep_root == INVALID_U32 {
+                                true ->
+                                    DenoteOutcome {
+                                        status: LOGICAL_ERR_POOL_OVERFLOW,
+                                        term_id: INVALID_U32,
+                                        leaf_denotations: 0u32,
+                                        cache_hits: 0u32,
+                                        syntax_keys_allocated: key_count[0u64],
+                                        terms_allocated: term_count[0u64]
+                                    },
+                                _ -> {
+                                    mutable pending: [PendingDenote; 32];
+                                    mutable child_term_stack: [u32; 64];
+                                    let init_enters: u32 = match prepared_len[0u64] <= 32u32 {
+                                        true -> prepared_len[0u64],
+                                        _ -> 32u32
+                                    };
+                                    denote_enter_loop(
+                                        props,
+                                        @prepared[..],
+                                        @child_pool[..],
+                                        key_terms,
+                                        key_count,
+                                        terms,
+                                        term_count,
+                                        @mutable pending[..],
+                                        @mutable child_term_stack[..],
+                                        prep_root,
+                                        0u32,
+                                        0u32,
+                                        0u32,
+                                        0u32,
+                                        init_enters
+                                    )
+                                }
+                            }
                         }
                     }
-                }
             }
         }
     }

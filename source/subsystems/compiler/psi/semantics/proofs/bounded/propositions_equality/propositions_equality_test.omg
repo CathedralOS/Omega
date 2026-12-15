@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -230,4 +229,61 @@ public machine test_oriented_coercion_and_memo()
     let r3: |pe|::CoercionResult = |pe|::oriented_coercion(@mutable a, eq_xy, eq_yz, ev, 32u32);
     require_true(r3.term_id == |pe|::INVALID_U32);
     require_true(r3.memo_fails >= 1u32);
+}
+
+machine fill_arena_to_limit(
+    a: @mutable |pe|::EqArena,
+    limit: u32,
+    atom_tag: u32,
+    rem: u32
+)
+    terminates by rem
+{
+    match rem == 0u32 || a.count >= limit {
+        true -> {},
+        false -> {
+            let _id: u32 = |pe|::mk_atom(a, atom_tag);
+            fill_arena_to_limit(a, limit, atom_tag +% 1u32, rem - 1u32)
+        }
+    }
+}
+
+public machine test_arena_exhaustion_fails_closed_without_invalid_children()
+    satisfies PropositionsEqualityTests::run
+    crashes? Trap
+{
+    mutable a: |pe|::EqArena;
+    |pe|::eq_arena_init(@mutable a);
+
+    let int_ty: u32 = a.int_ty;
+    let x0: u32 = |pe|::mk_atom(@mutable a, 0u32);
+    let x1: u32 = |pe|::mk_atom(@mutable a, 1u32);
+    let x2: u32 = |pe|::mk_atom(@mutable a, 2u32);
+    let x3: u32 = |pe|::mk_atom(@mutable a, 3u32);
+    let eq01: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x1);
+    let eq12: u32 = |pe|::mk_id(@mutable a, int_ty, x1, x2);
+    let eq23: u32 = |pe|::mk_id(@mutable a, int_ty, x2, x3);
+    let ev01: u32 = |pe|::mk_atom(@mutable a, 100u32);
+    let ev12: u32 = |pe|::mk_atom(@mutable a, 101u32);
+    let ev23: u32 = |pe|::mk_atom(@mutable a, 102u32);
+    let goal03: u32 = |pe|::mk_id(@mutable a, int_ty, x0, x3);
+    let le10: u32 = |pe|::mk_le(@mutable a, x1, x0);
+
+    // Fill arena to 127 slots: only 1 slot left, not enough for a 2-step balanced transitivity join or sym+weakening.
+    fill_arena_to_limit(@mutable a, 127u32, 1000u32, 128u32);
+    require_true(a.count == 127u32);
+
+    // Balanced join needs 2 TK_TRANS allocations; second fails -> must return INVALID_U32, never partial/corrupted evidence.
+    let types: [u32; 3] = [eq01, eq12, eq23];
+    let evs: [u32; 3] = [ev01, ev12, ev23];
+    let chain_res: u32 = |pe|::identity_chain_evidence(@mutable a, goal03, @types[..], @evs[..]);
+    require_true(chain_res == |pe|::INVALID_U32);
+
+    // Now arena is at 128/128 (full): weakening from reversed equality (x0 = x1 -> x1 <= x0) must return INVALID_U32.
+    require_true(a.count == 128u32);
+    let weak_res: u32 = |pe|::weakening_evidence(@mutable a, eq01, ev01, le10);
+    require_true(weak_res == |pe|::INVALID_U32);
+
+    // Interning a term with an INVALID_U32 child directly must also fail closed.
+    require_true(|pe|::mk_id(@mutable a, int_ty, x0, |pe|::INVALID_U32) == |pe|::INVALID_U32);
 }

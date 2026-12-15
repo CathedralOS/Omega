@@ -106,25 +106,64 @@ machine arena_find_loop(
     }
 }
 
+machine eq_term_children_valid(
+    t: EqTerm
+) -> bool
+    reaches none
+{
+    match t.kind {
+        8u8 -> t.a != INVALID_U32 && t.b != INVALID_U32 && t.c != INVALID_U32,
+        9u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        10u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        11u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        12u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        13u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        14u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        15u8 -> t.a != INVALID_U32 && t.b != INVALID_U32 && t.c != INVALID_U32,
+        16u8 -> t.a != INVALID_U32 && t.b != INVALID_U32 && t.c != INVALID_U32,
+        17u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        18u8 -> t.a != INVALID_U32,
+        19u8 -> t.a != INVALID_U32,
+        20u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        21u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        22u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        23u8 -> t.a != INVALID_U32 && t.c != INVALID_U32,
+        24u8 -> t.a != INVALID_U32,
+        25u8 -> t.a != INVALID_U32,
+        26u8 -> t.a != INVALID_U32,
+        27u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        28u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        29u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        30u8 -> t.a != INVALID_U32 && t.b != INVALID_U32,
+        31u8 -> t.a != INVALID_U32 && t.b != INVALID_U32 && t.c != INVALID_U32,
+        _ -> true
+    }
+}
+
 public machine eq_intern(
     a: @mutable EqArena,
     t: EqTerm
 ) -> u32
     reaches none
 {
-    let found: u32 = arena_find_loop(a, t, 0u32);
-    match found != INVALID_U32 {
-        true -> found,
-        _ ->
-            match a.count >= 128u32 {
-                true -> INVALID_U32,
-                _ -> {
-                    let id: u32 = a.count;
-                    a.terms[id as u64] = t;
-                    a.count = id + 1u32;
-                    id
-                }
+    match eq_term_children_valid(t) {
+        false -> INVALID_U32,
+        true -> {
+            let found: u32 = arena_find_loop(a, t, 0u32);
+            match found != INVALID_U32 {
+                true -> found,
+                _ ->
+                    match a.count >= 128u32 {
+                        true -> INVALID_U32,
+                        _ -> {
+                            let id: u32 = a.count;
+                            a.terms[id as u64] = t;
+                            a.count = id + 1u32;
+                            id
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -447,8 +486,7 @@ machine graph_init_term_map(
     terminates by limit - idx
 {
     match idx >= limit {
-        true -> {
-        },
+        true -> {},
         _ -> {
             g.term_to_vert[idx as u64] = INVALID_U32;
             graph_init_term_map(g, limit, idx + 1u32)
@@ -508,8 +546,7 @@ machine graph_intern_vert(
                         true -> {
                             g.term_to_vert[term as u64] = id;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     id
                 }
@@ -534,8 +571,7 @@ machine graph_add_directed(
             g.adj_head[u as u64] = eid;
             g.edge_count = eid + 1u32;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -552,8 +588,7 @@ machine graph_build_loop(
     terminates by id_types.length - idx
 {
     match idx >= id_types.length || idx >= id_evs.length {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let t: EqTerm = get_term(a, id_types[idx]);
             match t.kind == 8u8 && t.a == carrier && t.b != t.c {
@@ -566,12 +601,10 @@ machine graph_build_loop(
                             graph_add_directed(g, u, v, eq);
                             graph_add_directed(g, v, u, eq);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             graph_build_loop(a, g, carrier, id_types, id_evs, idx + 1u64)
         }
@@ -592,8 +625,7 @@ machine bfs_relax_loop(
     terminates by cur_edge
 {
     match cur_edge == INVALID_U32 || cur_edge >= 64u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let next_v: u32 = g.edge_to[cur_edge as u64];
             let next_e: u32 = g.edge_next[cur_edge as u64];
@@ -605,13 +637,11 @@ machine bfs_relax_loop(
                     queue[ql as u64] = next_v;
                     q_len[0u64] = ql + 1u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match next_e < cur_edge {
                 true -> bfs_relax_loop(g, at, end_v, next_e, pred_next, pred_eq, queue, q_len),
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -632,13 +662,11 @@ machine bfs_paths_loop(
     terminates by 32u32 - cursor
 {
     match cursor >= q_len[0u64] || cursor >= 32u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let at: u32 = queue[cursor as u64];
             match at == stop_v || at >= 32u32 {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     let head: u32 = g.adj_head[at as u64];
                     bfs_relax_loop(g, at, end_v, head, pred_next, pred_eq, queue, q_len);
@@ -659,8 +687,7 @@ machine init_u32_32_loop(
     terminates by 32u32 - idx
 {
     match idx >= 32u32 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             arr[idx as u64] = val;
             init_u32_32_loop(arr, val, idx + 1u32)
@@ -727,14 +754,20 @@ machine join_pair_pass_loop(
                 true -> {
                     let l: Equation = buf[read_i as u64];
                     let r: Equation = buf[next_i as u64];
-                    let joined: Equation = Equation {
-                        carrier: l.carrier,
-                        from: l.from,
-                        to: r.to,
-                        evidence: mk_trans(a, l.to, l.evidence, r.evidence)
-                    };
-                    buf[write_i as u64] = joined;
-                    join_pair_pass_loop(a, buf, len, read_i + 2u32, write_i + 1u32)
+                    let joined_ev: u32 = mk_trans(a, l.to, l.evidence, r.evidence);
+                    match joined_ev == INVALID_U32 {
+                        true -> INVALID_U32,
+                        _ -> {
+                            let joined: Equation = Equation {
+                                carrier: l.carrier,
+                                from: l.from,
+                                to: r.to,
+                                evidence: joined_ev
+                            };
+                            buf[write_i as u64] = joined;
+                            join_pair_pass_loop(a, buf, len, read_i + 2u32, write_i + 1u32)
+                        }
+                    }
                 },
                 _ -> {
                     buf[write_i as u64] = buf[read_i as u64];
@@ -760,9 +793,9 @@ machine join_balanced_loop(
                 true -> buf[0u64].evidence,
                 _ -> {
                     let next_len: u32 = join_pair_pass_loop(a, buf, len, 0u32, 0u32);
-                    match next_len < len {
+                    match next_len != INVALID_U32 && next_len < len {
                         true -> join_balanced_loop(a, buf, next_len),
-                        _ -> buf[0u64].evidence
+                        _ -> INVALID_U32
                     }
                 }
             }
@@ -1350,8 +1383,7 @@ machine closed_inhabitant_loop(
                                                     term_state[frame.orig as u64] = 2u8;
                                                     term_val[frame.orig as u64] = INVALID_U32;
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             };
                                             closed_inhabitant_loop(
                                                 a,
@@ -1378,8 +1410,7 @@ machine closed_inhabitant_loop(
                                     term_state[frame.orig as u64] = 2u8;
                                     term_val[frame.orig as u64] = paired;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             closed_inhabitant_loop(a, 0u32, 0u32, paired, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
                         },
@@ -1396,8 +1427,7 @@ machine closed_inhabitant_loop(
                                                     term_state[frame.orig as u64] = 2u8;
                                                     term_val[frame.orig as u64] = tagged;
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             };
                                             closed_inhabitant_loop(
                                                 a,
@@ -1442,8 +1472,7 @@ machine closed_inhabitant_loop(
                                     term_state[frame.orig as u64] = 2u8;
                                     term_val[frame.orig as u64] = tagged;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             closed_inhabitant_loop(a, 0u32, 0u32, tagged, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
                         },
@@ -1457,8 +1486,7 @@ machine closed_inhabitant_loop(
                                     term_state[frame.orig as u64] = 2u8;
                                     term_val[frame.orig as u64] = lamed;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             closed_inhabitant_loop(a, 0u32, 0u32, lamed, stack, top_idx, rem_second, term_state, term_val, rem_unvisited)
                         },
@@ -1557,16 +1585,14 @@ machine memo_insert(
 {
     let len: u32 = memo_len[0u64];
     match memo_contains_loop(memo, len, key, 0u32) {
-        true -> {
-        },
+        true -> {},
         _ ->
             match len < 64u32 {
                 true -> {
                     memo[len as u64] = key;
                     memo_len[0u64] = len + 1u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
     }
 }
@@ -1612,11 +1638,16 @@ machine refute_conjunction_loop(
                                 true -> {
                                     let f_ev: u32 = mk_fst(a, e);
                                     let s_ev: u32 = mk_snd(a, e);
-                                    p_stack[top as u64] = pt.b;
-                                    e_stack[top as u64] = s_ev;
-                                    p_stack[(top + 1u32) as u64] = pt.a;
-                                    e_stack[(top + 1u32) as u64] = f_ev;
-                                    refute_conjunction_loop(a, goal, p_stack, e_stack, top + 2u32, visited, next_rem)
+                                    match f_ev == INVALID_U32 || s_ev == INVALID_U32 {
+                                        true -> INVALID_U32,
+                                        _ -> {
+                                            p_stack[top as u64] = pt.b;
+                                            e_stack[top as u64] = s_ev;
+                                            p_stack[(top + 1u32) as u64] = pt.a;
+                                            e_stack[(top + 1u32) as u64] = f_ev;
+                                            refute_conjunction_loop(a, goal, p_stack, e_stack, top + 2u32, visited, next_rem)
+                                        }
+                                    }
                                 },
                                 _ -> {
                                     let refut: u32 = closed_relation_refutation(a, p, e, goal);
@@ -1985,8 +2016,7 @@ machine coerce_loop(
                                         true -> {
                                             memo_insert(memo, memo_len, pack_pair_key(fr.a, fr.b));
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     coerce_loop(a, work, false, res, rem, frames, top_idx, pot - 1u32, memo, memo_len)
                                 }
