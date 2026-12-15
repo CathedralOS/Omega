@@ -39,8 +39,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -2926,4 +2925,22 @@ public machine test_primitive_reads_borrowed_slices_case_and_leaf_copy_at(
         @mutable test_buffers.scratch_indices[..]
     );
     require_true(copy_write_only_reference.status == |layout_base|::LOWERING_ERROR_UNSUPPORTED_STRUCTURAL_REFERENCE);
+
+    // 4. Address-integer scalar storage codec requires unsigned sign (matching Rust ClosedIntegerType::address).
+    let valid_addr64: |layout_base|::ScalarDescriptor = |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_ADDRESS_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_UNSIGNED,
+        bit_width: 64u16,
+        ..
+    };
+    let signed_addr64: |layout_base|::ScalarDescriptor = |layout_base|::ScalarDescriptor {
+        kind: |layout_base|::SCALAR_KIND_ADDRESS_INTEGER,
+        sign: |layout_base|::SCALAR_SIGN_SIGNED,
+        bit_width: 64u16,
+        ..
+    };
+    let ok_addr_codec: |layout_base|::CheckedU32Result = |layout_base|::scalar_storage_codec_byte_size(valid_addr64);
+    require_true(ok_addr_codec.valid && ok_addr_codec.value == 8u32);
+    let bad_addr_codec: |layout_base|::CheckedU32Result = |layout_base|::scalar_storage_codec_byte_size(signed_addr64);
+    require_true(!bad_addr_codec.valid);
 }

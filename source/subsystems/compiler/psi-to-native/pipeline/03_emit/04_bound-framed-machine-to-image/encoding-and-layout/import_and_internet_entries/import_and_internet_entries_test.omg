@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -114,6 +113,21 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
     mutable a64_buf: [u8; 256];
     assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_AARCH64, @mutable a64_buf, 8u64, 24u64) == |ent|::STATUS_OK);
     assert_true(a64_buf[8u64] == 0x04u8 && a64_buf[9u64] == 0x00u8 && a64_buf[10u64] == 0x00u8 && a64_buf[11u64] == 0x14u8);
-    // Unaligned AArch64 target fails closed.
+    // Unaligned AArch64 target and unaligned offset+target pair with 4-byte delta both fail closed.
     assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_AARCH64, @mutable a64_buf, 8u64, 25u64) == |ent|::STATUS_UNALIGNED_BRANCH);
+    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_AARCH64, @mutable a64_buf, 1u64, 5u64) == |ent|::STATUS_UNALIGNED_BRANCH);
+    // Unknown architecture fails closed instead of silently encoding AArch64.
+    assert_true(|ent|::patch_hosted_failure_branch(99u8, @mutable a64_buf, 8u64, 24u64) == |ent|::STATUS_INVALID_RECIPE);
+
+    // Unknown branch condition fails closed with STATUS_INVALID_RECIPE.
+    mutable bad_cond_steps: [|ent|::AuxStep; 16];
+    bad_cond_steps[0u64] = |ent|::AuxStep {
+        kind: |ent|::STEP_BRANCH,
+        raw_bytes: zero_raw,
+        raw_len: 0u64,
+        label_or_target: 0u64,
+        condition: 99u8
+    };
+    bad_cond_steps[1u64] = steps[0u64];
+    assert_true(|ent|::encode_windows_internet_steps(bad_cond_steps, 2u64).status == |ent|::STATUS_INVALID_RECIPE);
 }
