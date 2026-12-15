@@ -1,0 +1,655 @@
+// Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
+//
+// Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
+// into `{psi_artifact_codec}/canonical_publish.omg::CanonicalPublishInput` and
+// invokes `publish_canonical_psiart_v4` to emit real, sealed `PSIART` v4 bytes
+// consumable directly by `{psi_artifact_codec}/closed_module.omg`, the Omega
+// Psi interpreter, and `psi-to-native/driver/saved_psi_to_native`.
+
+use {psi_artifact_codec}/canonical_publish.omg as cpub;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+
+public const CANONICAL_PUB_OK: u8 = 0u8;
+public const CANONICAL_PUB_NOT_ADMITTED: u8 = 1u8;
+public const CANONICAL_PUB_EMPTY: u8 = 2u8;
+public const CANONICAL_PUB_UNSUPPORTED_OP: u8 = 3u8;
+public const CANONICAL_PUB_CAPACITY: u8 = 4u8;
+public const CANONICAL_PUB_ENCODE_FAILED: u8 = 5u8;
+
+public data CanonicalPsiPublishResult [copy] {
+    ok: bool;
+    error_code: u8;
+    written: u64;
+    entry_machine_id: u64;
+    machine_count: u64;
+}
+
+public data CanonicalPsiPublishWorkspace {
+    input: |cpub|::CanonicalPublishInput;
+    scratch: |cpub|::CanonicalPublishScratch;
+    val_remap: [u64; |lpir|::MAX_LOWERED_INSTS];
+    local_val: [u64; |lpir|::MAX_LOWERED_LOCALS];
+}
+
+machine default_package_key(
+) -> [u8; 32] {
+    [
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8
+    ]
+}
+
+machine scalar_type_for_type_id(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> |scalar|::ScalarType {
+    match {
+        type_id == |tside|::TYPE_BOOL -> |scalar|::boolean_type(),
+        type_id == |tside|::TYPE_UNIT || type_id == |tside|::TYPE_NONE -> |scalar|::unit_result_type(),
+        type_id == |tside|::TYPE_U8 -> |scalar|::unsigned_type(8u16),
+        type_id == |tside|::TYPE_U16 -> |scalar|::unsigned_type(16u16),
+        type_id == |tside|::TYPE_U32 -> |scalar|::unsigned_type(32u16),
+        type_id == |tside|::TYPE_U64 || type_id == |tside|::TYPE_USIZE || type_id == |tside|::TYPE_UNTYPED_INT -> |scalar|::unsigned_type(64u16),
+        type_id == |tside|::TYPE_I8 -> |scalar|::signed_type(8u16),
+        type_id == |tside|::TYPE_I16 -> |scalar|::signed_type(16u16),
+        type_id == |tside|::TYPE_I32 -> |scalar|::signed_type(32u16),
+        type_id == |tside|::TYPE_I64 || type_id == |tside|::TYPE_ISIZE -> |scalar|::signed_type(64u16),
+        _ -> {
+            let kind: u8 = |tside|::type_kind(@typed.pool, type_id);
+            match kind == |tside|::TY_KIND_INT {
+                true -> |scalar|::unsigned_type(64u16),
+                false -> |scalar|::unsigned_type(64u16)
+            }
+        }
+    }
+}
+
+machine zero_remap(
+    remap: @mutable [u64; |lpir|::MAX_LOWERED_INSTS],
+    index: u64
+)
+    requires index <= |lpir|::MAX_LOWERED_INSTS
+    terminates by |lpir|::MAX_LOWERED_INSTS - index
+{
+    transition index < |lpir|::MAX_LOWERED_INSTS {
+        true -> {
+            remap[index] = 0u64;
+            zero_remap(remap, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine zero_locals(
+    locals: @mutable [u64; |lpir|::MAX_LOWERED_LOCALS],
+    index: u64
+)
+    requires index <= |lpir|::MAX_LOWERED_LOCALS
+    terminates by |lpir|::MAX_LOWERED_LOCALS - index
+{
+    transition index < |lpir|::MAX_LOWERED_LOCALS {
+        true -> {
+            locals[index] = 0u64;
+            zero_locals(locals, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine lookup_remap(
+    remap: @[u64; |lpir|::MAX_LOWERED_INSTS],
+    val_id: u32
+) -> u64 {
+    transition val_id == 0u32 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = (val_id - 1u32) as u64;
+            transition slot < |lpir|::MAX_LOWERED_INSTS {
+                true -> remap[slot],
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine push_symbol_qualified_name(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    sym_id: u32,
+    input: @mutable |cpub|::CanonicalPublishInput
+) -> u64 {
+    let start: u64 = |cpub|::push_name_bytes(input, "root::");
+    transition sym_id == 0u32 {
+        true -> start,
+        false -> {
+            let sslot: u64 = (sym_id - 1u32) as u64;
+            transition sslot < |rside|::MAX_SYMBOLS {
+                false -> start,
+                true -> {
+                    let name_id: u32 = resolved.symbol_name[sslot];
+                    transition name_id == 0u32 {
+                        true -> start,
+                        false -> {
+                            let nslot: u64 = (name_id - 1u32) as u64;
+                            transition nslot < |rside|::MAX_NAMES {
+                                false -> start,
+                                true -> {
+                                    let nstart: u64 = resolved.names.starts[nslot] as u64;
+                                    let nlen: u64 = resolved.names.lengths[nslot] as u64;
+                                    transition nstart <= |rside|::MAX_NAME_BYTES && nlen <= |rside|::MAX_NAME_BYTES - nstart {
+                                        true -> {
+                                            let nend: u64 = nstart + nlen;
+                                            match nstart <= nend && nend <= |rside|::MAX_NAME_BYTES {
+                                                true -> {
+                                                    _ = |cpub|::push_name_bytes(input, @resolved.names.bytes[nstart..nend]);
+                                                },
+                                                false -> {}
+                                            };
+                                            start
+                                        },
+                                        false -> start
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_main_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    sym_id: u32
+) -> bool {
+    transition sym_id == 0u32 {
+        true -> false,
+        false -> {
+            let sslot: u64 = (sym_id - 1u32) as u64;
+            transition sslot < |rside|::MAX_SYMBOLS {
+                true -> |rside|::name_equals(@resolved.names, resolved.symbol_name[sslot], "main"),
+                false -> false
+            }
+        }
+    }
+}
+
+machine map_scalar_op_kind(
+    op: u8,
+    arg_is_bool: bool
+) -> u8 {
+    match {
+        op == |lpir|::OP_CONST_UINT -> |scalar|::INTEGER_CONSTANT,
+        op == |lpir|::OP_CONST_BOOL -> |scalar|::BOOLEAN_CONSTANT,
+        op == |lpir|::OP_ADD -> |scalar|::WRAPPING_INTEGER_ADD,
+        op == |lpir|::OP_SUB -> |scalar|::WRAPPING_INTEGER_SUBTRACT,
+        op == |lpir|::OP_MUL -> |scalar|::WRAPPING_INTEGER_MULTIPLY,
+        op == |lpir|::OP_BIT_AND -> |scalar|::INTEGER_BITWISE_AND,
+        op == |lpir|::OP_BIT_OR -> |scalar|::INTEGER_BITWISE_OR,
+        op == |lpir|::OP_BIT_XOR -> |scalar|::INTEGER_BITWISE_XOR,
+        op == |lpir|::OP_BIT_NOT -> |scalar|::INTEGER_BITWISE_NOT,
+        op == |lpir|::OP_SHL -> |scalar|::WRAPPING_INTEGER_SHIFT_LEFT,
+        op == |lpir|::OP_SHR -> |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT,
+        op == |lpir|::OP_LOG_NOT -> |scalar|::BOOLEAN_NOT,
+        op == |lpir|::OP_EQ && arg_is_bool -> |scalar|::BOOLEAN_EQUAL,
+        op == |lpir|::OP_EQ -> |scalar|::INTEGER_EQUAL,
+        op == |lpir|::OP_LT -> |scalar|::INTEGER_LESS_THAN,
+        op == |lpir|::OP_LE -> |scalar|::INTEGER_LESS_OR_EQUAL,
+        _ -> 0u8
+    }
+}
+
+machine emit_call_args_remapped(
+    program: @|lpir|::LoweredProgram,
+    args_start: u32,
+    arg_count: u64,
+    remap: @[u64; |lpir|::MAX_LOWERED_INSTS],
+    input: @mutable |cpub|::CanonicalPublishInput
+) -> bool {
+    let base: u64 = args_start as u64;
+    transition base <= |lpir|::MAX_LOWERED_ARGS && arg_count <= |lpir|::MAX_LOWERED_ARGS - base {
+        true -> loop (program, base, 0u64, arg_count, remap, input),
+        false -> false
+    }
+
+    machine loop(
+        program: @|lpir|::LoweredProgram,
+        base: u64,
+        offset: u64,
+        count: u64,
+        remap: @[u64; |lpir|::MAX_LOWERED_INSTS],
+        input: @mutable |cpub|::CanonicalPublishInput
+    ) -> bool
+        requires offset <= count && base <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - base
+        terminates by count - offset
+    {
+        transition offset < count {
+            true -> {
+                let dst: u64 = input.arg_count;
+                transition dst < |cpub|::CANONICAL_MAX_ARGS {
+                    false -> false,
+                    true -> {
+                        input.args[dst] = lookup_remap(remap, program.args[base + offset]);
+                        input.arg_count = dst + 1u64;
+                        loop (program, base, offset + 1u64, count, remap, input)
+                    }
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+// Publishes an admitted `LoweredProgram` to canonical `PSIART` v4 (`PSITERM\0`) wire bytes
+// consumable by `{psi_artifact_codec}/closed_module.omg`, the Psi interpreter, and `saved_psi_to_native`.
+public machine publish_canonical_psiart(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> CanonicalPsiPublishResult {
+    transition !|cverdict|::is_admitted(verdict) {
+        true -> CanonicalPsiPublishResult {
+                ok: false,
+                error_code: CANONICAL_PUB_NOT_ADMITTED,
+                written: 0u64,
+                entry_machine_id: 0u64,
+                machine_count: 0u64
+            },
+        false -> {
+            let mcount: u64 = program.machine_count as u64;
+            transition mcount == 0u64 || mcount > |cpub|::CANONICAL_MAX_MACHINES || mcount > |lpir|::MAX_LOWERED_MACHINES {
+                true -> CanonicalPsiPublishResult {
+                        ok: false,
+                        error_code: CANONICAL_PUB_EMPTY,
+                        written: 0u64,
+                        entry_machine_id: 0u64,
+                        machine_count: 0u64
+                    },
+                false -> {
+                    |cpub|::reset_publish_input(@mutable workspace.input);
+                    zero_remap(@mutable workspace.val_remap, 0u64);
+                    zero_locals(@mutable workspace.local_val, 0u64);
+                    let err: u8 = translate_machines(resolved, typed, program, 0u64, mcount, workspace);
+                    transition err != CANONICAL_PUB_OK {
+                        true -> CanonicalPsiPublishResult {
+                                ok: false,
+                                error_code: err,
+                                written: 0u64,
+                                entry_machine_id: 0u64,
+                                machine_count: 0u64
+                            },
+                        false -> {
+                            // If no `main` machine was found, default entry to the last machine.
+                            let entry_id: u64 = match workspace.input.entry {
+                                |prefix|::CallableEntry::Machine { id } -> id,
+                                _ -> {
+                                    workspace.input.entry = |prefix|::CallableEntry::Machine { id: mcount };
+                                    mcount
+                                }
+                            };
+                            let pub_res: |cpub|::CanonicalPublishResult = |cpub|::publish_canonical_psiart_v4(
+                                @workspace.input,
+                                @mutable workspace.scratch,
+                                output
+                            );
+                            transition pub_res.ok {
+                                true ->
+                                    CanonicalPsiPublishResult {
+                                        ok: true,
+                                        error_code: CANONICAL_PUB_OK,
+                                        written: pub_res.written,
+                                        entry_machine_id: entry_id,
+                                        machine_count: mcount
+                                    },
+                                false ->
+                                    CanonicalPsiPublishResult {
+                                        ok: false,
+                                        error_code: CANONICAL_PUB_ENCODE_FAILED,
+                                        written: 0u64,
+                                        entry_machine_id: entry_id,
+                                        machine_count: mcount
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine translate_machines(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        program: @|lpir|::LoweredProgram,
+        mslot: u64,
+        limit: u64,
+        workspace: @mutable CanonicalPsiPublishWorkspace
+    ) -> u8
+        requires mslot <= limit && limit <= |lpir|::MAX_LOWERED_MACHINES && limit <= |cpub|::CANONICAL_MAX_MACHINES
+        terminates by limit - mslot
+    {
+        transition mslot < limit {
+            false -> CANONICAL_PUB_OK,
+            true -> {
+                let m: |lpir|::LoweredMachine = program.machines[mslot];
+                let m_id: u64 = mslot + 1u64;
+                let name_start: u64 = push_symbol_qualified_name(resolved, m.sym_id, @mutable workspace.input);
+                let name_len: u64 = match workspace.input.name_len >= name_start {
+                    true -> workspace.input.name_len - name_start,
+                    false -> 0u64
+                };
+                match is_main_symbol(resolved, m.sym_id) {
+                    true -> {
+                        workspace.input.entry = |prefix|::CallableEntry::Machine { id: m_id };
+                    },
+                    false -> {}
+                };
+
+                // Translate parameters into `workspace.input.params` with local SSA IDs 1..=param_count.
+                let first_param: u64 = workspace.input.param_count;
+                let pstart: u64 = m.param_start as u64;
+                let pcount: u64 = m.param_count as u64;
+                let p_ok: bool = match pstart <= |lpir|::MAX_LOWERED_LOCALS && pcount <= |lpir|::MAX_LOWERED_LOCALS - pstart {
+                    true -> emit_params(typed, program, pstart, 0u64, pcount, workspace),
+                    false -> false
+                };
+                transition !p_ok {
+                    true -> CANONICAL_PUB_CAPACITY,
+                    false -> {
+                        // Translate single entry block into `workspace.input.blocks` and `workspace.input.ops`.
+                        let bslot: u64 = m.block_start as u64;
+                        transition bslot >= |lpir|::MAX_LOWERED_BLOCKS || workspace.input.blocks.count >= 128u64 {
+                            true -> CANONICAL_PUB_CAPACITY,
+                            false -> {
+                                let blk: |lpir|::LoweredBlock = program.blocks[bslot];
+                                let first_op: u64 = workspace.input.op_count;
+                                let ibase: u64 = blk.inst_start as u64;
+                                let icount: u64 = blk.inst_count as u64;
+                                let next_val_start: u64 = pcount + 1u64;
+                                let err: u8 = match ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase {
+                                    true -> emit_block_ops(typed, program, ibase, 0u64, icount, 1u64, next_val_start, workspace),
+                                    false -> CANONICAL_PUB_CAPACITY
+                                };
+                                transition err != CANONICAL_PUB_OK {
+                                    true -> err,
+                                    false -> {
+                                        let op_count: u64 = match workspace.input.op_count >= first_op {
+                                            true -> workspace.input.op_count - first_op,
+                                            false -> 0u64
+                                        };
+                                        let ret_val_id: u64 = lookup_remap(@workspace.val_remap, blk.term_val_a);
+                                        let is_unit_ret: bool = m.return_type == |tside|::TYPE_UNIT || m.return_type == |tside|::TYPE_NONE || ret_val_id == 0u64;
+                                        let exit_node: |scalar|::ScalarExit = match is_unit_ret {
+                                            true -> |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+                                            false -> |scalar|::ScalarExit::Return { edge: 1u64, value: ret_val_id }
+                                        };
+                                        let out_bslot: u64 = workspace.input.blocks.count;
+                                        workspace.input.blocks.rows[out_bslot] = |scalar|::ScalarBlock {
+                                            id: 1u64,
+                                            first_param: 0u64,
+                                            param_count: 0u64,
+                                            first_op: first_op,
+                                            op_count: op_count,
+                                            exit: exit_node
+                                        };
+                                        workspace.input.blocks.count = out_bslot + 1u64;
+                                        let ret_scalar_ty: |scalar|::ScalarType = scalar_type_for_type_id(typed, m.return_type);
+                                        workspace.input.machines[mslot] = |cpub|::PublishedMachineSpec {
+                                            package_key: default_package_key(),
+                                            promises: |cpub|::ScalarPromises {
+                                                termination: true,
+                                                authored_reaches: false,
+                                                authored_invokes: false,
+                                                crash_mask: 0u8
+                                            },
+                                            id: m_id,
+                                            name_start: name_start,
+                                            name_len: name_len,
+                                            first_param: first_param,
+                                            param_count: pcount,
+                                            first_block: out_bslot,
+                                            block_count: 1u64,
+                                            entry_block: 1u64,
+                                            result: |scalar|::ScalarValue { id: ret_val_id, scalar_type: ret_scalar_ty },
+                                            ..
+                                        };
+                                        workspace.input.machine_count = m_id;
+                                        translate_machines(resolved, typed, program, mslot + 1u64, limit, workspace)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_params(
+        typed: @|tside|::TypedSyntaxSideTable,
+        program: @|lpir|::LoweredProgram,
+        base: u64,
+        offset: u64,
+        count: u64,
+        workspace: @mutable CanonicalPsiPublishWorkspace
+    ) -> bool
+        requires offset <= count && base <= |lpir|::MAX_LOWERED_LOCALS && count <= |lpir|::MAX_LOWERED_LOCALS - base
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> true,
+            true -> {
+                let dst: u64 = workspace.input.param_count;
+                transition dst < |cpub|::CANONICAL_MAX_PARAMS {
+                    false -> false,
+                    true -> {
+                        let lslot: u64 = base + offset;
+                        let loc: |lpir|::LoweredLocal = program.locals[lslot];
+                        let val_id: u64 = offset + 1u64;
+                        workspace.input.params[dst] = |cpub|::PublishedParameter {
+                            value: |scalar|::ScalarValue {
+                                id: val_id,
+                                scalar_type: scalar_type_for_type_id(typed, loc.type_id)
+                            },
+                            is_mutable: loc.is_mutable
+                        };
+                        workspace.input.param_count = dst + 1u64;
+                        workspace.local_val[lslot] = val_id;
+                        emit_params(typed, program, base, offset + 1u64, count, workspace)
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_block_ops(
+        typed: @|tside|::TypedSyntaxSideTable,
+        program: @|lpir|::LoweredProgram,
+        ibase: u64,
+        offset: u64,
+        icount: u64,
+        next_op_id: u64,
+        next_val_id: u64,
+        workspace: @mutable CanonicalPsiPublishWorkspace
+    ) -> u8
+        requires offset <= icount && ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase
+        terminates by icount - offset
+    {
+        transition offset < icount {
+            false -> CANONICAL_PUB_OK,
+            true -> {
+                let islot: u64 = ibase + offset;
+                let inst: |lpir|::LoweredInst = program.insts[islot];
+                let op: u8 = inst.op;
+                match {
+                    op == |lpir|::OP_PARAM -> {
+                        match inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_LOCALS {
+                            true -> {
+                                workspace.val_remap[islot] = workspace.local_val[(inst.arg_a - 1u32) as u64];
+                            },
+                            false -> {}
+                        };
+                        emit_block_ops(typed, program, ibase, offset + 1u64, icount, next_op_id, next_val_id, workspace)
+                    },
+                    op == |lpir|::OP_LOAD_LOCAL -> {
+                        match inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_LOCALS {
+                            true -> {
+                                workspace.val_remap[islot] = workspace.local_val[(inst.arg_a - 1u32) as u64];
+                            },
+                            false -> {}
+                        };
+                        emit_block_ops(typed, program, ibase, offset + 1u64, icount, next_op_id, next_val_id, workspace)
+                    },
+                    op == |lpir|::OP_STORE_LOCAL -> {
+                        match inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_LOCALS {
+                            true -> {
+                                workspace.local_val[(inst.arg_a - 1u32) as u64] = lookup_remap(@workspace.val_remap, inst.arg_b);
+                            },
+                            false -> {}
+                        };
+                        emit_block_ops(typed, program, ibase, offset + 1u64, icount, next_op_id, next_val_id, workspace)
+                    },
+                    op == |lpir|::OP_CALL -> {
+                        let dst: u64 = workspace.input.op_count;
+                        transition dst < |cpub|::CANONICAL_MAX_OPS {
+                            false -> CANONICAL_PUB_CAPACITY,
+                            true -> {
+                                let callee_id: u32 = |lpir|::find_machine_by_spec(program, inst.arg_a);
+                                let arg_start: u64 = workspace.input.arg_count;
+                                let args_ok: bool = emit_call_args_remapped(program, inst.arg_b, inst.imm_u64, @workspace.val_remap, @mutable workspace.input);
+                                transition !args_ok || callee_id == |lpir|::MACHINE_NONE {
+                                    true -> CANONICAL_PUB_CAPACITY,
+                                    false -> {
+                                        let is_unit: bool = inst.type_id == |tside|::TYPE_UNIT || inst.type_id == |tside|::TYPE_NONE;
+                                        let call_kind: u8 = match is_unit {
+                                            true -> |scalar|::UNIT_CALL,
+                                            false -> |scalar|::SCALAR_CALL
+                                        };
+                                        workspace.input.ops[dst] = |scalar|::ScalarOperation {
+                                            id: next_op_id,
+                                            result: |scalar|::ScalarValue {
+                                                id: next_val_id,
+                                                scalar_type: scalar_type_for_type_id(typed, inst.type_id)
+                                            },
+                                            kind: call_kind,
+                                            constant: 0u64,
+                                            callee: callee_id as u64,
+                                            argument_count: inst.imm_u64,
+                                            argument_start: arg_start,
+                                            left: 0u64,
+                                            right: 0u64
+                                        };
+                                        workspace.input.op_count = dst + 1u64;
+                                        workspace.val_remap[islot] = next_val_id;
+                                        let updated_op_id: u64 = match next_op_id < 18446744073709551615u64 {
+                                            true -> next_op_id + 1u64,
+                                            false -> next_op_id
+                                        };
+                                        let updated_val_id: u64 = match next_val_id < 18446744073709551615u64 {
+                                            true -> next_val_id + 1u64,
+                                            false -> next_val_id
+                                        };
+                                        emit_block_ops(typed, program, ibase, offset + 1u64, icount, updated_op_id, updated_val_id, workspace)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        let dst: u64 = workspace.input.op_count;
+                        let scalar_kind: u8 = map_scalar_op_kind(op, inst.type_id == |tside|::TYPE_BOOL);
+                        transition dst >= |cpub|::CANONICAL_MAX_OPS {
+                            true -> CANONICAL_PUB_CAPACITY,
+                            false -> {
+                                transition scalar_kind == 0u8 {
+                                    true -> CANONICAL_PUB_UNSUPPORTED_OP,
+                                    false -> {
+                                        let lhs_val: u64 = lookup_remap(@workspace.val_remap, inst.arg_a);
+                                        let rhs_val: u64 = lookup_remap(@workspace.val_remap, inst.arg_b);
+                                        workspace.input.ops[dst] = |scalar|::ScalarOperation {
+                                            id: next_op_id,
+                                            result: |scalar|::ScalarValue {
+                                                id: next_val_id,
+                                                scalar_type: scalar_type_for_type_id(typed, inst.type_id)
+                                            },
+                                            kind: scalar_kind,
+                                            constant: inst.imm_u64,
+                                            callee: 0u64,
+                                            argument_count: 0u64,
+                                            argument_start: 0u64,
+                                            left: lhs_val,
+                                            right: rhs_val
+                                        };
+                                        workspace.input.op_count = dst + 1u64;
+                                        workspace.val_remap[islot] = next_val_id;
+                                        let updated_op_id: u64 = match next_op_id < 18446744073709551615u64 {
+                                            true -> next_op_id + 1u64,
+                                            false -> next_op_id
+                                        };
+                                        let updated_val_id: u64 = match next_val_id < 18446744073709551615u64 {
+                                            true -> next_val_id + 1u64,
+                                            false -> next_val_id
+                                        };
+                                        emit_block_ops(typed, program, ibase, offset + 1u64, icount, updated_op_id, updated_val_id, workspace)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_canonical_psiart_v4_bytes(
+    bytes: @[u8]
+) -> u64 {
+    mutable decoded_params: [|scalar|::ScalarValue; 64];
+    mutable decoded_ops: [|scalar|::ScalarOperation; 64];
+    let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+    match |inspect|::read(bytes, limits, @mutable decoded_params[..], @mutable decoded_ops[..]) {
+        |inspect|::Inspection::Program { summary } -> summary.count,
+        _ -> 0u64
+    }
+}

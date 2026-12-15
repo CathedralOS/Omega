@@ -11,6 +11,7 @@ public trait ResolvePipelineTests {
 machine require_ok(
     condition: bool
 )
+    ensures condition
     crashes? Trap
 {
     transition condition {
@@ -386,4 +387,25 @@ public machine test_full_source_to_psi_publication_pipeline()
     let first_len: u32 = workspace.artifact.byte_len;
     require_ok(|envelope|::parse_and_publish_psi_text(source, @mutable workspace) in |envelope|::ParseAndPublishResult::Complete);
     require_ok(workspace.artifact.custody_hash == first_hash && workspace.artifact.byte_len == first_len);
+}
+
+public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine helper(x: u64) -> u64 { x + 23u64 } public machine main() -> u64 { helper(19u64) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable pub_ws: |envelope|::CanonicalPsiartWorkspace;
+    mutable out_bytes: [u8; 16384];
+
+    let res: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable pub_ws,
+        @mutable out_bytes[..]
+    );
+    require_ok(res.ok && res.written > 0u64 && res.written <= 16384u64);
+    require_ok(res.machine_count == 2u64 && res.entry_machine_id == 2u64);
+    // Decode the published canonical PSIART v4 bytes through `{psi_artifact_codec}/scalar_inspection.omg`!
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@out_bytes[0u64..res.written]) == 2u64);
 }
