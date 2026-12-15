@@ -3988,7 +3988,10 @@ machine finish_expression_type(
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, span_start, span_end, recv_ty, 0u32);
                                             |tside|::TYPE_NONE
                                         },
-                                        false -> field_type(resolved, typed, recv_ty, field_sym)
+                                        false -> {
+                                            typed.member_fields[slot] = field_sym;
+                                            field_type(resolved, typed, recv_ty, field_sym)
+                                        }
                                     }
                                 },
                                 _ -> {

@@ -1144,6 +1144,68 @@ public machine test_parse_through_prepare_const_eval_and_specs()
     };
 }
 
+public machine test_generic_fields_keep_the_selected_declaration_through_lowering()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage05Workspace;
+    let source: @[u8] = "data Plan<T> { first: T; value: T; } machine read(p: Plan<u64>) -> u64 { p.value } machine update(p: @mutable Plan<u64>) { p.value = 7u64; }";
+    require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    require_ok(workspace.lowered.machine_count == 2 && workspace.lowered.inst_count == 7);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[2].arg_b == 1);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_FIELD_WRITE && workspace.lowered.insts[6].imm_u64 == 1);
+    let reverse: @[u8] = "data Plan<T> { value: T; first: T; } machine read(p: Plan<u64>) -> u64 { p.value }";
+    require_ok(|envelope|::parse_through_lower_text(reverse, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[2].arg_b == 0);
+}
+
+public machine test_each_case_numbers_its_own_typed_fields()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Which { case Left(n: u64, flag: bool); case Right(flag: bool, n: u64); } machine f(x: Which) -> u64 { match x { Which::Left { n, .. } -> n, Which::Right { n, .. } -> n } }";
+    mutable workspace: |envelope|::Stage04Workspace;
+    require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    let count: u64 = workspace.parsed.roots.tables.expressions.count;
+    require_ok(positions(@workspace.typed.member_fields[..], @workspace.prepared.sym_field_offset[..], count, 0) == 3);
+
+    machine positions(
+        fields: @[u32],
+        offsets: @[u32],
+        remaining: u64,
+        seen: u32
+    ) -> u32
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> seen,
+            false -> {
+                let at: u64 = remaining - 1;
+                let symbol: u32 = match at < fields.length {
+                    true -> fields[at],
+                    false -> 0
+                };
+                let slot: u64 = match symbol > 0 {
+                    true -> (symbol - 1) as u64,
+                    false -> offsets.length
+                };
+                let bit: u32 = match slot < offsets.length {
+                    true -> {
+                        let position: u32 = offsets[slot];
+                        match position {
+                            0 -> 1u32,
+                            1 -> 2u32,
+                            _ -> 4u32
+                        }
+                    },
+                    false -> 0
+                };
+                positions(fields, offsets, at, seen | bit)
+            }
+        }
+    }
+}
+
 public machine test_parse_through_lower_to_flat_ssa()
     satisfies ResolvePipelineTests::run
     crashes? Trap

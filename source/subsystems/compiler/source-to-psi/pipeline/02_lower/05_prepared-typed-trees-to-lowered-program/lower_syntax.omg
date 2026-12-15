@@ -252,28 +252,24 @@ machine is_shared_reference_type(
     |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, type_id) == |tside|::REF_ACCESS_SHARED
 }
 
-machine resolve_member_field_offset(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+// Stage 03 has selected the exact field. Stage 04 owns the layout.
+// Missing evidence must never select the first field by accident.
+machine member_field_offset(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
-    receiver: |rel|::PageHandle,
-    member: |ids|::Identifier
+    slot: u64,
+    program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
-    let raw_receiver_type: u32 = get_expr_type(typed, receiver);
-    let receiver_type: u32 = match |tside|::type_kind(@typed.pool, raw_receiver_type) == |tside|::TY_KIND_REFERENCE {
-        true -> |tside|::type_data_a(@typed.pool, raw_receiver_type),
-        false -> raw_receiver_type
+    let symbol: u32 = match slot < typed.member_fields.length {
+        true -> typed.member_fields[slot],
+        false -> 0
     };
-    match |tside|::type_kind(@typed.pool, receiver_type) == |tside|::TY_KIND_DATA {
-        true -> {
-            let data_symbol: u32 = |tside|::type_data_a(@typed.pool, receiver_type);
-            let field_name_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, member);
-            let field_symbol: u32 = |rside|::find_child_by_name_and_kind(resolved, data_symbol, field_name_id, |rside|::KIND_FIELD);
-            |pside|::get_sym_field_offset(prepared, field_symbol)
-        },
-        false -> 0u32
+    transition symbol != 0 && (symbol as u64) <= prepared.sym_field_offset.length {
+        true -> |pside|::get_sym_field_offset(prepared, symbol),
+        false -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
+            0
+        }
     }
 }
 
@@ -1064,7 +1060,7 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Member { value } -> {
                                     let recv_val: u32 = get_expr_val(val_map, value.receiver);
-                                    let field_offset: u32 = resolve_member_field_offset(source, tables, resolved, typed, prepared, value.receiver, value.member);
+                                    let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, 0u64)
                                 },
                                 |exprs|::ExpressionNode::StructLiteral { value } -> {
@@ -1269,7 +1265,6 @@ machine expand_assign_target(
 }
 
 machine emit_assign_store(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1304,7 +1299,7 @@ machine emit_assign_store(
                                 },
                                 false -> {
                                     let recv_val: u32 = get_expr_val(val_map, value.receiver);
-                                    let field_offset: u32 = resolve_member_field_offset(source, tables, resolved, typed, prepared, value.receiver, value.member);
+                                    let field_offset: u32 = member_field_offset(typed, prepared, target_slot, program);
                                     _ = |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_WRITE, rhs_ty, recv_val, rhs_val, field_offset as u64);
                                 }
                             };
@@ -1897,7 +1892,6 @@ machine drain_lower_worklist(
                                                         program
                                                     );
                                                     emit_assign_store(
-                                                        source,
                                                         tables,
                                                         resolved,
                                                         typed,

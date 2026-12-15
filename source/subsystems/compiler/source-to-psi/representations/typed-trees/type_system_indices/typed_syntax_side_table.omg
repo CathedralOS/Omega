@@ -181,6 +181,9 @@ public data TypedSyntaxSideTable {
     static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; MAX_TYPE_REF_TYPES];
     expr_types: [u32; MAX_EXPR_TYPES];
+    // member_binding.rs retains the selected declaration on each member
+    // occurrence. An instantiated receiver need not spell the field name.
+    member_fields: [u32; MAX_EXPR_TYPES];
     // Stage 03 selects a concrete symbol for each overloaded direct call.
     call_targets: [u32; MAX_EXPR_TYPES];
     refusal: TypeRefusal;
@@ -664,6 +667,7 @@ public machine init_typed_side_table(
     typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
     typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
     typed.expr_types = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.member_fields = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
     typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
     typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
