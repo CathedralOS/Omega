@@ -865,9 +865,21 @@ public machine int_shift(
                         false -> u128_shr_logical(val.lo, val.hi, eff_shift)
                     }
             };
-            ArithResult {
-                status: ARITH_OK,
-                val: normalize_int(sign, ew, res.lo, res.hi)
+            let norm: ScalarVal = normalize_int(sign, ew, res.lo, res.hi);
+            transition !is_right && !wrapping_mode {
+                true -> {
+                    // An exact left shift must recover the operand after
+                    // normalization, even when bits left the high limb.
+                    let restored: U128Pair = match is_signed_int(sign) {
+                        true -> u128_shr_arith(norm.lo, norm.hi, eff_shift),
+                        false -> u128_shr_logical(norm.lo, norm.hi, eff_shift)
+                    };
+                    match restored.lo == val.lo && restored.hi == val.hi {
+                        true -> ArithResult { status: ARITH_OK, val: norm },
+                        false -> ArithResult { status: ARITH_TRAP, val: zero_val() }
+                    }
+                },
+                false -> ArithResult { status: ARITH_OK, val: norm }
             }
         }
     }
