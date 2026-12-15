@@ -102,6 +102,34 @@ public machine test_prepared_interrupt_helpers_and_refusals()
     helpers[0].entry_contract = 99999;
     let bad_cb: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers, 1, @ops, 2, @regs, 1, @cbs, 1);
     require_true(|iih|::verify_installed_interrupt_helper(@bad_cb, 1, 10, 3) == |iih|::ERR_CALLBACK_IDENTITY_MISMATCH);
+
+    // Over-capacity counts must fail closed instead of clamping.
+    helpers[0].entry_contract = 12345;
+    let over_h: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers, 9, @ops, 2, @regs, 1, @cbs, 1);
+    require_true(over_h.status == |iih|::ERR_CAPACITY);
+    require_true(|iih|::verify_installed_interrupt_helper(@over_h, 1, 10, 3) == |iih|::ERR_CAPACITY);
+
+    let over_o: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers, 1, @ops, 17, @regs, 1, @cbs, 1);
+    require_true(over_o.status == |iih|::ERR_CAPACITY);
+
+    mutable over_ans: |iih|::PreparedHelpers = prep;
+    over_ans.answer_count = 9;
+    require_true(|iih|::verify_installed_interrupt_helper(@over_ans, 1, 10, 3) == |iih|::ERR_CAPACITY);
+
+    // Non-0/1 flags and unknown op kind must fail closed.
+    mutable bad_cbs: [|iih|::InterruptCallback; 8] = cbs;
+    bad_cbs[0].entry_admitted = 2;
+    let bad_admit: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers, 1, @ops, 2, @regs, 1, @bad_cbs, 1);
+    require_true(bad_admit.status == |iih|::ERR_INVALID_INPUT);
+    require_true(|iih|::verify_installed_interrupt_helper(@bad_admit, 1, 10, 3) == |iih|::ERR_INVALID_INPUT);
+
+    mutable bad_helpers: [|iih|::CohortHelper; 8] = helpers;
+    bad_helpers[0].has_thunk_placement = 2;
+    require_true(|iih|::prepare_installed_interrupt_helpers(99, 99, @bad_helpers, 1, @ops, 2, @regs, 1, @cbs, 1).status == |iih|::ERR_INVALID_INPUT);
+
+    mutable bad_ops: [|iih|::ModuleOperation; 16] = ops;
+    bad_ops[0].kind = 2;
+    require_true(|iih|::prepare_installed_interrupt_helpers(99, 99, @helpers, 1, @bad_ops, 2, @regs, 1, @cbs, 1).status == |iih|::ERR_INVALID_INPUT);
 }
 
 public machine test_reached_operations_and_sync_provider_adapters()
@@ -116,10 +144,13 @@ public machine test_reached_operations_and_sync_provider_adapters()
     raw[3] = |iih|::OperationSite { machine_id: 1, op_id: 1 };
 
     let reached: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw, 4);
-    require_true(reached.count == 3);
+    require_true(reached.status == |iih|::IIH_OK && reached.count == 3);
     require_true(reached.sites[0].machine_id == 1 && reached.sites[0].op_id == 1);
     require_true(reached.sites[1].machine_id == 1 && reached.sites[1].op_id == 5);
     require_true(reached.sites[2].machine_id == 3 && reached.sites[2].op_id == 2);
+
+    let reached_over: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw, 17);
+    require_true(reached_over.status == |iih|::ERR_CAPACITY && reached_over.count == 0);
 
     // ProgramProviderContext checks.
     let ctx: |iih|::ProgramProviderContext = |iih|::ProgramProviderContext { psi: 10, profile: 2, selected_plans_digest: 555 };
@@ -181,4 +212,13 @@ public machine test_reached_operations_and_sync_provider_adapters()
         bridge
     );
     require_true(missing_member.status == |iih|::ERR_GRAPH_TARGET_MEMBER_ABSENT);
+
+    // Non-0/1 flags must fail closed instead of bypassing target-member or installation checks.
+    require_true(|iih|::build_synchronous_provider_calls(10, 2, 2, 999, 999, @target_machines, 2, 1, 10, @installed, 2, 0, bridge).status == |iih|::ERR_GRAPH_INVALID_INPUT);
+    require_true(|iih|::build_synchronous_provider_calls(10, 2, 0, 0, 0, @target_machines, 0, 2, 999, @installed, 2, 0, bridge).status == |iih|::ERR_GRAPH_INVALID_INPUT);
+    require_true(|iih|::build_synchronous_provider_calls(10, 2, 0, 0, 0, @target_machines, 0, 0, 0, @installed, 0, 2, bridge).status == |iih|::ERR_GRAPH_INVALID_INPUT);
+
+    // Over-capacity counts must fail closed instead of clamping.
+    require_true(|iih|::build_synchronous_provider_calls(10, 2, 1, 10, 2, @target_machines, 9, 1, 10, @installed, 2, 0, bridge).status == |iih|::ERR_GRAPH_CAPACITY);
+    require_true(|iih|::build_synchronous_provider_calls(10, 2, 0, 0, 0, @target_machines, 0, 1, 10, @installed, 9, 0, bridge).status == |iih|::ERR_GRAPH_CAPACITY);
 }

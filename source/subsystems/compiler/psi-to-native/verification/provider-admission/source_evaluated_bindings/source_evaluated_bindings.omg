@@ -45,6 +45,8 @@ public const SEB_ERR_SUPPLIED_DUPLICATE: u64 = 6;
 public const SEB_ERR_SUPPLIED_REPORT_MISMATCH: u64 = 7;
 public const SEB_ERR_SUPPLIED_MISSING_DEMANDED: u64 = 8;
 public const SEB_ERR_SYSCALL_AMBIGUOUS: u64 = 9;
+public const SEB_ERR_CAPACITY: u64 = 10;
+public const SEB_ERR_INVALID_BINDING_KIND: u64 = 11;
 
 public data PlanRow [copy] {
     plan_report_fingerprint: u64;
@@ -100,15 +102,27 @@ data ExactPlanEntry [copy] {
 // Pure helpers
 // =========================================================================
 
-machine clamp_u64(
-    v: u64,
-    lim: u64
-) -> u64
-    ensures result <= lim
+machine is_valid_binding_kind(
+    kind: u64
+) -> bool {
+    kind == BIND_OTHER || kind == BIND_IMPORT || kind == BIND_SYSCALL
+}
+
+machine validate_plan_rows(
+    rows: @[PlanRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= MAX_PLAN_ROWS
+    terminates by n - i
 {
-    transition v > lim {
-        true -> lim,
-        _ -> v
+    transition i < n {
+        true ->
+            match !is_valid_binding_kind(rows[i].binding_kind) {
+                true -> false,
+                _ -> validate_plan_rows(rows, i + 1, n)
+            },
+        _ -> true
     }
 }
 
@@ -392,21 +406,20 @@ machine collect_demanded_imports(
                 true -> collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len),
                 _ ->
                     match row.binding_kind == BIND_IMPORT {
-                        true -> {
-                            let cur: u64 = clamp_u64($exact_len, 16);
-                            match cur < 16 {
-                                true -> {
+                        true ->
+                            match $exact_len >= MAX_PLAN_ROWS {
+                                true -> SEB_ERR_CAPACITY,
+                                _ -> {
+                                    let cur: u64 = $exact_len;
                                     exact[cur] = ExactPlanEntry {
                                         requirement_id: row.requirement_id,
                                         plan_report_fingerprint: row.plan_report_fingerprint,
                                         row_idx: i
                                     };
                                     $exact_len = cur + 1;
-                                },
-                                _ -> {}
-                            };
-                            collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
-                        },
+                                    collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
+                                }
+                            },
                         _ -> collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len)
                     }
             }
@@ -435,11 +448,12 @@ machine mint_imports_loop(
                 _ ->
                     match !input.same_stack_admission_ok || entry.row_idx >= rows_n {
                         true -> SEB_ERR_SAME_STACK_REFUSED,
-                        _ -> {
-                            let row: PlanRow = input.plan_rows[entry.row_idx];
-                            let s_n: u64 = clamp_u64(out.settlement_count, 16);
-                            match s_n < 16 {
-                                true -> {
+                        _ ->
+                            match out.settlement_count >= MAX_PLAN_ROWS {
+                                true -> SEB_ERR_CAPACITY,
+                                _ -> {
+                                    let row: PlanRow = input.plan_rows[entry.row_idx];
+                                    let s_n: u64 = out.settlement_count;
                                     out.settlements[s_n] = PreparedSettlement {
                                         requirement_id: row.requirement_id,
                                         plan_report_fingerprint: row.plan_report_fingerprint,
@@ -449,11 +463,9 @@ machine mint_imports_loop(
                                         execution_identity: nonzero_u64(row.requirement_id ^ row.plan_report_fingerprint)
                                     };
                                     out.settlement_count = s_n + 1;
-                                },
-                                _ -> {}
-                            };
-                            mint_imports_loop(input, exact, i + 1, exact_n, rows_n, id_n, out)
-                        }
+                                    mint_imports_loop(input, exact, i + 1, exact_n, rows_n, id_n, out)
+                                }
+                            }
                     }
             }
         },
@@ -486,18 +498,19 @@ machine rejoin_supplied_loop(
                         _ ->
                             match exact[idx].plan_report_fingerprint != sup.provider_plan_report_identity {
                                 true -> SEB_ERR_SUPPLIED_REPORT_MISMATCH,
-                                _ -> {
-                                    seen[idx] = true;
-                                    let rem: u64 = $remaining;
-                                    match rem > 0 {
-                                        true -> {
-                                            $remaining = rem - 1;
-                                        },
-                                        _ -> {}
-                                    };
-                                    let s_n: u64 = clamp_u64(out.settlement_count, 16);
-                                    match s_n < 16 {
-                                        true -> {
+                                _ ->
+                                    match out.settlement_count >= MAX_PLAN_ROWS {
+                                        true -> SEB_ERR_CAPACITY,
+                                        _ -> {
+                                            seen[idx] = true;
+                                            let rem: u64 = $remaining;
+                                            match rem > 0 {
+                                                true -> {
+                                                    $remaining = rem - 1;
+                                                },
+                                                _ -> {}
+                                            };
+                                            let s_n: u64 = out.settlement_count;
                                             out.settlements[s_n] = PreparedSettlement {
                                                 requirement_id: sup.requirement_id,
                                                 plan_report_fingerprint: exact[idx].plan_report_fingerprint,
@@ -507,11 +520,9 @@ machine rejoin_supplied_loop(
                                                 execution_identity: nonzero_u64(sup.requirement_id ^ sup.provider_plan_report_identity)
                                             };
                                             out.settlement_count = s_n + 1;
-                                        },
-                                        _ -> {}
-                                    };
-                                    rejoin_supplied_loop(supplied, i + 1, sup_n, exact, exact_n, seen, remaining, out)
-                                }
+                                            rejoin_supplied_loop(supplied, i + 1, sup_n, exact, exact_n, seen, remaining, out)
+                                        }
+                                    }
                             }
                     }
             }
@@ -564,10 +575,11 @@ machine prepare_syscalls_loop(
                     let cnt: u64 = count_rows_for_req(@input.plan_rows, 0, rows_n, row.requirement_id, 0);
                     match cnt != 1 {
                         true -> SEB_ERR_SYSCALL_AMBIGUOUS,
-                        _ -> {
-                            let s_n: u64 = clamp_u64(out.settlement_count, 16);
-                            match s_n < 16 {
-                                true -> {
+                        _ ->
+                            match out.settlement_count >= MAX_PLAN_ROWS {
+                                true -> SEB_ERR_CAPACITY,
+                                _ -> {
+                                    let s_n: u64 = out.settlement_count;
                                     out.settlements[s_n] = PreparedSettlement {
                                         requirement_id: row.requirement_id,
                                         plan_report_fingerprint: row.plan_report_fingerprint,
@@ -577,11 +589,9 @@ machine prepare_syscalls_loop(
                                         execution_identity: nonzero_u64(row.requirement_id ^ row.plan_commitment ^ row.syscall_number)
                                     };
                                     out.settlement_count = s_n + 1;
-                                },
-                                _ -> {}
-                            };
-                            prepare_syscalls_loop(input, i + 1, rows_n, dem_n, dem_sorted, out)
-                        }
+                                    prepare_syscalls_loop(input, i + 1, rows_n, dem_n, dem_sorted, out)
+                                }
+                            }
                     }
                 }
             }
@@ -594,67 +604,106 @@ public machine prepare_source_evaluated_bindings(
     input: @PrepareInput
 ) -> PrepareResult {
     mutable out: PrepareResult;
-    let dem_n: u64 = clamp_u64(input.demanded_count, MAX_DEMANDED);
-    let rows_n: u64 = clamp_u64(input.plan_row_count, MAX_PLAN_ROWS);
-    let sup_n: u64 = clamp_u64(input.supplied_count, MAX_SUPPLIED);
-    let id_n: u64 = clamp_u64(input.identity_count, MAX_IDENTITIES);
-
-    let dem_sorted: bool = dem_n > 8 && u64_16_is_sorted(@input.demanded, 1, dem_n);
-    mutable exact: [ExactPlanEntry; 16];
-    mutable exact_len: u64 = 0;
-    let imp_st: u64 = match dem_n == 0 || rows_n == 0 {
-        true -> SEB_OK,
-        _ -> collect_demanded_imports(input, 0, rows_n, dem_n, dem_sorted, @mutable exact, @mutable exact_len)
-    };
-    transition imp_st != SEB_OK {
+    match input.demanded_count > MAX_DEMANDED || input.plan_row_count > MAX_PLAN_ROWS || input.supplied_count > MAX_SUPPLIED || input.identity_count > MAX_IDENTITIES {
         true -> {
-            out.status = imp_st;
+            out.status = SEB_ERR_CAPACITY;
             out
         },
         _ -> {
-            let exact_n: u64 = clamp_u64(exact_len, 16);
-            mutable dup_imp: bool = false;
-            match exact_n > 1 {
+            let dem_n: u64 = input.demanded_count;
+            let rows_n: u64 = input.plan_row_count;
+            let sup_n: u64 = input.supplied_count;
+            let id_n: u64 = input.identity_count;
+            match !validate_plan_rows(@input.plan_rows, 0, rows_n) {
                 true -> {
-                    match exact_is_sorted(@exact, 1, exact_n) {
-                        true -> {},
-                        _ -> sort_exact_heapsort(@mutable exact, exact_n)
-                    };
-                    dup_imp = exact_has_dup(@exact, 1, exact_n);
-                },
-                _ -> {}
-            };
-            match dup_imp {
-                true -> {
-                    out.status = SEB_ERR_DUPLICATE_IMPORT_PLAN;
+                    out.status = SEB_ERR_INVALID_BINDING_KIND;
                     out
                 },
                 _ -> {
-                    let ev_st: u64 = match exact_n == 0 && sup_n == 0 {
+                    let dem_sorted: bool = dem_n > 8 && u64_16_is_sorted(@input.demanded, 1, dem_n);
+                    mutable exact: [ExactPlanEntry; 16];
+                    mutable exact_len: u64 = 0;
+                    let imp_st: u64 = match dem_n == 0 || rows_n == 0 {
                         true -> SEB_OK,
-                        _ ->
-                            match sup_n == 0 {
-                                true -> mint_imports_loop(input, @exact, 0, exact_n, rows_n, id_n, @mutable out),
-                                _ -> {
-                                    out.used_supplied = true;
-                                    mutable seen: [bool; 16];
-                                    mutable remaining: u64 = exact_n;
-                                    rejoin_supplied_loop(@input.supplied, 0, sup_n, @exact, exact_n, @mutable seen, @mutable remaining, @mutable out)
-                                }
-                            }
+                        _ -> collect_demanded_imports(input, 0, rows_n, dem_n, dem_sorted, @mutable exact, @mutable exact_len)
                     };
-                    match ev_st != SEB_OK {
+                    match imp_st != SEB_OK {
                         true -> {
-                            out.status = ev_st;
+                            out.status = imp_st;
                             out
                         },
                         _ -> {
-                            let sys_st: u64 = match dem_n == 0 || rows_n == 0 {
-                                true -> SEB_OK,
-                                _ -> prepare_syscalls_loop(input, 0, rows_n, dem_n, dem_sorted, @mutable out)
-                            };
-                            out.status = sys_st;
-                            out
+                            let exact_n: u64 = exact_len;
+                            match exact_n > MAX_PLAN_ROWS {
+                                true -> {
+                                    out.status = SEB_ERR_CAPACITY;
+                                    out
+                                },
+                                _ -> {
+                                    mutable dup_imp: bool = false;
+                                    match exact_n > 1 {
+                                        true -> {
+                                            match exact_is_sorted(@exact, 1, exact_n) {
+                                                true -> {},
+                                                _ -> sort_exact_heapsort(@mutable exact, exact_n)
+                                            };
+                                            dup_imp = exact_has_dup(@exact, 1, exact_n);
+                                        },
+                                        _ -> {}
+                                    };
+                                    match dup_imp {
+                                        true -> {
+                                            out.status = SEB_ERR_DUPLICATE_IMPORT_PLAN;
+                                            out
+                                        },
+                                        _ -> {
+                                            let ev_st: u64 = match exact_n == 0 && sup_n == 0 {
+                                                true -> SEB_OK,
+                                                _ ->
+                                                    match sup_n == 0 {
+                                                        true -> mint_imports_loop(input, @exact, 0, exact_n, rows_n, id_n, @mutable out),
+                                                        _ -> {
+                                                            out.used_supplied = true;
+                                                            mutable seen: [bool; 16];
+                                                            mutable remaining: u64 = exact_n;
+                                                            rejoin_supplied_loop(
+                                                                @input.supplied,
+                                                                0,
+                                                                sup_n,
+                                                                @exact,
+                                                                exact_n,
+                                                                @mutable seen,
+                                                                @mutable remaining,
+                                                                @mutable out
+                                                            )
+                                                        }
+                                                    }
+                                            };
+                                            match ev_st != SEB_OK {
+                                                true -> {
+                                                    out.status = ev_st;
+                                                    out.settlement_count = 0;
+                                                    out
+                                                },
+                                                _ -> {
+                                                    let sys_st: u64 = match dem_n == 0 || rows_n == 0 {
+                                                        true -> SEB_OK,
+                                                        _ -> prepare_syscalls_loop(input, 0, rows_n, dem_n, dem_sorted, @mutable out)
+                                                    };
+                                                    out.status = sys_st;
+                                                    match sys_st != SEB_OK {
+                                                        true -> {
+                                                            out.settlement_count = 0;
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                    out
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
