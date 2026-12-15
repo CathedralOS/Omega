@@ -336,6 +336,12 @@ public machine test_reference_storage_arrival_merge(
     let bad_right: [|rst|::RefStorageRow; 1] = [|rst|::RefStorageRow { place: 1u32, path_hash: 10u64, carrier_type: 999u32, referent: 200u32, root_mask: 2u64 }];
     let bad_merge: |rst|::TableOpResult = |rst|::merge_reference_arrivals(@left[..], 2u64, @bad_right[..], 1u64, @mutable bufs.ref_out[..]);
     require_ok(!bad_merge.ok);
+
+    // Unsorted or duplicate keys within an arrival slice fail closed.
+    let unsorted_left: [|rst|::RefStorageRow; 2] = [left[1u64], left[0u64]];
+    require_ok(!|rst|::merge_reference_arrivals(@unsorted_left[..], 2u64, @right[..], 0u64, @mutable bufs.ref_out[..]).ok);
+    let dup_right: [|rst|::RefStorageRow; 2] = [right[0u64], right[0u64]];
+    require_ok(!|rst|::merge_reference_arrivals(@left[..], 0u64, @dup_right[..], 2u64, @mutable bufs.ref_out[..]).ok);
 }
 
 public machine test_reference_storage_relocation_and_disjoint_destinations(
@@ -1133,7 +1139,13 @@ public machine test_atomic_access_lowering_and_validation(
     store_wo.ordering = |aa|::ORD_RELEASE;
     store_wo.root_access = |aa|::ACCESS_WRITE_ONLY_BORROW;
     let rs: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event(store_wo);
+    mutable load_bad_access: |aa|::AtomicEventSpec = base;
+    load_bad_access.root_access = 99u8;
+    mutable store_bad_access: |aa|::AtomicEventSpec = store_wo;
+    store_bad_access.root_access = 99u8;
     require_ok(|aa|::lower_atomic_event(load_rel).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW && |aa|::lower_atomic_event(load_wo).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
+        && |aa|::lower_atomic_event(load_bad_access).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
+        && |aa|::lower_atomic_event(store_bad_access).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
         && rs.error_code == |aa|::ERR_OK && rs.operand_count == 1u8 && !rs.has_result_home);
 
     // 3. Misaligned offset and operand/result scalar mismatches are rejected.
