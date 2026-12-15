@@ -1981,6 +1981,7 @@ machine encode_x86_64_instruction(
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
                     let is_add_sub: bool = op == |selected_ir|::SEL_OP_ADD_RI || op == |selected_ir|::SEL_OP_SUB_RI;
+                    let is_zero_identity: bool = imm_val == 0u64 && (is_add_sub || op == |selected_ir|::SEL_OP_OR_RI || op == |selected_ir|::SEL_OP_XOR_RI);
                     let signed_offset: u64 = match op == |selected_ir|::SEL_OP_SUB_RI {
                         true -> 0u64 -% imm_val,
                         false -> imm_val
@@ -1989,11 +1990,16 @@ machine encode_x86_64_instruction(
                     let lea_pos: bool = signed_offset <= 2147483647u64;
                     let lea_neg: bool = !lea_pos && neg_signed_offset <= 2147483647u64;
                     let next_len: u64 = match {
+                        is_zero_identity -> append_x86_copy_i64(dst, lhs, cursor.text_len, workspace),
                         dst != lhs && is_add_sub && lea_pos -> append_x86_lea_disp(dst, lhs, signed_offset, false, cursor.text_len, workspace),
                         dst != lhs && is_add_sub && lea_neg -> append_x86_lea_disp(dst, lhs, neg_signed_offset, true, cursor.text_len, workspace),
                         _ -> {
                             let after_copy: u64 = append_x86_copy_i64(dst, lhs, cursor.text_len, workspace);
                             let is_bitwise_not: bool = op == |selected_ir|::SEL_OP_XOR_RI && imm_val == 18446744073709551615u64;
+                            let is_inc: bool = is_add_sub && ((op == |selected_ir|::SEL_OP_ADD_RI && imm_val == 1u64) || (op == |selected_ir|::SEL_OP_SUB_RI
+                                && imm_val == 18446744073709551615u64));
+                            let is_dec: bool = is_add_sub && ((op == |selected_ir|::SEL_OP_SUB_RI && imm_val == 1u64) || (op == |selected_ir|::SEL_OP_ADD_RI
+                                && imm_val == 18446744073709551615u64));
                             let ext: u8 = match op {
                                 |selected_ir|::SEL_OP_ADD_RI -> 0u8,
                                 |selected_ir|::SEL_OP_SUB_RI -> 5u8,
@@ -2008,6 +2014,28 @@ machine encode_x86_64_instruction(
                                 true -> after_copy,
                                 false ->
                                     match {
+                                        is_inc -> {
+                                            let rex: u8 = 72u8 | (
+                                                match dst >= 8u8 {
+                                                    true -> 1u8,
+                                                    false -> 0u8
+                                                }
+                                            );
+                                            let modrm: u8 = 192u8 | (dst & 7u8);
+                                            let seq: [u8; 3] = [rex, 255u8, modrm];
+                                            append_text_slice(@seq[..], 3u64, after_copy, @mutable workspace.text_bytes)
+                                        },
+                                        is_dec -> {
+                                            let rex: u8 = 72u8 | (
+                                                match dst >= 8u8 {
+                                                    true -> 1u8,
+                                                    false -> 0u8
+                                                }
+                                            );
+                                            let modrm: u8 = 200u8 | (dst & 7u8);
+                                            let seq: [u8; 3] = [rex, 255u8, modrm];
+                                            append_text_slice(@seq[..], 3u64, after_copy, @mutable workspace.text_bytes)
+                                        },
                                         is_bitwise_not -> {
                                             let rex: u8 = 72u8 | (
                                                 match dst >= 8u8 {
@@ -2962,19 +2990,24 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let sh: u32 = inst.shift_amount as u32;
-                    let word: u32 = match op == |selected_ir|::SEL_OP_SHL_RI {
-                        true ->
-                            match sh == 0u32 {
-                                true -> ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (dst as u32),
-                                false -> {
-                                    let immr: u32 = (64u32 - sh) & 63u32;
-                                    let imms: u32 = (63u32 - sh) & 63u32;
-                                    ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
-                                }
-                            },
-                        false -> ARM64_OPC_UBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
+                    let next_len: u64 = match sh == 0u32 && dst == lhs {
+                        true -> cursor.text_len,
+                        false -> {
+                            let word: u32 = match op == |selected_ir|::SEL_OP_SHL_RI {
+                                true ->
+                                    match sh == 0u32 {
+                                        true -> ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (dst as u32),
+                                        false -> {
+                                            let immr: u32 = (64u32 - sh) & 63u32;
+                                            let imms: u32 = (63u32 - sh) & 63u32;
+                                            ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
+                                        }
+                                    },
+                                false -> ARM64_OPC_UBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
+                            };
+                            append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
+                        }
                     };
-                    let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
                     match next_len > MAX_TEXT_BYTES {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_CODE_ENCODING,
@@ -3119,16 +3152,22 @@ machine encode_aarch64_instruction(
                     let imm_val: u64 = inst.immediate_value;
                     let neg_imm: u64 = 0u64 -% imm_val;
                     let is_add_sub: bool = op == |selected_ir|::SEL_OP_ADD_RI || op == |selected_ir|::SEL_OP_SUB_RI;
+                    let is_zero_identity: bool = imm_val == 0u64 && (is_add_sub || op == |selected_ir|::SEL_OP_OR_RI || op == |selected_ir|::SEL_OP_XOR_RI);
                     let is_bitwise_not: bool = op == |selected_ir|::SEL_OP_XOR_RI && imm_val == 18446744073709551615u64;
                     let can_imm12: bool = is_add_sub && imm_val <= 4095u64;
                     let can_imm12_sh: bool = is_add_sub && (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
                     let can_neg_imm12: bool = is_add_sub && neg_imm > 0u64 && neg_imm <= 4095u64;
                     let can_neg_imm12_sh: bool = is_add_sub && neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64;
-                    let log_enc: |a64_imm|::OptionalU32 = match !is_add_sub && !is_bitwise_not {
+                    let log_enc: |a64_imm|::OptionalU32 = match !is_add_sub && !is_bitwise_not && !is_zero_identity {
                         true -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val),
                         false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
                     };
                     let next_len: u64 = match {
+                        is_zero_identity && dst == lhs -> cursor.text_len,
+                        is_zero_identity -> {
+                            let mov_word: u32 = ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (dst as u32);
+                            append_u32_le_text(mov_word, cursor.text_len, @mutable workspace.text_bytes)
+                        },
                         is_bitwise_not -> {
                             let word: u32 = ARM64_OPC_ORN_X_ZR | ((lhs as u32) <<% 16u32) | (dst as u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
@@ -3138,7 +3177,7 @@ machine encode_aarch64_instruction(
                                 true -> ARM64_OPC_ADD_X_IMM,
                                 false -> ARM64_OPC_SUB_X_IMM
                             };
-                            let word: u32 = base_opc | ((imm_val as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
+                            let word: u32 = base_opc | (((imm_val & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         can_imm12_sh -> {
@@ -3146,7 +3185,7 @@ machine encode_aarch64_instruction(
                                 true -> ARM64_OPC_ADD_X_IMM,
                                 false -> ARM64_OPC_SUB_X_IMM
                             };
-                            let word: u32 = base_opc | ARM64_IMM12_SHIFT_12 | (((imm_val >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
+                            let word: u32 = base_opc | ARM64_IMM12_SHIFT_12 | ((((imm_val >> 12u64) & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         can_neg_imm12 -> {
@@ -3154,7 +3193,7 @@ machine encode_aarch64_instruction(
                                 true -> ARM64_OPC_SUB_X_IMM,
                                 false -> ARM64_OPC_ADD_X_IMM
                             };
-                            let word: u32 = flipped_opc | ((neg_imm as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
+                            let word: u32 = flipped_opc | (((neg_imm & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         can_neg_imm12_sh -> {
@@ -3162,7 +3201,7 @@ machine encode_aarch64_instruction(
                                 true -> ARM64_OPC_SUB_X_IMM,
                                 false -> ARM64_OPC_ADD_X_IMM
                             };
-                            let word: u32 = flipped_opc | ARM64_IMM12_SHIFT_12 | (((neg_imm >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
+                            let word: u32 = flipped_opc | ARM64_IMM12_SHIFT_12 | ((((neg_imm >> 12u64) & 4095u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         log_enc.present -> {
@@ -3221,8 +3260,13 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let sh: u32 = (inst.shift_amount & 63u8) as u32;
-                    let word: u32 = ARM64_OPC_SBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
-                    let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
+                    let next_len: u64 = match sh == 0u32 && dst == lhs {
+                        true -> cursor.text_len,
+                        false -> {
+                            let word: u32 = ARM64_OPC_SBFM_X | (sh << 16u32) | (63u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
+                        }
+                    };
                     match next_len > MAX_TEXT_BYTES {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_CODE_ENCODING,
