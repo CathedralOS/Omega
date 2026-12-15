@@ -1402,6 +1402,7 @@ public machine write_place_byte_at(
     byte: u8
 ) -> bool {
     transition {
+        binding.access == |tags|::ACCESS_SHARED_BORROW -> false,
         binding.kind == PLACE_BYTES_ARENA && idx < binding.len && binding.offset <= MAX_BYTE_ARENA && idx < MAX_BYTE_ARENA - binding.offset -> {
             vm.byte_arena[binding.offset + idx] = byte;
             true
@@ -1590,32 +1591,29 @@ public data ScalarFieldOverride [copy] {
 
 // The launcher supplies one flag per staged structural parameter, before
 // pushing the root frame. A caller cannot name an arbitrary storage root.
-// Ordinary record zeros are implicit in the VM. Only a declared scalar
-// with a matching zero can acquire a cell through this route.
-public machine apply_zero_initialized_override(
-    vm: @mutable InterpreterState,
+// Both scalar overlays and immutable contents use the same declared field.
+public machine staged_field_index(
+    vm: @InterpreterState,
     zeroed: @[bool],
-    input: ScalarFieldOverride
-) -> bool {
-    let position: u64 = input.argument_index as u64;
+    position: u64,
+    parent: PathKey,
+    field_id: u64
+) -> u64 {
     transition {
-        vm.frame_depth != 0 || zeroed.length > vm.tmp_places.length || position >= zeroed.length || position >= vm.tmp_places.length -> false,
-        !zeroed[position] || input.field_id == 0 || (input.parent.len as u64) >= MAX_PATH_DEPTH -> false,
-        vm.field_map_count > MAX_FIELD_MAP -> false,
+        vm.frame_depth != 0 || zeroed.length > vm.tmp_places.length || position >= zeroed.length || position >= vm.tmp_places.length -> MAX_FIELD_MAP,
+        !zeroed[position] || field_id == 0 || (parent.len as u64) >= MAX_PATH_DEPTH -> MAX_FIELD_MAP,
+        vm.field_map_count > MAX_FIELD_MAP -> MAX_FIELD_MAP,
         _ -> {
             let home: PlaceBinding = vm.tmp_places[position];
             transition {
-                home.kind != PLACE_HOME || home.path.len != 0 || home.root_id == 0 || home.root_id > vm.next_root_id -> false,
+                home.kind != PLACE_HOME || home.path.len != 0 || home.root_id == 0 || home.root_id > vm.next_root_id -> MAX_FIELD_MAP,
                 _ -> {
-                    let owner: u64 = parent_type(vm, home.type_id, input.parent, 0);
-                    let index: u64 = scalar_member(vm, owner, input.field_id, 0);
+                    let owner: u64 = parent_type(vm, home.type_id, parent, 0);
+                    let index: u64 = member(vm, owner, field_id, 0);
                     transition {
-                        owner == 0 || index >= MAX_FIELD_MAP || index >= vm.field_map_count -> false,
-                        vm.field_identities[index] == 0 || !fits_zero(vm.field_zeros[index], input.value) -> false,
-                        _ -> {
-                            let path: PathKey = path_append(input.parent, SEG_KIND_FIELD, vm.field_identities[index] as u64);
-                            cell_set(vm, home.root_id, path, input.value)
-                        }
+                        owner == 0 || index >= MAX_FIELD_MAP || index >= vm.field_map_count -> MAX_FIELD_MAP,
+                        vm.field_identities[index] == 0 -> MAX_FIELD_MAP,
+                        _ -> index
                     }
                 }
             }
@@ -1656,7 +1654,7 @@ public machine apply_zero_initialized_override(
         }
     }
 
-    machine scalar_member(
+    machine member(
         vm: @InterpreterState,
         owner: u64,
         field_id: u64,
@@ -1668,7 +1666,27 @@ public machine apply_zero_initialized_override(
         transition {
             index >= MAX_FIELD_MAP || index >= vm.field_map_count -> MAX_FIELD_MAP,
             vm.field_owner_types[index] == owner && vm.field_case_ids[index] == 0 && vm.field_ids[index] == field_id -> index,
-            _ -> scalar_member(vm, owner, field_id, index + 1)
+            _ -> member(vm, owner, field_id, index + 1)
+        }
+    }
+}
+
+// Ordinary record zeros are implicit in the VM. Only a declared scalar
+// with a matching zero can acquire a cell through this route.
+public machine apply_zero_initialized_override(
+    vm: @mutable InterpreterState,
+    zeroed: @[bool],
+    input: ScalarFieldOverride
+) -> bool {
+    let position: u64 = input.argument_index as u64;
+    let index: u64 = staged_field_index(vm, zeroed, position, input.parent, input.field_id);
+    transition {
+        index >= MAX_FIELD_MAP || position >= vm.tmp_places.length -> false,
+        !fits_zero(vm.field_zeros[index], input.value) -> false,
+        _ -> {
+            let root: u64 = vm.tmp_places[position].root_id;
+            let path: PathKey = path_append(input.parent, SEG_KIND_FIELD, vm.field_identities[index] as u64);
+            cell_set(vm, root, path, input.value)
         }
     }
 
