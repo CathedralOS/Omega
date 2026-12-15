@@ -85,10 +85,16 @@ public machine check_alternative_presence(
     has_widened: bool,
     has_shortened: bool
 ) -> bool {
-    let is_jump: bool = kind == KIND_JUMP;
-    let expect_widened: bool = architecture == ARCH_AARCH64 && !is_jump;
-    let expect_shortened: bool = architecture == ARCH_X86_64 && !is_jump;
-    has_widened == expect_widened && has_shortened == expect_shortened
+    let supported: bool = (architecture == ARCH_X86_64 && is_supported_x86_control_kind(kind)) || (architecture == ARCH_AARCH64 && is_supported_aarch64_control_kind(kind));
+    match supported {
+        false -> false,
+        true -> {
+            let is_jump: bool = kind == KIND_JUMP;
+            let expect_widened: bool = architecture == ARCH_AARCH64 && !is_jump;
+            let expect_shortened: bool = architecture == ARCH_X86_64 && !is_jump;
+            has_widened == expect_widened && has_shortened == expect_shortened
+        }
+    }
 }
 
 public machine expected_form_key_variant(
