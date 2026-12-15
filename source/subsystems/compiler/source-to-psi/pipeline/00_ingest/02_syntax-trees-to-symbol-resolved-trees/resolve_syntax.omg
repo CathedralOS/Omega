@@ -1941,6 +1941,69 @@ machine resolve_constructor(
     }
 }
 
+data Candidate [copy] {
+    symbol: u32;
+    public_only: bool;
+}
+
+// The parser has already normalized trivia in the path head. Resolve a
+// qualified head only in its selected file, never in the lexical parent.
+machine candidate(
+    resolved: @ResolvedSyntaxSideTable,
+    scope: u32,
+    source_id: u64,
+    name: u32
+) -> Candidate {
+    transition name > 0 && name <= resolved.names.count && (name as u64) <= MAX_NAMES {
+        false -> Candidate { .. },
+        true -> {
+            let slot: u64 = (name - 1) as u64;
+            let start: u64 = resolved.names.starts[slot] as u64;
+            let end: u64 = start + (resolved.names.lengths[slot] as u64);
+            transition {
+                start >= end || end > resolved.names.bytes.length -> Candidate { .. },
+                resolved.names.bytes[start] == 124u8 -> qualified(resolved, source_id, @resolved.names.bytes[start..end], 1),
+                _ -> Candidate {
+                        symbol: |rside|::lexical_candidate(resolved, scope, name, NS_VALUE | NS_TYPE),
+                        ..
+                    }
+            }
+        }
+    }
+
+    machine qualified(
+        resolved: @ResolvedSyntaxSideTable,
+        source_id: u64,
+        spelling: @[u8],
+        pos: u64
+    ) -> Candidate
+        requires 1 <= pos && pos <= spelling.length
+        terminates by spelling.length - pos
+    {
+        transition {
+            pos + 3 >= spelling.length -> Candidate { .. },
+            spelling[pos] != 124u8 -> qualified(resolved, source_id, spelling, pos + 1),
+            pos == 1 || spelling[pos + 1] != 58u8 || spelling[pos + 2] != 58u8 -> Candidate { .. },
+            _ -> {
+                let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos]);
+                let file: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
+                let leaf: u32 = lookup_name_id(@resolved.names, @spelling[pos + 3..]);
+                transition file.scope == SYMBOL_NONE || leaf == 0 {
+                    true -> Candidate { .. },
+                    false -> {
+                        let found: u32 = find_direct_child_in_namespace(resolved, file.scope, leaf, NS_VALUE | NS_TYPE);
+                        transition found > 0 && (found as u64) <= MAX_SYMBOLS && (file.same_instance || resolved.symbol_is_public[(found - 1) as u64]
+                                || |rside|::overloaded(resolved, found)) {
+                            true -> Candidate { symbol: found, public_only: !file.same_instance },
+                            false -> Candidate { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Signature-free expressions require a single symbol. A plain call can
 // carry the visible group on the call node until its arguments are typed.
 // The callee name deliberately has no provisional selected symbol.
@@ -1950,34 +2013,38 @@ machine direct_call_group(
     call: |exprs|::TableCallExpression,
     scope: u32,
     resolved: @mutable ResolvedSyntaxSideTable
-) -> u32 {
+) -> Candidate {
     let index: u64 = call.callee.arena_index as u64;
     transition {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || call.receiver.arena_index != 0 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
-            SYMBOL_NONE,
+            Candidate { .. },
         _ ->
             match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Name { name, members, application } -> {
                     let start: u64 = name.source_span.span.start;
                     let end: u64 = name.source_span.span.end;
-                    match members.count <= 1 && name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && application.member.arena_index == 0 && !|exprs|::has_application(application)
-                            && start < end && end <= source.length {
-                        false -> SYMBOL_NONE,
+                    match members.count <= 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) && start < end && end <= source.length {
+                        false -> Candidate { .. },
                         true -> {
-                            let id: u32 = lookup_name_id(@resolved.names, @source[start..end]);
+                            let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                             // Lexical lookup walks newest first. Every member
                             // points back to the first declaration of its group.
-                            let member: u32 = |rside|::lexical_candidate(resolved, scope, id, NS_VALUE | NS_TYPE);
+                            let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
+                            let member: u32 = selected.symbol;
                             transition {
-                                member > 0 && (member as u64) <= MAX_SYMBOLS -> resolved.machine_overloads[(member - 1) as u64].group,
+                                member > 0 && (member as u64) <= MAX_SYMBOLS ->
+                                    Candidate {
+                                        symbol: resolved.machine_overloads[(member - 1) as u64].group,
+                                        public_only: selected.public_only
+                                    },
                                 member == SYMBOL_NONE && id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= MAX_SYMBOLS ->
-                                    proof_target(resolved, scope, id, name.source_span.span),
-                                _ -> SYMBOL_NONE
+                                    Candidate { symbol: proof_target(resolved, scope, id, name.source_span.span), .. },
+                                _ -> Candidate { .. }
                             }
                         }
                     }
                 },
-                _ -> SYMBOL_NONE
+                _ -> Candidate { .. }
             }
     }
 
@@ -2043,7 +2110,7 @@ machine resolve_name_expression(
                     transition head_name == 0u32 || !is_ok(resolved) {
                         true -> SYMBOL_NONE,
                         false -> {
-                            let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span.span, resolved);
+                            let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span, resolved);
                             transition base_sym == SYMBOL_NONE {
                                 true -> SYMBOL_NONE,
                                 false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, resolved)
@@ -2058,7 +2125,7 @@ machine resolve_name_expression(
             transition name_id == 0u32 || !is_ok(resolved) {
                 true -> SYMBOL_NONE,
                 false -> {
-                    lookup_head(scope_symbol, name_id, name.source_span.span, resolved)
+                    lookup_head(scope_symbol, name_id, name.source_span, resolved)
                 }
             }
         }
@@ -2067,10 +2134,12 @@ machine resolve_name_expression(
     machine lookup_head(
         scope: u32,
         name: u32,
-        span: |rel|::SyntaxSpan,
+        at: |rel|::SyntaxSourceSpan,
         resolved: @mutable ResolvedSyntaxSideTable
     ) -> u32 {
-        let candidate: u32 = |rside|::lexical_candidate(resolved, scope, name, NS_VALUE | NS_TYPE);
+        let span: |rel|::SyntaxSpan = at.span;
+        let selected: Candidate = candidate(resolved, scope, at.source_id, name);
+        let candidate: u32 = selected.symbol;
         transition {
             |rside|::overloaded(resolved, candidate) -> {
                 record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start, span.end, candidate, 0);
@@ -2937,11 +3006,12 @@ machine drain_worklist(
                                 match value.receiver.arena_index != 0u32 {
                                     true -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
                                     false -> {
-                                        let group: u32 = direct_call_group(source, tables, value, scope_symbol, resolved);
-                                        match group == SYMBOL_NONE {
+                                        let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);
+                                        match choice.symbol == SYMBOL_NONE {
                                             true -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
                                             false -> {
-                                                resolved.expr_syms[slot] = group;
+                                                resolved.expr_syms[slot] = choice.symbol;
+                                                resolved.public_calls[slot] = choice.public_only;
                                             }
                                         };
                                     }
