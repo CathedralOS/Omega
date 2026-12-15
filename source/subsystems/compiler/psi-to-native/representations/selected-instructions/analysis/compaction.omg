@@ -834,8 +834,8 @@ public machine renumber_function(
                 @sc.renumber_b,
                 vc,
                 0u64
-            ) && check_u32_table_mapped(@f.call_insts, @sc.renumber_b, cc, 0u64) && check_u32_table_mapped(@f.mem_access_insts, @sc.renumber_b, mc, 0u64)
-                && check_u32_table_mapped(@f.settlement_blocks, @sc.renumber_a, set_c, 0u64);
+            ) && check_u32_table_mapped(@f.call_insts[..], @sc.renumber_b, cc, 0u64) && check_u32_table_mapped(@f.mem_access_insts[..], @sc.renumber_b, mc, 0u64)
+                && check_u32_table_mapped(@f.settlement_blocks[..], @sc.renumber_a, set_c, 0u64);
             match refs_ok {
                 true ->
                     match blocks_and_insts_are_dense(f, bc, ic, 0u64, 0u64) {
@@ -849,9 +849,9 @@ public machine renumber_function(
                             };
                             renumber_blocks_and_insts(f, @sc.renumber_a, @sc.renumber_b, bc, ic, su_c, 0u64);
                             rewrite_vreg_origins(f, @sc.renumber_a, @sc.renumber_b, vc, 0u64);
-                            rewrite_u32_table(@mutable f.call_insts, @sc.renumber_b, cc, 0u64);
-                            rewrite_u32_table(@mutable f.mem_access_insts, @sc.renumber_b, mc, 0u64);
-                            rewrite_u32_table(@mutable f.settlement_blocks, @sc.renumber_a, set_c, 0u64);
+                            rewrite_u32_table(@mutable f.call_insts[..], @sc.renumber_b, cc, 0u64);
+                            rewrite_u32_table(@mutable f.mem_access_insts[..], @sc.renumber_b, mc, 0u64);
+                            rewrite_u32_table(@mutable f.settlement_blocks[..], @sc.renumber_a, set_c, 0u64);
                             true
                         }
                     },
@@ -1056,12 +1056,12 @@ public machine renumber_function(
     }
 
     machine check_u32_table_mapped(
-        tbl: @[u32; 64],
+        tbl: @[u32],
         renum: @DenseRenumbering,
         n: u64,
         i: u64
     ) -> bool
-        requires i <= n && n <= COMP_MAX_REFS
+        requires i <= n && n <= tbl.length
         terminates by n - i
     {
         transition i < n {
@@ -1184,12 +1184,12 @@ public machine renumber_function(
     }
 
     machine rewrite_u32_table(
-        tbl: @mutable [u32; 64],
+        tbl: @mutable [u32],
         renum: @DenseRenumbering,
         n: u64,
         i: u64
     )
-        requires i <= n && n <= COMP_MAX_REFS
+        requires i <= n && n <= tbl.length
         terminates by n - i
     {
         transition i < n {

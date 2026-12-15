@@ -226,7 +226,7 @@ public machine intf_binary_search_sorted(
     let ec: u64 = t.edge_count;
     match rc <= INTF_MAX_RUNS && ec <= INTF_MAX_EDGES {
         true -> {
-            let run: u64 = lower_bound_u32(@t.lower_ids, rc, target.lower);
+            let run: u64 = lower_bound_u32(@t.lower_ids[..], rc, target.lower);
             let start: u64 = match run > 0u64 {
                 true -> t.run_ends[run - 1u64],
                 _ -> 0u64
@@ -235,7 +235,7 @@ public machine intf_binary_search_sorted(
                 true -> {
                     let end: u64 = t.run_ends[run];
                     match start <= end && end <= ec {
-                        true -> search_higher(@t.higher_ids, start, end, target.higher),
+                        true -> search_higher(@t.higher_ids[..], start, end, target.higher),
                         _ -> BinarySearchResult { found: false, index: start }
                     }
                 },
@@ -246,24 +246,24 @@ public machine intf_binary_search_sorted(
     }
 
     machine lower_bound_u32(
-        arr: @[u32; 128],
+        arr: @[u32],
         n: u64,
         target: u32
     ) -> u64
-        requires n <= INTF_MAX_RUNS
+        requires n <= arr.length
         ensures result <= n
     {
         go(arr, 0u64, n, n, target, n)
 
         machine go(
-            arr: @[u32; 128],
+            arr: @[u32],
             lo: u64,
             hi: u64,
             n: u64,
             target: u32,
             remaining: u64
         ) -> u64
-            requires lo <= hi && hi <= n && n <= INTF_MAX_RUNS
+            requires lo <= hi && hi <= n && n <= arr.length
             ensures result <= n
             terminates by remaining
         {
@@ -281,24 +281,24 @@ public machine intf_binary_search_sorted(
     }
 
     machine search_higher(
-        arr: @[u32; 512],
+        arr: @[u32],
         start: u64,
         end: u64,
         target: u32
     ) -> BinarySearchResult
-        requires start <= end && end <= INTF_MAX_EDGES
+        requires start <= end && end <= arr.length
     {
         go(arr, start, end, end, target, end - start)
 
         machine go(
-            arr: @[u32; 512],
+            arr: @[u32],
             lo: u64,
             hi: u64,
             end: u64,
             target: u32,
             remaining: u64
         ) -> BinarySearchResult
-            requires lo <= hi && hi <= end && end <= INTF_MAX_EDGES
+            requires lo <= hi && hi <= end && end <= arr.length
             terminates by remaining
         {
             transition lo < hi && remaining > 0u64 {
@@ -346,7 +346,7 @@ public machine intf_is_strictly_sorted(
                 let lower_ok: bool = r == 0u64 || t.lower_ids[r - 1u64] < t.lower_ids[r];
                 match lower_ok && prev_end < end && end <= ec {
                     true ->
-                        match check_higher(@t.higher_ids, prev_end, end, prev_end + 1u64) {
+                        match check_higher(@t.higher_ids[..], prev_end, end, prev_end + 1u64) {
                             true -> check_runs(t, rc, ec, r + 1u64, end),
                             _ -> false
                         },
@@ -360,12 +360,12 @@ public machine intf_is_strictly_sorted(
     }
 
     machine check_higher(
-        arr: @[u32; 512],
+        arr: @[u32],
         start: u64,
         end: u64,
         i: u64
     ) -> bool
-        requires start < end && i >= start + 1u64 && i <= end && end <= INTF_MAX_EDGES
+        requires start < end && i >= start + 1u64 && i <= end && end <= arr.length
         terminates by end - i
     {
         transition i < end {
@@ -381,11 +381,11 @@ public machine intf_is_strictly_sorted(
 
 public machine intf_sort_and_dedup(
     t: @mutable VirtualInterferences,
-    scratch: @mutable [VirtualInterference; 512]
+    scratch: @mutable [VirtualInterference]
 ) {
     let ec: u64 = t.edge_count;
     let rc: u64 = t.run_count;
-    match ec > 1u64 && ec <= INTF_MAX_EDGES && rc <= INTF_MAX_RUNS && !intf_is_strictly_sorted(t) {
+    match ec > 1u64 && ec <= INTF_MAX_EDGES && ec <= scratch.length && rc <= INTF_MAX_RUNS && !intf_is_strictly_sorted(t) {
         true -> {
             let unpacked: u64 = unpack_runs(t, scratch, rc, ec, 0u64, 0u64);
             match unpacked == ec {
@@ -393,7 +393,7 @@ public machine intf_sort_and_dedup(
                     sort_pairs_heapsort(scratch, ec);
                     let dedup_n: u64 = dedup_pairs(scratch, ec, 1u64, 1u64);
                     intf_init(t);
-                    match dedup_n <= INTF_MAX_EDGES {
+                    match dedup_n <= INTF_MAX_EDGES && dedup_n <= scratch.length {
                         true -> repack(t, scratch, dedup_n, 0u64),
                         _ -> {}
                     }
@@ -406,13 +406,13 @@ public machine intf_sort_and_dedup(
 
     machine unpack_runs(
         t: @VirtualInterferences,
-        buf: @mutable [VirtualInterference; 512],
+        buf: @mutable [VirtualInterference],
         rc: u64,
         ec: u64,
         run_index: u64,
         start: u64
     ) -> u64
-        requires run_index <= rc && rc <= INTF_MAX_RUNS && start <= ec && ec <= INTF_MAX_EDGES
+        requires run_index <= rc && rc <= INTF_MAX_RUNS && start <= ec && ec <= INTF_MAX_EDGES && ec <= buf.length
         terminates by rc - run_index
     {
         transition run_index < rc {
@@ -433,12 +433,12 @@ public machine intf_sort_and_dedup(
 
     machine unpack_slice(
         t: @VirtualInterferences,
-        buf: @mutable [VirtualInterference; 512],
+        buf: @mutable [VirtualInterference],
         lower: u32,
         edge_index: u64,
         end: u64
     )
-        requires edge_index <= end && end <= INTF_MAX_EDGES
+        requires edge_index <= end && end <= INTF_MAX_EDGES && end <= buf.length
         terminates by end - edge_index
     {
         transition edge_index < end {
@@ -451,23 +451,23 @@ public machine intf_sort_and_dedup(
     }
 
     machine sift_down_pairs(
-        buf: @mutable [VirtualInterference; 512],
+        buf: @mutable [VirtualInterference],
         root_index: u64,
         heap_count: u64,
         steps_remaining: u64
     )
-        requires heap_count <= INTF_MAX_EDGES && root_index < heap_count
+        requires heap_count <= buf.length && root_index < heap_count
         terminates by steps_remaining
     {
         match steps_remaining > 0u64 && root_index < 1073741824u64 {
             false -> {},
             true -> {
                 let left_child: u64 = root_index * 2u64 + 1u64;
-                match left_child < heap_count && left_child < INTF_MAX_EDGES {
+                match left_child < heap_count && left_child < buf.length {
                     false -> {},
                     true -> {
                         let right_child: u64 = left_child + 1u64;
-                        let best_child: u64 = match right_child < heap_count && right_child < INTF_MAX_EDGES {
+                        let best_child: u64 = match right_child < heap_count && right_child < buf.length {
                             true ->
                                 match intf_pair_cmp(buf[left_child], buf[right_child]) < 0i8 {
                                     true -> right_child,
@@ -491,11 +491,11 @@ public machine intf_sort_and_dedup(
     }
 
     machine build_pairs_heap(
-        buf: @mutable [VirtualInterference; 512],
+        buf: @mutable [VirtualInterference],
         remaining_roots: u64,
         pair_count: u64
     )
-        requires pair_count <= INTF_MAX_EDGES && remaining_roots <= pair_count
+        requires pair_count <= buf.length && remaining_roots <= pair_count
         terminates by remaining_roots
     {
         match remaining_roots == 0u64 {
@@ -509,10 +509,10 @@ public machine intf_sort_and_dedup(
     }
 
     machine drain_pairs_heap(
-        buf: @mutable [VirtualInterference; 512],
+        buf: @mutable [VirtualInterference],
         heap_count: u64
     )
-        requires heap_count <= INTF_MAX_EDGES
+        requires heap_count <= buf.length
         terminates by heap_count
     {
         match heap_count <= 1u64 {
@@ -529,10 +529,10 @@ public machine intf_sort_and_dedup(
     }
 
     machine sort_pairs_heapsort(
-        buf: @mutable [VirtualInterference; 512],
+        buf: @mutable [VirtualInterference],
         pair_count: u64
     )
-        requires pair_count <= INTF_MAX_EDGES
+        requires pair_count <= buf.length
     {
         match pair_count <= 1u64 {
             true -> {},
@@ -544,12 +544,12 @@ public machine intf_sort_and_dedup(
     }
 
     machine dedup_pairs(
-        buf: @mutable [VirtualInterference; 512],
+        buf: @mutable [VirtualInterference],
         n: u64,
         read_index: u64,
         write_count: u64
     ) -> u64
-        requires read_index <= n && write_count <= read_index && write_count >= 1u64 && n <= INTF_MAX_EDGES
+        requires read_index <= n && write_count <= read_index && write_count >= 1u64 && n <= buf.length
         terminates by n - read_index
     {
         transition read_index < n {
@@ -574,11 +574,11 @@ public machine intf_sort_and_dedup(
 
     machine repack(
         t: @mutable VirtualInterferences,
-        buf: @[VirtualInterference; 512],
+        buf: @[VirtualInterference],
         n: u64,
         pair_index: u64
     )
-        requires pair_index <= n && n <= INTF_MAX_EDGES
+        requires pair_index <= n && n <= buf.length
         terminates by n - pair_index
     {
         transition pair_index < n {
