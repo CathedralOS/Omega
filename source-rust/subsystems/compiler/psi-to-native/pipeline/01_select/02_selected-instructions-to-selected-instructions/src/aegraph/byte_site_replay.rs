@@ -432,14 +432,6 @@ impl Coverage {
             };
             let finished = self.pending[index].consume(&span, witness, &mut premises);
             self.exact_inputs += premises.exact_inputs;
-            if arch == "X86_64"
-                && let Some(catalog) = &mut self.shift_catalog
-            {
-                self.pending[index].shifts(&span, witness, region, catalog);
-            }
-            if finished {
-                self.pending.swap_remove(index);
-            }
             if let Some(class) = premises.vector_class {
                 assert!(
                     matches!((arch, class), ("X86_64", 5) | ("Aarch64", 2)),
@@ -479,6 +471,16 @@ impl Coverage {
                     assert_eq!(origins.len(), expected, "unexpected proof origin count");
                     self.indexed_transports += expected;
                 }
+            }
+            if arch == "X86_64"
+                && let Some(catalog) = &mut self.shift_catalog
+            {
+                let checked =
+                    premises.exact_origins.is_some() && matches!(verdict, Ok(Evidence::Scalar(_)));
+                self.pending[index].shifts(&span, witness, region, checked, catalog);
+            }
+            if finished {
+                self.pending.swap_remove(index);
             }
             if let Ok(evidence) = &verdict {
                 evidence.record(self);
