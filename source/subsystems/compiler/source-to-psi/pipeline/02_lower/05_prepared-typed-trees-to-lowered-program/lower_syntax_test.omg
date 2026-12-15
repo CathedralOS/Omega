@@ -265,3 +265,444 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
     |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, sel_decl, sel_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }
+
+machine set_sym_type(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    sym_id: u32,
+    type_id: u32
+)
+    crashes? Trap
+{
+    require_ok(sym_id > 0u32);
+    match sym_id > 0u32 {
+        true -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            match slot < |tside|::MAX_TYPED_SYMBOLS {
+                true -> {
+                    typed.sym_types[slot] = type_id;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine set_field_offset(
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    field_sym: u32,
+    byte_offset: u32
+)
+    crashes? Trap
+{
+    match field_sym > 0u32 {
+        true -> {
+            let slot: u64 = (field_sym - 1u32) as u64;
+            match slot < |pside|::MAX_PREPARED_SYMS {
+                true -> {
+                    prepared.sym_field_offset[slot] = byte_offset;
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_lower_diamond_match_policy_and_field_writes()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "demo flag pt y";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let demo_name: u32 = |rside|::intern_name(@mutable resolved.names, "demo");
+    let flag_name: u32 = |rside|::intern_name(@mutable resolved.names, "flag");
+    let pt_name: u32 = |rside|::intern_name(@mutable resolved.names, "pt");
+    let field_y_name: u32 = |rside|::intern_name(@mutable resolved.names, "y");
+    let demo_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, demo_name, true, 0u32, 0u64, 4u64);
+    let flag_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, demo_sym, flag_name, false, 0u32, 5u64, 9u64);
+    let pt_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, demo_sym, pt_name, false, 1u32, 10u64, 12u64);
+    let point_data_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, pt_name, true, 0u32, 10u64, 12u64);
+    let field_y_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, point_data_sym, field_y_name, false, 1u32, 13u64, 14u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let point_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, point_data_sym, 0u32, 0u32);
+    let fn_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 2u32, |tside|::TYPE_U64);
+    set_sym_type(@mutable typed, demo_sym, fn_type);
+    set_sym_type(@mutable typed, flag_sym, |tside|::TYPE_BOOL);
+    set_sym_type(@mutable typed, pt_sym, point_type);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    let spec_id: u32 = |pside|::register_monomorphic_spec(@mutable prepared, demo_sym, 0u32, false);
+    require_ok(spec_id != |pside|::SPEC_NONE);
+    set_field_offset(@mutable prepared, field_y_sym, 8u32);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable params: |machines|::ParameterPage;
+    params.items[0] = |machines|::StateParameterNode { .. };
+    params.items[1] = |machines|::StateParameterNode { is_mutable: true, .. };
+    params.used = 2u32;
+
+    // Expr 0: Name(flag)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    // Expr 1: Boolean(true) pattern, Expr 2: Boolean(false) pattern
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: false };
+    // Expr 3: constant 10u64, Expr 4: constant 20u64 (via Stage 04 prepared constants)
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    prepared.expr_const[3] = |pside|::ConstValue {
+        kind: |pside|::CONST_UINT,
+        u64_val: 10u64,
+        i64_val: 0i64,
+        bool_val: false
+    };
+    prepared.expr_const[4] = |pside|::ConstValue {
+        kind: |pside|::CONST_UINT,
+        u64_val: 20u64,
+        i64_val: 0i64,
+        bool_val: false
+    };
+
+    // Expr 5: Match flag { true -> 10u64, false -> 20u64 }
+    tables.expressions.subjects[0] = |exprs|::MatchSubjectCapture {
+        purpose: |exprs|::SubjectCapturePurpose::Match,
+        subject: make_handle(0u64)
+    };
+    tables.expressions.subject_count = 1u32;
+    tables.expressions.patterns[0] = |exprs|::MatchPattern::Value { value: make_handle(1u64) };
+    tables.expressions.patterns[1] = |exprs|::MatchPattern::Value { value: make_handle(2u64) };
+    tables.expressions.pattern_count = 2u32;
+    tables.expressions.arms[0] = |exprs|::TableMatchArm {
+        patterns: make_span(0u64, 1u64),
+        guard: |rel|::PageHandle { .. },
+        value: make_handle(3u64),
+        source_span: |rel|::SyntaxSourceSpan { .. }
+    };
+    tables.expressions.arms[1] = |exprs|::TableMatchArm {
+        patterns: make_span(1u64, 1u64),
+        guard: |rel|::PageHandle { .. },
+        value: make_handle(4u64),
+        source_span: |rel|::SyntaxSourceSpan { .. }
+    };
+    tables.expressions.arm_count = 2u32;
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Match {
+        value: |exprs|::TableMatchExpression { subjects: make_span(0u64, 1u64), arms: make_span(0u64, 2u64) }
+    };
+
+    // Expr 6: Name(pt), Expr 7: pt.y, Expr 8: constant 42u64, Expr 9: wrapping shift (expr5 <<w expr8)
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression {
+            receiver: make_handle(6u64),
+            member: |ids|::Identifier {
+                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 13u64, end: 14u64 }, .. },
+                ..
+            },
+            ..
+        }
+    };
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    prepared.expr_const[8] = |pside|::ConstValue {
+        kind: |pside|::CONST_UINT,
+        u64_val: 2u64,
+        i64_val: 0i64,
+        bool_val: false
+    };
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(5u64),
+            operator: |exprs|::BinaryOperator::ShiftLeft,
+            right: make_handle(8u64),
+            policy: 1u8,
+            negation: false
+        }
+    };
+    // Expr 10: ~expr9 (BitwiseNot on u64)
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::BitwiseNot,
+            operand: make_handle(9u64)
+        }
+    };
+    tables.expressions.count = 11u64;
+
+    resolved.expr_syms[0] = flag_sym;
+    resolved.expr_syms[6] = pt_sym;
+    typed.expr_types[0] = |tside|::TYPE_BOOL;
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    typed.expr_types[3] = |tside|::TYPE_U64;
+    typed.expr_types[4] = |tside|::TYPE_U64;
+    typed.expr_types[5] = |tside|::TYPE_U64;
+    typed.expr_types[6] = point_type;
+    typed.expr_types[7] = |tside|::TYPE_U64;
+    typed.expr_types[8] = |tside|::TYPE_U64;
+    typed.expr_types[9] = |tside|::TYPE_U64;
+    typed.expr_types[10] = |tside|::TYPE_U64;
+
+    // Stmt 0: pt.y = 2u64, Stmt 1: ~(match flag { true -> 10, false -> 20 } <<w 2)
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
+        value: |flow|::TableAssignment { target: make_handle(7u64), value: make_handle(8u64) }
+    };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(10u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+
+    let demo_decl: |machines|::Machine = |machines|::Machine {
+        parameters: make_span(0u64, 2u64),
+        statements: make_span(0u64, 2u64),
+        ..
+    };
+
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, demo_decl, demo_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    // 4 blocks: entry (branch) -> true_block (jump) / false_block (jump) -> join_block (return)
+    require_ok(program.block_count == 4u32);
+    require_ok(program.blocks[0].terminator_kind == |lpir|::TERM_BRANCH);
+    require_ok(program.blocks[0].term_target_true == 2u32);
+    require_ok(program.blocks[0].term_target_false == 3u32);
+    require_ok(program.blocks[1].terminator_kind == |lpir|::TERM_JUMP);
+    require_ok(program.blocks[1].term_target_true == 4u32);
+    require_ok(program.blocks[2].terminator_kind == |lpir|::TERM_JUMP);
+    require_ok(program.blocks[2].term_target_true == 4u32);
+    require_ok(program.blocks[3].terminator_kind == |lpir|::TERM_RETURN);
+    // Entry block emitted OP_FIELD_WRITE with offset 8u64.
+    require_ok(program.insts[4].op == |lpir|::OP_FIELD_WRITE);
+    require_ok(program.insts[4].imm_u64 == 8u64);
+    // Join block emitted OP_SHL with wrapping suffix (1u64) and OP_BIT_NOT.
+    let join_start: u64 = program.blocks[3].inst_start as u64;
+    require_ok(program.blocks[3].inst_count == 4u32);
+    match join_start + 3u64 < |lpir|::MAX_LOWERED_INSTS {
+        true -> {
+            require_ok(program.insts[join_start + 2u64].op == |lpir|::OP_SHL);
+            require_ok(program.insts[join_start + 2u64].imm_u64 == 1u64);
+            require_ok(program.insts[join_start + 3u64].op == |lpir|::OP_BIT_NOT);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "bad p y";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let bad_name: u32 = |rside|::intern_name(@mutable resolved.names, "bad");
+    let param_name: u32 = |rside|::intern_name(@mutable resolved.names, "p");
+    let field_name: u32 = |rside|::intern_name(@mutable resolved.names, "y");
+    let bad_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, bad_name, true, 0u32, 0u64, 3u64);
+    let param_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, bad_sym, param_name, false, 0u32, 4u64, 5u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let fn_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_BOOL);
+    let shared_ref_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0u32);
+    set_sym_type(@mutable typed, bad_sym, fn_type);
+    set_sym_type(@mutable typed, param_sym, |tside|::TYPE_BOOL);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    _ = |pside|::register_monomorphic_spec(@mutable prepared, bad_sym, 0u32, false);
+
+    mutable params: |machines|::ParameterPage;
+    params.items[0] = |machines|::StateParameterNode { .. };
+    params.used = 1u32;
+
+    // 1. Negative twin: BitwiseNot on bool refused via stage05_requirement_applications_and_policy.
+    mutable tables_bnot: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables_bnot);
+    tables_bnot.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables_bnot.expressions.nodes[1] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::BitwiseNot,
+            operand: make_handle(0u64)
+        }
+    };
+    tables_bnot.expressions.count = 2u64;
+    resolved.expr_syms[0] = param_sym;
+    typed.expr_types[0] = |tside|::TYPE_BOOL;
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    tables_bnot.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables_bnot.statements.handles[0] = make_handle(0u64);
+    tables_bnot.statements.count = 1u32;
+    tables_bnot.statements.handle_count = 1u32;
+
+    let decl: |machines|::Machine = |machines|::Machine {
+        parameters: make_span(0u64, 1u64),
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+
+    mutable prog_bnot: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable prog_bnot);
+    |lowerer|::lower_machine(source, @tables_bnot, @resolved, @typed, @prepared, @params, decl, bad_sym, @mutable prog_bnot);
+    require_ok(!|lowerer|::is_ok(@prog_bnot) && prog_bnot.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_POLICY);
+
+    // 2. Negative twin: Wrapping policy on Equal operator refused via policy classification.
+    mutable tables_eq_pol: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables_eq_pol);
+    tables_eq_pol.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables_eq_pol.expressions.nodes[1] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0u64),
+            operator: |exprs|::BinaryOperator::Equal,
+            right: make_handle(0u64),
+            policy: 1u8,
+            negation: false
+        }
+    };
+    tables_eq_pol.expressions.count = 2u64;
+    tables_eq_pol.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables_eq_pol.statements.handles[0] = make_handle(0u64);
+    tables_eq_pol.statements.count = 1u32;
+    tables_eq_pol.statements.handle_count = 1u32;
+
+    mutable prog_eq: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable prog_eq);
+    |lowerer|::lower_machine(source, @tables_eq_pol, @resolved, @typed, @prepared, @params, decl, bad_sym, @mutable prog_eq);
+    require_ok(!|lowerer|::is_ok(@prog_eq) && prog_eq.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_POLICY);
+
+    // 3. Negative twin: Field write through shared reference refused via stage05_statements_and_transitions.
+    set_sym_type(@mutable typed, param_sym, shared_ref_type);
+    typed.expr_types[0] = shared_ref_type;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    mutable tables_shared: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables_shared);
+    tables_shared.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables_shared.expressions.nodes[1] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression {
+            receiver: make_handle(0u64),
+            member: |ids|::Identifier {
+                kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+                source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 6u64, end: 7u64 }, .. },
+                ..
+            },
+            ..
+        }
+    };
+    tables_shared.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    prepared.expr_const[2] = |pside|::ConstValue {
+        kind: |pside|::CONST_UINT,
+        u64_val: 7u64,
+        i64_val: 0i64,
+        bool_val: false
+    };
+    tables_shared.expressions.count = 3u64;
+    tables_shared.statements.statements[0] = |flow|::StatementNode::Assignment {
+        value: |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) }
+    };
+    tables_shared.statements.handles[0] = make_handle(0u64);
+    tables_shared.statements.count = 1u32;
+    tables_shared.statements.handle_count = 1u32;
+
+    mutable prog_shared: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable prog_shared);
+    |lowerer|::lower_machine(source, @tables_shared, @resolved, @typed, @prepared, @params, decl, bad_sym, @mutable prog_shared);
+    require_ok(!|lowerer|::is_ok(@prog_shared) && prog_shared.refusal.kind == |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE);
+
+    // 4. Negative twin: Incomplete boolean match (missing false/default arm) refused via stage05_lower_conditions_content_joins.
+    set_sym_type(@mutable typed, param_sym, |tside|::TYPE_BOOL);
+    typed.expr_types[0] = |tside|::TYPE_BOOL;
+    typed.expr_types[1] = |tside|::TYPE_BOOL;
+    typed.expr_types[3] = |tside|::TYPE_U64;
+    mutable tables_match: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables_match);
+    tables_match.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables_match.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables_match.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables_match.expressions.subjects[0] = |exprs|::MatchSubjectCapture {
+        purpose: |exprs|::SubjectCapturePurpose::Match,
+        subject: make_handle(0u64)
+    };
+    tables_match.expressions.subject_count = 1u32;
+    tables_match.expressions.patterns[0] = |exprs|::MatchPattern::Value { value: make_handle(1u64) };
+    tables_match.expressions.pattern_count = 1u32;
+    tables_match.expressions.arms[0] = |exprs|::TableMatchArm {
+        patterns: make_span(0u64, 1u64),
+        guard: |rel|::PageHandle { .. },
+        value: make_handle(2u64),
+        source_span: |rel|::SyntaxSourceSpan { .. }
+    };
+    tables_match.expressions.arm_count = 1u32;
+    tables_match.expressions.nodes[3] = |exprs|::ExpressionNode::Match {
+        value: |exprs|::TableMatchExpression { subjects: make_span(0u64, 1u64), arms: make_span(0u64, 1u64) }
+    };
+    tables_match.expressions.count = 4u64;
+    tables_match.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(3u64) };
+    tables_match.statements.handles[0] = make_handle(0u64);
+    tables_match.statements.count = 1u32;
+    tables_match.statements.handle_count = 1u32;
+
+    mutable prog_match: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable prog_match);
+    |lowerer|::lower_machine(source, @tables_match, @resolved, @typed, @prepared, @params, decl, bad_sym, @mutable prog_match);
+    require_ok(!|lowerer|::is_ok(@prog_match) && prog_match.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    require_ok(field_name != 0u32);
+}

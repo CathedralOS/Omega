@@ -188,3 +188,347 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     |checker|::check_lowered_program(@prog_bad_cond, @typed, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
+
+public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let array_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 4u32, 0u32);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+
+    // 1. Positive: Diamond CFG where both arms initialize `denom` to [4, 8],
+    //    then join block discharges `100 / denom` via merged predecessor bounds.
+    mutable prog_diamond: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_diamond);
+    let cond_local: u32 = |lpir|::append_local(@mutable prog_diamond, 1u32, |tside|::TYPE_BOOL, true, false);
+    let denom_local: u32 = |lpir|::append_local(@mutable prog_diamond, 2u32, |tside|::TYPE_U64, false, true);
+    let entry_blk: u32 = |lpir|::append_block(@mutable prog_diamond);
+    let true_blk: u32 = |lpir|::append_block(@mutable prog_diamond);
+    let false_blk: u32 = |lpir|::append_block(@mutable prog_diamond);
+    let join_blk: u32 = |lpir|::append_block(@mutable prog_diamond);
+
+    let cond_val: u32 = |lpir|::append_inst(@mutable prog_diamond, entry_blk, |lpir|::OP_PARAM, |tside|::TYPE_BOOL, cond_local, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_diamond, entry_blk, |lpir|::TERM_BRANCH, cond_val, 0u32, true_blk, false_blk);
+
+    |lpir|::begin_block_insts(@mutable prog_diamond, true_blk);
+    let four_val: u32 = |lpir|::append_inst(@mutable prog_diamond, true_blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 4u64);
+    _ = |lpir|::append_inst(@mutable prog_diamond, true_blk, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, denom_local, four_val, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_diamond, true_blk, |lpir|::TERM_JUMP, 0u32, 0u32, join_blk, 0u32);
+
+    |lpir|::begin_block_insts(@mutable prog_diamond, false_blk);
+    let eight_val: u32 = |lpir|::append_inst(@mutable prog_diamond, false_blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 8u64);
+    _ = |lpir|::append_inst(@mutable prog_diamond, false_blk, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, denom_local, eight_val, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_diamond, false_blk, |lpir|::TERM_JUMP, 0u32, 0u32, join_blk, 0u32);
+
+    |lpir|::begin_block_insts(@mutable prog_diamond, join_blk);
+    let loaded_denom: u32 = |lpir|::append_inst(@mutable prog_diamond, join_blk, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, denom_local, 0u32, 0u64);
+    let hundred_val: u32 = |lpir|::append_inst(@mutable prog_diamond, join_blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 100u64);
+    let quot_val: u32 = |lpir|::append_inst(@mutable prog_diamond, join_blk, |lpir|::OP_DIV, |tside|::TYPE_U64, hundred_val, loaded_denom, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_diamond, join_blk, |lpir|::TERM_RETURN, quot_val, 0u32, 0u32, 0u32);
+
+    prog_diamond.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 10u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: entry_blk,
+        block_start: 0u32,
+        block_count: 4u32,
+        local_start: 0u32,
+        local_count: 2u32
+    };
+    prog_diamond.machine_count = 1u32;
+
+    |checker|::check_lowered_program(@prog_diamond, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    require_ok(verdict.checked_block_count == 4u32);
+    require_ok(verdict.discharged_obligations == 1u32);
+
+    // 2. Positive: KnownBits discharges div-by-zero (`raw | 1`), shift bounds (`raw & 7`),
+    //    and array index bounds (`raw & 3` on `[u64; 4]`) on an unconstrained parameter!
+    mutable prog_kb: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_kb);
+    let raw_local: u32 = |lpir|::append_local(@mutable prog_kb, 11u32, |tside|::TYPE_U64, true, false);
+    let arr_local: u32 = |lpir|::append_local(@mutable prog_kb, 12u32, array_type, true, false);
+    let kb_blk: u32 = |lpir|::append_block(@mutable prog_kb);
+    let raw_val: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_PARAM, |tside|::TYPE_U64, raw_local, 0u32, 0u64);
+    let arr_val: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_PARAM, array_type, arr_local, 0u32, 0u64);
+    let one_val: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 1u64);
+    let seven_val: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 7u64);
+    let three_val: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 3u64);
+    let nonzero_val: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_BIT_OR, |tside|::TYPE_U64, raw_val, one_val, 0u64);
+    let safe_div: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_DIV, |tside|::TYPE_U64, raw_val, nonzero_val, 0u64);
+    let shift_amt: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_BIT_AND, |tside|::TYPE_U64, raw_val, seven_val, 0u64);
+    let shifted: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_SHL, |tside|::TYPE_U64, safe_div, shift_amt, 0u64);
+    let idx_val: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_BIT_AND, |tside|::TYPE_U64, raw_val, three_val, 0u64);
+    let elem_val: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, arr_val, idx_val, 0u64);
+    let combined: u32 = |lpir|::append_inst(@mutable prog_kb, kb_blk, |lpir|::OP_BIT_XOR, |tside|::TYPE_U64, shifted, elem_val, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_kb, kb_blk, |lpir|::TERM_RETURN, combined, 0u32, 0u32, 0u32);
+    prog_kb.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 20u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: kb_blk,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 2u32
+    };
+    prog_kb.machine_count = 1u32;
+
+    |checker|::check_lowered_program(@prog_kb, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    // 3 discharged obligations: OP_DIV + OP_SHL + OP_INDEX_READ.
+    require_ok(verdict.discharged_obligations == 3u32);
+
+    // 3. Positive: Disjoint field-path mutable borrows (`point.x` @ 0, `point.y` @ 8)
+    //    plus a disjoint field write (`point.z` @ 16) are admitted via `competing_borrows`.
+    mutable prog_loans: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_loans);
+    let point_local: u32 = |lpir|::append_local(@mutable prog_loans, 30u32, |tside|::TYPE_U64, true, true);
+    let loan_blk: u32 = |lpir|::append_block(@mutable prog_loans);
+    let point_val: u32 = |lpir|::append_inst(@mutable prog_loans, loan_blk, |lpir|::OP_PARAM, |tside|::TYPE_U64, point_local, 0u32, 0u64);
+    let field_x: u32 = |lpir|::append_inst(@mutable prog_loans, loan_blk, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, point_val, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable prog_loans, loan_blk, |lpir|::OP_BORROW, |tside|::TYPE_U64, field_x, 1u32, 0u64);
+    let field_y: u32 = |lpir|::append_inst(@mutable prog_loans, loan_blk, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, point_val, 8u32, 0u64);
+    _ = |lpir|::append_inst(@mutable prog_loans, loan_blk, |lpir|::OP_BORROW, |tside|::TYPE_U64, field_y, 1u32, 0u64);
+    let val_99: u32 = |lpir|::append_inst(@mutable prog_loans, loan_blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 99u64);
+    _ = |lpir|::append_inst(@mutable prog_loans, loan_blk, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_U64, point_val, val_99, 16u64);
+    |lpir|::set_block_terminator(@mutable prog_loans, loan_blk, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+    prog_loans.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 30u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: loan_blk,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    prog_loans.machine_count = 1u32;
+
+    |checker|::check_lowered_program(@prog_loans, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let array_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 4u32, 0u32);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+
+    // 1. Negative twin: Join-path read where only true arm initialized `denom`.
+    mutable prog_uninit: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_uninit);
+    let cond_loc: u32 = |lpir|::append_local(@mutable prog_uninit, 1u32, |tside|::TYPE_BOOL, true, false);
+    let denom_loc: u32 = |lpir|::append_local(@mutable prog_uninit, 2u32, |tside|::TYPE_U64, false, true);
+    let b_entry: u32 = |lpir|::append_block(@mutable prog_uninit);
+    let b_true: u32 = |lpir|::append_block(@mutable prog_uninit);
+    let b_false: u32 = |lpir|::append_block(@mutable prog_uninit);
+    let b_join: u32 = |lpir|::append_block(@mutable prog_uninit);
+    let cond_v: u32 = |lpir|::append_inst(@mutable prog_uninit, b_entry, |lpir|::OP_PARAM, |tside|::TYPE_BOOL, cond_loc, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_uninit, b_entry, |lpir|::TERM_BRANCH, cond_v, 0u32, b_true, b_false);
+    |lpir|::begin_block_insts(@mutable prog_uninit, b_true);
+    let v_four: u32 = |lpir|::append_inst(@mutable prog_uninit, b_true, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 4u64);
+    _ = |lpir|::append_inst(@mutable prog_uninit, b_true, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, denom_loc, v_four, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_uninit, b_true, |lpir|::TERM_JUMP, 0u32, 0u32, b_join, 0u32);
+    |lpir|::begin_block_insts(@mutable prog_uninit, b_false);
+    |lpir|::set_block_terminator(@mutable prog_uninit, b_false, |lpir|::TERM_JUMP, 0u32, 0u32, b_join, 0u32);
+    |lpir|::begin_block_insts(@mutable prog_uninit, b_join);
+    let bad_load: u32 = |lpir|::append_inst(@mutable prog_uninit, b_join, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, denom_loc, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_uninit, b_join, |lpir|::TERM_RETURN, bad_load, 0u32, 0u32, 0u32);
+    prog_uninit.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 4u32,
+        local_start: 0u32,
+        local_count: 2u32
+    };
+    prog_uninit.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_uninit, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+
+    // 2. Negative twin: Shift amount >= bitwidth (1u64 << 64u64).
+    mutable prog_shift: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_shift);
+    let bs: u32 = |lpir|::append_block(@mutable prog_shift);
+    let s_lhs: u32 = |lpir|::append_inst(@mutable prog_shift, bs, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 1u64);
+    let s_rhs: u32 = |lpir|::append_inst(@mutable prog_shift, bs, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 64u64);
+    let s_bad: u32 = |lpir|::append_inst(@mutable prog_shift, bs, |lpir|::OP_SHL, |tside|::TYPE_U64, s_lhs, s_rhs, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_shift, bs, |lpir|::TERM_RETURN, s_bad, 0u32, 0u32, 0u32);
+    prog_shift.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: bs,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    prog_shift.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_shift, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE);
+
+    // 3. Negative twin: Out-of-bounds array index (`arr[4]` on `[u64; 4]`).
+    mutable prog_idx: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_idx);
+    let arr_loc: u32 = |lpir|::append_local(@mutable prog_idx, 5u32, array_type, true, false);
+    let bi: u32 = |lpir|::append_block(@mutable prog_idx);
+    let arr_p: u32 = |lpir|::append_inst(@mutable prog_idx, bi, |lpir|::OP_PARAM, array_type, arr_loc, 0u32, 0u64);
+    let oob_idx: u32 = |lpir|::append_inst(@mutable prog_idx, bi, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 4u64);
+    let bad_read: u32 = |lpir|::append_inst(@mutable prog_idx, bi, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, arr_p, oob_idx, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_idx, bi, |lpir|::TERM_RETURN, bad_read, 0u32, 0u32, 0u32);
+    prog_idx.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: bi,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    prog_idx.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_idx, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // 4. Negative twin: Overlapping exclusive borrows on same field (`point.x` @ 0 twice).
+    mutable prog_conflict: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_conflict);
+    let pt_loc: u32 = |lpir|::append_local(@mutable prog_conflict, 6u32, |tside|::TYPE_U64, true, true);
+    let bc: u32 = |lpir|::append_block(@mutable prog_conflict);
+    let pt_v: u32 = |lpir|::append_inst(@mutable prog_conflict, bc, |lpir|::OP_PARAM, |tside|::TYPE_U64, pt_loc, 0u32, 0u64);
+    let fx_a: u32 = |lpir|::append_inst(@mutable prog_conflict, bc, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, pt_v, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable prog_conflict, bc, |lpir|::OP_BORROW, |tside|::TYPE_U64, fx_a, 1u32, 0u64);
+    let fx_b: u32 = |lpir|::append_inst(@mutable prog_conflict, bc, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, pt_v, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable prog_conflict, bc, |lpir|::OP_BORROW, |tside|::TYPE_U64, fx_b, 1u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_conflict, bc, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+    prog_conflict.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 4u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: bc,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    prog_conflict.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_conflict, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // 5. Negative twin: Field write on immutable local refused with CHECK_REFUSAL_IMMUTABLE_STORE.
+    mutable prog_imm_field: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_imm_field);
+    let imm_pt: u32 = |lpir|::append_local(@mutable prog_imm_field, 7u32, |tside|::TYPE_U64, true, false);
+    let bf: u32 = |lpir|::append_block(@mutable prog_imm_field);
+    let imm_v: u32 = |lpir|::append_inst(@mutable prog_imm_field, bf, |lpir|::OP_PARAM, |tside|::TYPE_U64, imm_pt, 0u32, 0u64);
+    let rhs_v: u32 = |lpir|::append_inst(@mutable prog_imm_field, bf, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 5u64);
+    _ = |lpir|::append_inst(@mutable prog_imm_field, bf, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_U64, imm_v, rhs_v, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_imm_field, bf, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+    prog_imm_field.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 5u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: bf,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    prog_imm_field.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_imm_field, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+
+    // 6. Negative twin: Unranked CFG cycle detected via `stage06_control_flow_check/graph.omg::cyclic_blocks`.
+    mutable prog_cycle: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_cycle);
+    let cyc_a: u32 = |lpir|::append_block(@mutable prog_cycle);
+    let cyc_b: u32 = |lpir|::append_block(@mutable prog_cycle);
+    |lpir|::set_block_terminator(@mutable prog_cycle, cyc_a, |lpir|::TERM_JUMP, 0u32, 0u32, cyc_b, 0u32);
+    |lpir|::set_block_terminator(@mutable prog_cycle, cyc_b, |lpir|::TERM_JUMP, 0u32, 0u32, cyc_a, 0u32);
+    prog_cycle.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 6u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: cyc_a,
+        block_start: 0u32,
+        block_count: 2u32,
+        ..
+    };
+    prog_cycle.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_cycle, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    // 7. Negative twin: Non-dominating SSA value used across diamond arm in join block.
+    mutable prog_dom: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_dom);
+    let d_cond_loc: u32 = |lpir|::append_local(@mutable prog_dom, 8u32, |tside|::TYPE_BOOL, true, false);
+    let d_entry: u32 = |lpir|::append_block(@mutable prog_dom);
+    let d_true: u32 = |lpir|::append_block(@mutable prog_dom);
+    let d_false: u32 = |lpir|::append_block(@mutable prog_dom);
+    let d_join: u32 = |lpir|::append_block(@mutable prog_dom);
+    let d_cond: u32 = |lpir|::append_inst(@mutable prog_dom, d_entry, |lpir|::OP_PARAM, |tside|::TYPE_BOOL, d_cond_loc, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_dom, d_entry, |lpir|::TERM_BRANCH, d_cond, 0u32, d_true, d_false);
+    |lpir|::begin_block_insts(@mutable prog_dom, d_true);
+    let true_only_val: u32 = |lpir|::append_inst(@mutable prog_dom, d_true, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 77u64);
+    |lpir|::set_block_terminator(@mutable prog_dom, d_true, |lpir|::TERM_JUMP, 0u32, 0u32, d_join, 0u32);
+    |lpir|::begin_block_insts(@mutable prog_dom, d_false);
+    |lpir|::set_block_terminator(@mutable prog_dom, d_false, |lpir|::TERM_JUMP, 0u32, 0u32, d_join, 0u32);
+    |lpir|::begin_block_insts(@mutable prog_dom, d_join);
+    |lpir|::set_block_terminator(@mutable prog_dom, d_join, |lpir|::TERM_RETURN, true_only_val, 0u32, 0u32, 0u32);
+    prog_dom.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 7u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: d_entry,
+        block_start: 0u32,
+        block_count: 4u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    prog_dom.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_dom, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // 8. Negative twin: Invalid out-of-range branch target refused with CHECK_REFUSAL_INVALID_BLOCK_TARGET.
+    mutable prog_target: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_target);
+    let bt: u32 = |lpir|::append_block(@mutable prog_target);
+    |lpir|::set_block_terminator(@mutable prog_target, bt, |lpir|::TERM_JUMP, 0u32, 0u32, 99u32, 0u32);
+    prog_target.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 8u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: bt,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    prog_target.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_target, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET);
+}

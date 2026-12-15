@@ -18,6 +18,11 @@ public const CHECK_REFUSAL_ARITHMETIC_OVERFLOW: u8 = 7u8;
 public const CHECK_REFUSAL_RETURN_TYPE_MISMATCH: u8 = 8u8;
 public const CHECK_REFUSAL_INVALID_BLOCK_TARGET: u8 = 9u8;
 public const CHECK_REFUSAL_CAPACITY: u8 = 10u8;
+public const CHECK_REFUSAL_SHIFT_OUT_OF_RANGE: u8 = 11u8;
+public const CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS: u8 = 12u8;
+public const CHECK_REFUSAL_LOAN_CONFLICT: u8 = 13u8;
+public const CHECK_REFUSAL_UNRANKED_CYCLE: u8 = 14u8;
+public const CHECK_REFUSAL_INVALID_POLICY: u8 = 15u8;
 
 public data CheckRefusal [copy] {
     kind: u8;

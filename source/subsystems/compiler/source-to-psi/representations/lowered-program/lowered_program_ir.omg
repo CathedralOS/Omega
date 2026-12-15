@@ -59,6 +59,9 @@ public const OP_STRUCT_INIT: u8 = 31u8;
 public const OP_INDEX_READ: u8 = 32u8;
 public const OP_CALL: u8 = 33u8;
 public const OP_BLOCK_PARAM: u8 = 34u8;
+public const OP_FIELD_WRITE: u8 = 35u8;
+public const OP_INDEX_WRITE: u8 = 36u8;
+public const OP_ARRAY_INIT: u8 = 37u8;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;
@@ -67,6 +70,9 @@ public const LOWER_REFUSAL_UNRESOLVED_LOCAL: u8 = 2u8;
 public const LOWER_REFUSAL_UNRESOLVED_CALL: u8 = 3u8;
 public const LOWER_REFUSAL_CAPACITY: u8 = 4u8;
 public const LOWER_REFUSAL_INVALID_HANDLE: u8 = 5u8;
+public const LOWER_REFUSAL_IMMUTABLE_WRITE: u8 = 6u8;
+public const LOWER_REFUSAL_INVALID_TRANSITION: u8 = 7u8;
+public const LOWER_REFUSAL_INVALID_POLICY: u8 = 8u8;
 
 public data LoweredMachine [copy] {
     sym_id: u32;
