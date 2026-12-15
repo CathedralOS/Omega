@@ -216,7 +216,7 @@ public machine same_preparation(
     op_sig: PrepSignature,
     prep_sig: PrepSignature
 ) -> bool {
-    let prep_ok: bool = prep_sig.op == OP_PREPARE && prep_sig.arg_count == 4u64;
+    let prep_ok: bool = prep_sig.op == OP_PREPARE && prep_sig.arg_count == 4u64 && (prep_sig.plan_kind == PLAN_FIXED || prep_sig.plan_kind == PLAN_SPLIT);
     let base_eq: bool = op_sig.args_id == prep_sig.args_id && op_sig.result_id == prep_sig.result_id && op_sig.worker_id == prep_sig.worker_id;
     match prep_ok && base_eq {
         false -> false,
@@ -255,22 +255,30 @@ machine root_quals_contains_loop(
     off: u64,
     domain: u64
 ) -> bool
+    requires start <= root_quals.length
+    requires len <= root_quals.length - start
     requires off <= len
     terminates by len - off
 {
     match off == len {
         true -> false,
-        false -> {
-            let idx: u64 = start +% off;
-            match idx < root_quals.length {
-                false -> false,
-                true ->
-                    match root_quals[idx] == domain {
-                        true -> true,
-                        false -> root_quals_contains_loop(root_quals, start, len, off + 1u64, domain)
-                    }
+        false ->
+            match root_quals[start + off] == domain {
+                true -> true,
+                false -> root_quals_contains_loop(root_quals, start, len, off + 1u64, domain)
             }
-        }
+    }
+}
+
+machine root_quals_contains(
+    root_quals: @[u64],
+    start: u64,
+    len: u64,
+    domain: u64
+) -> bool {
+    match start <= root_quals.length && len <= root_quals.length - start {
+        true -> root_quals_contains_loop(root_quals, start, len, 0u64, domain),
+        false -> false
     }
 }
 
@@ -283,24 +291,34 @@ machine proj_quals_contains_loop(
     tail_hash: u64,
     domain: u64
 ) -> bool
+    requires start <= proj_quals.length
+    requires len <= proj_quals.length - start
     requires off <= len
     terminates by len - off
 {
     match off == len {
         true -> false,
         false -> {
-            let idx: u64 = start +% off;
-            match idx < proj_quals.length {
-                false -> false,
-                true -> {
-                    let q: ProjectedQualRow = proj_quals[idx];
-                    match q.tail_len == tail_len && q.tail_hash == tail_hash && q.domain == domain {
-                        true -> true,
-                        false -> proj_quals_contains_loop(proj_quals, start, len, off + 1u64, tail_len, tail_hash, domain)
-                    }
-                }
+            let q: ProjectedQualRow = proj_quals[start + off];
+            match q.tail_len == tail_len && q.tail_hash == tail_hash && q.domain == domain {
+                true -> true,
+                false -> proj_quals_contains_loop(proj_quals, start, len, off + 1u64, tail_len, tail_hash, domain)
             }
         }
+    }
+}
+
+machine proj_quals_contains(
+    proj_quals: @[ProjectedQualRow],
+    start: u64,
+    len: u64,
+    tail_len: u64,
+    tail_hash: u64,
+    domain: u64
+) -> bool {
+    match start <= proj_quals.length && len <= proj_quals.length - start {
+        true -> proj_quals_contains_loop(proj_quals, start, len, 0u64, tail_len, tail_hash, domain),
+        false -> false
     }
 }
 
@@ -318,13 +336,12 @@ machine matches_any_allowed_field_loop(
         true -> false,
         false -> {
             let f: AllowedFieldSource = fields[idx];
-            let matched: bool = f.field_identity == proof.field_identity && f.has_source && ((proof.tail_len == 0u64 && root_quals_contains_loop(
+            let matched: bool = f.field_identity == proof.field_identity && f.has_source && ((proof.tail_len == 0u64 && root_quals_contains(
                 root_quals,
                 f.root_qual_start,
                 f.root_qual_len,
-                0u64,
                 proof.domain
-            )) || proj_quals_contains_loop(proj_quals, f.proj_qual_start, f.proj_qual_len, 0u64, proof.tail_len, proof.tail_hash, proof.domain));
+            )) || proj_quals_contains(proj_quals, f.proj_qual_start, f.proj_qual_len, proof.tail_len, proof.tail_hash, proof.domain));
             match matched {
                 true -> true,
                 false -> matches_any_allowed_field_loop(fields, root_quals, proj_quals, proof, idx + 1u64)
@@ -370,30 +387,40 @@ public machine forwarded_qualifications(
 // 1:1 port of `check_reply_issuance_policy` + `publication_shape` / `lease_publication_anchor`
 // =========================================================================
 
-machine all_valid_issuer_routes_loop(
+machine is_valid_issuer_route(
+    r: u64
+) -> bool {
+    r == ROUTE_REPLY_ISSUER || r == ROUTE_LEASE_ISSUER
+}
+
+machine valid_issuer_routes(
     routes: @[u64],
     start: u64,
-    len: u64,
-    off: u64
-) -> bool
-    requires off <= len
-    terminates by len - off
-{
-    match off == len {
-        true -> true,
-        false -> {
-            let idx: u64 = start +% off;
-            match idx < routes.length {
+    len: u64
+) -> bool {
+    match len == 1u64 {
+        true ->
+            match start < routes.length {
+                true -> is_valid_issuer_route(routes[start]),
+                false -> false
+            },
+        false ->
+            match len == 2u64 {
                 false -> false,
-                true -> {
-                    let r: u64 = routes[idx];
-                    match r == ROUTE_REPLY_ISSUER || r == ROUTE_LEASE_ISSUER {
+                true ->
+                    match routes.length >= 2u64 {
                         false -> false,
-                        true -> all_valid_issuer_routes_loop(routes, start, len, off + 1u64)
+                        true ->
+                            match start <= routes.length - 2u64 {
+                                false -> false,
+                                true -> {
+                                    let r0: u64 = routes[start];
+                                    let r1: u64 = routes[start + 1u64];
+                                    is_valid_issuer_route(r0) && is_valid_issuer_route(r1) && r0 != r1
+                                }
+                            }
                     }
-                }
             }
-        }
     }
 }
 
@@ -409,8 +436,8 @@ public machine check_publication_anchor(
             match inp.qual_count == 1u64 {
                 false -> ERR_PUB_QUAL_COUNT,
                 true -> {
-                    let policy_ok: bool = inp.has_access_policy && inp.has_issuance && inp.carrier_matches_domain && inp.route_len >= 1u64 && inp.route_len <= 2u64
-                        && inp.single_empty_writer_denial && all_valid_issuer_routes_loop(routes, inp.route_start, inp.route_len, 0u64);
+                    let policy_ok: bool = inp.has_access_policy && inp.has_issuance && inp.carrier_matches_domain && inp.single_empty_writer_denial
+                        && valid_issuer_routes(routes, inp.route_start, inp.route_len);
                     match policy_ok {
                         false -> ERR_PUB_ISSUANCE_POLICY,
                         true ->
@@ -444,9 +471,10 @@ public machine check_lease_carrier(
         false -> ERR_LEASE_CARRIER,
         true -> {
             let arity_ok: bool = (inp.ready_operand_count == 4u64 || inp.ready_operand_count == 5u64) && inp.lease_operand_count >= 7u64 && inp.lease_operand_count <= 9u64;
+            let mode_ok: bool = (inp.expected_mode == LEASE_SHARED || inp.expected_mode == LEASE_MUTABLE) && inp.lease_mode == inp.expected_mode;
             let worker_ok: bool = inp.lease_args == inp.ready_args && inp.lease_out == inp.ready_out && inp.lease_entry == inp.ready_entry && inp.lease_plan == inp.ready_plan
-                && inp.lease_mode == inp.expected_mode && (inp.lease_payload == inp.expected_payload || inp.lease_payload == inp.expected_stored_payload)
-                && (inp.lease_reply == inp.expected_reply || inp.lease_reply == inp.expected_stored_reply);
+                && mode_ok && (inp.lease_payload == inp.expected_payload || inp.lease_payload == inp.expected_stored_payload) && (inp.lease_reply == inp.expected_reply
+                || inp.lease_reply == inp.expected_stored_reply);
             match arity_ok && worker_ok {
                 true -> ERR_OK,
                 false -> ERR_LEASE_OPERANDS
@@ -511,6 +539,8 @@ machine scan_mismatch_fields_loop(
     has_permit: bool,
     permit_idx: u64
 ) -> MismatchFieldScan
+    requires start <= fields.length
+    requires len <= fields.length - start
     requires off <= len
     terminates by len - off
 {
@@ -522,29 +552,19 @@ machine scan_mismatch_fields_loop(
                 permit_idx: permit_idx
             },
         false -> {
-            let idx: u64 = start +% off;
-            match idx < fields.length {
-                false -> MismatchFieldScan {
-                        has_owner: has_owner,
-                        owner_idx: owner_idx,
-                        has_permit: has_permit,
-                        permit_idx: permit_idx
-                    },
-                true -> {
-                    let f: OpenLeaseFieldRow = fields[idx];
-                    match f.has_storage {
-                        true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, has_permit, permit_idx),
+            let idx: u64 = start + off;
+            let f: OpenLeaseFieldRow = fields[idx];
+            match f.has_storage {
+                true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, has_permit, permit_idx),
+                false ->
+                    match f.tag == FIELD_OWNER && !has_owner {
+                        true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, true, idx, has_permit, permit_idx),
                         false ->
-                            match f.tag == FIELD_OWNER && !has_owner {
-                                true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, true, idx, has_permit, permit_idx),
-                                false ->
-                                    match f.tag == FIELD_PERMIT && !has_permit {
-                                        true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, true, idx),
-                                        false -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, has_permit, permit_idx)
-                                    }
+                            match f.tag == FIELD_PERMIT && !has_permit {
+                                true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, true, idx),
+                                false -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, has_owner, owner_idx, has_permit, permit_idx)
                             }
                     }
-                }
             }
         }
     }
@@ -584,7 +604,7 @@ public machine check_open_lease_result_shape(
                 true -> {
                     let lc: OpenLeaseCaseRow = cases[cs.leased_idx];
                     let mc: OpenLeaseCaseRow = cases[cs.mismatch_idx];
-                    match lc.field_len == 1u64 && mc.field_len == 2u64 && lc.field_start < fields.length {
+                    match lc.field_len == 1u64 && mc.field_len == 2u64 && lc.field_start < fields.length && mc.field_start <= fields.length && mc.field_len <= fields.length - mc.field_start {
                         false -> open_lease_err(ERR_OPEN_FIELD_COUNT),
                         true -> {
                             let lf: OpenLeaseFieldRow = fields[lc.field_start];
