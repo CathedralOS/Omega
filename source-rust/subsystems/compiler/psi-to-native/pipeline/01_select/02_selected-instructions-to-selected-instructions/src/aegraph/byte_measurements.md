@@ -91,6 +91,25 @@ Every incoming edge must assign the same parameter exactly once. The
 arguments may differ because the comparison observes the selected value.
 No instruction or other edge may write the register.
 
+For an indexed unsigned word addition the Rust verifier can also bound
+both full operands. An unsigned register comparison of a local literal
+against a word establishes an inclusive upper bound on the non-less
+edge. The comparison must use the unique literal definition in its
+block. Check the comparison and branch flag units and the forced path
+to the use. Follow dominating single writers through copies, products
+and sums, checking for overflow at each step. A narrow copy destination
+alone cannot constrain the original word. Missing comparisons in older
+captures provide no such bound.
+
+An unchanged exact unsigned subtraction by a positive constant also
+bounds its result. Given the retained subtraction obligation, subtracting
+`amount` produces at most `u64::MAX - amount`. A subsequent unsigned
+increment by at most `amount` therefore fits. Require a previously
+checked single-instruction indexed keep in the same visit, a unique
+dominating result and the actual immediate. This implication preserves
+the original subtraction obligation. It does not prove the subtraction
+from scratch or transfer its token to the addition.
+
 The optional `edges1` section follows `flow2`. Each block records its
 selected identity and terminator, then one frame per successor in control
 order. Each frame gives the selected destination, source block target,

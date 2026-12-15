@@ -186,6 +186,17 @@ pub(super) fn compare_indexed(
                 || match carriers.get(index) {
                     None | Some(ExactCarrier::Unknown) => false,
                     Some(ExactCarrier::Fixed) => fact.bounded(algebra),
+                    Some(ExactCarrier::UnsignedSum { left, right }) => {
+                        fact.bounded(algebra)
+                            || (fact.operation == "Add(_,_)" && left.checked_add(*right).is_some())
+                    }
+                    Some(ExactCarrier::UnsignedIncrement { headroom }) => {
+                        fact.bounded(algebra)
+                            || (fact.operation == "Add(_,_)"
+                                && fact.arguments[1]
+                                    .constant()
+                                    .is_some_and(|amount| amount <= *headroom))
+                    }
                     Some(ExactCarrier::UnsignedWord { floor }) => {
                         fact.bounded(algebra)
                             || (fact.operation == "Sub(_,_)"

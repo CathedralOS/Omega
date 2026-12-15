@@ -465,6 +465,13 @@ impl Coverage {
                 }
                 Err(Failure::Invalid(reason)) => Err(format!("{span:?} {reason}: {observation}")),
             };
+            if indexed.is_some()
+                && region.starts_with("keep ")
+                && witness.ends_with("!=")
+                && matches!(verdict, Ok(Evidence::Scalar([1, 1, 0, 0])))
+            {
+                self.pending[index].record_kept_decrement(&span);
+            }
             if self.audit_entries && matches!(verdict, Ok(Evidence::Conditional)) {
                 let (_, visit) = self
                     .passes
