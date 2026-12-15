@@ -4020,3 +4020,126 @@ public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
         }
     }
 }
+
+// Replace a default product with a named alternative, then project the
+// selected product into a fresh home. The second product stays untouched.
+public machine test_product_assignment_and_copy_preserve_the_name(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.structural_types[0].header.type_id = 30;
+    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 31);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 92, 10, 31);
+    bufs.tables.structural_types[1].header.type_id = 31;
+    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_SUM;
+    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 1, 5001, 3, 1);
+    write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
+    _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 2, 5017, 4, 1);
+    write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW);
+
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 5);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 101, 1, 30);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 102, 2, 32, "demo");
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 103, 3, 31);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 83);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 5017);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 78);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_OWNED);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+
+    write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 104);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 118);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 91);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 3, |tags|::ACCESS_OWNED);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 105, 4, 31);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 9,.. });
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 3)));
+
+    let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
+    let other: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 10);
+    let original: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, 3, name(|st|::empty_path(), 5017));
+    require_ok(original.found && original.binding.kind == |st|::PLACE_BYTES_SEMANTIC && original.binding.len == 4);
+    let stored: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, 1, name(field, 5017));
+    require_ok(|st|::case_get(@bufs.vm, 1, field).case_id == 5017);
+    require_ok(stored.found && stored.binding.len == 4 && stored.binding.offset == original.binding.offset);
+    require_ok(!|st|::byte_field_get(@bufs.vm, 1, name(field, 5001)).found);
+    let sibling: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, 1, name(other, 5001));
+    require_ok(sibling.found && sibling.binding.len == 0);
+    let copied: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, 4, name(|st|::empty_path(), 5017));
+    require_ok(|st|::case_get(@bufs.vm, 4, |st|::empty_path()).case_id == 5017);
+    require_ok(copied.found && copied.binding.len == 4 && copied.binding.offset == original.binding.offset);
+    require_ok(!|st|::byte_field_get(@bufs.vm, 4, name(|st|::empty_path(), 5001)).found);
+
+    machine name(
+        parent: |st|::PathKey,
+        selected: u64
+    ) -> |st|::PathKey {
+        |st|::path_append(|st|::path_append(parent, |st|::SEG_KIND_CASE, selected), |st|::SEG_KIND_FIELD, 7)
+    }
+}
+
+// A vacant store may not replace any live component. A replacement
+// removes the old scalar and case even when the new value has neither.
+public machine test_store_payload_respects_the_destination_window(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    let root: |st|::PathKey = |st|::empty_path();
+    let left: |st|::PathKey = |st|::path_append(root, |st|::SEG_KIND_FIELD, 1);
+    let right: |st|::PathKey = |st|::path_append(root, |st|::SEG_KIND_FIELD, 2);
+    bufs.vm.cell_count = 0;
+    bufs.vm.case_count = 0;
+    bufs.vm.byte_field_count = 0;
+    require_ok(|st|::cell_set(@mutable bufs.vm, 1, left, |vals|::u64_val(42)));
+    require_ok(|st|::cell_set(@mutable bufs.vm, 1, right, |vals|::u64_val(99)));
+    require_ok(|st|::case_set(@mutable bufs.vm, 1, left, 51));
+    require_ok(|st|::case_set(@mutable bufs.vm, 1, right, 52));
+    mutable view: |st|::PlaceBinding = |st|::empty_place();
+    view.kind = |st|::PLACE_BYTES_SEMANTIC;
+    view.access = |tags|::ACCESS_SHARED_BORROW;
+    require_ok(|st|::byte_field_set(@mutable bufs.vm, 2, root, view));
+    require_ok(!|st|::store_payload(@mutable bufs.vm, 2, root, 1, left, false));
+    require_ok(|st|::cell_get(@bufs.vm, 1, left).val.lo == 42);
+    require_ok(!|st|::store_payload(@mutable bufs.vm, 1, root, 1, left, true));
+    require_ok(|st|::store_payload(@mutable bufs.vm, 2, root, 1, left, true));
+    require_ok(!|st|::cell_get(@bufs.vm, 1, left).found && !|st|::case_get(@bufs.vm, 1, left).found);
+    require_ok(|st|::cell_get(@bufs.vm, 1, right).val.lo == 99 && |st|::case_get(@bufs.vm, 1, right).case_id == 52);
+    require_ok(|st|::byte_field_get(@bufs.vm, 1, left).found);
+    require_ok(!|st|::store_payload(@mutable bufs.vm, 2, root, 1, left, false));
+    require_ok(|st|::store_payload(@mutable bufs.vm, 1, left, 3, root, false));
+    require_ok(|st|::byte_field_get(@bufs.vm, 3, root).found);
+    mutable full: |st|::PathKey = root;
+    full.len = 8;
+    require_ok(!|st|::store_payload(@mutable bufs.vm, 1, root, 4, full, false));
+    require_ok(!|st|::cell_get(@bufs.vm, 4, full).found);
+    bufs.vm.byte_field_count = |st|::MAX_BYTE_FIELDS;
+    require_ok(!|st|::store_payload(@mutable bufs.vm, 2, root, 5, root, false));
+}
