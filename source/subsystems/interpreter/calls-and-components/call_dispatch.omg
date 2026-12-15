@@ -160,7 +160,7 @@ public machine boundary_wait_decision(
     existing_park_id: u64,
     last_park_cursor: u64
 ) -> BoundaryWaitResult
-    requires last_park_cursor < 1000000u64
+    requires last_park_cursor < 18446744073709551615u64
     ensures result.next_park_cursor <= last_park_cursor + 1u64
 {
     transition (!ready) {

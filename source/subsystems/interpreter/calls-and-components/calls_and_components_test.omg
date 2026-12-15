@@ -63,6 +63,9 @@ machine test_boundary_wait_suspension_and_park_reuse()
         && fresh_park.park_id == 6u64 && fresh_park.next_park_cursor == 6u64 && reuse_park.status == |cd|::WAIT_AWAITING_EFFECT && reuse_park.park_id == 6u64
         && reuse_park.next_park_cursor == 6u64 && pending_host.status == |cd|::WAIT_HOST_PENDING && !pending_host.has_park && ready_done.status == |cd|::WAIT_ADVANCE
         && !ready_done.has_park);
+
+    let high_park: |cd|::BoundaryWaitResult = |cd|::boundary_wait_decision(false, false, true, false, 0u64, 18446744073709551614u64);
+    assert_true(high_park.status == |cd|::WAIT_AWAITING_EFFECT && high_park.park_id == 18446744073709551615u64 && high_park.next_park_cursor == 18446744073709551615u64);
 }
 
 machine test_component_result_custody_and_empty_argument()

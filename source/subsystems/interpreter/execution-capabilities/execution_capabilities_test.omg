@@ -363,6 +363,24 @@ public machine test_execution_state_qualifications_and_step_loop()
     require_true(!advance_no_entry_results.should_observe_entry_result && advance_no_entry_results.should_increment_next_operation);
     let yield_done: |esl|::FlowPostAction = |esl|::plan_operation_flow_post_action(|esl|::FLOW_YIELD_COMPLETE, false, false);
     require_true(yield_done.should_retire_access_views && yield_done.should_return_yield);
+    let unknown_flow: |esl|::FlowPostAction = |esl|::plan_operation_flow_post_action(99u32, true, true);
+    require_true(!unknown_flow.should_return_yield && !unknown_flow.should_increment_next_operation && !unknown_flow.should_re_resolve_block);
+
+    // 5. #18165 dispatch cursor position, terminator wait guard, and wait-site identity checks.
+    let op_pos: |esl|::CursorPosition = |esl|::resolve_dispatch_position(7u64, 2u64, 1u64, 7u64, 2u64, 3u64);
+    require_true(op_pos.kind == |esl|::CURSOR_POSITION_OPERATION && op_pos.operation_index == 1u64);
+    let term_pos: |esl|::CursorPosition = |esl|::resolve_dispatch_position(7u64, 2u64, 3u64, 7u64, 2u64, 3u64);
+    require_true(term_pos.kind == |esl|::CURSOR_POSITION_TERMINATOR);
+    // Offset strictly past operation_count or mismatched active machine/block fails closed as INVALID.
+    require_true(|esl|::resolve_dispatch_position(7u64, 2u64, 4u64, 7u64, 2u64, 3u64).kind == |esl|::CURSOR_POSITION_INVALID);
+    require_true(|esl|::resolve_dispatch_position(8u64, 2u64, 0u64, 7u64, 2u64, 3u64).kind == |esl|::CURSOR_POSITION_INVALID);
+    require_true(|esl|::resolve_dispatch_position(7u64, 9u64, 0u64, 7u64, 2u64, 3u64).kind == |esl|::CURSOR_POSITION_INVALID);
+    require_true(|esl|::validate_dispatch_terminator_state(false, false));
+    require_true(!|esl|::validate_dispatch_terminator_state(true, false));
+    require_true(!|esl|::validate_dispatch_terminator_state(false, true));
+    require_true(|esl|::validate_dispatch_wait_site(1u64, 1u64, 2u64, 2u64, 3u64, 3u64, 4u64, 4u64, true, 5u64, 5u64));
+    require_true(!|esl|::validate_dispatch_wait_site(1u64, 1u64, 2u64, 2u64, 3u64, 3u64, 4u64, 4u64, false, 5u64, 5u64));
+    require_true(!|esl|::validate_dispatch_wait_site(1u64, 1u64, 2u64, 2u64, 3u64, 3u64, 4u64, 4u64, true, 5u64, 6u64));
 }
 
 public machine test_machine_reachability_tracks_catalog_slots_across_sparse_word_boundaries()

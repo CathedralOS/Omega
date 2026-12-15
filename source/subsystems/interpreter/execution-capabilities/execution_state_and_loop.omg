@@ -339,6 +339,66 @@ public machine decide_operation_step_path(
     }
 }
 
+public const CURSOR_POSITION_INVALID: u32 = 0u32;
+public const CURSOR_POSITION_OPERATION: u32 = 1u32;
+public const CURSOR_POSITION_TERMINATOR: u32 = 2u32;
+
+public data CursorPosition [copy] {
+    kind: u32;
+    operation_index: u64;
+}
+
+// 1:1 port of `source-rust/subsystems/interpreter/instructions/execution/cursor.rs::position`.
+// The terminator occupies exactly one position after the last operation; a stale offset
+// past `operation_count` or a mismatched active machine/block fails closed as INVALID
+// before metering or dispatch.
+public machine resolve_dispatch_position(
+    active_machine: u64,
+    active_block: u64,
+    next_operation: u64,
+    machine_id: u64,
+    block_id: u64,
+    operation_count: u64
+) -> CursorPosition {
+    match active_machine != machine_id || active_block != block_id || next_operation > operation_count {
+        true -> CursorPosition { kind: CURSOR_POSITION_INVALID, operation_index: 0u64 },
+        false ->
+            match next_operation == operation_count {
+                true -> CursorPosition { kind: CURSOR_POSITION_TERMINATOR, operation_index: 0u64 },
+                false -> CursorPosition {
+                        kind: CURSOR_POSITION_OPERATION,
+                        operation_index: next_operation
+                    }
+            }
+    }
+}
+
+// 1:1 port of the terminator wait guard in `dispatch.rs::DispatchBlock::operation`.
+public machine validate_dispatch_terminator_state(
+    has_awaiting_effect: bool,
+    has_owned_step_stop: bool
+) -> bool {
+    !has_awaiting_effect && !has_owned_step_stop
+}
+
+// 1:1 port of `dispatch.rs::validate_wait`.
+public machine validate_dispatch_wait_site(
+    site_program: u64,
+    exec_program: u64,
+    site_machine: u64,
+    exec_machine: u64,
+    site_block: u64,
+    exec_block: u64,
+    site_operation: u64,
+    operation_id: u64,
+    is_boundary_call: bool,
+    site_boundary: u64,
+    operation_boundary: u64
+) -> bool {
+    site_program == exec_program && site_machine == exec_machine && site_block == exec_block && site_operation == operation_id && is_boundary_call
+        && site_boundary == operation_boundary
+}
+
 public machine plan_operation_flow_post_action(
     flow_kind: u32,
     has_entry_results: bool,
@@ -364,12 +424,23 @@ public machine plan_operation_flow_post_action(
                         should_return_yield: false
                     },
                 false ->
-                    FlowPostAction {
-                        should_observe_entry_result: false,
-                        should_increment_next_operation: false,
-                        should_re_resolve_block: false,
-                        should_retire_access_views: flow_kind == FLOW_YIELD_COMPLETE,
-                        should_return_yield: true
+                    match flow_kind == FLOW_YIELD_COMPLETE || flow_kind == FLOW_YIELD_PAUSED {
+                        true ->
+                            FlowPostAction {
+                                should_observe_entry_result: false,
+                                should_increment_next_operation: false,
+                                should_re_resolve_block: false,
+                                should_retire_access_views: flow_kind == FLOW_YIELD_COMPLETE,
+                                should_return_yield: true
+                            },
+                        false ->
+                            FlowPostAction {
+                                should_observe_entry_result: false,
+                                should_increment_next_operation: false,
+                                should_re_resolve_block: false,
+                                should_retire_access_views: false,
+                                should_return_yield: false
+                            }
                     }
             }
     }
