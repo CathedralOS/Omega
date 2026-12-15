@@ -448,6 +448,47 @@ public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi
     check(result.machine_count == 1 && result.entry_machine_id == 1);
 }
 
+public machine test_boundary_input_lifetimes_keep_arguments_and_owned_results()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let scalar: @[u8] = "boundary trait Device { machine read<'a>(index: u64, value: @'a u64) -> u64 reaches none; } machine fetch(index: u64, value: @mutable u64) -> u64 reaches Device invokes Device { Device::read(index, value) }";
+    let read: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        scalar,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(read.ok && read.written > 0 && read.written <= bytes.length);
+    check(publication.input.boundary_machine_count == 1 && publication.input.boundary_machines[0].scalar_param_count == 1 && publication.input.boundary_machines[0].struct_param_count == 1);
+    check(publication.input.args[0] == publication.input.params[0].value.id && publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+
+    // Like DependencyRegistration, the returned ticket carries neither input lifetime.
+    let ticket: @[u8] = "data Ticket [copy] {} boundary trait Device { machine issue<'a, 'b>(left: @'a u64, right: @'b u64) -> Ticket reaches none; } machine fetch(left: @u64, right: @u64) -> Ticket reaches Device invokes Device { Device::issue(left, right) }";
+    let issued: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        ticket,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(issued.ok && issued.written > 0 && issued.written <= bytes.length);
+    check(publication.input.boundary_machine_count == 1 && publication.input.boundary_machines[0].struct_param_count == 2);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id && publication.input.struct_args[1].place_id == publication.input.structural_params[1].place_id);
+    check(publication.input.boundary_machines[0].result.structural_type != 0 && publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
+
+    let borrowed: @[u8] = "boundary trait Device { machine read<'a>(value: @'a u64) -> @'a u64 reaches none; } machine fetch<'b>(value: @'b u64) -> @'b u64 reaches Device invokes Device { Device::read(value) }";
+    let unsupported: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        borrowed,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(!unsupported.ok && unsupported.written == 0);
+}
+
 public machine test_boundary_argument_lends_shared_access_only()
     satisfies DirectCallOverloadTests::run
     crashes? Trap
