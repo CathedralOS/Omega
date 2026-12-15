@@ -393,3 +393,136 @@ public machine test_audit_stable_paths_clobber_and_block_param()
         @mutable fp[..]
     ));
 }
+
+public machine test_dead_compare_admission_fail_closed_guards()
+    satisfies DeadCompareAdmissionTests::run
+    crashes? Trap
+{
+    let insts: [|dca|::InstFlags; 4] = [
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 4u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 1u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 2u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        }
+    ];
+    let blocks: [|dca|::CfgBlock; 2] = [
+        |dca|::CfgBlock {
+            inst_start: 0u64,
+            inst_count: 2u64,
+            succ0: 1u64,
+            succ1: 0u64,
+            succ_count: 1u64,
+            pred0: 0u64,
+            pred1: 0u64,
+            pred_count: 0u64,
+            incoming_param_vreg_mask: 0u64
+        },
+        |dca|::CfgBlock {
+            inst_start: 2u64,
+            inst_count: 2u64,
+            succ0: 0u64,
+            succ1: 0u64,
+            succ_count: 0u64,
+            pred0: 0u64,
+            pred1: 0u64,
+            pred_count: 1u64,
+            incoming_param_vreg_mask: 0u64
+        }
+    ];
+    mutable frontier_block: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable frontier_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+
+    // Zero or multi-bit unit_bit must fail closed (bit 0 killed at inst 1, bit 1 live at inst 2).
+    require_true(!|dca|::audit_dead_unit(@blocks[..], @insts[..], 0u64, 0u64, 0u64, @mutable frontier_block[..], @mutable frontier_pos[..]));
+    require_true(!|dca|::audit_dead_unit(@blocks[..], @insts[..], 0u64, 0u64, 3u64, @mutable frontier_block[..], @mutable frontier_pos[..]));
+    require_true(|dca|::audit_dead_unit(@blocks[..], @insts[..], 0u64, 0u64, 1u64, @mutable frontier_block[..], @mutable frontier_pos[..]));
+
+    // Empty, unsorted, duplicate, and out-of-bounds unit_sites must fail closed.
+    let single_site: [|dca|::EventSite; 1] = [|dca|::EventSite { block_idx: 0u64, inst_pos: 0u64 }];
+    let empty_sites: @[|dca|::EventSite] = @single_site[0u64..0u64];
+    require_true(!|dca|::audit_stable_paths(
+        @blocks[..],
+        @insts[..],
+        1u64,
+        1u64,
+        empty_sites,
+        4u64,
+        @mutable visited[..],
+        @mutable frontier_block[..],
+        @mutable frontier_pos[..]
+    ));
+    let unsorted_sites: [|dca|::EventSite; 2] = [
+        |dca|::EventSite { block_idx: 0u64, inst_pos: 1u64 },
+        |dca|::EventSite { block_idx: 0u64, inst_pos: 0u64 }
+    ];
+    require_true(!|dca|::audit_stable_paths(
+        @blocks[..],
+        @insts[..],
+        1u64,
+        1u64,
+        @unsorted_sites[..],
+        4u64,
+        @mutable visited[..],
+        @mutable frontier_block[..],
+        @mutable frontier_pos[..]
+    ));
+    let duplicate_sites: [|dca|::EventSite; 2] = [
+        |dca|::EventSite { block_idx: 0u64, inst_pos: 0u64 },
+        |dca|::EventSite { block_idx: 0u64, inst_pos: 0u64 }
+    ];
+    require_true(!|dca|::audit_stable_paths(
+        @blocks[..],
+        @insts[..],
+        1u64,
+        1u64,
+        @duplicate_sites[..],
+        4u64,
+        @mutable visited[..],
+        @mutable frontier_block[..],
+        @mutable frontier_pos[..]
+    ));
+    let oob_block_sites: [|dca|::EventSite; 1] = [|dca|::EventSite { block_idx: 5u64, inst_pos: 0u64 }];
+    require_true(!|dca|::audit_stable_paths(
+        @blocks[..],
+        @insts[..],
+        1u64,
+        1u64,
+        @oob_block_sites[..],
+        4u64,
+        @mutable visited[..],
+        @mutable frontier_block[..],
+        @mutable frontier_pos[..]
+    ));
+    let oob_pos_sites: [|dca|::EventSite; 1] = [|dca|::EventSite { block_idx: 0u64, inst_pos: 2u64 }];
+    require_true(!|dca|::audit_stable_paths(
+        @blocks[..],
+        @insts[..],
+        1u64,
+        1u64,
+        @oob_pos_sites[..],
+        4u64,
+        @mutable visited[..],
+        @mutable frontier_block[..],
+        @mutable frontier_pos[..]
+    ));
+}
