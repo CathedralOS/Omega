@@ -162,7 +162,9 @@ public machine plan_test_engines(
     let psi_policy_valid: bool = psi_policy <= ENGINE_POLICY_REQUIRED;
     let native_policy_valid: bool = native_policy <= ENGINE_POLICY_REQUIRED;
     let mode_valid: bool = execution_mode == EXECUTION_MODE_INTERPRET || execution_mode == EXECUTION_MODE_AVAILABLE || execution_mode == EXECUTION_MODE_COMPARE;
-    match psi_policy_valid && native_policy_valid && mode_valid {
+    let target_valid: bool = target_profile <= TARGET_PROFILE_UEFI_X64;
+    let host_valid: bool = !has_supported_host || host_profile <= TARGET_PROFILE_UEFI_X64;
+    match psi_policy_valid && native_policy_valid && mode_valid && target_valid && host_valid {
         false ->
             PlannedEnginesResult {
                 psi_scheduled: false,
