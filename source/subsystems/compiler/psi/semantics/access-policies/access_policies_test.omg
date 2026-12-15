@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -108,6 +107,21 @@ machine access_policy_schema_and_regions_test()
     let dup_cases: [u64; 2] = [10u64, 10u64];
     assert_true(|ap|::validate_cases_against_schema(false, @dup_cases[..], @members_ok[..], @mutable scratch[..]) == |ap|::CASE_CHECK_DUPLICATE_SOURCE);
 
+    // Duplicate schema MEMBER_CASE cannot satisfy matched_count while omitting another case.
+    let dup_members: [|ap|::SchemaMemberRow; 2] = [
+        |ap|::SchemaMemberRow { kind: |ap|::MEMBER_CASE, identity: 10u64 },
+        |ap|::SchemaMemberRow { kind: |ap|::MEMBER_CASE, identity: 10u64 }
+    ];
+    assert_true(|ap|::validate_cases_against_schema(false, @src_cases[..], @dup_members[..], @mutable scratch[..]) == |ap|::CASE_CHECK_SCHEMA_MISMATCH);
+
+    // Unknown schema member kind must fail closed.
+    let bad_kind_members: [|ap|::SchemaMemberRow; 3] = [
+        |ap|::SchemaMemberRow { kind: |ap|::MEMBER_CASE, identity: 10u64 },
+        |ap|::SchemaMemberRow { kind: 2u8, identity: 99u64 },
+        |ap|::SchemaMemberRow { kind: |ap|::MEMBER_CASE, identity: 30u64 }
+    ];
+    assert_true(|ap|::validate_cases_against_schema(false, @src_cases[..], @bad_kind_members[..], @mutable scratch[..]) == |ap|::CASE_CHECK_SCHEMA_MISMATCH);
+
     // Region coordinate rules: root empty path, erased None, sum Case+Field.
     let root_ok: |ap|::RegionCoordinate = |ap|::RegionCoordinate {
         is_root: true,
@@ -121,6 +135,19 @@ machine access_policy_schema_and_regions_test()
         path_field_identity: 0u64
     };
     assert_true(|ap|::validate_region_coordinate(root_ok));
+
+    let root_contradictory: |ap|::RegionCoordinate = |ap|::RegionCoordinate {
+        is_root: true,
+        in_governed_fields: true,
+        is_erased: false,
+        has_owner_case: false,
+        owner_case_id: 0u64,
+        field_identity: 0u64,
+        path_kind: |ap|::PATH_EMPTY,
+        path_case_id: 0u64,
+        path_field_identity: 0u64
+    };
+    assert_true(!|ap|::validate_region_coordinate(root_contradictory));
 
     let erased_bad: |ap|::RegionCoordinate = |ap|::RegionCoordinate {
         is_root: false,
@@ -175,10 +202,15 @@ machine scalar_access_policy_and_equality_test()
     assert_true(|ap|::validate_scalar_policy_coordinates(0u64, 0u64, @root_only[..]));
     assert_true(!|ap|::validate_scalar_policy_coordinates(1u64, 0u64, @root_only[..]));
 
+    let root_erased: [|ap|::RegionCoordinate; 1] = [|ap|::RegionCoordinate { is_root: true, in_governed_fields: false, is_erased: true, has_owner_case: false, owner_case_id: 0u64, field_identity: 0u64, path_kind: |ap|::PATH_EMPTY, path_case_id: 0u64, path_field_identity: 0u64 }];
+    assert_true(!|ap|::validate_scalar_policy_coordinates(0u64, 0u64, @root_erased[..]));
+
     assert_true(!|ap|::policy_requires_unimplemented_memory_checks(true, false, 0u64));
     assert_true(|ap|::policy_requires_unimplemented_memory_checks(true, true, 0u64));
     assert_true(|ap|::policy_requires_unimplemented_memory_checks(true, false, 1u64));
 
     assert_true(|ap|::same_access_policy_caller(false, false, 1u8, 1u8, 50u64, 50u64, 60u64, 60u64));
     assert_true(!|ap|::same_access_policy_caller(true, false, 1u8, 1u8, 50u64, 50u64, 60u64, 60u64));
+    assert_true(!|ap|::same_access_policy_caller(false, false, 1u8, 1u8, 0u64, 0u64, 60u64, 60u64));
+    assert_true(!|ap|::same_access_policy_caller(false, false, 1u8, 1u8, 50u64, 50u64, 0u64, 0u64));
 }

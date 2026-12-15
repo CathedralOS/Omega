@@ -98,6 +98,39 @@ machine find_unique_domain_step(
     }
 }
 
+machine find_carrier_unique_step(
+    carriers: @[ExtentCarrierRow],
+    idx: u64,
+    len: u64,
+    target_type_id: u32,
+    found_count: u64,
+    first_idx: u64
+) -> u64
+    requires idx <= len
+    requires len <= carriers.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> {
+            transition found_count == 1u64 {
+                true -> first_idx,
+                false -> carriers.length
+            }
+        },
+        false -> {
+            transition carriers[idx].type_id == target_type_id {
+                false -> find_carrier_unique_step(carriers, idx + 1u64, len, target_type_id, found_count, first_idx),
+                true -> {
+                    transition found_count == 0u64 {
+                        true -> find_carrier_unique_step(carriers, idx + 1u64, len, target_type_id, 1u64, idx),
+                        false -> carriers.length
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_carrier_step(
     carriers: @[ExtentCarrierRow],
     idx: u64,
@@ -106,16 +139,10 @@ machine find_carrier_step(
 ) -> u64
     requires idx <= len
     requires len <= carriers.length
-    terminates by len - idx
 {
-    transition idx == len {
+    transition target_type_id == 0u32 {
         true -> carriers.length,
-        false -> {
-            transition carriers[idx].type_id == target_type_id {
-                true -> idx,
-                false -> find_carrier_step(carriers, idx + 1u64, len, target_type_id)
-            }
-        }
+        false -> find_carrier_unique_step(carriers, idx, len, target_type_id, 0u64, carriers.length)
     }
 }
 
@@ -137,8 +164,10 @@ public machine extent_fields_valid(
     base_name_id: u32,
     length_name_id: u32
 ) -> bool {
-    carrier.is_record && carrier.field_count == 2u8 && !carrier.base_field.is_erased && carrier.base_field.name_id == base_name_id && carrier.base_field.is_addr64
-        && !carrier.length_field.is_erased && carrier.length_field.name_id == length_name_id && carrier.length_field.is_u64
+    base_name_id != 0u32 && length_name_id != 0u32 && base_name_id != length_name_id && carrier.is_record && carrier.field_count == 2u8 && !carrier.base_field.is_erased
+        && carrier.base_field.field_id != 0u32 && carrier.base_field.name_id == base_name_id && carrier.base_field.is_addr64 && !carrier.length_field.is_erased
+        && carrier.length_field.field_id != 0u32 && carrier.length_field.field_id != carrier.base_field.field_id && carrier.length_field.name_id == length_name_id
+        && carrier.length_field.is_u64
 }
 
 // Mirrors `ProgramStorageGrant::from_module`.
@@ -163,7 +192,7 @@ public machine resolve_program_storage_grant(
                 true -> {
                     let dom: GrantDomainRow = domains[dlu.index];
                     let cpos: u64 = find_carrier_step(carriers, 0u64, carriers_len, dom.carrier_type_id);
-                    transition cpos < carriers.length {
+                    transition dom.domain_id != 0u32 && dom.carrier_type_id != 0u32 && dom.subject_identity_id != 0u32 && cpos < carriers_len {
                         false -> grant_err(GRANT_ERR_CARRIER_OR_ISSUER),
                         true -> {
                             let c: ExtentCarrierRow = carriers[cpos];
@@ -204,7 +233,7 @@ public machine grant_accepts_formal(
     ordinal: u32,
     formal: FormalStructuralParamRow
 ) -> bool {
-    grant.status == GRANT_OK && formal.position == ordinal && formal.structural_type_id == grant.carrier_type_id && formal.multiplicity == MULT_LINEAR
-        && formal.access == ACCESS_OWNED && formal.qual_count == 1u8 && formal.first_qual_id == grant.domain_id && !formal.has_projected_quals
-        && !formal.has_additional_input_quals
+    grant.status == GRANT_OK && grant.carrier_type_id != 0u32 && grant.domain_id != 0u32 && formal.position == ordinal && formal.structural_type_id == grant.carrier_type_id
+        && formal.multiplicity == MULT_LINEAR && formal.access == ACCESS_OWNED && formal.qual_count == 1u8 && formal.first_qual_id == grant.domain_id
+        && !formal.has_projected_quals && !formal.has_additional_input_quals
 }
