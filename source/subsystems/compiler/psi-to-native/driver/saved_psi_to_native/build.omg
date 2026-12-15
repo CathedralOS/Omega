@@ -20,6 +20,6 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../driver_dispatch_and_runtime" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../runtime/driver_dispatch_and_runtime" }));
     _ = builder.tests.group::<|saved_psi_tests|::SavedPsiToNativeTests::run, |saved_psi_tests|::with_saved_psi_bufs>();
 }
