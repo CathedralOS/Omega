@@ -10,6 +10,7 @@
 //   non-boolean conditions, non-callable/non-indexable targets, invalid operators, or capacity overflow.
 
 use field_types.omg;
+use mathematical_predicates.omg as predicates;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -1659,7 +1660,11 @@ public machine type_mathematical_definition(
             parameters(tables, resolved, definition.parameters, owner, 0, span, typed);
             match |tside|::is_ok(typed) {
                 true -> {
-                    let result: u32 = annotation(tables, resolved, definition.result, span, typed);
+                    let sort: u32 = |predicates|::strict_sort(tables, resolved, definition.result, typed);
+                    let result: u32 = match sort == |tside|::TYPE_NONE {
+                        true -> annotation(tables, resolved, definition.result, span, typed),
+                        false -> sort
+                    };
                     match definition.body {
                         |math|::Body::Definition { term } -> check_term(tables, resolved, term, owner, result, span, typed),
                         _ -> unsupported(typed, span)
@@ -1801,6 +1806,11 @@ public machine type_mathematical_definition(
             !|tside|::is_ok(typed) -> {},
             index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+            |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_MATHEMATICAL_SORT ->
+                match |predicates|::check_predicate(tables, resolved, owner, term, result, typed) {
+                    true -> set_sym_type(typed, owner, result),
+                    false -> unsupported(typed, span)
+                },
             _ -> {
                 let actual: u32 = match tables.expressions.nodes[index - 1] {
                     |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
