@@ -81,11 +81,12 @@ impl StructuralRewrite {
 
     fn apply(
         self,
-        functions: &mut [SelectedFunction],
-        contracts: &selected_instructions::SelectedProgramContracts,
+        functions: &mut Vec<SelectedFunction>,
+        input: &SelectedInstructionPlan,
         budget: optimization_core::OptimizationWorkBudget,
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> Result<(), StructuralRewriteError> {
+        let contracts = &input.contracts;
         match self {
             Self::GraphSearch(policy) => {
                 let keys = environment.selected_keys();
@@ -138,7 +139,7 @@ impl StructuralRewrite {
                 Ok(())
             }
             Self::AcyclicCallInlining => {
-                crate::selected_rewrites::call_inlining::inline_and_simplify(
+                let candidates = crate::selected_rewrites::call_inlining::inline_and_simplify(
                     functions,
                     environment,
                     |machine| {
@@ -146,7 +147,13 @@ impl StructuralRewrite {
                             abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
                         })
                     },
-                )
+                )?;
+                let mut candidates = candidates.into_iter();
+                functions.retain(|function| {
+                    !candidates.next().expect("one decision per selected body")
+                        || !internal_body(input, function.machine)
+                });
+                Ok(())
             }
             Self::PackedVectorPromotion => {
                 if !contracts.allows_opportunistic_vector_registers() {
@@ -255,13 +262,23 @@ fn execute(
         ));
     }
     let mut functions: Vec<SelectedFunction> = input.functions.iter().cloned().collect();
-    rewrite.apply(&mut functions, &input.contracts, budget, environment)?;
+    rewrite.apply(&mut functions, input, budget, environment)?;
     if !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
     let mut contracts = Arc::clone(&input.contracts);
     if !contracts.all_selected_value_ranges().is_empty() {
         let mut changed_machines = Vec::new();
+        if functions.len() != input.functions.len() {
+            for before in input.functions.iter() {
+                if functions
+                    .binary_search_by_key(&before.machine, |function| function.machine)
+                    .is_err()
+                {
+                    changed_machines.push(before.machine);
+                }
+            }
+        }
         for function in &functions {
             if input.function(function.machine) != Some(function) {
                 changed_machines.push(function.machine);
@@ -326,3 +343,22 @@ failed_display!(StructuralRewriteError, "selected structural rewrite failed");
 
 #[cfg(test)]
 pub(crate) mod checks;
+
+// The same closed-world census used for entry normalization includes callbacks,
+// installations, native addresses and independent roots. Absent facts keep
+// every body. Descriptors can publish a code address even without an invocation.
+fn internal_body(input: &SelectedInstructionPlan, machine: semantic_vocabulary::MachineId) -> bool {
+    let contracts = &input.contracts;
+    machine != input.entry
+        && !contracts.requires_entry_integer_normalization(machine)
+        && contracts.function_abi(machine).is_some_and(|abi| {
+            abi.assembly_return.is_none() && abi.assembly_hardware_entry.is_none()
+        })
+        && !contracts
+            .publication()
+            .code_catalogs()
+            .callables()
+            .descriptors
+            .iter()
+            .any(|descriptor| descriptor.machine == machine)
+}

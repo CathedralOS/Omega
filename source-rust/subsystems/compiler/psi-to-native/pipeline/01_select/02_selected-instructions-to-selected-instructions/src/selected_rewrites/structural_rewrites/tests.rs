@@ -1659,3 +1659,83 @@ fn byte_loops_promote_to_avx_only_when_opportunistic_vectors_and_promotion_are_e
         .is_none()
     );
 }
+
+#[test]
+fn only_fully_inlined_direct_bodies_leave_the_executable_roster() {
+    use target_vocabulary::{
+        LegalizedFunctionAbi, NativeExecutionFacts, NativeExecutionRoots,
+        NativeFunctionPublication, NativePublicationFacts,
+    };
+    let (environment, mut program) = caller_and_callee_program();
+    let selected = selections(&[Optimization::SelectedAcyclicCallInlining]);
+    let custody = custody(&environment, &program);
+    let entry = program.plan.entry;
+    let helper = program.plan.functions[1].machine;
+    let call_plan = program.plan.functions[0].calls[0].call.call_plan.clone();
+    let abis = [entry, helper].map(|machine| LegalizedFunctionAbi {
+        machine,
+        call_plan: call_plan.clone(),
+        entry_scalar_codecs: Vec::new(),
+        scalar_parameters: Vec::new(),
+        structural_parameters: Vec::new(),
+        scalar: None,
+        mixed_structural_scalar: None,
+        assembly_return: None,
+        assembly_register_versions: Vec::new(),
+        assembly_hardware_entry: None,
+    });
+    let publication = [entry, helper].map(|machine| NativeFunctionPublication {
+        machine,
+        operation_count: 0,
+        sites: Vec::new(),
+        call_targets: Vec::new(),
+        byte_literals: Vec::new(),
+    });
+    let summary = Arc::new(
+        target_vocabulary::execution_facts::ReachableCallableInvocations {
+            roots: vec![entry],
+            reached_machines: vec![entry, helper],
+            invocations: Vec::new(),
+            inputs: Vec::new(),
+        },
+    );
+    let execution = NativeExecutionFacts::seal(
+        NativeExecutionRoots {
+            psi: custody.psi,
+            optimization_unit: custody.optimization_unit,
+            work_schedule: custody.work_schedule,
+            selection: custody.selection,
+            budget_per_pass: custody.budget_per_pass,
+            entry,
+        },
+        Arc::clone(&summary),
+        Vec::new(),
+    )
+    .unwrap();
+    let contracts = selected_instructions::SelectedProgramContracts::new(
+        Default::default(),
+        None,
+        Arc::from(abis),
+        NativePublicationFacts::seal(publication.into(), Default::default()).unwrap(),
+        Some(execution),
+    )
+    .unwrap();
+
+    for (exclusions, retained) in [(vec![], false), (vec![helper], true)] {
+        Arc::make_mut(&mut program.plan).contracts = Arc::new(
+            contracts
+                .clone()
+                .with_entry_exclusions(exclusions, &summary),
+        );
+        let run = run_structural_rewrites(&program, custody, &environment, &selected)
+            .unwrap()
+            .unwrap();
+        assert_eq!(validate_structural_rewrites(&run), Ok(()));
+        let output = run.output();
+        assert_eq!(calls(output, 0), 0);
+        assert!(output.function(entry).is_some());
+        assert_eq!(output.function(helper).is_some(), retained);
+        assert!(output.contracts.function_abi(helper).is_some());
+        assert_eq!(output.contracts.publication(), contracts.publication());
+    }
+}

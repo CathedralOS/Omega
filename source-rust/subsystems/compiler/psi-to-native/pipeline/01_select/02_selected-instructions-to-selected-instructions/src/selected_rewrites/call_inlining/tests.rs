@@ -5666,3 +5666,20 @@ fn inlining_rewrites_byte_literal_image_address_and_preserves_original_owner() {
         "non-ByteLiteral ImageAddress must stay un-inlined"
     );
 }
+
+#[test]
+fn a_surviving_suspension_call_keeps_a_partially_inlined_helper() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee { caller, callee, .. } = caller_and_callee(&environment);
+    let mut parked = caller.clone();
+    parked.machine = MachineId::new(3).unwrap();
+    parked.calls[0].call.suspension_crossing =
+        Some(semantic_vocabulary::SuspensionCrossingId::new(4).unwrap());
+    let mut functions = [caller, callee, parked];
+    let candidates = inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert!(functions[0].calls.is_empty());
+    assert_eq!(functions[2].calls.len(), 1);
+    assert_eq!(candidates, [false; 3]);
+}
