@@ -275,60 +275,166 @@ machine lower_block_operations_loop(
     }
 }
 
+machine has_duplicate_block_id(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    start_index: u64,
+    end_index: u64
+) -> bool
+    requires start_index <= end_index && end_index <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+{
+    outer_loop(input, start_index, end_index)
+
+    machine inner_loop(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        target_id: u64,
+        scan_index: u64,
+        end_index: u64
+    ) -> bool
+        requires scan_index <= end_index && end_index <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        terminates by end_index - scan_index
+    {
+        transition scan_index < end_index {
+            false -> false,
+            true ->
+                match input.blocks[scan_index].block_id == target_id {
+                    true -> true,
+                    false -> inner_loop(input, target_id, scan_index + 1u64, end_index)
+                }
+        }
+    }
+
+    machine outer_loop(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        cursor: u64,
+        end_index: u64
+    ) -> bool
+        requires cursor <= end_index && end_index <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        terminates by end_index - cursor
+    {
+        transition cursor < end_index {
+            false -> false,
+            true ->
+                match inner_loop(input, input.blocks[cursor].block_id, cursor + 1u64, end_index) {
+                    true -> true,
+                    false -> outer_loop(input, cursor + 1u64, end_index)
+                }
+        }
+    }
+}
+
+machine has_duplicate_machine_id(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    function_limit: u64
+) -> bool
+    requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+{
+    outer_loop(input, 0u64, function_limit)
+
+    machine inner_loop(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        target_id: u64,
+        scan_index: u64,
+        limit: u64
+    ) -> bool
+        requires scan_index <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        terminates by limit - scan_index
+    {
+        transition scan_index < limit {
+            false -> false,
+            true ->
+                match input.functions[scan_index].machine_id == target_id {
+                    true -> true,
+                    false -> inner_loop(input, target_id, scan_index + 1u64, limit)
+                }
+        }
+    }
+
+    machine outer_loop(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        cursor: u64,
+        limit: u64
+    ) -> bool
+        requires cursor <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        terminates by limit - cursor
+    {
+        transition cursor < limit {
+            false -> false,
+            true ->
+                match inner_loop(input, input.functions[cursor].machine_id, cursor + 1u64, limit) {
+                    true -> true,
+                    false -> outer_loop(input, cursor + 1u64, limit)
+                }
+        }
+    }
+}
+
 machine check_terminator_valid(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
     block_input: |abstract_ir|::AdmittedBlockInput,
-    block_limit: u64
+    fn_blocks_start: u64,
+    fn_blocks_end: u64
 ) -> bool
-    requires block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires fn_blocks_start <= fn_blocks_end && fn_blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
 {
     let term_kind: u8 = block_input.terminator_kind;
-    match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
-        true -> |scalar_lower|::check_return_terminator_kind(function_result_kind, block_input.terminator_return_kind) == |scalar_lower|::TERMINATOR_OK,
+    match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+        true ->
+            block_input.terminator_return_kind != |scalar_lower|::MACHINE_RESULT_UNIT && |scalar_lower|::check_return_terminator_kind(
+                function_result_kind,
+                block_input.terminator_return_kind
+            ) == |scalar_lower|::TERMINATOR_OK,
         false ->
-            match term_kind == |abstract_ir|::ADMIT_TERM_JUMP {
-                true -> {
-                    let target_idx: u64 = find_input_block_index(input, block_input.true_target_block, 0u64, block_limit);
-                    transition target_idx < block_limit {
-                        true ->
-                            |scalar_lower|::check_successor_edge_arity(
-                                true,
-                                input.blocks[target_idx].scalar_param_count,
-                                block_input.edge_scalar_arg_count,
-                                input.blocks[target_idx].structural_param_count,
-                                block_input.edge_structural_arg_count
-                            ) == |scalar_lower|::TERMINATOR_OK,
-                        false -> false
-                    }
-                },
+            match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
+                true ->
+                    block_input.terminator_return_kind == |scalar_lower|::MACHINE_RESULT_UNIT && |scalar_lower|::check_return_terminator_kind(
+                        function_result_kind,
+                        block_input.terminator_return_kind
+                    ) == |scalar_lower|::TERMINATOR_OK,
                 false ->
-                    match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+                    match term_kind == |abstract_ir|::ADMIT_TERM_JUMP {
                         true -> {
-                            let true_idx: u64 = find_input_block_index(input, block_input.true_target_block, 0u64, block_limit);
-                            let false_idx: u64 = find_input_block_index(input, block_input.false_target_block, 0u64, block_limit);
-                            transition true_idx < block_limit && false_idx < block_limit {
-                                true -> {
-                                    let true_ok: bool = |scalar_lower|::check_successor_edge_arity(
+                            let target_idx: u64 = find_input_block_index(input, block_input.true_target_block, fn_blocks_start, fn_blocks_end);
+                            transition target_idx < fn_blocks_end {
+                                true ->
+                                    |scalar_lower|::check_successor_edge_arity(
                                         true,
-                                        input.blocks[true_idx].scalar_param_count,
+                                        input.blocks[target_idx].scalar_param_count,
                                         block_input.edge_scalar_arg_count,
-                                        input.blocks[true_idx].structural_param_count,
+                                        input.blocks[target_idx].structural_param_count,
                                         block_input.edge_structural_arg_count
-                                    ) == |scalar_lower|::TERMINATOR_OK;
-                                    let false_ok: bool = |scalar_lower|::check_successor_edge_arity(
-                                        true,
-                                        input.blocks[false_idx].scalar_param_count,
-                                        block_input.edge_scalar_arg_count,
-                                        input.blocks[false_idx].structural_param_count,
-                                        block_input.edge_structural_arg_count
-                                    ) == |scalar_lower|::TERMINATOR_OK;
-                                    true_ok && false_ok
-                                },
+                                    ) == |scalar_lower|::TERMINATOR_OK,
                                 false -> false
                             }
                         },
-                        false -> false
+                        false ->
+                            match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+                                true -> {
+                                    let true_idx: u64 = find_input_block_index(input, block_input.true_target_block, fn_blocks_start, fn_blocks_end);
+                                    let false_idx: u64 = find_input_block_index(input, block_input.false_target_block, fn_blocks_start, fn_blocks_end);
+                                    transition true_idx < fn_blocks_end && false_idx < fn_blocks_end {
+                                        true -> {
+                                            let true_ok: bool = |scalar_lower|::check_successor_edge_arity(
+                                                true,
+                                                input.blocks[true_idx].scalar_param_count,
+                                                block_input.edge_scalar_arg_count,
+                                                input.blocks[true_idx].structural_param_count,
+                                                block_input.edge_structural_arg_count
+                                            ) == |scalar_lower|::TERMINATOR_OK;
+                                            let false_ok: bool = |scalar_lower|::check_successor_edge_arity(
+                                                true,
+                                                input.blocks[false_idx].scalar_param_count,
+                                                block_input.edge_scalar_arg_count,
+                                                input.blocks[false_idx].structural_param_count,
+                                                block_input.edge_structural_arg_count
+                                            ) == |scalar_lower|::TERMINATOR_OK;
+                                            true_ok && false_ok
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> false
+                            }
                     }
             }
     }
@@ -338,13 +444,14 @@ machine validate_and_lower_terminator(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
     block_index: u64,
-    block_limit: u64,
+    fn_blocks_start: u64,
+    fn_blocks_end: u64,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32
-    requires block_index < block_limit && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires fn_blocks_start <= block_index && block_index < fn_blocks_end && fn_blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
 {
     let block_input: |abstract_ir|::AdmittedBlockInput = input.blocks[block_index];
-    let verdict_ok: bool = check_terminator_valid(input, function_result_kind, block_input, block_limit);
+    let verdict_ok: bool = check_terminator_valid(input, function_result_kind, block_input, fn_blocks_start, fn_blocks_end);
     match verdict_ok {
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TERMINATOR, block_index),
         true -> {
@@ -365,13 +472,15 @@ machine validate_and_lower_terminator(
 machine lower_function_blocks_loop(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
+    fn_blocks_start: u64,
     block_cursor: u64,
     block_end: u64,
     total_block_count: u64,
     total_op_count: u64,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32
-    requires block_cursor <= block_end
+    requires fn_blocks_start <= block_cursor
+        && block_cursor <= block_end
         && block_end <= total_block_count
         && total_block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && total_op_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
@@ -401,13 +510,21 @@ machine lower_function_blocks_loop(
                                 scalar_param_count: block_input.scalar_param_count,
                                 structural_param_count: block_input.structural_param_count
                             };
-                            let term_status: u32 = validate_and_lower_terminator(input, function_result_kind, block_cursor, total_block_count, out_program);
+                            let term_status: u32 = validate_and_lower_terminator(
+                                input,
+                                function_result_kind,
+                                block_cursor,
+                                fn_blocks_start,
+                                block_end,
+                                out_program
+                            );
                             match term_status != |abstract_ir|::ADMIT_OK {
                                 true -> term_status,
                                 false ->
                                     lower_function_blocks_loop(
                                         input,
                                         function_result_kind,
+                                        fn_blocks_start,
                                         block_cursor + 1u64,
                                         block_end,
                                         total_block_count,
@@ -450,43 +567,64 @@ machine lower_functions_loop(
                     transition blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                         true -> {
-                            let block_status: u32 = lower_function_blocks_loop(
-                                input,
-                                function_input.result_kind,
-                                blocks_start,
-                                blocks_start + blocks_len,
-                                block_limit,
-                                operation_limit,
-                                out_program
-                            );
-                            match block_status != |abstract_ir|::ADMIT_OK {
-                                true -> block_status,
+                            let blocks_end: u64 = blocks_start + blocks_len;
+                            transition has_duplicate_block_id(input, blocks_start, blocks_end) {
+                                true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                                 false -> {
-                                    out_program.functions[function_cursor] = |abstract_ir|::AbstractFunctionEntry {
-                                        row: |abstract_cf|::AbstractFunctionRow {
-                                            machine_id: function_input.machine_id,
-                                            entry_block_id: function_input.entry_block_id,
-                                            struct_params_start: 0u64,
-                                            struct_params_len: 0u64,
-                                            blocks_start: blocks_start,
-                                            blocks_len: blocks_len
-                                        },
-                                        signature: |abstract_calls|::AbstractCallSignatureSpan {
-                                            kind: |abstract_calls|::SIG_MACHINE,
-                                            scalar_params_start: 0u64,
-                                            scalar_params_len: function_input.parameter_count,
-                                            structural_params_start: 0u64,
-                                            structural_params_len: 0u64,
-                                            result_kind: function_input.result_kind,
-                                            result_scalar_type: function_input.result_scalar_type,
-                                            result_structural_type: 0u64
-                                        },
-                                        assembly_target_req: function_input.assembly_target_req,
-                                        parameter_count: function_input.parameter_count,
-                                        result_kind: function_input.result_kind,
-                                        result_scalar_type: function_input.result_scalar_type
-                                    };
-                                    lower_functions_loop(input, scope_arch, function_cursor + 1u64, function_limit, block_limit, operation_limit, out_program)
+                                    let entry_idx: u64 = find_input_block_index(input, function_input.entry_block_id, blocks_start, blocks_end);
+                                    transition entry_idx >= blocks_end {
+                                        true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, function_cursor),
+                                        false -> {
+                                            let block_status: u32 = lower_function_blocks_loop(
+                                                input,
+                                                function_input.result_kind,
+                                                blocks_start,
+                                                blocks_start,
+                                                blocks_end,
+                                                block_limit,
+                                                operation_limit,
+                                                out_program
+                                            );
+                                            match block_status != |abstract_ir|::ADMIT_OK {
+                                                true -> block_status,
+                                                false -> {
+                                                    out_program.functions[function_cursor] = |abstract_ir|::AbstractFunctionEntry {
+                                                        row: |abstract_cf|::AbstractFunctionRow {
+                                                            machine_id: function_input.machine_id,
+                                                            entry_block_id: function_input.entry_block_id,
+                                                            struct_params_start: 0u64,
+                                                            struct_params_len: 0u64,
+                                                            blocks_start: blocks_start,
+                                                            blocks_len: blocks_len
+                                                        },
+                                                        signature: |abstract_calls|::AbstractCallSignatureSpan {
+                                                            kind: |abstract_calls|::SIG_MACHINE,
+                                                            scalar_params_start: 0u64,
+                                                            scalar_params_len: function_input.parameter_count,
+                                                            structural_params_start: 0u64,
+                                                            structural_params_len: 0u64,
+                                                            result_kind: function_input.result_kind,
+                                                            result_scalar_type: function_input.result_scalar_type,
+                                                            result_structural_type: 0u64
+                                                        },
+                                                        assembly_target_req: function_input.assembly_target_req,
+                                                        parameter_count: function_input.parameter_count,
+                                                        result_kind: function_input.result_kind,
+                                                        result_scalar_type: function_input.result_scalar_type
+                                                    };
+                                                    lower_functions_loop(
+                                                        input,
+                                                        scope_arch,
+                                                        function_cursor + 1u64,
+                                                        function_limit,
+                                                        block_limit,
+                                                        operation_limit,
+                                                        out_program
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -511,116 +649,121 @@ public machine admit_native_inputs_to_abstract_operations(
             transition function_limit == 0u64 || block_limit == 0u64 || input.entry_machine_id == 0u64 {
                 true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0u64),
                 false ->
-                    match find_input_entry_function(input, input.entry_machine_id, 0u64, function_limit) {
-                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, input.entry_machine_id),
-                        true -> {
-                            let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
-                            let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
-                            match scope_arch == 255u8 || policy_arch == 255u8 {
-                                true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0u64),
-                                false -> {
-                                    let custody_check: |entry_admit|::SchemaCustodyCheck = |entry_admit|::SchemaCustodyCheck {
-                                        custody_kind: input.entry_custody.custody_kind,
-                                        custody_package_id: input.entry_custody.custody_package_id,
-                                        trait_has_package: input.entry_custody.trait_has_package,
-                                        trait_package_id: input.entry_custody.trait_package_id,
-                                        slot_has_boundary_schema: input.entry_custody.slot_has_boundary_schema,
-                                        slot_boundary_schema_id: input.entry_custody.slot_boundary_schema_id,
-                                        trait_name_id: input.entry_custody.trait_name_id
-                                    };
-                                    match |entry_admit|::admit_entry_schema(custody_check) == |entry_admit|::VERDICT_OK {
-                                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, 0u64),
-                                        true -> {
-                                            mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 8];
-                                            policy_requests[0u64] = |call_select|::CallingPolicyRequestSummary {
-                                                has_declaration: input.calling_policy.has_declaration,
-                                                declaration_identifier: input.calling_policy.declaration_identifier,
-                                                instance_count: input.calling_policy.instance_count
+                    match has_duplicate_machine_id(input, function_limit) {
+                        true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, 0u64),
+                        false ->
+                            match find_input_entry_function(input, input.entry_machine_id, 0u64, function_limit) {
+                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, input.entry_machine_id),
+                                true -> {
+                                    let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
+                                    let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
+                                    match scope_arch == 255u8 || policy_arch == 255u8 {
+                                        true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0u64),
+                                        false -> {
+                                            let custody_check: |entry_admit|::SchemaCustodyCheck = |entry_admit|::SchemaCustodyCheck {
+                                                custody_kind: input.entry_custody.custody_kind,
+                                                custody_package_id: input.entry_custody.custody_package_id,
+                                                trait_has_package: input.entry_custody.trait_has_package,
+                                                trait_package_id: input.entry_custody.trait_package_id,
+                                                slot_has_boundary_schema: input.entry_custody.slot_has_boundary_schema,
+                                                slot_boundary_schema_id: input.entry_custody.slot_boundary_schema_id,
+                                                trait_name_id: input.entry_custody.trait_name_id
                                             };
-                                            let roster_status: u64 = |call_select|::validate_calling_policy_roster(policy_requests, 1u64);
-                                            let ctrl_status: u32 = |call_plans|::check_binding_entry_control(
-                                                input.calling_policy.binding_kind,
-                                                policy_arch,
-                                                input.calling_policy.entry_control,
-                                                input.calling_policy.syscall_immediate
-                                            );
-                                            let empty_formals: [|call_plans|::FormalParamRow; 0] = [];
-                                            let empty_operands: [|call_plans|::OperandRow; 0] = [];
-                                            let default_eligible: bool = |call_plans|::default_abi_eligible(
-                                                input.calling_policy.declared_default_eligible,
-                                                @empty_formals[..],
-                                                @empty_operands[..]
-                                            );
-                                            transition input.calling_policy.settled_count <= 2u64 && input.calling_policy.policy_instance_count <= 1u64 {
-                                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
+                                            match |entry_admit|::admit_entry_schema(custody_check) == |entry_admit|::VERDICT_OK {
+                                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, 0u64),
                                                 true -> {
-                                                    mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 8];
-                                                    settled_rows[0u64] = |call_select|::SettledCallingApplicationRecord {
-                                                        abi_identifier: input.calling_policy.settled_abi_0,
-                                                        target_identifier: input.calling_policy.settled_target_0,
-                                                        owner_application_identifier: input.calling_policy.settled_owner_0,
-                                                        application_identifier: input.calling_policy.settled_app_0
+                                                    mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 8];
+                                                    policy_requests[0u64] = |call_select|::CallingPolicyRequestSummary {
+                                                        has_declaration: input.calling_policy.has_declaration,
+                                                        declaration_identifier: input.calling_policy.declaration_identifier,
+                                                        instance_count: input.calling_policy.instance_count
                                                     };
-                                                    settled_rows[1u64] = |call_select|::SettledCallingApplicationRecord {
-                                                        abi_identifier: input.calling_policy.settled_abi_1,
-                                                        target_identifier: input.calling_policy.settled_target_1,
-                                                        owner_application_identifier: input.calling_policy.settled_owner_1,
-                                                        application_identifier: input.calling_policy.settled_app_1
-                                                    };
-                                                    mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 8];
-                                                    policy_instances[0u64] = |call_select|::CallingPolicyInstanceRecord {
-                                                        declaring_application_identifier: input.calling_policy.policy_declaring_app_0
-                                                    };
-                                                    let selection: |call_select|::CallingSelectionSummary = |call_select|::select_calling_application_or_default(
-                                                        settled_rows,
-                                                        input.calling_policy.settled_count,
-                                                        policy_instances,
-                                                        input.calling_policy.policy_instance_count,
-                                                        input.calling_policy.abi_identifier,
-                                                        (input.target_arch as u64) + 1u64,
-                                                        input.calling_policy.declaring_application_identifier,
-                                                        input.calling_policy.owner_application_identifier,
-                                                        input.calling_policy.has_owner_filter,
-                                                        default_eligible
+                                                    let roster_status: u64 = |call_select|::validate_calling_policy_roster(policy_requests, 1u64);
+                                                    let ctrl_status: u32 = |call_plans|::check_binding_entry_control(
+                                                        input.calling_policy.binding_kind,
+                                                        policy_arch,
+                                                        input.calling_policy.entry_control,
+                                                        input.calling_policy.syscall_immediate
                                                     );
-                                                    let selection_accepted: bool = selection.status_code == |call_select|::CALLING_SELECT_SETTLED
-                                                        || selection.status_code == |call_select|::CALLING_SELECT_DEFAULT_FALLBACK;
-                                                    match roster_status == |call_select|::POLICY_ROSTER_ACCEPTED && ctrl_status == |call_plans|::CTRL_OK
-                                                            && selection_accepted {
-                                                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 2u64),
+                                                    let empty_formals: [|call_plans|::FormalParamRow; 0] = [];
+                                                    let empty_operands: [|call_plans|::OperandRow; 0] = [];
+                                                    let default_eligible: bool = |call_plans|::default_abi_eligible(
+                                                        input.calling_policy.declared_default_eligible,
+                                                        @empty_formals[..],
+                                                        @empty_operands[..]
+                                                    );
+                                                    transition input.calling_policy.settled_count <= 2u64 && input.calling_policy.policy_instance_count <= 1u64 {
+                                                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
                                                         true -> {
-                                                            let leaf_key: |target_supply|::DirectLeafKey = |target_supply|::select_boundary_leaf_key(
-                                                                input.entry_custody.boundary_kind,
-                                                                input.entry_custody.execution_kind,
-                                                                input.entry_custody.semantic_declaration_hash,
-                                                                input.entry_custody.machine_identity_hash,
-                                                                input.entry_custody.callable_identity_hash
+                                                            mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 8];
+                                                            settled_rows[0u64] = |call_select|::SettledCallingApplicationRecord {
+                                                                abi_identifier: input.calling_policy.settled_abi_0,
+                                                                target_identifier: input.calling_policy.settled_target_0,
+                                                                owner_application_identifier: input.calling_policy.settled_owner_0,
+                                                                application_identifier: input.calling_policy.settled_app_0
+                                                            };
+                                                            settled_rows[1u64] = |call_select|::SettledCallingApplicationRecord {
+                                                                abi_identifier: input.calling_policy.settled_abi_1,
+                                                                target_identifier: input.calling_policy.settled_target_1,
+                                                                owner_application_identifier: input.calling_policy.settled_owner_1,
+                                                                application_identifier: input.calling_policy.settled_app_1
+                                                            };
+                                                            mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 8];
+                                                            policy_instances[0u64] = |call_select|::CallingPolicyInstanceRecord {
+                                                                declaring_application_identifier: input.calling_policy.policy_declaring_app_0
+                                                            };
+                                                            let selection: |call_select|::CallingSelectionSummary = |call_select|::select_calling_application_or_default(
+                                                                settled_rows,
+                                                                input.calling_policy.settled_count,
+                                                                policy_instances,
+                                                                input.calling_policy.policy_instance_count,
+                                                                input.calling_policy.abi_identifier,
+                                                                (input.target_arch as u64) + 1u64,
+                                                                input.calling_policy.declaring_application_identifier,
+                                                                input.calling_policy.owner_application_identifier,
+                                                                input.calling_policy.has_owner_filter,
+                                                                default_eligible
                                                             );
-                                                            let fn_status: u32 = lower_functions_loop(
-                                                                input,
-                                                                scope_arch,
-                                                                0u64,
-                                                                function_limit,
-                                                                block_limit,
-                                                                operation_limit,
-                                                                out_program
-                                                            );
-                                                            match fn_status != |abstract_ir|::ADMIT_OK {
-                                                                true -> fn_status,
-                                                                false -> {
-                                                                    out_program.admitted = true;
-                                                                    out_program.refusal_code = |abstract_ir|::ADMIT_OK;
-                                                                    out_program.refusal_site = 0u64;
-                                                                    out_program.target_arch = input.target_arch;
-                                                                    out_program.entry_machine_id = input.entry_machine_id;
-                                                                    out_program.calling_policy_verdict = selection.status_code;
-                                                                    out_program.selected_application_id = selection.selected_application_identifier;
-                                                                    out_program.leaf_key_declaration_hash = leaf_key.declaration_identity_hash;
-                                                                    out_program.leaf_key_callable_hash = leaf_key.callable_identity_hash;
-                                                                    out_program.function_count = function_limit;
-                                                                    out_program.block_count = block_limit;
-                                                                    out_program.operation_count = operation_limit;
-                                                                    |abstract_ir|::ADMIT_OK
+                                                            let selection_accepted: bool = selection.status_code == |call_select|::CALLING_SELECT_SETTLED
+                                                                || selection.status_code == |call_select|::CALLING_SELECT_DEFAULT_FALLBACK;
+                                                            match roster_status == |call_select|::POLICY_ROSTER_ACCEPTED && ctrl_status == |call_plans|::CTRL_OK
+                                                                    && selection_accepted {
+                                                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 2u64),
+                                                                true -> {
+                                                                    let leaf_key: |target_supply|::DirectLeafKey = |target_supply|::select_boundary_leaf_key(
+                                                                        input.entry_custody.boundary_kind,
+                                                                        input.entry_custody.execution_kind,
+                                                                        input.entry_custody.semantic_declaration_hash,
+                                                                        input.entry_custody.machine_identity_hash,
+                                                                        input.entry_custody.callable_identity_hash
+                                                                    );
+                                                                    let fn_status: u32 = lower_functions_loop(
+                                                                        input,
+                                                                        scope_arch,
+                                                                        0u64,
+                                                                        function_limit,
+                                                                        block_limit,
+                                                                        operation_limit,
+                                                                        out_program
+                                                                    );
+                                                                    match fn_status != |abstract_ir|::ADMIT_OK {
+                                                                        true -> fn_status,
+                                                                        false -> {
+                                                                            out_program.admitted = true;
+                                                                            out_program.refusal_code = |abstract_ir|::ADMIT_OK;
+                                                                            out_program.refusal_site = 0u64;
+                                                                            out_program.target_arch = input.target_arch;
+                                                                            out_program.entry_machine_id = input.entry_machine_id;
+                                                                            out_program.calling_policy_verdict = selection.status_code;
+                                                                            out_program.selected_application_id = selection.selected_application_identifier;
+                                                                            out_program.leaf_key_declaration_hash = leaf_key.declaration_identity_hash;
+                                                                            out_program.leaf_key_callable_hash = leaf_key.callable_identity_hash;
+                                                                            out_program.function_count = function_limit;
+                                                                            out_program.block_count = block_limit;
+                                                                            out_program.operation_count = operation_limit;
+                                                                            |abstract_ir|::ADMIT_OK
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -631,7 +774,6 @@ public machine admit_native_inputs_to_abstract_operations(
                                     }
                                 }
                             }
-                        }
                     }
             }
         }

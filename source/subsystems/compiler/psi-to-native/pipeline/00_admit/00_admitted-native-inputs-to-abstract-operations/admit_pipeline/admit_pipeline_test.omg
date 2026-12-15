@@ -197,4 +197,52 @@ public machine test_refuses_storage_access_and_unsupported_op(
     let op_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(op_status == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
     require_ok(!bufs.abstract_program.admitted);
+
+    // Function jumping into another function's block must fail closed.
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.function_count = 2u64;
+    bufs.input_program.block_count = 2u64;
+    bufs.input_program.functions[1u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 2u64,
+        entry_block_id: 20u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_count: 1u64,
+        result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 1u64,
+        blocks_len: 1u64
+    };
+    bufs.input_program.blocks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 20u64,
+        scalar_param_count: 1u64,
+        structural_param_count: 0u64,
+        operations_start: 0u64,
+        operations_len: 0u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 0u64,
+        terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
+        true_target_block: 0u64,
+        false_target_block: 0u64,
+        edge_scalar_arg_count: 0u64,
+        edge_structural_arg_count: 0u64
+    };
+    bufs.input_program.blocks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+    bufs.input_program.blocks[0u64].true_target_block = 20u64;
+    bufs.input_program.blocks[0u64].edge_scalar_arg_count = 1u64;
+    let cross_fn_jump: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(cross_fn_jump == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    require_ok(!bufs.abstract_program.admitted);
+
+    // RETURN_UNIT with non-unit terminator_return_kind must fail closed.
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.blocks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
+    bufs.input_program.blocks[0u64].terminator_return_kind = |scalar_lower|::MACHINE_RESULT_SCALAR;
+    let bad_ret_unit: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(bad_ret_unit == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+
+    // Missing entry_block_id within the function's block range must fail closed.
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.functions[0u64].entry_block_id = 999u64;
+    let missing_entry_block: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(missing_entry_block == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
 }
