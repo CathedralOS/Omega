@@ -1,0 +1,167 @@
+// service_schema_wire.rs::Schema and Surface, through the receiver list
+// count. Receiver and method payloads follow this header in the same stream.
+use service_schema_wire.omg as wire;
+use {omega}/language/core/collections/byte_observation.omg as observation;
+
+public data Header [copy] {
+    declaration: u32;
+    application: u32;
+    trait_name: u32;
+    has_trait_package: bool;
+    trait_package: [u8; 32];
+    receiver_count: u32;
+}
+
+public data Decoded [copy] {
+    code: u32;
+    offset: u64;
+    value: Header;
+    identity_count: u32;
+}
+
+public machine decode(
+    input: @[u8],
+    offset: u64,
+    identities: @mutable [|wire|::ByteSpan]
+) -> Decoded {
+    let declaration: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
+    let application: |wire|::ReadU32 = |wire|::read_u32_le(input, declaration.offset);
+    let name: |wire|::ReadU32 = |wire|::read_u32_le(input, application.offset);
+    transition {
+        declaration.code != |wire|::OK || application.code != |wire|::OK || name.code != |wire|::OK ->
+            Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
+        _ -> {
+            let table: |wire|::DecodeIdentityTableSummary = |wire|::decode_identity_table_stream(input, name.offset, identities);
+            transition table.code != |wire|::OK {
+                true -> Decoded { code: table.code, offset: offset, .. },
+                false -> {
+                    let package: |wire|::DecodedPackage = |wire|::decode_boundary_package(input, table.offset);
+                    let receivers: |wire|::ReadU32 = |wire|::read_u32_le(input, package.offset);
+                    transition {
+                        package.code != |wire|::OK -> Decoded { code: package.code, offset: offset, .. },
+                        receivers.code != |wire|::OK -> Decoded { code: receivers.code, offset: offset, .. },
+                        _ ->
+                            Decoded {
+                                code: |wire|::OK,
+                                offset: receivers.offset,
+                                identity_count: table.count,
+                                value: Header {
+                                    declaration: declaration.value,
+                                    application: application.value,
+                                    trait_name: name.value,
+                                    has_trait_package: package.present,
+                                    trait_package: package.digest,
+                                    receiver_count: receivers.value
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The receiver count and package are included in the fixed cost before
+// checking identity storage. No output bytes are written on refusal.
+machine check_identities(
+    text: @[u8],
+    identities: @[|wire|::ByteSpan],
+    index: u64,
+    remaining: u64
+) -> u32
+    requires index <= identities.length
+    terminates by identities.length - index
+{
+    transition index < identities.length {
+        false -> |wire|::OK,
+        true -> {
+            let start: u64 = identities[index].start;
+            let size: u64 = identities[index].len;
+            transition {
+                size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> |wire|::ERR_STRING_TOO_LONG,
+                start > text.length || size > text.length - start || start > 18446744073709551615u64 - size -> |wire|::ERR_UNEXPECTED_END,
+                !|observation|::valid_utf8(@text[start..start + size]) -> |wire|::ERR_INVALID_UTF8,
+                |wire|::span_seen_before_loop(text, identities, index, start, size, 0) -> |wire|::ERR_REPEATED_SERVICE_IDENTITY,
+                remaining < 4 || size > remaining - 4 -> |wire|::ERR_BUFFER_TOO_SMALL,
+                _ -> check_identities(text, identities, index + 1, remaining - 4 - size)
+            }
+        }
+    }
+}
+
+machine write_identities(
+    output: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    identities: @[|wire|::ByteSpan],
+    index: u64
+) -> |wire|::WireCursor
+    requires index <= identities.length
+    terminates by identities.length - index
+{
+    transition index < identities.length {
+        false -> |wire|::WireCursor { code: |wire|::OK, offset: offset },
+        true -> {
+            let start: u64 = identities[index].start;
+            let size: u64 = identities[index].len;
+            transition start <= text.length && size <= text.length - start && start <= 18446744073709551615u64 - size {
+                false -> |wire|::WireCursor { code: |wire|::ERR_UNEXPECTED_END, offset: offset },
+                true -> {
+                    let next: |wire|::WireCursor = |wire|::write_wire_bytes(output, offset, @text[start..start + size]);
+                    match next.code == |wire|::OK {
+                        false -> next,
+                        true -> write_identities(output, next.offset, text, identities, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode(
+    output: @mutable [u8],
+    offset: u64,
+    header: @Header,
+    text: @[u8],
+    identities: @[|wire|::ByteSpan]
+) -> |wire|::WireCursor {
+    // Three indices, two list counts, package flag and optional digest.
+    let fixed: u64 = match header.has_trait_package {
+        true -> 53,
+        false -> 21
+    };
+    transition {
+        identities.length > 4294967295 -> |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, offset: offset },
+        header.has_trait_package && !|wire|::package_has_identity(@header.trait_package) ->
+            |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },
+        offset > output.length || fixed > output.length - offset -> |wire|::WireCursor { code: |wire|::ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let code: u32 = check_identities(text, identities, 0, output.length - offset - fixed);
+            transition code != |wire|::OK {
+                true -> |wire|::WireCursor { code: code, offset: offset },
+                false -> {
+                    let declaration: |wire|::WireCursor = |wire|::write_u32_le(output, offset, header.declaration);
+                    let application: |wire|::WireCursor = |wire|::write_u32_le(output, declaration.offset, header.application);
+                    let name: |wire|::WireCursor = |wire|::write_u32_le(output, application.offset, header.trait_name);
+                    let count: |wire|::WireCursor = |wire|::write_u32_le(output, name.offset, identities.length as u32);
+                    let table: |wire|::WireCursor = write_identities(output, count.offset, text, identities, 0);
+                    match table.code == |wire|::OK {
+                        false -> table,
+                        true -> {
+                            let package: |wire|::WireCursor = |wire|::encode_boundary_package(
+                                output,
+                                table.offset,
+                                header.has_trait_package,
+                                @header.trait_package
+                            );
+                            match package.code == |wire|::OK {
+                                true -> |wire|::write_u32_le(output, package.offset, header.receiver_count),
+                                false -> package
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

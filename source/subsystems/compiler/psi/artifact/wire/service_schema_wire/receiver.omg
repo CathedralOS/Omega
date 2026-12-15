@@ -25,20 +25,6 @@ public data Decoded [copy] {
     requirements: IdentityList;
 }
 
-machine nonzero(
-    digest: @[u8; 32],
-    i: u64
-) -> bool
-    requires i <= 32
-    terminates by 32 - i
-{
-    transition {
-        i == 32 -> false,
-        digest[i] != 0 -> true,
-        _ -> nonzero(digest, i + 1)
-    }
-}
-
 machine read_list(
     input: @[u8],
     cursor: @mutable |wire|::WireCursor
@@ -65,46 +51,30 @@ public machine decode(
 ) -> Decoded {
     let application: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
     let trait_name: |wire|::ReadU32 = |wire|::read_u32_le(input, application.offset);
-    let present: |wire|::ReadU8 = |wire|::read_u8(input, trait_name.offset);
-    let start: u64 = present.offset;
-    let size: u64 = match present.value == 1 {
-        true -> 32,
-        false -> 0
-    };
     transition {
-        application.code != |wire|::OK || trait_name.code != |wire|::OK || present.code != |wire|::OK ->
-            Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
-        present.value > 1 -> Decoded { code: |wire|::ERR_INVALID_BOOLEAN, offset: offset, .. },
-        start > input.length || size > input.length - start || start > 18446744073709551615u64 - size ->
-            Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
+        application.code != |wire|::OK || trait_name.code != |wire|::OK -> Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
         _ -> {
-            mutable row: Receiver = Receiver {
+            let package: |wire|::DecodedPackage = |wire|::decode_boundary_package(input, trait_name.offset);
+            mutable cursor: |wire|::WireCursor = |wire|::WireCursor { code: package.code, offset: package.offset };
+            let row: Receiver = Receiver {
                 application: application.value,
                 trait_name: trait_name.value,
-                has_trait_package: present.value == 1,
-                ..
+                has_trait_package: package.present,
+                trait_package: package.digest
             };
-            _ = |wire|::copy_bytes_loop(@mutable row.trait_package[..], 0, @input[start..start + size], 0);
-            mutable cursor: |wire|::WireCursor = |wire|::WireCursor { code: |wire|::OK, offset: start + size };
-            transition row.has_trait_package && !nonzero(@row.trait_package, 0) {
-                true -> Decoded { code: |wire|::ERR_ZERO_IDENTITY, offset: offset, .. },
-                false -> {
-                    let arguments: IdentityList = read_list(input, @mutable cursor);
-                    let lifetimes: IdentityList = read_list(input, @mutable cursor);
-                    let requirements: IdentityList = read_list(input, @mutable cursor);
-                    match cursor.code == |wire|::OK {
-                        false -> Decoded { code: cursor.code, offset: offset, .. },
-                        true ->
-                            Decoded {
-                                code: |wire|::OK,
-                                offset: cursor.offset,
-                                value: row,
-                                arguments: arguments,
-                                lifetimes: lifetimes,
-                                requirements: requirements
-                            }
+            let arguments: IdentityList = read_list(input, @mutable cursor);
+            let lifetimes: IdentityList = read_list(input, @mutable cursor);
+            let requirements: IdentityList = read_list(input, @mutable cursor);
+            match cursor.code == |wire|::OK {
+                false -> Decoded { code: cursor.code, offset: offset, .. },
+                true -> Decoded {
+                        code: |wire|::OK,
+                        offset: cursor.offset,
+                        value: row,
+                        arguments: arguments,
+                        lifetimes: lifetimes,
+                        requirements: requirements
                     }
-                }
             }
         }
     }
@@ -148,7 +118,7 @@ public machine encode(
     requirements: @[u32]
 ) -> |wire|::WireCursor {
     transition {
-        row.has_trait_package && !nonzero(@row.trait_package, 0) -> |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },
+        row.has_trait_package && !|wire|::package_has_identity(@row.trait_package) -> |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },
         arguments.length > 4294967295 || lifetimes.length > 4294967295 || requirements.length > 4294967295 ->
             |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, offset: offset },
         _ -> {
@@ -163,18 +133,7 @@ public machine encode(
                 true -> {
                     let application: |wire|::WireCursor = |wire|::write_u32_le(output, offset, row.application);
                     let trait_name: |wire|::WireCursor = |wire|::write_u32_le(output, application.offset, row.trait_name);
-                    let present: |wire|::WireCursor = |wire|::write_u8(
-                        output,
-                        trait_name.offset,
-                        match row.has_trait_package {
-                            true -> 1,
-                            false -> 0
-                        }
-                    );
-                    let package: |wire|::WireCursor = match row.has_trait_package {
-                        true -> |wire|::copy_bytes_loop(output, present.offset, @row.trait_package[..], 0),
-                        false -> present
-                    };
+                    let package: |wire|::WireCursor = |wire|::encode_boundary_package(output, trait_name.offset, row.has_trait_package, @row.trait_package);
                     let a: u64 = write_list(output, package.offset, arguments);
                     let b: u64 = write_list(output, a, lifetimes);
                     |wire|::WireCursor {
