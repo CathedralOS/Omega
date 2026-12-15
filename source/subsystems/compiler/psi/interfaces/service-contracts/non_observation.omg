@@ -66,6 +66,13 @@ data NonObsScratch [copy] {
     visited_dense: [bool; 64];
     visited_sparse: [u64; 64];
     visited_sparse_len: u64;
+    overflowed: bool;
+}
+
+data TypeLookup [copy] {
+    found: bool;
+    duplicate: bool;
+    index: u64;
 }
 
 machine scratch_push(
@@ -79,6 +86,7 @@ machine scratch_push(
             st.pending_len = n + 1u64;
         },
         false -> {
+            st.overflowed = true;
         }
     }
 }
@@ -126,8 +134,7 @@ machine sparse_shift_up(
             items[pos] = items[pos - 1u64];
             sparse_shift_up(items, slot, pos - 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -154,7 +161,10 @@ machine mark_visited(
                 },
                 false ->
                     match n <= 64u64 {
-                        false -> false,
+                        false -> {
+                            st.overflowed = true;
+                            false
+                        },
                         true -> {
                             let last_index: u64 = n - 1u64;
                             let last_id: u64 = st.visited_sparse[last_index];
@@ -169,7 +179,10 @@ machine mark_visited(
                                                     st.visited_sparse_len = n + 1u64;
                                                     true
                                                 },
-                                                false -> false
+                                                false -> {
+                                                    st.overflowed = true;
+                                                    false
+                                                }
                                             },
                                         false -> {
                                             let first_id: u64 = st.visited_sparse[0u64];
@@ -185,7 +198,10 @@ machine mark_visited(
                                                                     st.visited_sparse_len = n + 1u64;
                                                                     true
                                                                 },
-                                                                false -> false
+                                                                false -> {
+                                                                    st.overflowed = true;
+                                                                    false
+                                                                }
                                                             },
                                                         false -> {
                                                             let slot: u64 = match last_index <= 1u64 {
@@ -202,7 +218,10 @@ machine mark_visited(
                                                                             st.visited_sparse_len = n + 1u64;
                                                                             true
                                                                         },
-                                                                        false -> false
+                                                                        false -> {
+                                                                            st.overflowed = true;
+                                                                            false
+                                                                        }
                                                                     }
                                                             }
                                                         }
@@ -222,18 +241,27 @@ machine find_type_step(
     types: @[TypeSummary],
     idx: u64,
     len: u64,
-    id: u64
-) -> u64
+    id: u64,
+    found_any: bool,
+    found_index: u64
+) -> TypeLookup
     requires idx <= len
     requires len <= types.length
+    requires !found_any || found_index < len
+    ensures !result.found || result.index < len
     terminates by len - idx
 {
     transition idx == len {
-        true -> len,
+        true -> TypeLookup { found: found_any, duplicate: false, index: found_index },
         false -> {
             transition types[idx].id == id {
-                true -> idx,
-                false -> find_type_step(types, idx + 1u64, len, id)
+                true -> {
+                    transition found_any {
+                        true -> TypeLookup { found: false, duplicate: true, index: 0u64 },
+                        false -> find_type_step(types, idx + 1u64, len, id, true, idx)
+                    }
+                },
+                false -> find_type_step(types, idx + 1u64, len, id, found_any, found_index)
             }
         }
     }
@@ -250,19 +278,23 @@ machine fields_require_step(
     terminates by end - idx
 {
     transition idx == end {
-        true -> false,
+        true -> st.overflowed,
         false -> {
             let f: FieldSummary = fields[idx];
             transition f.erased {
                 true -> fields_require_step(fields, idx + 1u64, end, st),
                 false -> {
-                    transition write_only_bytes(f.byte_carrier_kind, f.byte_carrier_has_access, f.byte_carrier_access) {
+                    let invalid_field_tag: bool = f.byte_carrier_kind > CARRIER_BOUNDED_OWNED || (f.byte_carrier_has_access && f.byte_carrier_access > ACCESS_WRITE_ONLY);
+                    transition invalid_field_tag || write_only_bytes(f.byte_carrier_kind, f.byte_carrier_has_access, f.byte_carrier_access) {
                         true -> true,
                         false -> {
                             transition f.is_structural {
                                 true -> {
                                     scratch_push(st, f.child_type);
-                                    fields_require_step(fields, idx + 1u64, end, st)
+                                    transition st.overflowed {
+                                        true -> true,
+                                        false -> fields_require_step(fields, idx + 1u64, end, st)
+                                    }
                                 },
                                 false -> fields_require_step(fields, idx + 1u64, end, st)
                             }
@@ -281,10 +313,10 @@ machine fields_require_range(
     st: @mutable NonObsScratch
 ) -> bool {
     transition start <= fields.length {
-        false -> false,
+        false -> true,
         true -> {
             transition len <= fields.length - start {
-                false -> false,
+                false -> true,
                 true -> fields_require_step(fields, start, start + len, st)
             }
         }
@@ -303,7 +335,7 @@ machine cases_require_step(
     terminates by end - idx
 {
     transition idx == end {
-        true -> false,
+        true -> st.overflowed,
         false -> {
             let c: CaseSummary = cases[idx];
             transition fields_require_range(fields, c.fields_start, c.fields_len, st) {
@@ -322,10 +354,10 @@ machine cases_require_range(
     st: @mutable NonObsScratch
 ) -> bool {
     transition start <= cases.length {
-        false -> false,
+        false -> true,
         true -> {
             transition len <= cases.length - start {
-                false -> false,
+                false -> true,
                 true -> cases_require_step(cases, fields, start, start + len, st)
             }
         }
@@ -339,51 +371,66 @@ machine step_type(
     st: @mutable NonObsScratch
 ) -> bool {
     let sh: u8 = d.shape;
-    transition sh == SHAPE_REFERENCE {
-        true -> {
-            transition d.access == ACCESS_WRITE_ONLY {
-                true -> true,
-                false -> {
-                    scratch_push(st, d.child_type);
-                    false
-                }
-            }
-        },
+    transition sh == SHAPE_PRIMITIVE {
+        true -> false,
         false -> {
-            transition sh == SHAPE_ELEMENT_VIEW {
+            transition sh == SHAPE_REFERENCE {
                 true -> {
-                    transition d.has_access && d.access == ACCESS_WRITE_ONLY {
+                    transition d.access >= ACCESS_WRITE_ONLY {
                         true -> true,
                         false -> {
                             scratch_push(st, d.child_type);
-                            false
+                            st.overflowed
                         }
                     }
                 },
                 false -> {
-                    transition sh == SHAPE_BYTE_SEQUENCE {
-                        true -> write_only_bytes(d.byte_carrier_kind, d.has_access, d.access),
-                        false -> {
-                            transition sh == SHAPE_RECORD {
-                                true -> fields_require_range(fields, d.fields_start, d.fields_len, st),
+                    transition sh == SHAPE_ELEMENT_VIEW {
+                        true -> {
+                            transition d.has_access && d.access >= ACCESS_WRITE_ONLY {
+                                true -> true,
                                 false -> {
-                                    transition sh == SHAPE_SUM {
-                                        true -> cases_require_range(cases, fields, d.cases_start, d.cases_len, st),
+                                    scratch_push(st, d.child_type);
+                                    st.overflowed
+                                }
+                            }
+                        },
+                        false -> {
+                            transition sh == SHAPE_BYTE_SEQUENCE {
+                                true ->
+                                    d.byte_carrier_kind > CARRIER_BOUNDED_OWNED || (d.has_access && d.access > ACCESS_WRITE_ONLY) || write_only_bytes(
+                                        d.byte_carrier_kind,
+                                        d.has_access,
+                                        d.access
+                                    ),
+                                false -> {
+                                    transition sh == SHAPE_RECORD {
+                                        true -> fields_require_range(fields, d.fields_start, d.fields_len, st),
                                         false -> {
-                                            transition sh == SHAPE_MIXED {
-                                                true -> {
-                                                    transition fields_require_range(fields, d.fields_start, d.fields_len, st) {
-                                                        true -> true,
-                                                        false -> cases_require_range(cases, fields, d.cases_start, d.cases_len, st)
-                                                    }
-                                                },
+                                            transition sh == SHAPE_SUM {
+                                                true -> cases_require_range(cases, fields, d.cases_start, d.cases_len, st),
                                                 false -> {
-                                                    transition sh == SHAPE_FIXED_ARRAY && !d.fixed_array_is_zero {
+                                                    transition sh == SHAPE_MIXED {
                                                         true -> {
-                                                            scratch_push(st, d.child_type);
-                                                            false
+                                                            transition fields_require_range(fields, d.fields_start, d.fields_len, st) {
+                                                                true -> true,
+                                                                false -> cases_require_range(cases, fields, d.cases_start, d.cases_len, st)
+                                                            }
                                                         },
-                                                        false -> false
+                                                        false -> {
+                                                            transition sh == SHAPE_FIXED_ARRAY {
+                                                                false -> true,
+                                                                true -> {
+                                                                    transition !d.fixed_array_is_zero {
+                                                                        true -> {
+                                                                            scratch_push(st, d.child_type);
+                                                                            st.overflowed
+                                                                        },
+                                                                        false -> false
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -410,14 +457,17 @@ machine seed_params_step(
     terminates by len - idx
 {
     transition idx == len {
-        true -> false,
+        true -> st.overflowed,
         false -> {
             let p: BoundaryParam = params[idx];
-            transition p.access == ACCESS_WRITE_ONLY {
+            transition p.access >= ACCESS_WRITE_ONLY {
                 true -> true,
                 false -> {
                     scratch_push(st, p.structural_type);
-                    seed_params_step(params, idx + 1u64, len, st)
+                    transition st.overflowed {
+                        true -> true,
+                        false -> seed_params_step(params, idx + 1u64, len, st)
+                    }
                 }
             }
         }
@@ -438,31 +488,47 @@ machine walk_non_obs(
     requires sp <= 64u64
     terminates by 65u64 * rem_unvisited + sp
 {
-    transition sp == 0u64 {
-        true -> false,
+    transition st.overflowed {
+        true -> true,
         false -> {
-            let top: u64 = sp - 1u64;
-            let cur: u64 = st.pending[top];
-            st.pending_len = top;
-            transition !mark_visited(st, cur) {
-                true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited, top),
+            transition sp == 0u64 {
+                true -> false,
                 false -> {
-                    let idx: u64 = find_type_step(types, 0u64, types_len, cur);
-                    transition idx < types_len {
+                    let top: u64 = sp - 1u64;
+                    let cur: u64 = st.pending[top];
+                    st.pending_len = top;
+                    let newly_visited: bool = mark_visited(st, cur);
+                    transition st.overflowed {
+                        true -> true,
                         false -> {
-                            transition rem_unvisited > 0u64 && 65u64 * (rem_unvisited - 1u64) + top < 65u64 * rem_unvisited + sp {
-                                true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited - 1u64, top),
-                                false -> false
-                            }
-                        },
-                        true -> {
-                            transition step_type(types[idx], cases, fields, st) {
-                                true -> true,
+                            transition !newly_visited {
+                                true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited, top),
                                 false -> {
-                                    let next_sp: u64 = st.pending_len;
-                                    transition rem_unvisited > 0u64 && next_sp <= 64u64 && 65u64 * (rem_unvisited - 1u64) + next_sp < 65u64 * rem_unvisited + sp {
-                                        true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited - 1u64, next_sp),
-                                        false -> false
+                                    let lookup: TypeLookup = find_type_step(types, 0u64, types_len, cur, false, 0u64);
+                                    transition lookup.duplicate {
+                                        true -> true,
+                                        false -> {
+                                            transition lookup.found {
+                                                false -> {
+                                                    transition rem_unvisited > 0u64 && 65u64 * (rem_unvisited - 1u64) + top < 65u64 * rem_unvisited + sp {
+                                                        true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited - 1u64, top),
+                                                        false -> true
+                                                    }
+                                                },
+                                                true -> {
+                                                    transition step_type(types[lookup.index], cases, fields, st) {
+                                                        true -> true,
+                                                        false -> {
+                                                            let next_sp: u64 = st.pending_len;
+                                                            transition !st.overflowed && rem_unvisited > 0u64 && next_sp <= 64u64 && 65u64 * (rem_unvisited - 1u64) + next_sp < 65u64 * rem_unvisited + sp {
+                                                                true -> walk_non_obs(types, types_len, cases, fields, st, rem_unvisited - 1u64, next_sp),
+                                                                false -> true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -494,9 +560,9 @@ public machine requires_checked_non_observation(
                 true -> true,
                 false -> {
                     let init_sp: u64 = st.pending_len;
-                    transition init_sp <= 64u64 {
+                    transition !st.overflowed && init_sp <= 64u64 {
                         true -> walk_non_obs(types, types_len, cases, fields, @mutable st, 64u64, init_sp),
-                        false -> false
+                        false -> true
                     }
                 }
             }

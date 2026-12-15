@@ -15,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -34,9 +33,12 @@ machine package_construction_and_repacking_test()
     let wr: |cons|::WitnessCheckResult = |cons|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings_ok[..], 1u64);
     assert_true(wr.status == |cons|::CONS_OK && wr.repacked_count == 1u64);
 
-    // Abstract witness outside this machine's openings is refused.
+    // Abstract witness outside this machine's openings is refused; unsorted abstract_types fails closed.
     let wr_bad: |cons|::WitnessCheckResult = |cons|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings_ok[..], 2u64);
     assert_true(wr_bad.status == |cons|::CONS_ERR_ABSTRACT_OUTSIDE_OPENING);
+    let unsorted_abs: [u64; 2] = [30u64, 20u64];
+    let wr_unsorted: |cons|::WitnessCheckResult = |cons|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @unsorted_abs[..], @openings_ok[..], 1u64);
+    assert_true(wr_unsorted.status == |cons|::CONS_ERR_ABSTRACT_OUTSIDE_OPENING);
 
     // Declared fields: [erased 0, owner 1 (nominal witness), ref 2 (uses witness)].
     let decls: [|cons|::DeclaredFieldRow; 3] = [
@@ -86,6 +88,23 @@ machine package_construction_and_repacking_test()
     ];
     assert_true(|cons|::validate_construction_fields(@decls[..], @supplied_ok[..], true) == |cons|::CONS_OK);
 
+    // Unknown initializer kind is refused.
+    let supplied_bad_kind: [|cons|::SuppliedInitRow; 2] = [
+        |cons|::SuppliedInitRow {
+            field_id: 1u64,
+            kind: 9u8,
+            access: |cons|::ACCESS_OWNED,
+            path_empty: true,
+            has_producer_type: true,
+            substitution_admits: true,
+            has_opening_origin: true,
+            contributor_has_witness: true,
+            same_storage_version: true
+        },
+        supplied_ok[1u64]
+    ];
+    assert_true(|cons|::validate_construction_fields(@decls[..], @supplied_bad_kind[..], true) == |cons|::CONS_ERR_NOT_OWNED_INIT);
+
     // Stale storage version on repacked Reference field is refused.
     let supplied_stale: [|cons|::SuppliedInitRow; 2] = [
         supplied_ok[0u64],
@@ -132,7 +151,7 @@ machine package_checked_store_test()
     };
     assert_true(|st|::validate_checked_store(ok_ref) == |st|::STORE_OK);
 
-    // Moved Owner source is rejected for checked field store.
+    // Moved Owner source and unknown source_kind are rejected for checked field store.
     let bad_owner: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
         op_kind: |st|::STORE_OP_STRUCTURAL,
         structural_value_owned_whole: true,
@@ -152,6 +171,25 @@ machine package_checked_store_test()
         substitution_admits: true
     };
     assert_true(|st|::validate_checked_store(bad_owner) == |st|::STORE_ERR_NO_SOURCE_OR_OWNER);
+    let bad_source_kind: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
+        op_kind: |st|::STORE_OP_STRUCTURAL,
+        structural_value_owned_whole: true,
+        scalar_is_callable_no_range: false,
+        field_present_non_erased: true,
+        has_explicit_field: true,
+        explicit_field_matches: true,
+        path_tail_field_matches: false,
+        same_storage_at_parent: true,
+        parent_enters_package: false,
+        has_projected_source: true,
+        source_kind: 9u8,
+        source_record_matches: true,
+        source_witnesses_match: true,
+        same_storage_version: true,
+        field_uses_any_witness: true,
+        substitution_admits: true
+    };
+    assert_true(|st|::validate_checked_store(bad_source_kind) == |st|::STORE_ERR_NO_SOURCE_OR_OWNER);
 
     // Stale projection is rejected.
     let bad_stale: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
@@ -234,6 +272,11 @@ machine package_owned_origin_tracing_test()
     mutable seen_c: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let tr: |own|::OriginTraceResult = |own|::trace_owner_origin(@edges[..], 30u64, 5u64, @mutable seen_p[..], @mutable seen_c[..], 16u64);
     assert_true(tr.found && tr.opening_index == 2u32 && tr.producer_op == 99u64);
+
+    // Duplicate (place, cut) edges fail closed instead of picking the first match.
+    let dup_edges: [|own|::ReachingEdge; 2] = [edges[1u64], edges[1u64]];
+    let tr_dup: |own|::OriginTraceResult = |own|::trace_owner_origin(@dup_edges[..], 20u64, 3u64, @mutable seen_p[..], @mutable seen_c[..], 16u64);
+    assert_true(!tr_dup.found);
 
     // Cyclic move chain terminates and returns not found.
     let cyc_edges: [|own|::ReachingEdge; 1] = [|own|::ReachingEdge { place: 30u64, cut_pos: 5u64, unique_source: true, source_kind: |own|::SOURCE_MOVE, next_place: 30u64, next_cut: 5u64, opening_index: 0u32, producer_op: 0u64 }];
