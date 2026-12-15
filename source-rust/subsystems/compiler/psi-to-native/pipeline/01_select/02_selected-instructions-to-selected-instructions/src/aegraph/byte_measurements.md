@@ -14,6 +14,25 @@ Prior to replay, the [identity checks](byte_replay/identity.rs) inspect all alte
 
 The comparison count covers adjacent forms grouped by source within each class of a distinct trace key. It excludes operations outside that arithmetic subset and alternatives with different input identities. A single literal can still be wrong without contradicting another alternative. The trace records operation IDs and byte counts, so comparing that literal with its original definition requires an independent input record. These checks do not certify the entire graph, prices or completeness of the catalog.
 
+### Checking both immediate forms of subtraction
+
+A recorded plan can still score as optimal after an unselected alternative
+disappears. For each recorded register subtraction with a nonconstant left
+class and an encodable positive right literal, the [identity check](byte_replay/identity.rs)
+requires both subtraction by that literal and addition of its negative.
+Both choices need a byte price and the original left class. The checker
+derives eligibility directly from the signed 32-bit positive range on x86-64
+and the 12-bit field with optional 12-bit shift on Arm64.
+
+The `DAG identity` report counts `subtraction_pairs` across visits, including
+repeated graphs. A zero count means the trace provides no examples. This
+check assumes the register subtraction and constant are present. It cannot
+detect removal of the entire class or prove that a recorded price is correct.
+
+```sh
+timeout 360 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::identity < /dev/null
+```
+
 ## Verification closure
 
 A minimum-cost graph can still compute the wrong result or lose a proof. Qualify each compiler, target, instruction family and capture revision separately. Save the ordered trace hashes, build options, input roster and verifier revision. Count occurrences before graph deduplication. Report unsupported families outside the declared domain and missing observations inside it. An empty population earns no coverage.
