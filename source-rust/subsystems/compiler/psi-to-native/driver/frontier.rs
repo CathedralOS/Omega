@@ -148,7 +148,7 @@ pub(super) fn compare(
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
     let tie = keys.strip_prefix("tie:");
     let probes = match keys {
-        "joint" | "local" => Probes::Joint,
+        "joint" | "local" | "homes" => Probes::Joint,
         "singles" | "occupied" => Probes::Singles,
         _ if tie.is_some() => Probes::Singles,
         _ => Probes::Exhaustive,
@@ -159,13 +159,20 @@ pub(super) fn compare(
     let mut discovered = Vec::new();
     let mut reference = None;
     let mut reuse = None;
+    let mut capture =
+        (keys == "homes").then(|| std::sync::Arc::new(allocation::HomeCapture::default()));
+    let unavailable = || vec![Diagnostic::error("register placement probe unavailable")];
     if reuse_ordinary || keys == "screen" {
-        let screen = selected_rewrites::GraphScreen::begin_with_capture(keys == "local")
-            .ok_or_else(|| {
+        let screen =
+            selected_rewrites::GraphScreen::begin_with_capture(matches!(keys, "local" | "homes"))
+                .ok_or_else(|| {
                 vec![Diagnostic::error(
                     "graph screen requires an available worker pool",
                 )]
             })?;
+        if let Some(state) = &capture {
+            screen.attach(state.clone()).ok_or_else(unavailable)?;
+        }
         let ((image, _), occupied) = probe()?;
         (discovered, reuse) = screen
             .finish_with_reuse()
@@ -212,7 +219,20 @@ pub(super) fn compare(
     eprintln!("frontier sites {sites:?}");
     for mask in probes.masks(sites.len()) {
         let scope = begin(mask, reuse.take())?;
+        let homes = if let Some(state) = capture.take() {
+            let rows = std::sync::Arc::into_inner(state)
+                .and_then(allocation::HomeCapture::finish)
+                .ok_or_else(unavailable)?;
+            let homes = std::sync::Arc::new(rows);
+            scope.attach(homes.clone()).ok_or_else(unavailable)?;
+            Some(homes)
+        } else {
+            None
+        };
         let ((image, _), occupied) = probe()?;
+        if let Some(homes) = homes {
+            homes.report();
+        }
         if !scope.matches_plan() {
             return Err(vec![Diagnostic::error(format!(
                 "graph frontier mask {mask} requires each named rewrite exactly once"
@@ -234,7 +254,7 @@ pub(super) fn compare(
     }
     let selected = match tie {
         Some(request) => tied_image(&rows, request)?,
-        None if matches!(keys, "occupied" | "joint" | "local") => occupied_winner(&rows),
+        None if matches!(keys, "occupied" | "joint" | "local" | "homes") => occupied_winner(&rows),
         None => winner(&rows),
     };
     let scope = if reuse_ordinary && selected.mask == 0 {

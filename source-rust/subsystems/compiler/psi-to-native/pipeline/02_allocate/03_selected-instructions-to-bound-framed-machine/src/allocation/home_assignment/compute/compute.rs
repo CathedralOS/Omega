@@ -564,6 +564,9 @@ mod tests {
             early_clobbers: Vec::new(),
         });
 
+        #[cfg(feature = "home-probes")]
+        check_pressure_probe(&legality, &ranges, env.physical());
+
         let mut reuse = FunctionHomeReuse::default();
         let err = reuse
             .compute(env.identity(), 1, &legality, &ranges, None, env.physical())
@@ -614,5 +617,72 @@ mod tests {
                 .take_matching_failure(env.identity(), 1, &legality, &ranges)
                 .is_none()
         );
+    }
+    #[cfg(feature = "home-probes")]
+    fn check_pressure_probe(
+        legality: &FunctionAllocationLegality,
+        ranges: &FunctionLiveRanges,
+        physical: &register_model::ValidatedPhysicalRegisterModel,
+    ) {
+        worker_budget::ExecutionBudget::with_workers(2)
+            .unwrap()
+            .run(|| {
+                let capture = Arc::new(crate::HomeCapture::default());
+                let scope = worker_budget::begin_experiment(capture.clone()).unwrap();
+                let mut original = Vec::new();
+                let outcome = super::placement::compute_function_with_avoided_views(
+                    1,
+                    legality,
+                    ranges,
+                    None,
+                    physical,
+                    0,
+                    &[],
+                    Some(&mut original),
+                );
+                assert!(outcome.is_err());
+                assert!(!original.is_empty());
+                drop(scope);
+                let probe = Arc::into_inner(capture).unwrap().finish().unwrap();
+                let _scope = worker_budget::begin_experiment(Arc::new(probe)).unwrap();
+                let mut report = Vec::new();
+                let actual = crate::home_probe::place(
+                    1,
+                    legality,
+                    ranges,
+                    None,
+                    physical,
+                    0,
+                    &[],
+                    Some(&mut report),
+                    |_| panic!("unchanged pressure should reuse the complete failure"),
+                );
+                assert_eq!(actual, outcome);
+                assert_eq!(report, original);
+                let missed = RegisterHomeError::FunctionMismatch { function: 1 };
+                let mut changed = ranges.clone();
+                changed.interference = Vec::<VirtualInterference>::new().into();
+                for (input, mask, pressure) in [
+                    (&changed, 0, Some(&mut Vec::new())),
+                    (ranges, 1, Some(&mut Vec::new())),
+                    (ranges, 0, None),
+                    (ranges, 0, Some(&mut report)),
+                ] {
+                    assert_eq!(
+                        crate::home_probe::place(
+                            1,
+                            legality,
+                            input,
+                            None,
+                            physical,
+                            mask,
+                            &[],
+                            pressure,
+                            |_| Err(missed.clone())
+                        ),
+                        Err(missed.clone())
+                    );
+                }
+            });
     }
 }

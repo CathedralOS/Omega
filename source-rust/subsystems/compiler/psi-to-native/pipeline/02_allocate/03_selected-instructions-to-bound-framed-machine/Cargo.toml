@@ -9,6 +9,7 @@ path = "allocate_registers.rs"
 
 [features]
 allocation-research = []
+home-probes = []
 test-support = []
 
 [dependencies]
