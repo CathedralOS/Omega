@@ -162,23 +162,28 @@ public machine unimplemented_optimization(
     }
 }
 
+data CheckedRowSum [copy] {
+    overflow: bool;
+    total: u64;
+}
+
 machine sum_row_counts_loop(
     per_function_rows: [u64; 8],
     index: u64,
     remaining: u64,
     acc: u64
-) -> u64
+) -> CheckedRowSum
     requires index <= 8u64
     requires remaining <= 8u64
     requires index + remaining <= 8u64
     terminates by remaining
 {
     match remaining {
-        0u64 -> acc,
+        0u64 -> CheckedRowSum { overflow: false, total: acc },
         _ -> {
             let count: u64 = per_function_rows[index];
             match acc > 0xffffffffffffffffu64 - count {
-                true -> 0xffffffffffffffffu64,
+                true -> CheckedRowSum { overflow: true, total: 0u64 },
                 false -> sum_row_counts_loop(per_function_rows, index + 1u64, remaining - 1u64, acc + count)
             }
         }
@@ -195,7 +200,7 @@ public machine validate_compute_header(
     match header.pre_layout_machine != header.input_machine {
         true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
         false ->
-            match header.target_arch != header.physical_arch {
+            match header.target_arch > ARCH_AARCH64 || header.target_arch != header.physical_arch {
                 true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
                 false ->
                     match header.function_count != header.alternative_count {
@@ -204,8 +209,8 @@ public machine validate_compute_header(
                             match header.duplicate_instruction {
                                 true -> LAYOUT_ERR_BASELINE_DUPLICATE_INSTRUCTION,
                                 false -> {
-                                    let consumed: u64 = sum_row_counts_loop(per_function_rows, 0u64, header.function_count, 0u64);
-                                    match consumed != header.total_pre_rows {
+                                    let consumed: CheckedRowSum = sum_row_counts_loop(per_function_rows, 0u64, header.function_count, 0u64);
+                                    match consumed.overflow || consumed.total != header.total_pre_rows {
                                         true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
                                         false -> LAYOUT_ERR_NONE
                                     }
@@ -651,11 +656,11 @@ public machine simulate_linux_argument_views(
                             match argc > MAX_SIM_ARGS {
                                 true ->
                                     ArgViewPlan {
-                                        status: ARG_VIEW_OK,
+                                        status: ARG_VIEW_BAD_ARGC_OVERFLOW,
                                         allocated_bytes: bytes,
                                         used_mmap: true,
-                                        descriptor_count: argc,
-                                        stack_delta: LINUX_STACK_ALIGNMENT,
+                                        descriptor_count: 0u64,
+                                        stack_delta: 0u64,
                                         descriptors: descriptors
                                     },
                                 false -> {

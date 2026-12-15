@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -108,6 +107,40 @@ public machine test_sealed_routing_and_resolve_layout()
     };
     assert_true(|rlv|::validate_compute_header(dup_inst, rows) == |rlv|::LAYOUT_ERR_BASELINE_DUPLICATE_INSTRUCTION);
 
+    let unknown_arch: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+        pre_layout_machine: 7u64,
+        input_machine: 7u64,
+        target_arch: 9u64,
+        physical_arch: 9u64,
+        function_count: 3u64,
+        alternative_count: 3u64,
+        total_pre_rows: 12u64,
+        duplicate_instruction: false
+    };
+    assert_true(|rlv|::validate_compute_header(unknown_arch, rows) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
+
+    let overflow_rows: [u64; 8] = [
+        0xffffffffffffffffu64,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let overflow_header: |rlv|::BaselineHeaderInput = |rlv|::BaselineHeaderInput {
+        pre_layout_machine: 7u64,
+        input_machine: 7u64,
+        target_arch: |rlv|::ARCH_X86_64,
+        physical_arch: |rlv|::ARCH_X86_64,
+        function_count: 2u64,
+        alternative_count: 2u64,
+        total_pre_rows: 0xffffffffffffffffu64,
+        duplicate_instruction: false
+    };
+    assert_true(|rlv|::validate_compute_header(overflow_header, overflow_rows) == |rlv|::LAYOUT_ERR_BASELINE_ROOT_MISMATCH);
+
     let full_ok: |rlv|::BodyPublishOutcome = |rlv|::evaluate_publish_function_body(|rlv|::BodyPublishRequest {
         baseline_ok: true,
         audit_requested: true,
@@ -200,6 +233,9 @@ public machine test_linux_argument_views_stubs_and_behavior()
 
     let overflow_plan: |rlv|::ArgViewPlan = |rlv|::simulate_linux_argument_views(1u64 << 60u64, 0x70000000u64, mem, 10u64, ptrs);
     assert_true(overflow_plan.status == |rlv|::ARG_VIEW_BAD_ARGC_OVERFLOW && !overflow_plan.used_mmap);
+
+    let too_many_plan: |rlv|::ArgViewPlan = |rlv|::simulate_linux_argument_views(|rlv|::MAX_SIM_ARGS + 1u64, 0x70000000u64, mem, 10u64, ptrs);
+    assert_true(too_many_plan.status == |rlv|::ARG_VIEW_BAD_ARGC_OVERFLOW && too_many_plan.descriptor_count == 0u64);
 
     let mmap_err_plan: |rlv|::ArgViewPlan = |rlv|::simulate_linux_argument_views(3u64, 0xfffffffffffffff4u64, mem, 10u64, ptrs);
     assert_true(mmap_err_plan.status == |rlv|::ARG_VIEW_BAD_MMAP_FAILURE && mmap_err_plan.used_mmap && mmap_err_plan.allocated_bytes == 48u64);
