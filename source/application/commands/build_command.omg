@@ -407,7 +407,13 @@ machine check_selected(
                 id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildInputResult::MissingBody,
                 (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildInputResult::MissingBody,
                 |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> {
-                    let admission: |receiver|::Admission = |receiver|::admit(@workspace.parsed.roots, entry, @workspace.resolved, symbol as u32);
+                    let admission: |receiver|::Admission = |receiver|::admit(
+                        @workspace.parsed.roots,
+                        entry,
+                        @workspace.resolved,
+                        @workspace.typed,
+                        symbol as u32
+                    );
                     transition admission.status == |receiver|::OK {
                         true -> BuildInputResult::Checked { machine_id: id, build_plan_symbol: admission.build_symbol },
                         false -> BuildInputResult::ReceiverRefused { status: admission.status }
@@ -496,7 +502,11 @@ public machine report_build_input_error(
 {
     let reason: @[u8] = build_input_error(outcome);
     transition build_location(outcome) {
-        BuildLocation::Unknown -> source_error(command, "", path, "", ": ", reason),
+        BuildLocation::Unknown ->
+            match outcome {
+                BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
+                _ -> source_error(command, "", path, "", ": ", reason)
+            },
         BuildLocation::File { source_id, start } -> {
             transition {
                 source_id == 0 && start <= inputs.source_length && inputs.source_length <= inputs.pool.length ->

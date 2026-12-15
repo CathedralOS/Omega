@@ -1,3 +1,5 @@
+use source-syntax/type_source_batch.omg as typing;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use source-syntax/source_syntax.omg as syntax;
 use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/resolve_source_batch.omg as resolve;
@@ -34,6 +36,7 @@ public machine test_build_receiver_needs_the_installed_declaration()
 {
     let source: @[u8] = "machine build(b: @mutable BuildPlan) {}";
     verify(source, true, |admission|::RECEIVER_OK);
+    verify("machine build(b: @mutable Config) {} data Config = BuildPlan;", true, |admission|::RECEIVER_OK);
     verify(source, false, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
     verify("machine build(b: @mutable Other) {}", true, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
 }
@@ -93,14 +96,17 @@ machine verify(
         @mutable bindings[..],
         @mutable resolved
     ) in |resolve|::ModuleResult::Complete);
+    mutable info: |types|::TypedSyntaxSideTable;
+    mutable output: [|typing|::TypedPage; 2];
+    check(|typing|::type_with_entry(source, @parsed.roots, @first, bytes, @pages[..], @bindings[..], @mutable resolved, @mutable info, @mutable output[..]) in |typing|::ModuleResult::Complete);
     let selected: u32 = first.root_syms[0];
-    let result: |receiver|::Admission = |receiver|::admit(@parsed.roots, @first, @resolved, selected);
+    let result: |receiver|::Admission = |receiver|::admit(@parsed.roots, @first, @resolved, @info, selected);
     check(result.status == expected);
     match expected == |receiver|::OK {
         true -> {
             check(result.build_symbol != 0 && result.build_symbol == (bindings[0].root_syms[0] as u64));
             first.root_syms[0] = 0;
-            check(|receiver|::admit(@parsed.roots, @first, @resolved, selected).status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE);
+            check(|receiver|::admit(@parsed.roots, @first, @resolved, @info, selected).status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE);
         },
         false -> check(result.build_symbol == 0)
     };

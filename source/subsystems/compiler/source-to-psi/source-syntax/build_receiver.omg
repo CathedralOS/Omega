@@ -5,7 +5,6 @@ use source-syntax/resolve_source_batch.omg as resolve;
 use {stage07_build_custody}/receiver.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;
-use {syntax_trees_text}/types.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 
 public data Admission = |receiver|::SourceReceiverOutcome;
@@ -15,11 +14,13 @@ public machine admit(
     roots: @|parser|::ParsedRootItems,
     page: @|resolve|::ResolvedPage,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    info: @|typed|::TypedSyntaxSideTable,
     selected: u32
 ) -> Admission {
     let absent: Admission = |receiver|::SourceReceiverOutcome { status: |receiver|::RECEIVER_ERR_MISSING_SOURCE_MACHINE, .. };
     transition {
-        !|symbols|::is_ok(resolved) || selected == 0 || selected > resolved.symbol_count || (selected as u64) > |symbols|::MAX_SYMBOLS -> absent,
+        !|symbols|::is_ok(resolved) || !|typed|::is_ok(info) || selected == 0 || selected > resolved.symbol_count || (selected as u64) > |symbols|::MAX_SYMBOLS ->
+            absent,
         page.generation == 0 || roots.tables.text.count != 1 || page.generation != roots.tables.text.sources[0].generation -> absent,
         _ -> {
             let slot: u64 = (selected - 1) as u64;
@@ -30,7 +31,7 @@ public machine admit(
                 page.root_syms[index] != selected || resolved.machine_name_spans[slot].source_id != page.source_id -> absent,
                 _ ->
                     match roots.items[index] {
-                        |parser|::Root::Machine { declaration } -> admit_machine(roots, page, resolved, selected, declaration),
+                        |parser|::Root::Machine { declaration } -> admit_machine(roots, page, resolved, info, selected, declaration),
                         _ -> absent
                     }
             }
@@ -42,6 +43,7 @@ machine admit_machine(
     roots: @|parser|::ParsedRootItems,
     page: @|resolve|::ResolvedPage,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    info: @|typed|::TypedSyntaxSideTable,
     symbol: u32,
     declaration: |machines|::Machine
 ) -> Admission
@@ -65,56 +67,59 @@ machine admit_machine(
         entry_param_count: declaration.parameters.count as u64,
         ..
     };
-    // Only the parameter and its direct referee belong to this view.
-    // Keep the source reference intact so an alias cannot stand in for the
-    // installed declaration merely because its lowered layout matches.
-    mutable refs: [|receiver|::TypeRefEntry; 2] = [
-        |receiver|::TypeRefEntry { .. },
-        |receiver|::TypeRefEntry { .. }
-    ];
     let first: u64 = declaration.parameters.start.arena_index as u64;
-    match entry.entry_param_count == 1 && first > 0 && first <= (roots.parameters.used as u64) && first <= roots.parameters.items.length && declaration.parameters.start.generation == page.generation {
+    let empty: [|receiver|::TypeRefEntry; 0] = [];
+    transition entry.entry_param_count == 1 && first > 0 && first <= (roots.parameters.used as u64) && first <= roots.parameters.items.length
+            && declaration.parameters.start.generation == page.generation {
+        false -> |receiver|::source_receiver(entry, @empty[..]),
         true -> {
             let parameter: |machines|::StateParameterNode = roots.parameters.items[first - 1];
             entry.param_is_const = parameter.is_const;
             entry.param_is_erased = parameter.is_erased;
-            let index: u64 = parameter.type_reference.arena_index as u64;
-            let table: @|types|::TypeReferenceTable = @roots.tables.type_references;
-            match parameter.type_reference.generation == page.generation && index > 0 && index <= table.count && index <= table.nodes.length {
-                true ->
-                    match table.nodes[index - 1] {
-                        |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
-                            refs[0] = |receiver|::TypeRefEntry {
-                                kind: |receiver|::TYPE_REF_REFERENCE,
-                                referee_idx: 1,
-                                ref_access: match (access as u32) == |typed|::REF_ACCESS_MUTABLE {
-                                    true -> |receiver|::REF_ACCESS_MUTABLE,
-                                    false -> |receiver|::REF_ACCESS_SHARED
-                                },
-                                ..
-                            };
-                            let id: u64 = referee.arena_index as u64;
-                            match referee.generation == page.generation && id > 0 && id <= table.count && id <= table.nodes.length && id <= page.type_syms.length
-                                    && table.nodes[id - 1] in |types|::TypeReferenceNode::Named {
-                                true -> {
-                                    let target: u32 = page.type_syms[id - 1];
-                                    refs[1] = |receiver|::TypeRefEntry {
-                                        kind: |receiver|::TYPE_REF_NAMED,
-                                        named_symbol: target as u64,
-                                        is_exact_build_plan: target != 0 && target == resolved.build_plan,
-                                        ..
-                                    };
-                                },
-                                false -> {}
-                            };
-                        },
-                        _ -> {}
-                    },
-                false -> {}
-            };
+            let signature: u32 = info.sym_types[slot];
+            let index: u64 = |typed|::type_data_a(@info.pool, signature) as u64;
+            transition |typed|::type_kind(@info.pool, signature) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@info.pool, signature) == 1
+                    && index < info.pool.args.length && index < (info.pool.args_count as u64) {
+                true -> validate_parameter(entry, @info.pool, info.pool.args[index], resolved.build_plan),
+                false -> |receiver|::source_receiver(entry, @empty[..])
+            }
+        }
+    }
+}
+
+// Stage 03 resolves aliases before the receiver check. A genuine alias
+// retains the installed declaration's symbol. A same-shaped record does not.
+machine validate_parameter(
+    entry: |receiver|::SourceMachineEntry,
+    pool: @|typed|::TypePool,
+    ty: u32,
+    plan: u32
+) -> Admission {
+    let mutable_borrow: bool = |typed|::type_kind(pool, ty) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, ty) == |typed|::REF_ACCESS_MUTABLE;
+    let referee: u32 = |typed|::type_data_a(pool, ty);
+    let kind: u8 = |typed|::type_kind(pool, referee);
+    let named: bool = kind == |typed|::TY_KIND_DATA || kind == |typed|::TY_KIND_GENERIC_INSTANCE;
+    let symbol: u32 = |typed|::type_data_a(pool, referee);
+    let refs: [|receiver|::TypeRefEntry; 2] = [
+        |receiver|::TypeRefEntry {
+            kind: match mutable_borrow {
+                true -> |receiver|::TYPE_REF_REFERENCE,
+                false -> |receiver|::TYPE_REF_OTHER
+            },
+            referee_idx: 1,
+            ref_access: |receiver|::REF_ACCESS_MUTABLE,
+            ..
         },
-        false -> {}
-    };
+        |receiver|::TypeRefEntry {
+            kind: match named {
+                true -> |receiver|::TYPE_REF_NAMED,
+                false -> |receiver|::TYPE_REF_OTHER
+            },
+            named_symbol: symbol as u64,
+            is_exact_build_plan: plan != 0 && symbol == plan,
+            ..
+        }
+    ];
     |receiver|::source_receiver(entry, @refs[..])
 }
 
