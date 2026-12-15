@@ -100,8 +100,8 @@ public const INDIRECT_PARAMETER: u64 = 26;
 public const UNKNOWN_PARAMETER: u64 = 27;
 const SIGNED_MAGNITUDE: u64 = 28;
 const WIDE_MAGNITUDE: u64 = 29;
-// Array tags follow the scalar order. The low six decimal digits
-// of a parsed type hold the storage size before field alignment.
+// Array tags follow the scalar order. The size component of a parsed
+// type holds the storage size before field alignment.
 public const ARRAY_U8: u64 = 34;
 public const ARRAY_BOOL: u64 = 38;
 // A byte-sized positive value excludes zero even after a change of carrier.
@@ -123,10 +123,10 @@ const LITERAL_BYTE: u64 = 64;
 const TYPED_BYTE: u64 = 320;
 const FOLDED_BYTE: u64 = 576;
 const UNKNOWN_BYTE: u64 = 256;
-// The low twenty bits of a packed type hold its byte size. The
+// The low twenty-one bits of a packed type hold its byte size. The
 // largest word-aligned size must stay below the next type tag.
-public const TYPE_STRIDE: u64 = 1048576;
-const MAX_RECORD_BYTES: u64 = 1048568;
+public const TYPE_STRIDE: u64 = 2097152;
+const MAX_RECORD_BYTES: u64 = 2097144;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;

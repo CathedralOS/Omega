@@ -941,9 +941,14 @@ data Box [linear] {
         ("a: [u64; 125000];", 0),
         ("a: [u8; 1048568];", 0),
         ("a: [u64; 131071];", 0),
-        ("a: [u8; 1048569];", 252),
-        ("a: [u64; 131072];", 252),
-        ("a: [u8; 1048561]; b: u8;", 252),
+        ("a: [u8; 1048569];", 0),
+        ("a: [u64; 131072];", 0),
+        ("a: [u8; 1048561]; b: u8;", 0),
+        ("a: [u8; 2097144];", 0),
+        ("a: [u64; 262143];", 0),
+        ("a: [u8; 2097145];", 252),
+        ("a: [u64; 262144];", 252),
+        ("a: [u8; 2097137]; b: u8;", 252),
         ("a: [u8; 18446744073709551615];", 252),
         ("a: [Cell; 2];", 246),
         ("a: @[u32];", 246),
@@ -960,7 +965,7 @@ data Box [linear] {
 
     # A packed array can reach the last word after alignment. Exercise
     # both the maximum offset and a size that exceeded the old type tag.
-    for width in (1000000, 1048559, 1048560):
+    for width in (1000000, 1048559, 1048560, 1048576, 2097135, 2097136):
         source = (
             f"data Record {{ bytes: [u8; {width}]; last: u8; }} "
             "machine main()->u8 { mutable r: Record; r.last = 42; r.last }"
