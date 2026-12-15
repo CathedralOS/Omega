@@ -301,3 +301,113 @@ public machine test_dst_consumed_only_symbolically_and_external_store()
         @mutable scratch[..]
     ));
 }
+
+public machine test_unknown_xor_and_malformed_symbolic_consumers()
+    satisfies BlockPromotionTests::run
+    crashes? Trap
+{
+    // 1. UNKNOWN ^ UNKNOWN must NOT collapse to zero (must produce symbolic dst_vreg lanes).
+    let u: |sym|::SymByte = |sym|::sym_unknown();
+    let unk_word: |sym|::SymWord8 = |sym|::SymWord8 { b0: u, b1: u, b2: u, b3: u, b4: u, b5: u, b6: u, b7: u };
+    let unk_xor: |sym|::SymWord8 = |sym|::bitwise_xor_bytes(unk_word, unk_word, 42u32);
+    require_true(!|sym|::word_is_all_zero(unk_xor, 8u8));
+    require_true(|sym|::sym_byte_equal(unk_xor.b0, |sym|::sym_gpr_byte(42u32, 0u8)));
+    require_true(|sym|::sym_byte_equal(unk_xor.b7, |sym|::sym_gpr_byte(42u32, 7u8)));
+
+    // Corrupt SymByte tag (> SYM_BYTE_FPR) also fails closed in OR/AND/XOR self-identities.
+    let bad_b: |sym|::SymByte = |sym|::SymByte { kind: 99u8, const_value: 0u8, vreg: 1u32, byte_index: 0u8 };
+    let bad_word: |sym|::SymWord8 = |sym|::SymWord8 {
+        b0: bad_b,
+        b1: bad_b,
+        b2: bad_b,
+        b3: bad_b,
+        b4: bad_b,
+        b5: bad_b,
+        b6: bad_b,
+        b7: bad_b
+    };
+    let bad_xor: |sym|::SymWord8 = |sym|::bitwise_xor_bytes(bad_word, bad_word, 43u32);
+    require_true(|sym|::sym_byte_equal(bad_xor.b0, |sym|::sym_gpr_byte(43u32, 0u8)));
+    let bad_or: |sym|::SymWord8 = |sym|::bitwise_or_bytes(bad_word, bad_word, 44u32);
+    require_true(|sym|::sym_byte_equal(bad_or.b0, |sym|::sym_gpr_byte(44u32, 0u8)));
+
+    // 2. Malformed StoreGeneric (3 operands with tracked op2), Store64Local (2 operands with tracked op1),
+    // and CopyI64 (!op1_is_def) must all fail closed in dst_consumed_only_symbolically.
+    let blank_ptr: |bp|::LocalPtrEntry = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_NONE, slot_id: 0u32, byte_offset: 0u32 };
+    mutable ptrs: [|bp|::LocalPtrEntry; 8] = [
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr
+    ];
+    ptrs[1u64] = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_LOCAL, slot_id: 1u32, byte_offset: 0u32 };
+    let multi_def: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let escapes: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let slot_ext: [bool; 4] = [false, false, false, false];
+    mutable scratch: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let low_vec_word: |sym|::SymWord8 = |sym|::sym_word_from_vec_half(7u32, 0u8);
+
+    mutable bad_store_gen: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_STORE_GENERIC);
+    bad_store_gen.operand_count = 3u8;
+    bad_store_gen.op0_vreg = 1u32;
+    bad_store_gen.op1_vreg = 2u32;
+    bad_store_gen.op2_vreg = 4u32;
+    let seq_gen: [|bp|::LaterInstruction; 1] = [bad_store_gen];
+    require_true(!|bp|::dst_consumed_only_symbolically(
+        @seq_gen[..],
+        1u64,
+        @ptrs[..],
+        @multi_def[..],
+        @escapes[..],
+        @slot_ext[..],
+        4u32,
+        8u8,
+        low_vec_word,
+        4095u32,
+        @mutable scratch[..]
+    ));
+
+    mutable bad_store_loc: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_STORE64_LOCAL);
+    bad_store_loc.direct_local_slot = 1u32;
+    bad_store_loc.operand_count = 2u8;
+    bad_store_loc.op0_vreg = 2u32;
+    bad_store_loc.op1_vreg = 4u32;
+    let seq_loc: [|bp|::LaterInstruction; 1] = [bad_store_loc];
+    require_true(!|bp|::dst_consumed_only_symbolically(
+        @seq_loc[..],
+        1u64,
+        @ptrs[..],
+        @multi_def[..],
+        @escapes[..],
+        @slot_ext[..],
+        4u32,
+        8u8,
+        low_vec_word,
+        4095u32,
+        @mutable scratch[..]
+    ));
+
+    mutable bad_copy: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_COPY_I64);
+    bad_copy.operand_count = 2u8;
+    bad_copy.op0_vreg = 4u32;
+    bad_copy.op1_vreg = 5u32;
+    bad_copy.op1_is_def = false;
+    let seq_copy: [|bp|::LaterInstruction; 1] = [bad_copy];
+    require_true(!|bp|::dst_consumed_only_symbolically(
+        @seq_copy[..],
+        1u64,
+        @ptrs[..],
+        @multi_def[..],
+        @escapes[..],
+        @slot_ext[..],
+        4u32,
+        8u8,
+        low_vec_word,
+        4095u32,
+        @mutable scratch[..]
+    ));
+}

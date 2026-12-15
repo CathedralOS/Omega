@@ -368,7 +368,7 @@ machine or_lane_bytes(
                     match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
                         true -> sym_const(lhs.const_value | rhs.const_value),
                         false ->
-                            match lhs.kind != SYM_BYTE_UNKNOWN && sym_byte_equal(lhs, rhs) {
+                            match lhs.kind != SYM_BYTE_UNKNOWN && lhs.kind <= SYM_BYTE_FPR && sym_byte_equal(lhs, rhs) {
                                 true -> lhs,
                                 false -> sym_gpr_byte(dst_vreg, lane_index)
                             }
@@ -406,7 +406,7 @@ machine and_lane_bytes(
             match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
                 true -> sym_const(lhs.const_value & rhs.const_value),
                 false ->
-                    match lhs.kind != SYM_BYTE_UNKNOWN && sym_byte_equal(lhs, rhs) {
+                    match lhs.kind != SYM_BYTE_UNKNOWN && lhs.kind <= SYM_BYTE_FPR && sym_byte_equal(lhs, rhs) {
                         true -> lhs,
                         false -> sym_gpr_byte(dst_vreg, lane_index)
                     }
@@ -446,7 +446,7 @@ machine xor_lane_bytes(
                     match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
                         true -> sym_const(lhs.const_value ^ rhs.const_value),
                         false ->
-                            match sym_byte_equal(lhs, rhs) {
+                            match lhs.kind != SYM_BYTE_UNKNOWN && lhs.kind <= SYM_BYTE_FPR && sym_byte_equal(lhs, rhs) {
                                 true -> sym_const(0u8),
                                 false -> sym_gpr_byte(dst_vreg, lane_index)
                             }
