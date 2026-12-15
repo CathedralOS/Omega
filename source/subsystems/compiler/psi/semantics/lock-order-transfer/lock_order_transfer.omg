@@ -88,7 +88,16 @@ public machine union_held_locks(
     requires dst_len <= dst.length
     ensures result.new_len <= dst.length
 {
-    union_held_loop(dst, dst_len, src, 0u64, false)
+    match held_is_strictly_sorted(@dst[..dst_len], dst_len, 0u64) {
+        false -> SetOpOut { new_len: dst_len, changed: false, overflow: true },
+        true -> {
+            let needed: u64 = count_new_held_loop(@dst[..dst_len], dst_len, src, 0u64, 0u64);
+            match needed > dst.length - dst_len {
+                true -> SetOpOut { new_len: dst_len, changed: false, overflow: true },
+                false -> union_held_loop(dst, dst_len, src, 0u64, false)
+            }
+        }
+    }
 }
 
 /// 1:1 port of `intersect_stores`: two-pointer sorted intersection keeping only
@@ -100,12 +109,16 @@ public machine intersect_sorted_stores(
 ) -> SetOpOut
     requires dst_len <= dst.length
 {
-    match src.length == 0u64 {
-        true -> SetOpOut { new_len: 0u64, changed: dst_len > 0u64, overflow: false },
-        _ ->
-            match dst_len <= 1000000u64 && src.length <= 1000000u64 {
-                true -> intersect_loop(dst, dst_len, src, 0u64, 0u64, 0u64),
-                _ -> SetOpOut { new_len: 0u64, changed: false, overflow: true }
+    match stores_is_strictly_sorted(@dst[..dst_len], dst_len, 0u64) && stores_is_strictly_sorted(src, src.length, 0u64) {
+        false -> SetOpOut { new_len: dst_len, changed: false, overflow: true },
+        true ->
+            match src.length == 0u64 {
+                true -> SetOpOut { new_len: 0u64, changed: dst_len > 0u64, overflow: false },
+                _ ->
+                    match dst_len <= 1000000u64 && src.length <= 1000000u64 {
+                        true -> intersect_loop(dst, dst_len, src, 0u64, 0u64, 0u64),
+                        _ -> SetOpOut { new_len: 0u64, changed: false, overflow: true }
+                    }
             }
     }
 }
@@ -460,34 +473,55 @@ machine bypass_scan_succs(
         false -> {
             let next_cur: u64 = cursor + 1u64;
             match succ_start <= succ_targets.length && cursor < succ_targets.length - succ_start {
-                false -> bypass_scan_succs(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur),
+                false -> BypassScanOut {
+                        kind: BYPASS_SCAN_FOUND,
+                        next_node: 0u64,
+                        next_cursor: next_cur
+                    },
                 true -> {
                     let next: u64 = succ_targets[succ_start + cursor];
-                    match next >= blocks.length || next == target_idx {
-                        true -> bypass_scan_succs(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur),
+                    match next >= blocks.length {
+                        true -> BypassScanOut {
+                                kind: BYPASS_SCAN_FOUND,
+                                next_node: 0u64,
+                                next_cursor: next_cur
+                            },
                         false ->
-                            match blocks[next].bypass_exit {
-                                true -> BypassScanOut {
-                                        kind: BYPASS_SCAN_FOUND,
-                                        next_node: next,
-                                        next_cursor: next_cur
-                                    },
+                            match next == target_idx {
+                                true -> bypass_scan_succs(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur),
                                 false ->
-                                    match may_loop_forever && color[next] == 1u8 {
+                                    match blocks[next].bypass_exit {
                                         true -> BypassScanOut {
                                                 kind: BYPASS_SCAN_FOUND,
                                                 next_node: next,
                                                 next_cursor: next_cur
                                             },
                                         false ->
-                                            match color[next] == 0u8 {
+                                            match may_loop_forever && color[next] == 1u8 {
                                                 true -> BypassScanOut {
-                                                        kind: BYPASS_SCAN_PUSH,
+                                                        kind: BYPASS_SCAN_FOUND,
                                                         next_node: next,
                                                         next_cursor: next_cur
                                                     },
                                                 false ->
-                                                    bypass_scan_succs(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur)
+                                                    match color[next] == 0u8 {
+                                                        true -> BypassScanOut {
+                                                                kind: BYPASS_SCAN_PUSH,
+                                                                next_node: next,
+                                                                next_cursor: next_cur
+                                                            },
+                                                        false ->
+                                                            bypass_scan_succs(
+                                                                blocks,
+                                                                succ_targets,
+                                                                target_idx,
+                                                                may_loop_forever,
+                                                                color,
+                                                                succ_start,
+                                                                succ_len,
+                                                                next_cur
+                                                            )
+                                                    }
                                             }
                                     }
                             }
@@ -511,53 +545,61 @@ machine bypass_dfs(
     requires sp <= 16u64 && unvisited <= 16u64
     terminates by 17u64 * unvisited + sp
 {
-    match sp == 0u64 || blocks.length > MAX_BLOCKS || color.length < MAX_BLOCKS || stack.length < MAX_BLOCKS {
+    match sp == 0u64 {
         true -> false,
-        false -> {
-            let top: DfsFrame = stack[sp - 1u64];
-            match top.node >= blocks.length {
-                true -> false,
+        false ->
+            match blocks.length > MAX_BLOCKS || color.length < MAX_BLOCKS || stack.length < MAX_BLOCKS {
+                true -> true,
                 false -> {
-                    let b: BlockSpec = blocks[top.node];
-                    match top.cursor >= b.succ_len {
-                        true -> {
-                            color[top.node] = 2u8;
-                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, unvisited)
-                        },
+                    let top: DfsFrame = stack[sp - 1u64];
+                    match top.node >= blocks.length {
+                        true -> true,
                         false -> {
-                            let scan: BypassScanOut = bypass_scan_succs(
-                                blocks,
-                                succ_targets,
-                                target_idx,
-                                may_loop_forever,
-                                color,
-                                b.succ_start,
-                                b.succ_len,
-                                top.cursor
-                            );
-                            match scan.kind == BYPASS_SCAN_FOUND {
-                                true -> true,
-                                false ->
-                                    match scan.kind == BYPASS_SCAN_PUSH && sp < MAX_BLOCKS && unvisited > 0u64 && scan.next_node < blocks.length {
-                                        true -> {
-                                            let next_u: u64 = unvisited - 1u64;
-                                            let next_sp: u64 = sp + 1u64;
-                                            stack[sp - 1u64] = DfsFrame { node: top.node, cursor: scan.next_cursor };
-                                            color[scan.next_node] = 1u8;
-                                            stack[sp] = DfsFrame { node: scan.next_node, cursor: 0u64 };
-                                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, next_sp, next_u)
-                                        },
-                                        false -> {
-                                            color[top.node] = 2u8;
-                                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, unvisited)
-                                        }
+                            let b: BlockSpec = blocks[top.node];
+                            match top.cursor >= b.succ_len {
+                                true -> {
+                                    color[top.node] = 2u8;
+                                    bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, unvisited)
+                                },
+                                false -> {
+                                    let scan: BypassScanOut = bypass_scan_succs(
+                                        blocks,
+                                        succ_targets,
+                                        target_idx,
+                                        may_loop_forever,
+                                        color,
+                                        b.succ_start,
+                                        b.succ_len,
+                                        top.cursor
+                                    );
+                                    match scan.kind == BYPASS_SCAN_FOUND {
+                                        true -> true,
+                                        false ->
+                                            match scan.kind == BYPASS_SCAN_PUSH {
+                                                true ->
+                                                    match sp < MAX_BLOCKS && unvisited > 0u64 && scan.next_node < blocks.length {
+                                                        true -> {
+                                                            let next_u: u64 = unvisited - 1u64;
+                                                            let next_sp: u64 = sp + 1u64;
+                                                            stack[sp - 1u64] = DfsFrame { node: top.node, cursor: scan.next_cursor };
+                                                            color[scan.next_node] = 1u8;
+                                                            stack[sp] = DfsFrame { node: scan.next_node, cursor: 0u64 };
+                                                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, next_sp, next_u)
+                                                        },
+                                                        false -> true
+                                                    },
+                                                false -> {
+                                                    color[top.node] = 2u8;
+                                                    bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, unvisited)
+                                                }
+                                            }
                                     }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -671,6 +713,102 @@ machine same_hold(
     a.resource_id == b.resource_id && a.condition == b.condition
 }
 
+machine held_is_strictly_sorted(
+    held: @[HeldLock],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= held.length && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> held_is_strictly_sorted(held, len, idx + 1u64),
+                true ->
+                    match held_before(held[idx - 1u64], held[idx]) {
+                        true -> held_is_strictly_sorted(held, len, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine stores_is_strictly_sorted(
+    stores: @[DefStore],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= stores.length && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> stores_is_strictly_sorted(stores, len, idx + 1u64),
+                true ->
+                    match stores[idx - 1u64].resource_id < stores[idx].resource_id {
+                        true -> stores_is_strictly_sorted(stores, len, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine held_in_prefix(
+    src: @[HeldLock],
+    end_idx: u64,
+    target: HeldLock,
+    scan_idx: u64
+) -> bool
+    requires end_idx <= src.length && scan_idx <= end_idx
+    terminates by end_idx - scan_idx
+{
+    match scan_idx >= end_idx {
+        true -> false,
+        false ->
+            match same_hold(src[scan_idx], target) {
+                true -> true,
+                false -> held_in_prefix(src, end_idx, target, scan_idx + 1u64)
+            }
+    }
+}
+
+machine held_in_sorted(
+    held: @[HeldLock],
+    len: u64,
+    target: HeldLock
+) -> bool
+    requires len <= held.length
+{
+    let pos: u64 = held_lower_bound(@held[..len], target, 0u64, len);
+    pos < len && same_hold(held[pos], target)
+}
+
+machine count_new_held_loop(
+    dst: @[HeldLock],
+    dst_len: u64,
+    src: @[HeldLock],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires dst_len <= dst.length && idx <= src.length && acc <= idx
+    terminates by src.length - idx
+{
+    match idx >= src.length {
+        true -> acc,
+        false -> {
+            let item: HeldLock = src[idx];
+            match held_in_sorted(dst, dst_len, item) || held_in_prefix(src, idx, item, 0u64) {
+                true -> count_new_held_loop(dst, dst_len, src, idx + 1u64, acc),
+                false -> count_new_held_loop(dst, dst_len, src, idx + 1u64, acc + 1u64)
+            }
+        }
+    }
+}
+
 machine held_lower_bound(
     held: @[HeldLock],
     target: HeldLock,
@@ -726,19 +864,24 @@ public machine insert_held_lock_fast(
     requires held_count <= held.length
     ensures result.new_len <= held.length
 {
-    let append: bool = held_count == 0 || held_before(held[held_count - 1], incoming);
-    let index: u64 = match append {
-        true -> held_count,
-        _ -> held_lower_bound(@held[..held_count], incoming, 0, held_count)
-    };
-    transition {
-        index < held_count && same_hold(held[index], incoming) -> SetOpOut { new_len: held_count, changed: false, overflow: false },
-        held_count < held.length && index <= held_count -> {
-            shift_held_locks_right(held, index, held_count);
-            held[index] = incoming;
-            SetOpOut { new_len: held_count + 1, changed: true, overflow: false }
-        },
-        _ -> SetOpOut { new_len: held_count, changed: false, overflow: true }
+    match held_is_strictly_sorted(@held[..held_count], held_count, 0u64) {
+        false -> SetOpOut { new_len: held_count, changed: false, overflow: true },
+        true -> {
+            let append: bool = held_count == 0 || held_before(held[held_count - 1], incoming);
+            let index: u64 = match append {
+                true -> held_count,
+                _ -> held_lower_bound(@held[..held_count], incoming, 0, held_count)
+            };
+            transition {
+                index < held_count && same_hold(held[index], incoming) -> SetOpOut { new_len: held_count, changed: false, overflow: false },
+                held_count < held.length && index <= held_count -> {
+                    shift_held_locks_right(held, index, held_count);
+                    held[index] = incoming;
+                    SetOpOut { new_len: held_count + 1, changed: true, overflow: false }
+                },
+                _ -> SetOpOut { new_len: held_count, changed: false, overflow: true }
+            }
+        }
     }
 }
 
@@ -797,24 +940,29 @@ public machine record_definite_store_fast(
     requires store_count <= stores.length
     ensures result.new_len <= stores.length
 {
-    let index: u64 = match {
-        store_count == 0u64 -> 0u64,
-        stores[store_count - 1u64].resource_id < incoming.resource_id -> store_count,
-        stores[store_count - 1u64].resource_id == incoming.resource_id -> store_count - 1u64,
-        _ -> store_lower_bound(@stores[..store_count], incoming.resource_id, 0u64, store_count)
-    };
-    transition {
-        index < store_count && stores[index].resource_id == incoming.resource_id -> {
-            let changed: bool = stores[index].scalar != incoming.scalar;
-            stores[index] = incoming;
-            SetOpOut { new_len: store_count, changed: changed, overflow: false }
-        },
-        store_count < stores.length && index <= store_count -> {
-            shift_def_stores_right(stores, index, store_count);
-            stores[index] = incoming;
-            SetOpOut { new_len: store_count + 1u64, changed: true, overflow: false }
-        },
-        _ -> SetOpOut { new_len: store_count, changed: false, overflow: true }
+    match stores_is_strictly_sorted(@stores[..store_count], store_count, 0u64) {
+        false -> SetOpOut { new_len: store_count, changed: false, overflow: true },
+        true -> {
+            let index: u64 = match {
+                store_count == 0u64 -> 0u64,
+                stores[store_count - 1u64].resource_id < incoming.resource_id -> store_count,
+                stores[store_count - 1u64].resource_id == incoming.resource_id -> store_count - 1u64,
+                _ -> store_lower_bound(@stores[..store_count], incoming.resource_id, 0u64, store_count)
+            };
+            transition {
+                index < store_count && stores[index].resource_id == incoming.resource_id -> {
+                    let changed: bool = stores[index].scalar != incoming.scalar;
+                    stores[index] = incoming;
+                    SetOpOut { new_len: store_count, changed: changed, overflow: false }
+                },
+                store_count < stores.length && index <= store_count -> {
+                    shift_def_stores_right(stores, index, store_count);
+                    stores[index] = incoming;
+                    SetOpOut { new_len: store_count + 1u64, changed: true, overflow: false }
+                },
+                _ -> SetOpOut { new_len: store_count, changed: false, overflow: true }
+            }
+        }
     }
 }
 
@@ -837,6 +985,78 @@ machine copy_held_range(
             out_buf[out_cursor] = src[src_cursor];
             copy_held_range(src, src_cursor + 1u64, src_end, out_buf, out_cursor + 1u64)
         }
+    }
+}
+
+machine merge_held_fits_loop(
+    existing: @[HeldLock],
+    existing_count: u64,
+    existing_cursor: u64,
+    incoming: @[HeldLock],
+    incoming_count: u64,
+    incoming_cursor: u64,
+    max_out: u64,
+    count: u64
+) -> bool
+    requires existing_count <= existing.length
+    requires incoming_count <= incoming.length
+    requires existing_cursor <= existing_count
+    requires incoming_cursor <= incoming_count
+    requires count <= max_out
+    terminates by max_out - count
+{
+    match existing_cursor >= existing_count {
+        true -> (incoming_count - incoming_cursor) <= max_out - count,
+        false ->
+            match incoming_cursor >= incoming_count {
+                true -> (existing_count - existing_cursor) <= max_out - count,
+                false ->
+                    match count >= max_out {
+                        true -> false,
+                        false -> {
+                            let cur_existing: HeldLock = existing[existing_cursor];
+                            let cur_incoming: HeldLock = incoming[incoming_cursor];
+                            match held_before(cur_existing, cur_incoming) {
+                                true ->
+                                    merge_held_fits_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_cursor + 1u64,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_cursor,
+                                        max_out,
+                                        count + 1u64
+                                    ),
+                                false ->
+                                    match same_hold(cur_existing, cur_incoming) {
+                                        true ->
+                                            merge_held_fits_loop(
+                                                existing,
+                                                existing_count,
+                                                existing_cursor + 1u64,
+                                                incoming,
+                                                incoming_count,
+                                                incoming_cursor + 1u64,
+                                                max_out,
+                                                count + 1u64
+                                            ),
+                                        false ->
+                                            merge_held_fits_loop(
+                                                existing,
+                                                existing_count,
+                                                existing_cursor,
+                                                incoming,
+                                                incoming_count,
+                                                incoming_cursor + 1u64,
+                                                max_out,
+                                                count + 1u64
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
     }
 }
 
@@ -958,5 +1178,12 @@ public machine merge_held_locks_linear(
     requires incoming_count <= incoming.length
     ensures result.new_len <= out_buf.length
 {
-    merge_held_locks_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, out_buf, 0u64, false)
+    match held_is_strictly_sorted(@existing[..existing_count], existing_count, 0u64) && held_is_strictly_sorted(
+            @incoming[..incoming_count],
+            incoming_count,
+            0u64
+        ) && merge_held_fits_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, out_buf.length, 0u64) {
+        false -> SetOpOut { new_len: 0u64, changed: false, overflow: true },
+        true -> merge_held_locks_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, out_buf, 0u64, false)
+    }
 }

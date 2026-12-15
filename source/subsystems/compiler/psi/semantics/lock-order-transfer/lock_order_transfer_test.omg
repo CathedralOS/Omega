@@ -276,6 +276,43 @@ public machine test_must_execute_without_crash_and_rpo()
     // When may_loop_forever == false (proved terminating), must[2] == true!
     _ = |lot|::compute_must_execute_without_crash(@loop_blocks[..], @loop_succs[..], 0u64, false, @mutable lmust[..]);
     require_true(lmust[0u64] && lmust[1u64] && lmust[2u64]);
+
+    // Corrupted OOB successor target or OOB CSR span fails closed (must[1] == false).
+    let oob_edge_blocks: [|lot|::BlockSpec; 2] = [
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: true,
+            succ_start: 2u64,
+            succ_len: 0u64
+        }
+    ];
+    let oob_edge_succs: [u64; 2] = [1u64, 99u64];
+    mutable oob_must: [bool; 2] = [false, false];
+    _ = |lot|::compute_must_execute_without_crash(@oob_edge_blocks[..], @oob_edge_succs[..], 0u64, false, @mutable oob_must[..]);
+    require_true(oob_must[0u64] && !oob_must[1u64]);
+
+    let oob_span_blocks: [|lot|::BlockSpec; 2] = [
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: false,
+            succ_start: 0u64,
+            succ_len: 3u64
+        },
+        |lot|::BlockSpec {
+            reachable: true,
+            bypass_exit: true,
+            succ_start: 2u64,
+            succ_len: 0u64
+        }
+    ];
+    _ = |lot|::compute_must_execute_without_crash(@oob_span_blocks[..], @oob_edge_succs[..], 0u64, false, @mutable oob_must[..]);
+    require_true(oob_must[0u64] && !oob_must[1u64]);
 }
 
 public machine test_rpo_repeated_edges_keep_the_first_successor()
@@ -429,16 +466,30 @@ public machine test_held_join_conditions_and_capacity()
     let dropped: |lot|::SetOpOut = |lot|::union_held_locks(@mutable small[..], 1, @right[..]);
     require_true(dropped.overflow && small[0].condition == 0);
     let short: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@right[..], 1, @left[..], 1, @mutable small[..]);
-    require_true(short.overflow);
+    require_true(short.overflow && small[0].condition == 0);
     let copy: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@joined[..], 2, @left[..], 0, @mutable small[..]);
-    require_true(copy.overflow);
+    require_true(copy.overflow && small[0].condition == 0);
     let incoming_tail: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@left[..], 0, @joined[..], 2, @mutable small[..]);
-    require_true(incoming_tail.overflow);
+    require_true(incoming_tail.overflow && small[0].condition == 0);
     mutable stores: [|lot|::DefStore; 1] = [|lot|::DefStore { resource_id: 9, scalar: 0 }];
     let replace: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], 1, |lot|::DefStore { resource_id: 9, scalar: 1 });
     require_true(!replace.overflow && replace.changed && stores[0].scalar == 1);
     let excess: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable stores[..], 1, |lot|::DefStore { resource_id: 10, scalar: 1 });
     require_true(excess.overflow && stores[0].resource_id == 9);
+
+    // Unsorted inputs fail closed with overflow=true without mutating outputs.
+    mutable unsorted_held: [|lot|::HeldLock; 3] = [b, a, a];
+    let bad_ins: |lot|::SetOpOut = |lot|::insert_held_lock_fast(@mutable unsorted_held[..], 2, |lot|::HeldLock { resource_id: 1, condition: 0 });
+    let bad_union: |lot|::SetOpOut = |lot|::union_held_locks(@mutable unsorted_held[..], 2, @left[..]);
+    let bad_merge: |lot|::SetOpOut = |lot|::merge_held_locks_linear(@unsorted_held[..], 2, @left[..], 1, @mutable joined[..]);
+    require_true(bad_ins.overflow && bad_union.overflow && bad_merge.overflow);
+    mutable unsorted_stores: [|lot|::DefStore; 2] = [
+        |lot|::DefStore { resource_id: 20, scalar: 1 },
+        |lot|::DefStore { resource_id: 10, scalar: 2 }
+    ];
+    let bad_rec: |lot|::SetOpOut = |lot|::record_definite_store_fast(@mutable unsorted_stores[..], 2, |lot|::DefStore { resource_id: 10, scalar: 9 });
+    let bad_inter: |lot|::SetOpOut = |lot|::intersect_sorted_stores(@mutable unsorted_stores[..], 2, @stores[..]);
+    require_true(bad_rec.overflow && bad_inter.overflow);
 }
 
 // Independent six-bit oracle. Each pair of bits denotes two different
