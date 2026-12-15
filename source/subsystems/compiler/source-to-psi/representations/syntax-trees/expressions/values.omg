@@ -612,6 +612,79 @@ public machine selected_name(
     }
 }
 
+// The pattern head is an ordinary name. Copy only selected identifiers,
+// skipping the argument paths between them. Publish the contiguous span
+// once, after checking the complete chain against the original page.
+public machine insert_selected_members(
+    table: @mutable ExpressionTable,
+    selection: |rel|::PageHandle
+) -> |rel|::PageHandleSpan {
+    let used: u32 = table.path_count;
+    let start: u64 = used as u64;
+    let available: u64 = table.static_count as u64;
+    let end: u64 = collect(table, selection, selection.generation, start, start, available);
+    transition end > start && end <= 4294967295u64 {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> {
+            table.path_count = end as u32;
+            appended_span(used, selection.generation, end - start)
+        }
+    }
+
+    machine collect(
+        table: @mutable ExpressionTable,
+        current: |rel|::PageHandle,
+        generation: u32,
+        limit: u64,
+        cursor: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let slot: u64 = current.arena_index as u64;
+        transition remaining > 0 && slot > 0 && slot <= (table.static_count as u64) && slot <= table.static_arguments.length && current.generation == generation {
+            false -> 0,
+            true -> {
+                transition table.static_arguments[slot - 1] {
+                    StaticMachineArgument::Name { path, application } -> {
+                        let first: u64 = path.start.arena_index as u64;
+                        let count: u64 = path.count as u64;
+                        transition {
+                            path.start.generation != generation || first == 0 || first > limit || count == 0 || count > limit - (first - 1) -> 0,
+                            _ -> {
+                                let end: u64 = copy_members(@mutable table.path_members[..], first - 1, cursor, count);
+                                transition end == 0 || application.member.arena_index == 0 {
+                                    true -> end,
+                                    false -> collect(table, application.member, generation, limit, end, remaining - 1)
+                                }
+                            }
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+        }
+    }
+
+    machine copy_members(
+        paths: @mutable [|identifiers|::Identifier],
+        first: u64,
+        cursor: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> cursor,
+            first >= paths.length || cursor >= paths.length -> 0,
+            _ -> {
+                paths[cursor] = paths[first];
+                copy_members(paths, first + 1, cursor + 1, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine has_static_name(
     table: @ExpressionTable,
     selection: |rel|::PageHandle,

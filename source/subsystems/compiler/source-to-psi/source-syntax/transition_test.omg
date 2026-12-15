@@ -728,3 +728,42 @@ public machine test_nested_dispatch_arms_share_the_remaining_slots()
     check(page.arms[capacity - 3].target.arena_index == 1 && page.arms[capacity - 2].target.arena_index == 5);
     check(page.arms[capacity - 1].target.arena_index == 6);
 }
+
+public machine test_applied_transition_heads_share_match_carriers()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let single: @[u8] = "machine choose() { transition packet { Envelope::<u32>::Body::<bool>::Value { item } -> item, _ -> 0 } }";
+    check(|syntax|::parse_text(single, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 1);
+    match file.roots.tables.statements.dispatches.patterns[0].pattern {
+        |values|::MatchPattern::Destructure { pattern } -> {
+            check(pattern.head.arena_index == 2 && pattern.application_type.arena_index == 1 && pattern.fields.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::Name { members, application,.. } -> check(members.count == 3 && !|values|::has_application(application)),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let pair: @[u8] = "machine choose() { transition (left, right) { (Box::<u32> { item }, Status::<bool>::Ready { valid }) if valid -> item, _ -> 0 } }";
+    check(|syntax|::parse_text(pair, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 2);
+    match file.roots.tables.statements.dispatches.patterns[0].pattern {
+        |values|::MatchPattern::Destructure { pattern } -> check(pattern.application_type.arena_index == 1 && pattern.fields.count == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.statements.dispatches.patterns[1].pattern {
+        |values|::MatchPattern::Destructure { pattern } -> check(pattern.application_type.arena_index == 2 && pattern.fields.count == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+}

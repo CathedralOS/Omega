@@ -2,7 +2,7 @@
 // Keep a row private until its pattern, guard and target all succeed.
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use transitions.omg as construction;
-use {source_parser_expressions}/paths.omg;
+use {source_parser_expressions}/record_heads.omg as records;
 use {source_parser_expressions}/arm_publication.omg;
 use {source_parser_expressions}/match_fields.omg as named_fields;
 use {source_parser_expressions}/outcome_proof_selectors.omg;
@@ -138,7 +138,7 @@ machine header_operand(
     parser: @mutable |refs|::Stack
 ) -> |expressions|::ExpressionResult {
     let goal: |expressions|::Goal = parser.expressions.goal;
-    parser.expressions.goal = |expressions|::Goal::NoStructLiteral { logical: false };
+    parser.expressions.goal = |expressions|::Goal::PatternComponent;
     let operand: |expressions|::Step = |expressions|::Step::Operand { cursor: cursor, depth: parser.expressions.base };
     let parsed: |refs|::Progress = |refs|::statement_operand(source, stream, generation, tables, parser, operand);
     parser.expressions.goal = goal;
@@ -582,8 +582,7 @@ machine positional_component(
     }
 }
 
-// A qualified path may still be a value. Discard the probe's path and
-// file use before letting the ordinary operand parser read it again.
+// Read the head once. Only a complete name followed by a brace opens fields.
 machine named_or_value(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -595,23 +594,22 @@ machine named_or_value(
     tuple: bool,
     row: @mutable Row
 ) -> |expressions|::ExpressionResult {
-    let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
-    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, @mutable tables.expressions, |paths|::PathSpelling::FullName) {
-        |paths|::PathResult::Full -> |expressions|::ExpressionResult::Incomplete,
-        |paths|::PathResult::Expected { expected, site } -> |expressions|::ExpressionResult::Expected { code: expected, site: site },
-        |paths|::PathResult::Parsed { name, members, rest } -> {
-            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
-                false -> {
-                    |values|::rewind(@mutable tables.expressions, before);
-                    header_operand(source, stream, cursor, generation, tables, parser)
-                },
+    let operand: |expressions|::ExpressionResult = header_operand(source, stream, cursor, generation, tables, parser);
+    transition operand {
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE && |records|::is_head(
+                    @tables.expressions,
+                    handle,
+                    |tokens|::stream_span(stream, cursor.pos).start as u64
+                ) {
+                false -> operand,
                 true -> {
                     mutable frame: |arms|::Frame = |arms|::Frame {
                         subjects: |spans|::PageHandleSpan { start: capture, count: 1u32 },
                         binding_base: parser.expressions.matches.bound,
                         ..
                     };
-                    frame.decomposition.head.generation = generation;
+                    frame.decomposition = |records|::retain_pattern(source, @mutable tables.expressions, @mutable tables.type_references, handle);
                     let first: u64 = parser.expressions.match_fields.used;
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     let fields: |expressions|::ExpressionResult = read_fields(
@@ -628,8 +626,6 @@ machine named_or_value(
                     );
                     transition fields {
                         |expressions|::ExpressionResult::Parsed { .. } -> {
-                            let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
-                            frame.decomposition.head = |values|::insert(@mutable tables.expressions, generation, name.source_span, node);
                             let offset: u64 = row.count;
                             transition {
                                 offset >= row.fields.length || frame.decomposition.head.arena_index == 0 -> |expressions|::ExpressionResult::Incomplete,
@@ -663,7 +659,8 @@ machine named_or_value(
                     }
                 }
             }
-        }
+        },
+        _ -> operand
     }
 }
 

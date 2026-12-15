@@ -747,7 +747,7 @@ machine unwind(
                 false -> {
                     transition fallback {
                         |expressions|::TypeFallback::Name { name, members, rest } ->
-                            retry_name(source, stream, current.generation, tables, stack, probe, level, name, members, rest),
+                            retry_name(current.generation, tables, stack, probe, level, name, members, rest),
                         _ -> Step::Stop { result: TypeResult::Incomplete }
                     }
                 }
@@ -1458,8 +1458,6 @@ machine begin_requirement_type(
 }
 
 machine retry_name(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable Stack,
@@ -1471,18 +1469,7 @@ machine retry_name(
 ) -> Step {
     rewind_probe(stack, tables, probe);
     Step::Expression {
-        next: |expressions|::ordinary_name(
-            source,
-            stream,
-            probe.cursor,
-            rest,
-            generation,
-            @mutable tables.expressions,
-            @mutable stack.expressions,
-            level,
-            name,
-            members
-        )
+        next: |expressions|::ordinary_name(rest, generation, @mutable tables.expressions, level, name, members)
     }
 }
 
@@ -1812,7 +1799,7 @@ machine run(
                             transition fallback {
                                 |expressions|::TypeFallback::Required -> step,
                                 |expressions|::TypeFallback::Name { name, members, rest } -> {
-                                    retry_name(source, stream, generation, tables, stack, probe, level, name, members, rest)
+                                    retry_name(generation, tables, stack, probe, level, name, members, rest)
                                 }
                             }
                         },

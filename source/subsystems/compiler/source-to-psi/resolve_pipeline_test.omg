@@ -1110,6 +1110,20 @@ public machine test_variant_constructors_use_the_selected_case_payload()
     require_ok(|envelope|::parse_resolve_and_type_text(duplicate, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
+public machine test_applied_match_head_resolves_its_type_arguments()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let valid: @[u8] = "data Option<T> { case Some(value: T); case None; } machine f(x: Option<u64>) -> u64 { match x { Option::<u64>::Some { value } -> value, _ -> 0 } }";
+    require_ok(|envelope|::parse_and_resolve_text(valid, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let unknown: @[u8] = "data Option<T> { case Some(value: T); case None; } machine f(x: Option<u64>) -> u64 { match x { Option::<Missing>::Some { value } -> value, _ -> 0 } }";
+    match |envelope|::parse_and_resolve_text(unknown, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE),
+        _ -> require_ok(false)
+    };
+}
+
 public machine test_applied_constructor_resolves_owner_and_case()
     satisfies ResolvePipelineTests::run
     crashes? Trap

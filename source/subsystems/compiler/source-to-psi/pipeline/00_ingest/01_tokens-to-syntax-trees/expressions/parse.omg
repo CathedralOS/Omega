@@ -4,6 +4,7 @@ use operators.omg;
 use membership.omg;
 use unary.omg;
 use match_arms.omg as arms;
+use record_heads.omg as records;
 use match_fields.omg as named_fields;
 use {source_parser_patterns}/positional.omg;
 use outcome_proof_selectors.omg as selectors;
@@ -236,6 +237,7 @@ public data Goal [copy] {
     case ProofFact(logical: bool);
     case NoStructLiteral(logical: bool);
     case NoStructLiteralOrMembership;
+    case PatternComponent;
 }
 
 // A default domain supplies a logical subject for both the expression
@@ -316,9 +318,11 @@ public machine advance(
                 ExpressionResult::Parsed { handle, rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let has_arguments: bool = |generic|::at_expression_arguments(stream, rest);
+                    // Test the entire name before rewriting references to enclosing bindings.
+                    let pattern: bool = code == |input|::PUNCT_LEFT_BRACE && at_pattern_head(stream, table, handle, stack, depth);
                     // A call first derives its static target from the written
                     // name. An enclosing group will return the operand again.
-                    match stack.matches.bound > 0 && !has_arguments && code != |input|::PUNCT_LEFT_PAREN && !(stack.goal in Goal::ConstInteger) {
+                    match stack.matches.bound > 0 && !pattern && !has_arguments && code != |input|::PUNCT_LEFT_PAREN && !(stack.goal in Goal::ConstInteger) {
                         true -> {
                             let grouped: bool = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= stack.frames.length && (stack.frames[depth - 1] in Frame::Group);
                             match !grouped {
@@ -331,6 +335,8 @@ public machine advance(
                         false -> {}
                     };
                     let next: Step = match {
+                        pattern && depth == stack.base -> Step::Stop { result: result },
+                        pattern -> begin_named_pattern(source, stream, rest, table, types, stack, depth, handle),
                         has_arguments -> {
                             match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, @mutable stack.static_lists, table, handle) {
                                 |generic|::Result::TypeArgument { operand } ->
@@ -1665,69 +1671,85 @@ machine primary_name_value(
                 depth: depth,
                 fallback: TypeFallback::Name { name: name, members: members, rest: rest }
             },
-        false -> ordinary_name(source, stream, cursor, rest, generation, table, stack, depth, name, members)
+        false -> ordinary_name(rest, generation, table, depth, name, members)
     }
 }
 
-// Both a bare identifier and a qualified path can open a field pattern.
-// Check its position before rewriting a name bound by an enclosing arm.
 public machine ordinary_name(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
     rest: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    stack: @mutable ExpressionStack,
     depth: u64,
     name: |identifiers|::Identifier,
     members: |rel|::PageHandleSpan
 ) -> Step {
     let node: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: name, members: members, .. };
-    let handle: |rel|::PageHandle = |values|::insert(table, generation, name.source_span, node);
-    let ordinary: Step = Step::Value {
-        result: ExpressionResult::Parsed { handle: handle, rest: rest },
+    Step::Value {
+        result: insert(table, generation, name.source_span, node, rest),
         depth: depth
-    };
-    transition {
-        handle.arena_index == 0 -> Step::Stop { result: ExpressionResult::Incomplete },
-        |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE && depth > stack.base && depth <= stack.frames.length -> {
-            transition stack.frames[depth - 1] {
-                Frame::Match { state } -> {
-                    transition at_pattern_head(state.phase, state.subjects.count, state.arm_start_token, cursor.pos) {
-                        true -> {
-                            mutable next: |arms|::Frame = state;
-                            next.decomposition.head = handle;
-                            let first: u64 = stack.match_fields.used;
-                            named_pattern(source, stream, |input|::cursor_advance(stream, rest), table, stack, depth - 1, next, first, false)
-                        },
-                        false -> ordinary
-                    }
-                },
-                _ -> ordinary
-            }
-        },
-        _ -> ordinary
     }
 }
 
 machine at_pattern_head(
-    phase: |arms|::Phase,
-    subject_count: u32,
-    arm_start_token: u64,
-    position: u64
+    stream: @|tokens|::CompactTokenStream,
+    table: @|values|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    stack: @ExpressionStack,
+    depth: u64
 ) -> bool {
-    transition phase {
-        |arms|::Phase::Condition -> subject_count == 1 && position == arm_start_token,
-        |arms|::Phase::TuplePattern { start_token,.. } -> position == start_token as u64,
-        _ -> false
+    transition {
+        depth == stack.base && depth < stack.starts.length && stack.goal in Goal::PatternComponent -> |records|::is_head(table, handle, stack.starts[depth]),
+        depth <= stack.base || depth > stack.frames.length -> false,
+        _ -> {
+            transition stack.frames[depth - 1] {
+                Frame::Match { state } -> {
+                    transition state.phase {
+                        |arms|::Phase::Condition ->
+                            state.subjects.count == 1 && |records|::is_head(table, handle, |tokens|::stream_span(stream, state.arm_start_token).start as u64),
+                        |arms|::Phase::TuplePattern { start_token,.. } ->
+                            |records|::is_head(table, handle, |tokens|::stream_span(stream, start_token as u64).start as u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine begin_named_pattern(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    opening: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    handle: |rel|::PageHandle
+) -> Step {
+    transition depth > stack.base && depth <= stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            transition stack.frames[depth - 1] {
+                Frame::Match { state } -> {
+                    mutable next: |arms|::Frame = state;
+                    next.decomposition = |records|::retain_pattern(source, table, types, handle);
+                    let first: u64 = stack.match_fields.used;
+                    transition next.decomposition.head.arena_index != 0 {
+                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                        true -> named_pattern(source, stream, |input|::cursor_advance(stream, opening), table, stack, depth - 1, next, first, false)
+                    }
+                },
+                _ -> Step::Stop { result: ExpressionResult::Incomplete }
+            }
+        }
     }
 }
 
 machine before_body(
     goal: Goal
 ) -> bool {
-    (goal in Goal::ProofFact) || (goal in Goal::NoStructLiteral) || (goal in Goal::NoStructLiteralOrMembership)
+    (goal in Goal::ProofFact) || (goal in Goal::NoStructLiteral) || (goal in Goal::NoStructLiteralOrMembership) || (goal in Goal::PatternComponent)
 }
 
 machine starts_constructor(
@@ -1752,27 +1774,16 @@ machine applied_constructor(
     root: |values|::StaticMachineArgument,
     opening: |input|::ParserCursor
 ) -> Step {
-    let paths: u64 = table.path_count as u64;
-    let members: u64 = table.static_count as u64;
     let slot: u64 = head.arena_index as u64;
-    transition slot > 0 && slot == table.count && paths <= table.path_members.length && members < table.static_arguments.length {
+    transition slot > 0 && slot == table.count {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            let name: |identifiers|::Identifier = |values|::selected_name(
-                source,
-                @mutable table.path_text,
-                root,
-                @table.path_members[..paths],
-                @table.static_arguments[..members]
-            );
-            let selection: |rel|::PageHandle = |values|::insert_static_argument(table, head.generation, root);
-            let carrier: |types|::TypeReferenceNode = |types|::TypeReferenceNode::ConstructorCarrier { selection: selection };
-            let reference: |rel|::PageHandle = |types|::insert(types, head.generation, carrier);
-            transition name.kind != |identifiers|::IDENT_KIND_MISSING && selection.arena_index != 0 && reference.arena_index != 0 {
+            let applied: |records|::Applied = |records|::retain_application(source, table, types, head.generation, root);
+            transition applied.application_type.arena_index != 0 {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> {
                     table.count = slot - 1;
-                    begin_constructor(source, stream, opening, head.generation, table, stack, depth, name, reference)
+                    begin_constructor(source, stream, opening, head.generation, table, stack, depth, applied.name, applied.application_type)
                 }
             }
         }
