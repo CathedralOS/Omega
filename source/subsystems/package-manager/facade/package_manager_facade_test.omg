@@ -345,6 +345,92 @@ public machine test_git_workspace_commitments_recorded_pin_and_directory_custody
     };
     assert_true(|grw|::verify_project_directories(dirs, root_tok, build_tok, state_tok) == |grw|::DIR_CUSTODY_OK);
     assert_true(|grw|::verify_project_directories(dirs, root_tok, build_tok, replaced_state_tok) == |grw|::DIR_CUSTODY_ERR_DIRECTORY_CHANGED);
+    assert_true(|grw|::verify_project_directories(dirs, root_tok, replaced_state_tok, state_tok) == |grw|::DIR_CUSTODY_ERR_DIRECTORY_CHANGED);
+
+    // Unknown member declaration_kind and duplicate member_path_id fail closed.
+    let bad_kind_members: [|grw|::WorkspaceMemberObservationSummary; 1] = [|grw|::WorkspaceMemberObservationSummary { member_path_id: 1u64, package_name_id: 10u64, declaration_kind: 99u8, inventory_matches_root_subtree: true, declaration_byte_length: 16u64, declaration_commitment: |grw|::derive_build_declaration_commitment("m") }];
+    let bad_kind_plan: |grw|::WorkspaceSelectionPlanResult = |grw|::validate_executed_workspace_selection_plan(
+        10u64,
+        true,
+        |grw|::BUILD_DECL_WORKSPACE,
+        1u64,
+        "w",
+        @bad_kind_members[..]
+    );
+    assert_true(bad_kind_plan.status == |grw|::WORKSPACE_ERR_ROSTER_MISMATCH);
+
+    let dup_path_members: [|grw|::WorkspaceMemberObservationSummary; 2] = [
+        |grw|::WorkspaceMemberObservationSummary {
+            member_path_id: 7u64,
+            package_name_id: 10u64,
+            declaration_kind: |grw|::BUILD_DECL_PACKAGE,
+            inventory_matches_root_subtree: true,
+            declaration_byte_length: 16u64,
+            declaration_commitment: |grw|::derive_build_declaration_commitment("a")
+        },
+        |grw|::WorkspaceMemberObservationSummary {
+            member_path_id: 7u64,
+            package_name_id: 20u64,
+            declaration_kind: |grw|::BUILD_DECL_PACKAGE,
+            inventory_matches_root_subtree: true,
+            declaration_byte_length: 16u64,
+            declaration_commitment: |grw|::derive_build_declaration_commitment("b")
+        }
+    ];
+    let dup_path_plan: |grw|::WorkspaceSelectionPlanResult = |grw|::validate_executed_workspace_selection_plan(
+        10u64,
+        true,
+        |grw|::BUILD_DECL_WORKSPACE,
+        2u64,
+        "w",
+        @dup_path_members[..]
+    );
+    assert_true(dup_path_plan.status == |grw|::WORKSPACE_ERR_ROSTER_MISMATCH);
+
+    // Unknown command_kind, unknown request_kind/selection_kind, and zeroed counts on projection error.
+    mutable bad_txn: |pmf|::PackageCommandTransactionState = |pmf|::PackageCommandTransactionState {
+        command_kind: 99u8,
+        status: |pmf|::COMMAND_STATUS_PREPARED,
+        has_review_pending: false
+    };
+    assert_true(|pmf|::advance_command_transaction(@mutable bad_txn, |pmf|::COMMAND_ADMISSION_ACCEPT_ALL) == |pmf|::FACADE_ERR_INVALID_TRANSITION
+        && bad_txn.status == |pmf|::COMMAND_STATUS_PREPARED);
+
+    let ok_src: |pmf|::DependencySourceRequestRecord = |pmf|::DependencySourceRequestRecord {
+        request_kind: |pmf|::SOURCE_REQUEST_BUNDLED,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u64,
+        package_or_location_id: 1u64,
+        revision_id: 0u64,
+        selection_kind: |pmf|::PACKAGE_SELECTION_ROOT,
+        selected_package_id: 0u64
+    };
+    let bad_src: |pmf|::DependencySourceRequestRecord = |pmf|::DependencySourceRequestRecord {
+        request_kind: 99u8,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u64,
+        package_or_location_id: 2u64,
+        revision_id: 0u64,
+        selection_kind: |pmf|::PACKAGE_SELECTION_ROOT,
+        selected_package_id: 0u64
+    };
+    let mixed_reqs: [|pmf|::ExecutedBuildRequestRecord; 2] = [
+        |pmf|::ExecutedBuildRequestRecord {
+            is_dependency_request: true,
+            purpose: |pmf|::DEPENDENCY_PURPOSE_PRODUCT,
+            alias_is_valid: true,
+            dependency_use: |pmf|::DependencyUseRecord { source_request: ok_src, max_reach_service_count: 0u64 }
+        },
+        |pmf|::ExecutedBuildRequestRecord {
+            is_dependency_request: true,
+            purpose: |pmf|::DEPENDENCY_PURPOSE_BUILD,
+            alias_is_valid: true,
+            dependency_use: |pmf|::DependencyUseRecord { source_request: bad_src, max_reach_service_count: 0u64 }
+        }
+    ];
+    let bad_proj: |pmf|::DependencyProjectionsSummary = |pmf|::project_executed_requests(@mixed_reqs[..]);
+    assert_true(bad_proj.status == |pmf|::PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS && bad_proj.product_count == 0u64 && bad_proj.build_count == 0u64
+        && |pmf|::authored_request_count(@bad_proj) == 0u64);
 }
 
 public machine test_source_acquisition_custody_batch_check_and_digest_framing()

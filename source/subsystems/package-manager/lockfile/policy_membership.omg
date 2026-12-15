@@ -68,7 +68,11 @@ public machine binary_search_u64(
 ) -> bool {
     match count > sorted_ids.length {
         true -> false,
-        false -> binary_search_u64_step(sorted_ids, 0u64, count, needle)
+        false ->
+            match !is_u64_sorted(sorted_ids, count) {
+                true -> false,
+                false -> binary_search_u64_step(sorted_ids, 0u64, count, needle)
+            }
     }
 }
 
@@ -127,6 +131,51 @@ machine scan_owner_context(
     }
 }
 
+machine is_baselines_sorted_by_pkg(
+    rows: @[PolicyBaselineRow],
+    bound: u64
+) -> bool
+    requires bound <= rows.length
+{
+    match bound <= 1u64 {
+        true -> true,
+        false -> scan(rows, bound, 1u64)
+    }
+
+    machine scan(
+        rows: @[PolicyBaselineRow],
+        bound: u64,
+        index: u64
+    ) -> bool
+        requires bound <= rows.length && index >= 1u64 && index <= bound
+        terminates by bound - index
+    {
+        transition index < bound {
+            true ->
+                match rows[index - 1u64].package_id <= rows[index].package_id {
+                    true -> scan(rows, bound, index + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine has_matching_owner_in_context_unchecked(
+    sorted_baselines: @[PolicyBaselineRow],
+    count: u64,
+    owner_pkg: u64,
+    context_id: u32
+) -> bool
+    requires count <= sorted_baselines.length
+{
+    let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, count, owner_pkg);
+    match start > count {
+        true -> false,
+        false -> scan_owner_context(sorted_baselines, count, start, owner_pkg, context_id)
+    }
+}
+
 public machine has_matching_owner_in_context(
     sorted_baselines: @[PolicyBaselineRow],
     count: u64,
@@ -135,13 +184,11 @@ public machine has_matching_owner_in_context(
 ) -> bool {
     match count > sorted_baselines.length {
         true -> false,
-        false -> {
-            let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, count, owner_pkg);
-            match start > count {
+        false ->
+            match !is_baselines_sorted_by_pkg(sorted_baselines, count) {
                 true -> false,
-                false -> scan_owner_context(sorted_baselines, count, start, owner_pkg, context_id)
+                false -> has_matching_owner_in_context_unchecked(sorted_baselines, count, owner_pkg, context_id)
             }
-        }
     }
 }
 
@@ -152,17 +199,24 @@ machine validate_baselines_step(
     bound: u64,
     index: u64
 ) -> MembershipVerdict
+    requires pkg_count <= sorted_packages.length
+    requires bound <= sorted_baselines.length
     requires index <= bound
     terminates by bound - index
 {
-    match index >= bound || index >= sorted_baselines.length {
+    match index >= bound {
         true -> MembershipVerdict::Valid,
         false -> {
             let row: PolicyBaselineRow = sorted_baselines[index];
-            match !binary_search_u64(sorted_packages, pkg_count, row.package_id) || !binary_search_u64(sorted_packages, pkg_count, row.referenced_pkg) {
+            match !binary_search_u64_step(sorted_packages, 0u64, pkg_count, row.package_id) || !binary_search_u64_step(
+                    sorted_packages,
+                    0u64,
+                    pkg_count,
+                    row.referenced_pkg
+                ) {
                 true -> MembershipVerdict::MissingSourcePackage,
                 false ->
-                    match row.has_boundary_owner && !has_matching_owner_in_context(sorted_baselines, bound, row.owner_pkg, row.context_id) {
+                    match row.has_boundary_owner && !has_matching_owner_in_context_unchecked(sorted_baselines, bound, row.owner_pkg, row.context_id) {
                         true -> MembershipVerdict::BoundaryApplicationMismatch,
                         false -> validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, bound, index + 1u64)
                     }
@@ -180,9 +234,17 @@ public machine validate_policy_source_membership(
     match pkg_count > sorted_packages.length || baseline_count > sorted_baselines.length {
         true -> MembershipVerdict::AllocationLimitExceeded,
         false ->
-            match baseline_count == 0u64 {
-                true -> MembershipVerdict::Valid,
-                false -> validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, baseline_count, 0u64)
+            match !is_u64_sorted(sorted_packages, pkg_count) {
+                true -> MembershipVerdict::MissingSourcePackage,
+                false ->
+                    match !is_baselines_sorted_by_pkg(sorted_baselines, baseline_count) {
+                        true -> MembershipVerdict::BoundaryApplicationMismatch,
+                        false ->
+                            match baseline_count == 0u64 {
+                                true -> MembershipVerdict::Valid,
+                                false -> validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, baseline_count, 0u64)
+                            }
+                    }
             }
     }
 }
