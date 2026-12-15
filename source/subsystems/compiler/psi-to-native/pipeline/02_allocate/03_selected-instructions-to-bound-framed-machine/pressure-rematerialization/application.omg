@@ -268,6 +268,31 @@ machine shift_body_right_step(
     }
 }
 
+machine any_use_hits_terminator_step(
+    body: @[BlockInstructionRow],
+    body_len: u64,
+    terminator: @[BlockInstructionRow],
+    future_uses: @[|cs|::FutureUseRow],
+    off: u64,
+    len: u64,
+    step: u64
+) -> bool
+    requires body_len <= body.length && off <= future_uses.length && len <= future_uses.length - off && step <= len
+    terminates by len - step
+{
+    match step < len {
+        false -> false,
+        true -> {
+            let fu: |cs|::FutureUseRow = future_uses[off + step];
+            let pos: u64 = find_body_instr_step(body, body_len, fu.instruction_id, 0u64);
+            match pos == body_len && terminator.length > 0u64 && terminator[0u64].instruction_id == fu.instruction_id {
+                true -> true,
+                false -> any_use_hits_terminator_step(body, body_len, terminator, future_uses, off, len, step + 1u64)
+            }
+        }
+    }
+}
+
 // Applies a derived pressure rematerialization action to a single block.
 public machine apply_rematerialization_action(
     action: |cs|::DerivedAction,
@@ -277,7 +302,7 @@ public machine apply_rematerialization_action(
     terminator: @mutable [BlockInstructionRow],
     settlements: @mutable [BoundarySettlementRow]
 ) -> ApplyResult {
-    match action.outcome != |cs|::OUTCOME_ACTION || action.rewrites_len == 0u64 || action.rewrites_off >= future_uses.length {
+    match action.outcome != |cs|::OUTCOME_ACTION || action.rewrites_len == 0u64 || action.rewrites_off >= future_uses.length || action.fresh_vreg_id == action.victim_vreg {
         true -> ApplyResult {
                 status: APPLY_ERR_DECISION_MISMATCH,
                 new_body_len: body_len,
@@ -301,6 +326,8 @@ public machine apply_rematerialization_action(
                                 rewritten_terminator: false
                             },
                         false -> {
+                            let fresh_instr_collides: bool = find_body_instr_step(body, body_len, action.fresh_instr_id, 0u64) < body_len || (terminator.length > 0u64
+                                && terminator[0u64].instruction_id == action.fresh_instr_id);
                             let first: |cs|::FutureUseRow = future_uses[action.rewrites_off];
                             let first_pos: u64 = find_body_instr_step(body, body_len, first.instruction_id, 0u64);
                             let at_term: bool = first_pos == body_len;
@@ -308,7 +335,7 @@ public machine apply_rematerialization_action(
                                 false -> true,
                                 true -> terminator.length > 0u64 && terminator[0u64].instruction_id == first.instruction_id
                             };
-                            let uses_valid: bool = term_ok && validate_all_uses_step(
+                            let uses_valid: bool = !fresh_instr_collides && term_ok && validate_all_uses_step(
                                 body,
                                 body_len,
                                 terminator,
@@ -338,6 +365,15 @@ public machine apply_rematerialization_action(
                                                 rewritten_terminator: false
                                             },
                                         false -> {
+                                            let hits_term: bool = any_use_hits_terminator_step(
+                                                body,
+                                                body_len,
+                                                terminator,
+                                                future_uses,
+                                                action.rewrites_off,
+                                                action.rewrites_len,
+                                                0u64
+                                            );
                                             let rewrites_ok: bool = rewrite_all_uses_step(
                                                 body,
                                                 body_len,
@@ -375,7 +411,7 @@ public machine apply_rematerialization_action(
                                                                 status: APPLY_OK,
                                                                 new_body_len: body_len + 1u64,
                                                                 inserted_at: first_pos,
-                                                                rewritten_terminator: at_term
+                                                                rewritten_terminator: hits_term
                                                             }
                                                         },
                                                         false ->

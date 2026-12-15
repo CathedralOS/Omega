@@ -316,6 +316,38 @@ machine scatter_accesses_step(
     }
 }
 
+machine all_accesses_fit_step(
+    accesses: @[MemoryAccessInfo],
+    max_inst: u64,
+    op_write_cap: u64,
+    idx: u64,
+    write_count: u64
+) -> bool
+    requires idx <= accesses.length
+    terminates by accesses.length - idx
+{
+    match idx < accesses.length {
+        false -> true,
+        true -> {
+            let acc: MemoryAccessInfo = accesses[idx];
+            match acc.inst_id < max_inst {
+                false -> false,
+                true -> {
+                    let is_op_write: bool = acc.role == MEM_ROLE_WRITE_PLACE && acc.origin_kind == MEM_ORIGIN_OPERATION;
+                    match is_op_write {
+                        false -> all_accesses_fit_step(accesses, max_inst, op_write_cap, idx + 1u64, write_count),
+                        true ->
+                            match write_count < op_write_cap {
+                                false -> false,
+                                true -> all_accesses_fit_step(accesses, max_inst, op_write_cap, idx + 1u64, write_count + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Two-pass flat CSR construction over memory accesses indexed by instruction ID.
 public machine build_batch_admit_index(
     accesses: @[MemoryAccessInfo],
@@ -329,17 +361,35 @@ public machine build_batch_admit_index(
     first_instruction: u64,
     first_register: u64
 ) -> BatchAdmitMeta {
-    zero_slice_step(inst_offsets, sat_add_u64(max_inst, 1u64), 0u64);
-    let op_write_count: u64 = count_accesses_step(accesses, max_inst, inst_offsets, op_write_indices, 0u64, 0u64);
-    prefix_sum_step(max_inst, inst_offsets, cursors, 0u64);
-    scatter_accesses_step(accesses, max_inst, cursors, inst_accesses, 0u64);
-    BatchAdmitMeta {
-        base_scan: base_scan,
-        budget_limit: budget_limit,
-        first_instruction: first_instruction,
-        first_register: first_register,
-        max_inst: max_inst,
-        op_write_count: op_write_count
+    let offsets_len: u64 = inst_offsets.length;
+    let cap_ok: bool = max_inst < U64_MAX && offsets_len >= max_inst + 1u64 && cursors.length >= max_inst && inst_accesses.length >= accesses.length
+        && all_accesses_fit_step(accesses, max_inst, op_write_indices.length, 0u64, 0u64);
+    match !cap_ok {
+        true -> {
+            zero_slice_step(inst_offsets, offsets_len, 0u64);
+            BatchAdmitMeta {
+                base_scan: base_scan,
+                budget_limit: budget_limit,
+                first_instruction: first_instruction,
+                first_register: first_register,
+                max_inst: 0u64,
+                op_write_count: U64_MAX
+            }
+        },
+        false -> {
+            zero_slice_step(inst_offsets, max_inst + 1u64, 0u64);
+            let op_write_count: u64 = count_accesses_step(accesses, max_inst, inst_offsets, op_write_indices, 0u64, 0u64);
+            prefix_sum_step(max_inst, inst_offsets, cursors, 0u64);
+            scatter_accesses_step(accesses, max_inst, cursors, inst_accesses, 0u64);
+            BatchAdmitMeta {
+                base_scan: base_scan,
+                budget_limit: budget_limit,
+                first_instruction: first_instruction,
+                first_register: first_register,
+                max_inst: max_inst,
+                op_write_count: op_write_count
+            }
+        }
     }
 }
 
@@ -1251,168 +1301,179 @@ public machine admit_candidate(
     let origin_ok: bool = vreg.origin_kind == ORIGIN_INST_RESULT || vreg.origin_kind == ORIGIN_INST_SCRATCH || vreg.origin_kind == ORIGIN_ABI_TRANSPORT;
     let arch_ok: bool = arch == ARCH_X86_64 || arch == ARCH_AARCH64;
     let def_idx: u64 = find_inst_index_step(insts, vreg.def_inst, 0u64);
-    match !origin_ok || !arch_ok || vreg.has_entry_fixed_view || def_idx >= insts.length {
-        true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
-        false -> {
-            let def_inst: SelectedInstInfo = insts[def_idx];
-            let remat_class: u64 = def_inst.remat_class;
-            let is_pure_const: bool = is_pure_constant_class(remat_class);
-            let frame_align_one: bool = (remat_class == CLASS_LOCAL_FRAME_ADDRESS && def_inst.frame_slot_alignment <= 16u64) || remat_class == CLASS_INCOMING_FRAME_LOAD
-                || remat_class == CLASS_INCOMING_FRAME_ADDRESS;
-            let class_state: AccessCheckState = match remat_class {
-                1u64 -> {
-                    let ok: bool = valid_pure_lineage(vreg) && vreg.scalar_kind != SCALAR_UNSUPPORTED && !has_csr_access(
-                        vreg.def_inst,
-                        meta.max_inst,
-                        inst_offsets
-                    );
-                    AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
-                },
-                2u64 -> {
-                    let ok: bool = valid_pure_lineage(vreg) && vreg.scalar_kind == SCALAR_FLOAT && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
-                    AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
-                },
-                3u64 -> {
-                    let ok: bool = valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
-                    AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
-                },
-                4u64 ->
-                    match def_inst.frame_slot_is_local && vreg.scalar_kind == SCALAR_INT_64 && meta.op_write_count <= op_write_indices.length {
-                        false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
-                        true ->
-                            match vreg.def_inst < meta.max_inst && vreg.def_inst + 1u64 < inst_offsets.length {
-                                true -> {
-                                    let start_cursor: u64 = inst_offsets[vreg.def_inst];
-                                    let end_cursor: u64 = inst_offsets[vreg.def_inst + 1u64];
-                                    match start_cursor <= end_cursor && end_cursor <= inst_accesses.length {
-                                        true ->
-                                            check_frame_accesses_step(
-                                                vreg,
-                                                def_inst,
-                                                insts,
-                                                operands,
-                                                accesses,
-                                                inst_accesses,
-                                                op_write_indices,
-                                                meta.op_write_count,
-                                                local_batch,
-                                                start_cursor,
-                                                end_cursor,
-                                                AccessCheckState { ok: true, has_initializer: false, initializer_inst: 0u64 }
-                                            ),
-                                        false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 }
-                                    }
-                                },
-                                false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 }
-                            }
-                    },
-                5u64 -> {
-                    let ok: bool = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
-                    AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
-                },
-                6u64 -> {
-                    let ok: bool = !local_batch && valid_pure_lineage(vreg) && vreg.scalar_kind == SCALAR_INT_64 && !has_csr_access(
-                        vreg.def_inst,
-                        meta.max_inst,
-                        inst_offsets
-                    );
-                    AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
-                },
-                7u64 -> {
-                    let ok: bool = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
-                    AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
-                },
-                _ -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 }
-            };
-            match !class_state.ok || (local_batch && !class_state.has_initializer) {
+    let dup_def: bool = def_idx < insts.length && find_inst_index_step(insts, vreg.def_inst, def_idx + 1u64) < insts.length;
+    match meta.op_write_count > op_write_indices.length || dup_def {
+        true -> reject_result(ERR_SOURCE_MISMATCH, vreg.id),
+        false ->
+            match !origin_ok || !arch_ok || vreg.has_entry_fixed_view || def_idx >= insts.length {
                 true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
                 false -> {
-                    let row_bad: bool = row.operand_count != 1u64 || row.has_implicit_defs || !row.reads_only_fixed_units || (local_batch && row.implicit_use_clobbered)
-                        || (is_pure_const && (row.has_implicit_uses || row.has_clobbers)) || row.operand_access != ACCESS_DEF || row.operand_class != vreg.reg_class
-                        || row.operand_has_fixed_view || row.operand_has_tied_to || row.operand_early_clobber;
-                    match row_bad {
-                        true -> reject_result(ERR_CONSTRAINT_MISMATCH, vreg.id),
+                    let def_inst: SelectedInstInfo = insts[def_idx];
+                    let remat_class: u64 = def_inst.remat_class;
+                    let is_pure_const: bool = is_pure_constant_class(remat_class);
+                    let frame_align_one: bool = (remat_class == CLASS_LOCAL_FRAME_ADDRESS && def_inst.frame_slot_alignment <= 16u64) || remat_class == CLASS_INCOMING_FRAME_LOAD
+                        || remat_class == CLASS_INCOMING_FRAME_ADDRESS;
+                    let class_state: AccessCheckState = match remat_class {
+                        1u64 -> {
+                            let ok: bool = valid_pure_lineage(vreg) && vreg.scalar_kind != SCALAR_UNSUPPORTED && !has_csr_access(
+                                vreg.def_inst,
+                                meta.max_inst,
+                                inst_offsets
+                            );
+                            AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
+                        },
+                        2u64 -> {
+                            let ok: bool = valid_pure_lineage(vreg) && vreg.scalar_kind == SCALAR_FLOAT && !has_csr_access(
+                                vreg.def_inst,
+                                meta.max_inst,
+                                inst_offsets
+                            );
+                            AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
+                        },
+                        3u64 -> {
+                            let ok: bool = valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
+                            AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
+                        },
+                        4u64 ->
+                            match def_inst.frame_slot_is_local && vreg.scalar_kind == SCALAR_INT_64 && meta.op_write_count <= op_write_indices.length {
+                                false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
+                                true ->
+                                    match vreg.def_inst < meta.max_inst && vreg.def_inst + 1u64 < inst_offsets.length {
+                                        true -> {
+                                            let start_cursor: u64 = inst_offsets[vreg.def_inst];
+                                            let end_cursor: u64 = inst_offsets[vreg.def_inst + 1u64];
+                                            match start_cursor <= end_cursor && end_cursor <= inst_accesses.length {
+                                                true ->
+                                                    check_frame_accesses_step(
+                                                        vreg,
+                                                        def_inst,
+                                                        insts,
+                                                        operands,
+                                                        accesses,
+                                                        inst_accesses,
+                                                        op_write_indices,
+                                                        meta.op_write_count,
+                                                        local_batch,
+                                                        start_cursor,
+                                                        end_cursor,
+                                                        AccessCheckState { ok: true, has_initializer: false, initializer_inst: 0u64 }
+                                                    ),
+                                                false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 }
+                                            }
+                                        },
+                                        false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 }
+                                    }
+                            },
+                        5u64 -> {
+                            let ok: bool = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
+                            AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
+                        },
+                        6u64 -> {
+                            let ok: bool = !local_batch && valid_pure_lineage(vreg) && vreg.scalar_kind == SCALAR_INT_64 && !has_csr_access(
+                                vreg.def_inst,
+                                meta.max_inst,
+                                inst_offsets
+                            );
+                            AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
+                        },
+                        7u64 -> {
+                            let ok: bool = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
+                            AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
+                        },
+                        _ -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 }
+                    };
+                    match !class_state.ok || (local_batch && !class_state.has_initializer) {
+                        true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
                         false -> {
-                            match def_inst.constraint_key == row.key && def_inst.operand_len == 1u64 && def_inst.matches_row_effects && def_inst.operand_start < operands.length {
-                                false -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
-                                true -> {
-                                    let def_op: SelectedOperandInfo = operands[def_inst.operand_start];
-                                    let def_op_bad: bool = def_op.vreg != vreg.id || def_op.operand != row.operand_index || def_op.access != ACCESS_DEF
-                                        || def_op.reg_class != vreg.reg_class || def_op.has_fixed_view || def_op.has_tied_to || def_op.early_clobber
-                                        || (vreg.origin_kind == ORIGIN_INST_SCRATCH && vreg.def_operand != def_op.operand);
-                                    match def_op_bad {
-                                        true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
-                                        false -> {
-                                            let clobbers_live_units: bool = row.has_clobbers && !(arch == ARCH_X86_64 && frame_align_one && row.clobbers_condition_flags_only);
-                                            let scanned: BlockScanState = scan_blocks_step(
-                                                vreg,
-                                                def_inst.block_index,
-                                                insts,
-                                                operands,
-                                                term_starts,
-                                                term_lens,
-                                                term_operands,
-                                                succ_bindings,
-                                                class_state.has_initializer,
-                                                class_state.initializer_inst,
-                                                local_batch,
-                                                clobbers_live_units,
-                                                block_count,
-                                                0u64,
-                                                out_use_blocks,
-                                                BlockScanState {
-                                                    ok: true,
-                                                    defined: false,
-                                                    uses: 0u64,
-                                                    use_block_count: 0u64,
-                                                    end_of_block_uses: 0u64,
-                                                    pinned_uses: 0u64,
-                                                    unpinned_uses: 0u64
-                                                }
-                                            );
-                                            match !scanned.ok {
-                                                true -> reject_result(ERR_UNSUPPORTED_USE, vreg.id),
-                                                false ->
-                                                    match !scanned.defined || scanned.uses == 0u64 {
-                                                        true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
-                                                        false -> {
-                                                            let steps: u64 = sat_add_u64(
-                                                                sat_add_u64(meta.base_scan, sat_add_u64(scanned.uses, scanned.uses)),
-                                                                sat_add_u64(block_count, block_count)
-                                                            );
-                                                            match steps > meta.budget_limit {
-                                                                true -> reject_result(ERR_WORK_BUDGET_EXCEEDED, vreg.id),
-                                                                false ->
-                                                                    match check_dominance_step(
-                                                                            dom_matrix,
-                                                                            block_count,
-                                                                            def_inst.block_index,
-                                                                            out_use_blocks,
-                                                                            scanned.use_block_count,
-                                                                            0u64
-                                                                        ) {
-                                                                        false -> reject_result(ERR_UNSUPPORTED_USE, vreg.id),
-                                                                        true ->
-                                                                            AdmissionResult {
-                                                                                status: REMAT_OK,
-                                                                                vreg: vreg.id,
-                                                                                def_block: def_inst.block_index,
-                                                                                remat_class: remat_class,
-                                                                                has_initializer: class_state.has_initializer,
-                                                                                initializer_inst: class_state.initializer_inst,
-                                                                                use_count: scanned.uses,
-                                                                                use_block_count: scanned.use_block_count,
-                                                                                clobbers_live_units: clobbers_live_units,
-                                                                                first_instruction: meta.first_instruction,
-                                                                                first_register: meta.first_register,
-                                                                                end_of_block_uses: scanned.end_of_block_uses,
-                                                                                pinned_uses: scanned.pinned_uses,
-                                                                                unpinned_uses: scanned.unpinned_uses
+                            let row_bad: bool = row.operand_count != 1u64 || row.has_implicit_defs || !row.reads_only_fixed_units || (local_batch
+                                && row.implicit_use_clobbered) || (is_pure_const && (row.has_implicit_uses || row.has_clobbers)) || row.operand_access != ACCESS_DEF
+                                || row.operand_class != vreg.reg_class || row.operand_has_fixed_view || row.operand_has_tied_to || row.operand_early_clobber;
+                            match row_bad {
+                                true -> reject_result(ERR_CONSTRAINT_MISMATCH, vreg.id),
+                                false -> {
+                                    match def_inst.constraint_key == row.key && def_inst.operand_len == 1u64 && def_inst.matches_row_effects && def_inst.operand_start < operands.length {
+                                        false -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
+                                        true -> {
+                                            let def_op: SelectedOperandInfo = operands[def_inst.operand_start];
+                                            let def_op_bad: bool = def_op.vreg != vreg.id || def_op.operand != row.operand_index || def_op.access != ACCESS_DEF
+                                                || def_op.reg_class != vreg.reg_class || def_op.has_fixed_view || def_op.has_tied_to || def_op.early_clobber
+                                                || (vreg.origin_kind == ORIGIN_INST_SCRATCH && vreg.def_operand != def_op.operand);
+                                            match def_op_bad {
+                                                true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
+                                                false -> {
+                                                    let clobbers_live_units: bool = row.has_clobbers && !(arch == ARCH_X86_64 && frame_align_one
+                                                        && row.clobbers_condition_flags_only);
+                                                    let scanned: BlockScanState = scan_blocks_step(
+                                                        vreg,
+                                                        def_inst.block_index,
+                                                        insts,
+                                                        operands,
+                                                        term_starts,
+                                                        term_lens,
+                                                        term_operands,
+                                                        succ_bindings,
+                                                        class_state.has_initializer,
+                                                        class_state.initializer_inst,
+                                                        local_batch,
+                                                        clobbers_live_units,
+                                                        block_count,
+                                                        0u64,
+                                                        out_use_blocks,
+                                                        BlockScanState {
+                                                            ok: true,
+                                                            defined: false,
+                                                            uses: 0u64,
+                                                            use_block_count: 0u64,
+                                                            end_of_block_uses: 0u64,
+                                                            pinned_uses: 0u64,
+                                                            unpinned_uses: 0u64
+                                                        }
+                                                    );
+                                                    match !scanned.ok {
+                                                        true -> reject_result(ERR_UNSUPPORTED_USE, vreg.id),
+                                                        false ->
+                                                            match !scanned.defined || scanned.uses == 0u64 {
+                                                                true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
+                                                                false -> {
+                                                                    let steps: u64 = sat_add_u64(
+                                                                        sat_add_u64(meta.base_scan, sat_add_u64(scanned.uses, scanned.uses)),
+                                                                        sat_add_u64(block_count, block_count)
+                                                                    );
+                                                                    match steps > meta.budget_limit {
+                                                                        true -> reject_result(ERR_WORK_BUDGET_EXCEEDED, vreg.id),
+                                                                        false ->
+                                                                            match check_dominance_step(
+                                                                                    dom_matrix,
+                                                                                    block_count,
+                                                                                    def_inst.block_index,
+                                                                                    out_use_blocks,
+                                                                                    scanned.use_block_count,
+                                                                                    0u64
+                                                                                ) {
+                                                                                false -> reject_result(ERR_UNSUPPORTED_USE, vreg.id),
+                                                                                true ->
+                                                                                    AdmissionResult {
+                                                                                        status: REMAT_OK,
+                                                                                        vreg: vreg.id,
+                                                                                        def_block: def_inst.block_index,
+                                                                                        remat_class: remat_class,
+                                                                                        has_initializer: class_state.has_initializer,
+                                                                                        initializer_inst: class_state.initializer_inst,
+                                                                                        use_count: scanned.uses,
+                                                                                        use_block_count: scanned.use_block_count,
+                                                                                        clobbers_live_units: clobbers_live_units,
+                                                                                        first_instruction: meta.first_instruction,
+                                                                                        first_register: meta.first_register,
+                                                                                        end_of_block_uses: scanned.end_of_block_uses,
+                                                                                        pinned_uses: scanned.pinned_uses,
+                                                                                        unpinned_uses: scanned.unpinned_uses
+                                                                                    }
                                                                             }
                                                                     }
+                                                                }
                                                             }
-                                                        }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -1422,6 +1483,5 @@ public machine admit_candidate(
                     }
                 }
             }
-        }
     }
 }
