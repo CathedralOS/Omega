@@ -1,8 +1,15 @@
+use {omega}/build/dependency.omg;
 use activation_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_evaluation_activation" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../settings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/declaration-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/structural_field_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire/structural_type_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = builder.tests.group::<|test|::BuildEvaluationActivationTests::run>();
 }

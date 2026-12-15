@@ -1,3 +1,8 @@
+use proof_policy.omg;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/structural_fields.omg as paths;
 use source_join.omg;
 use preparation.omg;
 use project_and_providers.omg;
@@ -530,4 +535,62 @@ public machine test_activation_lifecycle_and_project_coordinator()
         |lifecycle_and_coordinator|::DEPENDENCY_CHECK_DEMANDED_CLOSURE,
         |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY
     ) == |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY);
+}
+
+public machine test_proof_default_uses_the_selected_record_and_leaf()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap
+{
+    // Rust-emitted packed records Policy { other: bool; index_expansion_terms: u64; }
+    // and Receiver { unrelated: u64; proof: Policy; }. Keep the declaration
+    // IDs and descriptors and the four field names used by these rows.
+    let source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\xc3\0\0\0\x01\0\x01\x01\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
+    mutable rows: [|catalog|::StructuralRow; 2];
+    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
+    mutable names: [|prefix|::IdentitySlot; 200];
+    mutable ids: [u64; 2];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
+        source,
+        40,
+        @mutable rows[..],
+        @mutable scratch[..],
+        @mutable names[..],
+        @mutable ids[..]
+    );
+    require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == source.length);
+    mutable identities: [|prefix|::IdentitySlot; 9];
+    identities[4] = |prefix|::IdentitySlot { start: 0, end: 5 };
+    identities[5] = |prefix|::IdentitySlot { start: 5, end: 26 };
+    identities[7] = |prefix|::IdentitySlot { start: 26, end: 35 };
+    identities[8] = |prefix|::IdentitySlot { start: 35, end: 40 };
+
+    match |proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) {
+        |proof_policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, value } ->
+            require_true(argument_index == 0 && parent_identity == 8 && field_id == 4 && value == 64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 2) in |proof_policy|::ProofPolicyOverride::Absent);
+    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[1..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..8], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+
+    // A Boolean with the expected spelling cannot accept a u64 override.
+    let other: |prefix|::IdentitySlot = identities[4];
+    let terms: |prefix|::IdentitySlot = identities[5];
+    identities[4] = terms;
+    identities[5] = other;
+    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+
+    // A same-named leaf on the receiver cannot fill in the missing child.
+    identities[4] = other;
+    identities[5] = identities[7];
+    identities[7] = terms;
+    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+
+    // The proof field itself must name a structural record.
+    identities[7] = identities[8];
+    identities[8] = identities[5];
+    identities[5] = terms;
+    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
 }
