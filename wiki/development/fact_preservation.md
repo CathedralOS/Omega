@@ -97,7 +97,17 @@ All three validators passed for both compilers on Linux x86-64, Linux Arm64, Win
 
 As an additional check, a temporary entry visited indices 66,047 through zero, with `word = index >> 8` and `salt = index & 255`. For all 66,048 pairs it required `mix == salt`. It required `control == (salt | 256)` when the word was 256 and the salt was odd, and `control == salt` otherwise. Both Linux targets passed with all three validators. This sweep is separate from the size measurements.
 
-Six alternating compiler pairs on CPUs 1 and 2 overlapped the test suites. Median selection time went from 30.26 to 25.72 ms and median optimization time from 61.53 to 36.29 ms. Their combined median went from 95.62 to 70.64 ms. The median paired change was −43.90 ms with the baseline first and −29.24 ms with the candidate first. Median process time went from 9.90 to 8.66 s. The order effect and concurrent load make this run inconclusive.
+### Compilation cost
+
+All runs used fresh Linux x86-64 build directories, the same dev binaries and alternating order on logical CPUs 1 and 2 of a shared Xeon Platinum 8573C. Times are medians. The last two columns report median paired changes in the sum of selection and optimization, candidate minus baseline. Each program ran after its timed build.
+
+| Conditions | Pairs | Selection ms | Optimization ms | Combined ms | Process s | Baseline first Δ ms | Candidate first Δ ms |
+| --- | ---: | --- | --- | --- | --- | ---: | ---: |
+| Other suites running | 6 | 30.26 → 25.72 | 61.53 → 36.29 | 95.62 → 70.64 | 9.90 → 8.66 | −43.90 | −29.24 |
+| Suites finished | 6 | 12.41 → 17.46 | 13.72 → 17.06 | 26.42 → 33.78 | 2.72 → 3.04 | +16.93 | +3.89 |
+| Suites finished, binaries side by side | 12 | 13.38 → 15.23 | 13.94 → 16.59 | 27.24 → 32.18 | 2.56 → 2.60 | +5.32 | +5.44 |
+
+The first run is inconclusive. In the last run the combined stages took longer in 10 of 12 pairs. Median elapsed process time increased by 43 ms. Median process CPU time (user plus system) went from 3.837 to 3.850 s, with six pairs faster and six slower. Selection and several earlier stages also moved, so the timings cannot isolate the cost of the new graph logic. Count this as a measured compile-time cost on the fixture. The shorter machine code establishes no runtime speedup on its own.
 
 ### What to check next
 

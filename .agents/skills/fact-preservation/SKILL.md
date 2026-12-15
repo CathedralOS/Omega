@@ -74,7 +74,7 @@ Make the smallest general fix at the owner. Demonstrate that a regression fails 
 
 When the distinguishing cases fit in a small domain, sweep it with an independent formula. Keep that test entry separate from the one used for size or timing.
 
-For timings alternate baseline-first and candidate-first in pairs. Separate timing runs from concurrent rebuilds and test suites. Label any overlap and report noisy runs as inconclusive. Keep host, affinity, inputs and caller layout comparable. Report sample counts, medians, order effects, and selection/optimization cost separately. For a tiny probe without a timed loop, report only static results and measured compilation costs. Never extrapolate a synthetic result to applications.
+For timings alternate baseline-first and candidate-first in pairs. Separate timing runs from concurrent rebuilds and test suites. Label any overlap and report noisy runs as inconclusive. Place both compilers in the same directory. Keep host, affinity, inputs and caller layout comparable. If an unchanged stage moves, repeat after isolating the workload and record both results. Report sample counts, medians, order effects, and selection/optimization cost separately. For a tiny probe without a timed loop, report only static results and measured compilation costs. Never extrapolate a synthetic result to applications.
 
 ## Improve the next iteration
 
