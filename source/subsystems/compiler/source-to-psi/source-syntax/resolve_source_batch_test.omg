@@ -372,6 +372,10 @@ public machine test_measure_symbols_are_private_and_subjects_stay_local()
     |envelope|::type_resolved_file(bytes, @file.roots, @symbols, @mutable typed);
     check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
     check(typed.refusal.span_start == 19 && typed.refusal.span_end == 23);
+    file.roots.tables.expressions.expression_handles[0].generation = 2u32;
+    |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+    file.roots.tables.expressions.expression_handles[0].generation = 1u32;
     file.roots.tables.expressions.handle_count = 0;
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);

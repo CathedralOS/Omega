@@ -879,42 +879,63 @@ public machine index_measure(
         false -> 0
     };
     let end: u64 = start + (path.count as u64);
-    transition {
-        first == 0 || start >= tables.expressions.path_members.length || end == 0 || start >= end || end >(tables.expressions.path_count as u64) || end > tables.expressions.path_members.length -> {
+    let generation: u32 = tables.text.sources[0].generation;
+    transition first > 0 && generation != 0 && path.start.generation == generation && start < end && end <= (tables.expressions.path_count as u64)
+            && end <= tables.expressions.path_members.length {
+        false -> {
             record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             SYMBOL_NONE
         },
-        _ -> {
-            let leaf: |rel|::SyntaxSpan = tables.expressions.path_members[end - 1].source_span.span;
-            let subject: bool = declaration.parameter.arena_index != 0;
-            let result: bool = declaration.return_type.arena_index != 0;
-            transition {
-                !|auxiliary|::validate_measure_definition(declaration.lexicographic, subject, result) -> {
-                    record_refusal(resolved, |rside|::REFUSAL_INVALID_COMPUTED_MEASURE, leaf.start, leaf.end, 0, 0);
-                    SYMBOL_NONE
-                },
-                (declaration.lexicographic && (subject || result)) || (!declaration.lexicographic && declaration.body.count != 1) || !valid_span(declaration.body, tables.expressions.handle_count, tables.expressions.expression_handles.length) -> {
-                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.start, leaf.end, 0, 0);
-                    SYMBOL_NONE
-                },
-                _ -> {
-                    // File-qualified heads may already own text in this arena.
-                    mutable scratch: |ids|::IdentifierTextArena;
-                    match tables.expressions.path_members[start].kind == |ids|::IDENT_KIND_OWNED {
-                        true -> {
-                            scratch.owned_len = tables.expressions.path_text.owned_len;
-                            scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-                        },
-                        false -> {}
-                    };
-                    let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @tables.expressions.path_members[start..end]);
-                    let id: u32 = intern_identifier(source, @scratch, name, resolved);
-                    let parent: u32 = resolved.active_module;
-                    transition id != 0 {
-                        true -> insert_unique_symbol(resolved, |rside|::KIND_MEASURE, parent, id, |rside|::NS_MEASURE, false, decl_index, leaf.start, leaf.end),
-                        false -> {
-                            record_refusal(resolved, REFUSAL_CAPACITY, leaf.start, leaf.end, 0, 0);
-                            SYMBOL_NONE
+        true -> publish(source, tables, @tables.expressions.path_members[start..end], declaration, decl_index, generation, resolved)
+    }
+
+    machine publish(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        members: @[|ids|::Identifier],
+        declaration: |decl|::MeasureDefinition,
+        decl_index: u32,
+        generation: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> u32 {
+        transition members.length > 0 {
+            false -> {
+                record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+                SYMBOL_NONE
+            },
+            true -> {
+                let leaf: |rel|::SyntaxSpan = members[members.length - 1].source_span.span;
+                let subject: bool = declaration.parameter.arena_index != 0;
+                let result: bool = declaration.return_type.arena_index != 0;
+                transition {
+                    !|auxiliary|::validate_measure_definition(declaration.lexicographic, subject, result) -> {
+                        record_refusal(resolved, |rside|::REFUSAL_INVALID_COMPUTED_MEASURE, leaf.start, leaf.end, 0, 0);
+                        SYMBOL_NONE
+                    },
+                    (declaration.lexicographic && (subject || result)) || (!declaration.lexicographic && (declaration.body.count != 1 || declaration.parameter.generation != generation || declaration.return_type.generation != generation)) || (declaration.body.count != 0 && declaration.body.start.generation != generation) || !valid_span(declaration.body, tables.expressions.handle_count, tables.expressions.expression_handles.length) -> {
+                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.start, leaf.end, 0, 0);
+                        SYMBOL_NONE
+                    },
+                    _ -> {
+                        // File-qualified heads may already own text in this arena.
+                        mutable scratch: |ids|::IdentifierTextArena;
+                        match members[0].kind == |ids|::IDENT_KIND_OWNED {
+                            true -> {
+                                scratch.owned_len = tables.expressions.path_text.owned_len;
+                                scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+                            },
+                            false -> {}
+                        };
+                        let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
+                        let id: u32 = intern_identifier(source, @scratch, name, resolved);
+                        let parent: u32 = resolved.active_module;
+                        transition id != 0 {
+                            true ->
+                                insert_unique_symbol(resolved, |rside|::KIND_MEASURE, parent, id, |rside|::NS_MEASURE, false, decl_index, leaf.start, leaf.end),
+                            false -> {
+                                record_refusal(resolved, REFUSAL_CAPACITY, leaf.start, leaf.end, 0, 0);
+                                SYMBOL_NONE
+                            }
                         }
                     }
                 }
@@ -965,11 +986,11 @@ public machine resolve_measure(
             false -> {},
             true -> {
                 let at: u64 = (body.start.arena_index as u64) + (offset as u64);
-                transition at > 0 && at <= (tables.expressions.handle_count as u64) && at <= tables.expressions.expression_handles.length {
+                transition at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length {
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
                         let handle: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
-                        match handle.arena_index == 0 {
+                        match handle.arena_index == 0 || handle.generation != body.start.generation {
                             true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                             false -> {
                                 push_work(stack, WORK_EXPR, handle, owner, resolved);
