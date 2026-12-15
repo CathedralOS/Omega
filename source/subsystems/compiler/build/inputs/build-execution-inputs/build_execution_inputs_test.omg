@@ -1,3 +1,7 @@
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/source_selection.omg as sources;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/relocation.omg as rel;
 use execution_and_snapshot.omg as es;
 use restricted_requests.omg as rr;
 
@@ -268,4 +272,52 @@ public machine test_restricted_build_request_projection()
         @mutable out_w[..]
     );
     require_true(r_spon.status == |rr|::REQ_OK && r_spon.has_request && r_spon.has_fs_sponsor);
+}
+
+public machine test_typed_build_candidates_require_selected_machine_signatures()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    |types|::init_typed_side_table(@mutable typed);
+    let name: u32 = |symbols|::intern_name(@mutable resolved.names, "build");
+    let sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, name, false, 0, 8, 13);
+    mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable output: [|es|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
+    match sym > 0 && (sym as u64) <= |symbols|::MAX_SYMBOLS && (sym as u64) <= |types|::MAX_TYPED_SYMBOLS {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let slot: u64 = (sym - 1u32) as u64;
+            let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_UNIT);
+            typed.sym_types[slot] = signature;
+            // Inserting a symbol without an authored identifier cannot make it an entry.
+            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output) == 0);
+            resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan {
+                source_id: 4294967305u64,
+                span: |rel|::SyntaxSpan { start: 8, end: 13 }
+            };
+            typed.sym_types[slot] = |types|::TYPE_BOOL;
+            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output) == 0);
+            typed.sym_types[slot] = signature;
+            let count: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output);
+            let selected: |es|::BuildMachineSelectResult = |es|::select_unique_build_machine(@output[..], count, 4294967305u64, 8, 13);
+            require_true(count == 1 && selected.status == |es|::ADMIT_OK && selected.symbol_id == sym as u64);
+
+            // The high bits cannot be dropped when consulting the bounded selection map.
+            selection.kind = |sources|::SEL_EXPLICIT;
+            selection.flag_len = 10;
+            selection.flags[9] = true;
+            let high: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output);
+            require_true(|es|::select_unique_build_machine(@output[..], high, 4294967305u64, 8, 13).status == |es|::ADMIT_ERR_NO_MATCH);
+            resolved.machine_name_spans[slot].source_id = 9;
+            let low: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output);
+            require_true(|es|::select_unique_build_machine(@output[..], low, 9, 8, 13).status == |es|::ADMIT_OK);
+            typed.refusal.kind = |types|::TYPE_REFUSAL_TYPE_MISMATCH;
+            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output) == 0);
+        }
+    };
 }

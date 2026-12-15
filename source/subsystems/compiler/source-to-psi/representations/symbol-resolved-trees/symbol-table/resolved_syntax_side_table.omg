@@ -5,6 +5,7 @@
 // import each other (`check-boundary`).
 
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
 
 public const MAX_NAME_BYTES: u64 = 4096u64;
@@ -91,6 +92,8 @@ public data ResolvedSyntaxSideTable {
     symbol_name: [u32; MAX_SYMBOLS];
     symbol_is_public: [bool; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
+    // Authored machine name spans, indexed by symbol rather than interned text.
+    machine_name_spans: [|rel|::SyntaxSourceSpan; MAX_SYMBOLS];
     // Authored domains only. Constraint seeds are not membership targets.
     domain_count: u64;
     domains: [MembershipDomain; MAX_SYMBOLS];
@@ -572,6 +575,7 @@ public machine insert_symbol_raw(
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
             resolved.symbol_decl_index[slot] = decl_index;
+            resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.alias_target_name[slot] = 0u32;
             resolved.symbol_count = (slot + 1u64) as u32;
             (slot + 1u64) as u32

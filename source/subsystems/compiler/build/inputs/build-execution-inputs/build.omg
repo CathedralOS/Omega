@@ -1,8 +1,18 @@
+use {omega}/build/dependency.omg;
 use build_execution_inputs_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_inputs_build_execution_inputs" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source-to-psi/representations/syntax-trees" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source-to-psi/representations/symbol-resolved-trees/symbol-table" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source-to-psi/representations/typed-trees/type_system_indices" })
+    );
     _ = builder.tests.group::<|test|::BuildExecutionInputsTests::run>();
 }
