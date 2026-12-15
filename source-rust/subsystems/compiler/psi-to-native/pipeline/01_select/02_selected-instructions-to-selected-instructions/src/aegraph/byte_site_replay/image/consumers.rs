@@ -9,14 +9,11 @@ fn next(decoder: &mut Decoder<'_>) -> Instruction {
     instruction
 }
 
-// iced-x86 lists each general-purpose register bank in encoding order.
 fn same_word(low: Register, wide: Register) -> bool {
-    (Register::EAX..=Register::R15D).contains(&low)
-        && (Register::RAX..=Register::R15).contains(&wide)
-        && low as usize - Register::EAX as usize == wide as usize - Register::RAX as usize
+    low.is_gpr32() && low.full_register() == wide
 }
 
-fn stack_slot(instruction: Instruction, code: Code) -> u64 {
+pub(super) fn stack_slot(instruction: Instruction, code: Code) -> u64 {
     assert_eq!(instruction.code(), code);
     assert_eq!(instruction.memory_base(), Register::RSP);
     assert_eq!(instruction.memory_index(), Register::None);
@@ -66,7 +63,7 @@ fn guarded_byte(decoder: &mut Decoder<'_>, length: usize) -> Instruction {
     load
 }
 
-fn load_operands(load: Instruction, base: Register, width: usize) {
+pub(super) fn load_operands(load: Instruction, base: Register, width: usize) {
     let code = match width {
         1 => Code::Movzx_r32_rm8,
         4 => Code::Mov_r32_rm32,
@@ -156,7 +153,7 @@ pub(super) fn check(code: &[u8], address: &Reference, literal: &Literal) -> bool
             true
         }
         Consumer::Indexed(_) => indexed(&mut decoder, address, literal),
-        Consumer::AddressOnly => unreachable!(),
+        Consumer::Loop { .. } | Consumer::Views { .. } => unreachable!(),
     }
 }
 
