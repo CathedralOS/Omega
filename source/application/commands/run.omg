@@ -522,7 +522,9 @@ machine compile_and_run(
                                 @plan,
                                 logical_path,
                                 @mutable scratch.build_inputs,
-                                @mutable scratch.frontend_workspace
+                                @mutable scratch.frontend_workspace,
+                                @mutable scratch.publication_workspace,
+                                @mutable scratch.execution.artifact_bytes[..]
                             );
                             |project|::report_build_input_error(|project|::SourceCommand::Run, display_path, outcome, @scratch.build_inputs);
                             |run_policy|::compile_failure_exit_status(true, false)
