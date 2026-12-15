@@ -211,12 +211,12 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
     seed(@mutable pool, 0);
     pool.count = (|side|::MAX_TYPES - 1) as u32;
     let last: u32 = |side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 1, 0, 0);
-    require_true(last > 512 && (last as u64) == |side|::MAX_TYPES);
-    require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_DATA, 513, 0, 0) == 513);
+    require_true(last >= 1216 && (last as u64) == |side|::MAX_TYPES);
+    require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_DATA, 1025, 0, 0) == 1025);
     require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 1, 0, 0) == last);
     require_true(|side|::intern_type(@mutable pool, |side|::TY_KIND_GENERIC_PARAM, 2, 0, 0) == |side|::TYPE_NONE);
     require_true(pool.count == last && |side|::type_kind(@pool, last) == |side|::TY_KIND_GENERIC_PARAM);
-    require_true(|side|::type_data_a(@pool, last) == 1 && |side|::type_data_a(@pool, 513) == 513);
+    require_true(|side|::type_data_a(@pool, last) == 1 && |side|::type_data_a(@pool, 1025) == 1025);
 
     machine seed(
         pool: @mutable |side|::TypePool,
@@ -232,6 +232,41 @@ public machine test_shared_type_pool_preserves_declarations_at_capacity()
                 seed(pool, slot + 1)
             },
             false -> {}
+        }
+    }
+}
+
+public machine test_shared_type_arguments_preserve_signatures_at_capacity()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+    let start: u64 = |side|::MAX_TYPE_ARGS - 2;
+    require_true(start >= 1394);
+    require_true(fill(@mutable typed.pool, 0, start));
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
+    let signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, start as u32, 2, |side|::TYPE_UNIT);
+    require_true(signature != |side|::TYPE_NONE);
+    require_true(!|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_UNIT));
+    require_true((typed.pool.args_count as u64) == |side|::MAX_TYPE_ARGS);
+    require_true(typed.pool.args[0] == |side|::TYPE_U64 && typed.pool.args[1024] == |side|::TYPE_U64);
+    require_true(|side|::type_data_a(@typed.pool, signature) == start as u32 && |side|::type_data_b(@typed.pool, signature) == 2);
+    require_true(typed.pool.args[start] == |side|::TYPE_U32 && typed.pool.args[start + 1] == |side|::TYPE_BOOL);
+
+    machine fill(
+        pool: @mutable |side|::TypePool,
+        slot: u64,
+        limit: u64
+    ) -> bool
+        requires slot <= limit
+        terminates by limit - slot
+    {
+        transition {
+            slot == limit -> true,
+            !|side|::append_type_arg(pool, |side|::TYPE_U64) -> false,
+            _ -> fill(pool, slot + 1, limit)
         }
     }
 }
