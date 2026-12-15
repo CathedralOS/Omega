@@ -279,8 +279,7 @@ machine expr_lit_int(
 {
     let iv: u64 = st.tok_val;
     |acor|::emit_imm(st, 0, iv);
-    st.last_expr_kind = |acor|::integer_kind(iv);
-    |acor|::next_tok(st);
+    |acor|::integer_operand(st, base);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
     }
@@ -1914,6 +1913,12 @@ machine compile_match(
     match integer {
         true -> {
             let subject: u64 = |acor|::binary_operand(st);
+            // Value matches need a concrete integer carrier before
+            // resolving a pattern. Only transitions default to a byte.
+            match |acor|::scalar_shape(subject) < |acor|::SCALAR_U8 {
+                true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+                _ -> {}
+            };
             |acor|::check_integer_subject(st);
             p_else = compile_arm_test(st, INT_ARM, subject);
         },
@@ -2911,7 +2916,16 @@ machine parse_const_decl(
     let logical: bool = truth || |acor|::tok_is5(st, 102, 97, 108, 115, 101);
     let magnitude: u64 = st.tok_val;
     let integer: bool = st.tok_kind == |acor|::TK_INT;
-    |acor|::next_tok(st);
+    match integer {
+        true -> {
+            let suffix: u64 = |acor|::integer_suffix(st, |acor|::SCALAR_U64);
+            match suffix != 0 && suffix != kind {
+                true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+                _ -> {}
+            };
+        },
+        _ -> |acor|::next_tok(st)
+    };
     |acor|::expect(st, |acor|::TK_SEMI);
     transition {
         scalar_read_kind(kind) == 0 -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),

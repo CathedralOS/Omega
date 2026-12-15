@@ -427,9 +427,28 @@ machine main() -> u8 {{
         check(f"1 * {name}", 42)
     check("(small as u32) - large", 0)
     check("(large as u64) + (wide * 0)", 42)
+    for spelling, status in (("42u8", 0), ("42 u8", 248), ("42/**/u8", 250), ("42u8x", 248)):
+        source = f"machine main()->u8 {{ {spelling} }}".encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        check_resolution(binary, gen2, packet, status, 42 if not status else None, spelling)
+    for spelling in ("42 u8", "42/**/u8", "42u8x"):
+        source = f"const N: u8 = {spelling}; machine main()->u8 {{ N }}".encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        check_resolution(binary, gen2, packet, 250, None, spelling)
+
+    check("255u8 - 213u8", 42)
+    check("-0u8", 0)
+    check("-1u8")
+    check("256u8")
+    check("18446744073709551615u8")
+    check("large + 1u8")
+    check_program("const N: u8 = 42u8; machine main()->u8 { N }", True)
+    check_program("const N: u64 = 42u8; machine main()->u8 { 42 }")
+    check_program("const N: i32 = -2147483648i32; machine main()->u8 { 42 }", True)
+    check_program("const N: u32 = 4294967296u32; machine main()->u8 { 42 }")
     # A byte operation must fit at the point where it is evaluated.
     # Check the full word by comparison before a process exit can mask it.
-    for pair in ("PAIR", "alias", "(2 as u8)", "(small - 40)"):
+    for pair in ("PAIR", "alias", "2u8", "(2 as u8)", "(small - 40)"):
         check(f"{pair} + 253", 255)
         check(f"253 + {pair}", 255)
         check(f"{pair} - 2", 0)
@@ -580,6 +599,16 @@ machine step(n: u64) -> u8 terminates by {measure} {{
                 assert not result.stdout
             else:
                 assert run_alpha_native(result.stdout) == (42, b"")
+
+    # A typed zero must not hide a stalled recursive argument.
+    source = b"""
+machine main() -> u8 { step(3) }
+machine step(n: u8) -> u8 terminates by n {
+    transition n > 0 { true -> step((n) - (0u8)), _ -> 42 }
+}
+"""
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    check_resolution(binary, gen2, packet, 247, None, "typed-zero-step")
 
     # Both calls return a value. The Rust checker requires a Unit
     # statement here, while Epsilon still accepts this implicit discard.
@@ -1110,6 +1139,16 @@ def verify_byte_guarantees(binary: Path, gen2: Path) -> None:
             check_resolution(binary, gen2, packet, status, expected if not status else None, name)
 
     for condition, body, status in (
+        ("result <= 42u8", "42u8", 0),
+        ("result <= 42u8", "43u8", 247),
+        ("result == 42u8", "41u8 + 1u8", 0),
+        ("result <= 42u32", "42u8", 247),
+        ("result <= 42 u8", "42u8", 247),
+        ("result <= 42u9", "42u8", 247),
+        ("result <= 42u8 + 0", "42u8", 247),
+        ("result <= 42u8 terminates?", "42u8", 0),
+        ("result <= 42u8 blocks false", "43u8", 247),
+        ("result <= 42 ensures result < 44u8", "43u8", 247),
         ("result == 42", "42", 0),
         ("result == 42", "41 + 1", 0),
         ("result == 42", "43", 247),
@@ -1201,8 +1240,8 @@ def verify_pattern_constants(native: Path, rebuilt: Path) -> None:
         "unknown": 248, "nofallback": 250, "cycle": 250, "bad": 249, "constname": 248,
     }
     for name, packet, outcome, expected in fixture_rows(directory):
-        # Typed literal subjects and computed constant declarations are separate features.
-        if name in ("fold", "matchfold", "expression"):
+        # Computed constant declarations are a separate feature.
+        if name == "expression":
             continue
         status = refusals[name] if outcome == "refuse" else 0
         check_resolution(native, rebuilt, packet, status, expected if not status else None, name)
@@ -1212,6 +1251,9 @@ def verify_pattern_constants(native: Path, rebuilt: Path) -> None:
         ("transition", "7", "|api|::N -> 42, |api|::W -> 2, _ -> 3", 249),
         ("transition", "256", "|api|::W -> 42, _ -> 3", 249),
         ("transition", "7 as u32", "|api|::W -> 42, _ -> 3", 0),
+        ("match", "7", "|api|::N -> 42, _ -> 3", 249),
+        ("match", "6 + 1", "|api|::N -> 42, _ -> 3", 249),
+        ("match", "7u8", "|api|::N -> 42, _ -> 3", 0),
         ("match", "7", "|api|::W -> 42, _ -> 3", 249),
         ("transition", "7", "|api|::N -> 42, _ -> 3", 0),
         ("transition", "7 as u8", "|api|::N -> 42, _ -> 3", 0),
