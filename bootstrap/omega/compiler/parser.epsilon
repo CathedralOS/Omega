@@ -520,7 +520,7 @@ machine OmegaParser::mark_data_scope(@mutable self, coordinate: i32) {
 machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
     return (needed >= 0) && (needed <= 16384) &&
         (self.type_reference_count - self.unit_first_type_reference <= 16384 - needed) &&
-        (self.type_reference_count <= 131072 - needed);
+        (self.type_reference_count <= 262144 - needed);
 }
 
 // Import discovery can run on an empty parser before the first syntax reset.
@@ -17062,7 +17062,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let local: i32 = self.type_reference_count - self.unit_first_type_reference + needed;
         transition local > 16384 {
             true -> resource_failure(OmegaParserResource::TypeNodes, 16384, local)
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 131072, self.type_reference_count + needed)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 262144, self.type_reference_count + needed)
         }
     }
     // General expression rows can outnumber any one kind of child row.

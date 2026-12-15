@@ -1702,7 +1702,7 @@ data OmegaParser {
     // machine has at least one state, even with its body deferred.
     machine_items: [OmegaMachineSyntax; 16384];
     machine_states: [OmegaMachineStateSyntax; 16384];
-    machine_parameters: [OmegaMachineParameterSyntax; 131072];
+    machine_parameters: [OmegaMachineParameterSyntax; 262144];
     reach_operands: [OmegaReachOperand; 16384];
     reach_operand_count: i32;
     machine_first_reach_operand: i32;
@@ -1749,11 +1749,11 @@ data OmegaParser {
     data_fields: [OmegaDataFieldSyntax; 32768];
     // Every machine parameter and payload field owns at least one type row.
     // Their sparse backing tables cover the same pooled Build row interval.
-    data_payload_fields: [OmegaDataFieldSyntax; 131072];
+    data_payload_fields: [OmegaDataFieldSyntax; 262144];
     data_cases: [OmegaDataCaseSyntax; 32768];
     type_domains: [OmegaTypeDomainSyntax; 16384];
     // A Build can retain distinct, source-anchored type rows across files.
-    type_references: [OmegaTypeReferenceSyntax; 131072];
+    type_references: [OmegaTypeReferenceSyntax; 262144];
     // Array handles 16384..65535 can name fixed arrays anywhere in the
     // Build pool. Synthetic array shapes still start at handle 65536.
     build_array_types: [i32; 49152];
