@@ -36,9 +36,9 @@ public machine test_requirement_signatures_keep_their_declaring_scope()
     check(|side|::is_ok(@resolved));
     |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
-    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::TYPE_BOOL);
-    requirement(@resolved, @typed, "Reader", 1, |types|::TYPE_U64, |types|::TYPE_U32);
-    requirement(@resolved, @typed, "Other", 2, |types|::TYPE_BOOL, |types|::TYPE_U64);
+    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::TYPE_BOOL, true);
+    requirement(@resolved, @typed, "Reader", 1, |types|::TYPE_U64, |types|::TYPE_U32, true);
+    requirement(@resolved, @typed, "Other", 2, |types|::TYPE_BOOL, |types|::TYPE_U64, false);
     check(|side|::lookup_lexical(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "x"), |side|::NS_VALUE) == 0);
     invalid("trait Broken { machine read(x: Missing); }", |side|::REFUSAL_UNDECLARED_TYPE);
     invalid("trait Broken { machine read(x: u32) -> Missing; }", |side|::REFUSAL_UNDECLARED_TYPE);
@@ -51,7 +51,8 @@ machine requirement(
     name: @[u8],
     ordinal: u32,
     parameter: u32,
-    output: u32
+    output: u32,
+    boundary: bool
 )
     crashes? Trap
 {
@@ -59,6 +60,7 @@ machine requirement(
     let member: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, ordinal, |side|::KIND_STATE);
     check(owner != 0 && member > 0 && (member as u64) <= typed.sym_types.length);
     let signature: u32 = typed.sym_types[(member - 1) as u64];
+    check((|types|::boundary_signature(typed, member) == signature) == boundary);
     check(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
     check(|types|::type_data_b(@typed.pool, signature) == 1 && |types|::type_data_c(@typed.pool, signature) == output);
     let start: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
