@@ -1,7 +1,7 @@
 ---
 name: fact-preservation
 disable-model-invocation: true
-description: Use when explicitly asked to trace an Omega proof through native emission, run a fact-preservation iteration for a particular family, or audit existing evidence with --audit.
+description: Use when explicitly asked to trace an Omega proof through native emission, run a fact-preservation iteration for a particular family, or audit existing evidence with --audit. Carry verified lessons into later iterations.
 ---
 
 # Follow one proof to the executable
@@ -10,7 +10,7 @@ Read [the repository rules](../../../AGENTS.md) and the [evidence ledger](../../
 
 ## Choose the question
 
-- With a family argument, restrict the investigation to that family. Otherwise start with a still-open row that occurs in an existing application and has a plausible cost. Check recent PRs and ongoing claims first.
+- Check recent PRs and ongoing claims first. With a family argument, restrict the investigation to that family. Otherwise choose an open ledger question with a plausible cost in an application. Replay its control and the closest known regression before choosing a fix.
 - With `--audit`, run the saved cases, compare their controls and final bodies to the recorded revision, and report regressions or stale measurements. Keep this mode read-only unless the user asks for repairs.
 - Write one falsifiable prediction. Name the exact value, carrier width, relation, point of use and the instruction or memory operation that can disappear. Identify a legal input on which doing so would break the control.
 
@@ -29,12 +29,45 @@ Follow the same program and value from the checker's proposition through publish
 - For loop motion, prove unchanged inputs on every back edge, legal execution on zero trips, flag safety and available register capacity. Inspect the final loop back edge and any spills.
 - Identify where a fact is lost, correctly expires, remains unused or produces a benefit erased later. If the evidence is insufficient, keep the operation and record the smallest missing fact. Never weaken the checker, a validator or an obligation to obtain a shorter sequence.
 
+## Diagnose an apparent loss
+
+When the checker and the final instruction disagree, find the first differing pair of representations. Write down both operand lists, the operation and obligation IDs, proof fingerprint, machine, block or edge, and any immediate. Reconstruct the translation from the upstream program. Test a mutation that would make that translation false.
+
+| Observation | What to check | Regression to replay |
+| --- | --- | --- |
+| The endpoints agree | Make the relevant function reachable. Inspect the original selected plan, each normalization, structural rewrites, optimization, allocation, register homes and the encoder's input. Delete a fact at just one intermediate step and restore it later. The audit must fail. | `cross_stage_accounting_rejects_transient_losses_even_when_allocation_restores_the_fact` |
+| Two exact operations share a register | Match both typed SSA definitions, operators and operands. Keep each accepted proof identity separately. Change a type or reuse one proof twice. | `mut_2_duplicate_exact_defs` |
+| A field read looks like an old value after a call | Distinguish the captured SSA value from a fresh load. Verify place, field, type and the absence of intervening effects before capture. Try using the initializer for the load after the write. | `mut_3_mutating_write_and_call` |
+| A loop increment uses a different register and a literal | Check the incoming edge and typed binding. Resolve simultaneous arguments once. At joins check every predecessor. Match the literal to the source operation and change the increment in the control. | `tier4_native_fact_transport_packet_checksum_loop`, `a_forwarded_cursor_must_use_the_same_argument_and_increment` |
+| A register range disappears | Check which passes actually ran on this function. Look for edits to definitions, block numbering, incoming ABI normalization and register numbering. Test both the untouched path and a rewrite that invalidates the mapping. | `selected_value_ranges_seed_aegraph_and_without_selected_drops_them` |
+
+Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fact_transport/) for end-to-end cases and [the object verifier](../../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/) for focused mutations. To replay a case, substitute its test-name fragment in the relevant command.
+
+```sh
+export OMEGA_LIBRARY_ROOT=$PWD/source/library
+timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_packet_checksum_loop -- --nocapture </dev/null
+timeout 1200 mbx test --locked -p published-object-verification --lib a_forwarded_cursor_must_use_the_same_argument_and_increment </dev/null
+timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions --lib selected_value_ranges_seed_aegraph_and_without_selected_drops_them </dev/null
+```
+
+## Measure three outcomes separately
+
+1. **Preservation.** Use [the live audit](../../../wiki/development/fact_preservation.md#live-fact-accounting). Derive the input count before the stage being checked. Count each record once in the final inventory, distinguish the proof token from its obligation and state the workloads and families covered. Record preserved, translated, invalidated with reason, discharged with witness, provenance, unsupported and unresolved counts. A retained origin cannot authorize reuse.
+2. **Use.** Name the pass that consulted the proof and compare with the one-premise control. Trace the default path even if an explicitly enabled optimization works.
+3. **Machine code.** Compare final instructions and bytes after allocation and encoding. Record which targets were emitted, executed locally or run under emulation. Report Rust/Omega compiler agreement separately. It requires a real Omega-written compiler, seal fingerprints with multiplicity and rejection of tampered input. Leave missing results unresolved.
+
 ## Repair and verify
 
 Make the smallest general fix at the owner. Demonstrate that a regression fails on the untouched compiler and passes with the change. Keep the negative control. Run focused checks and affected-crate Clippy. Use the [ledger's commands](../../../wiki/development/fact_preservation.md#reproduction) to compare registered Psi and native tests, run the published executable and inspect machine code. Find addresses anew from calls and jumps. Count through return without padding. Report both bytes and instructions.
 
 For timings alternate baseline-first and candidate-first in pairs. Keep host, affinity, inputs and caller layout comparable. Report sample counts, medians, order effects, and selection/optimization cost separately. For a tiny probe without a timed loop, report only static results and measured compilation costs. Never extrapolate a synthetic result to applications.
 
-## Leave reusable evidence
+## Improve the next iteration
 
-Append or update one ledger row per family. Record revision, fixture and witness, application, earliest verified boundary, consumer, fate, final instructions and bytes, control result, cost and next action. Link any new producer or transport contract from the inventory. Keep historical measurements tied to their dated revision. Add the smallest permanent regression and any new investigation technique that would have shortened this run. Follow the requested PR scope and verify the published revision.
+Before closing each repair, review what surprised you and what would have caught it sooner. Keep the following evidence together in the same change when applicable.
+
+- **Regression.** Save the smallest failing case and a control that would expose an unsound fix. For an audit change, demonstrate that a deliberately dropped or substituted fact still fails.
+- **Ledger.** Update the family row with the revision, target, fixture, counterexample, application, first divergence, consumer, disposition, bytes, instructions and cost. Record inconclusive experiments too. Leave one testable next question with the smallest input that distinguishes the outcomes. Link new producers or transport contracts from the inventory.
+- **This skill.** When a reusable technique emerges, add or refine a row under “Diagnose an apparent loss” with the symptom, independent check, counterexample and runnable test. Replace stale advice. Keep run-specific numbers in the ledger. Verify the links and rerun the named check.
+
+Report what changed in the compiler, ledger, tests and skill. If no new diagnostic emerged, say which existing check worked. For a read-only `--audit`, report proposed corrections and the next experiment without editing files. Follow the requested PR scope and verify the published revision.

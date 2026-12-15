@@ -97,6 +97,10 @@ pub struct FactTransportAuditReport {
     pub exact_tokens_in: usize,
     pub exact_tokens_retained: usize,
     pub exact_tokens_commuted: usize,
+    pub exact_tokens_equivalent_inputs: usize,
+    /// The selected program still names the accepted source proof, but
+    /// no exact opcode consumes it at this stage.
+    pub exact_tokens_as_provenance: usize,
     pub exact_tokens_absent: usize,
     pub exact_tokens_substituted: usize,
     pub provenance_obligations_in: usize,
@@ -133,6 +137,8 @@ impl FactTransportAuditReport {
         self.exact_tokens_in += other.exact_tokens_in;
         self.exact_tokens_retained += other.exact_tokens_retained;
         self.exact_tokens_commuted += other.exact_tokens_commuted;
+        self.exact_tokens_equivalent_inputs += other.exact_tokens_equivalent_inputs;
+        self.exact_tokens_as_provenance += other.exact_tokens_as_provenance;
         self.exact_tokens_absent += other.exact_tokens_absent;
         self.exact_tokens_substituted += other.exact_tokens_substituted;
         self.provenance_obligations_in += other.provenance_obligations_in;
@@ -195,17 +201,17 @@ impl FactTransportAuditReport {
             + self.sealed_index_orders_preserved
             + self
                 .exact_tokens_retained
-                .saturating_sub(self.exact_tokens_commuted)
+                .saturating_sub(self.translated_count())
     }
 
-    /// Facts translated legitimately (commutative exact-op operand reorderings).
+    /// Commuted operands and independently verified equivalent definitions.
     pub fn translated_count(&self) -> usize {
-        self.exact_tokens_commuted
+        self.exact_tokens_commuted + self.exact_tokens_equivalent_inputs
     }
 
-    /// Facts retained explicitly in instruction provenance tables.
+    /// Facts retained by instruction or selected program provenance.
     pub fn provenance_count(&self) -> usize {
-        self.provenance_obligations_retained
+        self.provenance_obligations_retained + self.exact_tokens_as_provenance
     }
 
     /// Facts legitimately invalidated at a verified barrier.
@@ -304,13 +310,11 @@ impl FactTransportAuditReport {
 
     /// Whether the audit is clean under the requested strictness mode.
     pub fn is_clean(&self, strict: bool) -> bool {
-        if !self.violations.is_empty() {
-            return false;
-        }
-        if strict && (self.exact_tokens_absent > 0 || self.provenance_obligations_absent > 0) {
-            return false;
-        }
-        true
+        self.violations.is_empty()
+            && self.invalidated_reused == 0
+            && self.translated_count() <= self.exact_tokens_retained
+            && self.denominators_conserved()
+            && (!strict || (self.unsupported_count() == 0 && self.unresolved_count() == 0))
     }
 }
 
@@ -364,14 +368,59 @@ pub fn audit_fact_transport_snapshot_with_evidence(
     stage00_evidence_seals: Option<&[ObligationEvidenceSeal]>,
     strict: bool,
 ) -> FactTransportAuditReport {
+    audit_snapshot(
+        terminal_module,
+        abstract_plan,
+        legalized_plan,
+        selected_plan,
+        stage00_evidence_seals,
+        strict,
+        None,
+    )
+}
+
+/// Only the bound object verifier can supply independently checked origins.
+/// Standalone snapshots never get credit from an unverified side table.
+pub(super) fn audit_snapshot(
+    terminal_module: &TerminalModule,
+    abstract_plan: &AbstractOperationPlan,
+    legalized_plan: &LegalizedOperationPlan,
+    selected_plan: &SelectedInstructionPlan,
+    stage00_evidence_seals: Option<&[ObligationEvidenceSeal]>,
+    strict: bool,
+    origins: Option<&operation_evidence::fact_transport::NativeFactTransportTable>,
+) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
 
-    let mut lowered_machines: Vec<MachineId> = selected_plan
-        .functions
+    // Selection cannot shrink its own denominator by losing a function.
+    let mut lowered_machines: Vec<MachineId> = legalized_plan
+        .scalar_functions
         .iter()
         .map(|function| function.machine)
         .collect();
     lowered_machines.sort_unstable();
+    for &machine in &lowered_machines {
+        if selected_plan.function(machine).is_none() {
+            report
+                .violations
+                .push(FactTransportViolation::UnexplainedLoss {
+                    stage_boundary: "stage04_to_stage06",
+                    machine,
+                    detail: "missing selected function for legalized machine".into(),
+                });
+        }
+    }
+    for function in selected_plan.functions.iter() {
+        if lowered_machines.binary_search(&function.machine).is_err() {
+            report
+                .violations
+                .push(FactTransportViolation::SilentSubstitution {
+                    stage_boundary: "stage04_to_stage06",
+                    machine: function.machine,
+                    detail: "selected function has no legalized source".into(),
+                });
+        }
+    }
     lowered_machines.dedup();
 
     if lowered_machines.is_empty() && !terminal_module.machines.is_empty() {
@@ -404,16 +453,18 @@ pub fn audit_fact_transport_snapshot_with_evidence(
     report.merge(&range_report);
 
     // 2. Audit Stage 04 (LegalizedOperationPlan) -> Stage 06 (SelectedInstructionPlan) exact tokens.
-    let upstream_tokens = collect_legalized_exact_tokens(legalized_plan, &lowered_machines);
+    let (upstream_tokens, retained_proofs, definitions) =
+        collect_legalized_exact_tokens(terminal_module, legalized_plan, &lowered_machines, origins);
     let backed_non_exact_facts = collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
-    let negative_signed_constants =
-        collect_negative_signed_constants(legalized_plan, &lowered_machines);
+    let integer_constants = collect_integer_constants(legalized_plan, &lowered_machines);
     let all_downstream_tokens = collect_selected_exact_tokens(selected_plan);
 
-    let token_report = reconcile_selected_exact_tokens(
+    let token_report = reconcile_selected_tokens_with_provenance(
         &upstream_tokens,
+        &retained_proofs,
+        &definitions,
         &backed_non_exact_facts,
-        &negative_signed_constants,
+        &integer_constants,
         all_downstream_tokens,
         strict,
     );
@@ -428,7 +479,15 @@ pub fn audit_fact_transport_snapshot_with_evidence(
         &abstract_plan.proved_value_ranges,
         stage00_evidence_seals,
     );
-    let downstream_provenance = collect_selected_provenance_obligations(selected_plan);
+    let mut downstream_provenance = collect_selected_provenance_obligations(selected_plan);
+    if let Some(origins) = origins {
+        for row in origins.all_sealed_site_facts() {
+            downstream_provenance.push((row.machine, row.obligation));
+        }
+        for row in origins.obligation_origins() {
+            downstream_provenance.push((row.machine, row.obligation));
+        }
+    }
     let provenance_report =
         audit_selected_provenance_obligations(&known_obligations, &downstream_provenance, strict);
     report.merge(&provenance_report);
@@ -610,6 +669,222 @@ pub fn audit_exact_token_records(
     downstream_tokens: &[ExactOperationTokenRecord],
     strict: bool,
 ) -> FactTransportAuditReport {
+    audit_tokens_with_provenance(
+        upstream_tokens,
+        downstream_tokens,
+        &[],
+        &OperandDefinitions::default(),
+        strict,
+    )
+}
+
+type ProofKey = (MachineId, ObligationId, [u8; 32]);
+
+fn proof_key(record: &ExactOperationTokenRecord) -> ProofKey {
+    (
+        record.machine,
+        record.obligation,
+        record.accepted_fact.bytes(),
+    )
+}
+
+/// Equal SSA expressions may share a register. Keep their independent proof
+/// identities, and only compare definitions whose original site was verified.
+#[derive(Clone, Copy)]
+struct ExactDefinition {
+    value: ValueId,
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    token: ExactOperationTokenRecord,
+}
+
+#[derive(Default)]
+struct OperandDefinitions {
+    arithmetic: Vec<ExactDefinition>,
+    /// Direct typed SSA identities established by an edge or by an initial field
+    /// snapshot, keyed by machine, value at the use, and forwarded value.
+    forwarded: Vec<(MachineId, ValueId, ValueId)>,
+}
+
+/// A block parameter can share its incoming value only on a unique edge.
+/// Entry arguments, case payloads and joins need separate correspondence.
+/// Read all bindings in parallel. Never substitute transitively around a loop.
+fn collect_single_edge_inputs<'body>(
+    function: &'body legalized_operations::LegalizedScalarFunction,
+    forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
+) {
+    use legalized_operations::{LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator};
+    if !function
+        .blocks
+        .iter()
+        .any(|block| !block.parameters.is_empty())
+    {
+        return;
+    }
+    let mut incoming = vec![(0usize, None); function.blocks.len()];
+    let mut visit = |target, edge: Option<&'body LegalizedScalarSuccessor>| {
+        if let Some(index) = function.block_index(target) {
+            let slot = &mut incoming[index];
+            slot.0 += 1;
+            slot.1 = edge;
+        }
+    };
+    for block in &function.blocks {
+        match &block.terminator {
+            Terminator::Jump { successor, .. } => visit(successor.target, Some(successor)),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                visit(when_true.target, Some(when_true));
+                visit(when_false.target, Some(when_false));
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    visit(case.target, None);
+                }
+            }
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. }
+            | Terminator::Return(_)
+            | Terminator::ReturnCleanup { .. } => {}
+        }
+    }
+    for (block, info) in function.blocks.iter().zip(incoming) {
+        let (1, Some(edge)) = info else {
+            continue;
+        };
+        if block.id == function.entry_block || edge.bindings.len() != block.parameters.len() {
+            continue;
+        }
+        for (parameter, binding) in block.parameters.iter().zip(&edge.bindings) {
+            if parameter.value == binding.parameter
+                && parameter.scalar_type.as_checking() == binding.scalar_type
+                && !block
+                    .parameters
+                    .iter()
+                    .any(|row| row.value == binding.argument)
+            {
+                forwarded.push((function.machine, parameter.value, binding.argument));
+            }
+        }
+    }
+}
+
+fn initial_field_snapshot(
+    module: &TerminalModule,
+    establish: &legalized_operations::LegalizedScalarInstruction,
+    read: &legalized_operations::LegalizedScalarInstruction,
+) -> Option<(ValueId, ValueId)> {
+    let LegalizedScalarInstructionKind::EstablishRecord { result, fields, .. } = &establish.kind
+    else {
+        return None;
+    };
+    let LegalizedScalarInstructionKind::PrimitiveScalarRead {
+        storage_scalar,
+        source,
+        path,
+        indices,
+    } = &read.kind
+    else {
+        return None;
+    };
+    let [StructuralPathSegment::Field(identity)] = path.as_slice() else {
+        return None;
+    };
+    let output = read.result?;
+    if result.place != *source
+        || !indices.is_empty()
+        || output.scalar_type.as_checking() != *storage_scalar
+    {
+        return None;
+    }
+    let declaration = module.structural_type(result.structural_type)?;
+    let mut names = declaration
+        .shape
+        .direct_fields()?
+        .iter()
+        .filter(|field| field.identity == *identity);
+    let field = names.next()?;
+    if names.next().is_some()
+        || field.relevance.is_erased()
+        || field.field_type != terminal_psi::StructuralFieldType::Scalar(*storage_scalar)
+    {
+        return None;
+    }
+    let mut initializers = fields
+        .iter()
+        .filter(|initializer| initializer.field == field.id);
+    let terminal_psi::RecordFieldValue::Scalar { value, .. } = initializers.next()?.value else {
+        return None;
+    };
+    initializers
+        .next()
+        .is_none()
+        .then_some((output.value, value))
+}
+
+fn equivalent_definitions(
+    definitions: &OperandDefinitions,
+    expected: &ExactOperationTokenRecord,
+    actual: &ExactOperationTokenRecord,
+) -> bool {
+    let lookup = |value| {
+        let definitions = &definitions.arithmetic;
+        let key = (expected.machine, value);
+        let start = definitions.partition_point(|row| (row.token.machine, row.value) < key);
+        let entry = definitions.get(start)?;
+        if (entry.token.machine, entry.value) != key
+            || definitions
+                .get(start + 1)
+                .is_some_and(|row| (row.token.machine, row.value) == key)
+        {
+            return None;
+        }
+        Some(entry)
+    };
+    let same = |left, right| {
+        if left == right
+            || definitions
+                .forwarded
+                .binary_search(&(expected.machine, left, right))
+                .is_ok()
+        {
+            return true;
+        }
+        let (Some(a), Some(b)) = (lookup(left), lookup(right)) else {
+            return false;
+        };
+        a.scalar_type == b.scalar_type
+            && a.token.operator == b.token.operator
+            && a.token.accepted_fact != b.token.accepted_fact
+            && a.token.left_value == b.token.left_value
+            && a.token.right_value == b.token.right_value
+    };
+    match (
+        expected.left_value,
+        expected.right_value,
+        actual.left_value,
+        actual.right_value,
+    ) {
+        (Some(a), Some(b), Some(x), Some(y)) => {
+            (same(a, x) && same(b, y))
+                || (expected.operator.is_commutative() && same(a, y) && same(b, x))
+        }
+        _ => false,
+    }
+}
+
+fn audit_tokens_with_provenance(
+    upstream_tokens: &[ExactOperationTokenRecord],
+    downstream_tokens: &[ExactOperationTokenRecord],
+    retained_proofs: &[ProofKey],
+    definitions: &OperandDefinitions,
+    strict: bool,
+) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
     if upstream_tokens.is_empty() && downstream_tokens.is_empty() {
         return report;
@@ -627,11 +902,9 @@ pub fn audit_exact_token_records(
     let mut upstream_invalid = vec![false; sorted_upstream.len()];
     let zero_identity = AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
 
-    let mut upstream_zero_count = 0usize;
     for (index, upstream) in sorted_upstream.iter().enumerate() {
         if upstream.accepted_fact == zero_identity {
             upstream_invalid[index] = true;
-            upstream_zero_count += 1;
             report.exact_tokens_substituted += 1;
             report
                 .violations
@@ -678,6 +951,7 @@ pub fn audit_exact_token_records(
         });
         let mut matched_index: Option<usize> = None;
         let mut commuted_match = false;
+        let mut equivalent_match = false;
         let mut substitution_reason: Option<String> = None;
 
         let mut cursor = start;
@@ -710,13 +984,23 @@ pub fn audit_exact_token_records(
                 downstream.left_value,
                 downstream.right_value,
             );
-            let operands_commuted = match operand_outcome {
-                OperandMatch::Exact => false,
-                OperandMatch::Commuted => true,
+            let (operands_commuted, equivalent) = match operand_outcome {
+                OperandMatch::Exact => (false, false),
+                OperandMatch::Commuted => (true, false),
+                OperandMatch::Mismatch(_)
+                    if equivalent_definitions(definitions, candidate, downstream) =>
+                {
+                    (false, true)
+                }
                 OperandMatch::Mismatch(reason) => {
                     substitution_reason = Some(format!(
-                        "{reason} on {:?} for obligation {:?}",
-                        candidate.operator, downstream.obligation
+                        "{reason} on {:?} for obligation {:?}: expected {:?} and {:?}, found {:?} and {:?}",
+                        candidate.operator,
+                        downstream.obligation,
+                        candidate.left_value,
+                        candidate.right_value,
+                        downstream.left_value,
+                        downstream.right_value
                     ));
                     cursor += 1;
                     continue;
@@ -725,6 +1009,7 @@ pub fn audit_exact_token_records(
             if !retained_flags[cursor] || matched_index.is_none() {
                 matched_index = Some(cursor);
                 commuted_match = operands_commuted;
+                equivalent_match = equivalent;
                 if !retained_flags[cursor] {
                     break;
                 }
@@ -737,6 +1022,8 @@ pub fn audit_exact_token_records(
                 retained_flags[index] = true;
                 if commuted_match {
                     report.exact_tokens_commuted += 1;
+                } else if equivalent_match {
+                    report.exact_tokens_equivalent_inputs += 1;
                 }
             }
         } else {
@@ -759,15 +1046,27 @@ pub fn audit_exact_token_records(
     }
 
     report.exact_tokens_retained = retained_flags.iter().filter(|retained| **retained).count();
-    report.exact_tokens_absent =
-        sorted_upstream.len() - upstream_zero_count - report.exact_tokens_retained;
     report.exact_tokens_in = sorted_upstream.len() + downstream_substituted;
 
-    if strict && report.exact_tokens_absent > 0 {
-        for (index, retained) in retained_flags.iter().enumerate() {
-            if !*retained && !upstream_invalid[index] {
-                let missing = &sorted_upstream[index];
-                report
+    for (index, missing) in sorted_upstream.iter().enumerate() {
+        if retained_flags[index] || upstream_invalid[index] {
+            continue;
+        }
+        // One accepted site cannot account for two copies of the same proof.
+        // Any malformed downstream token was already rejected above.
+        let key = proof_key(missing);
+        if retained_proofs.binary_search(&key).is_ok()
+            && (index == 0 || proof_key(&sorted_upstream[index - 1]) != key)
+            && sorted_upstream
+                .get(index + 1)
+                .is_none_or(|other| proof_key(other) != key)
+        {
+            report.exact_tokens_as_provenance += 1;
+            continue;
+        }
+        report.exact_tokens_absent += 1;
+        if strict {
+            report
                     .violations
                     .push(FactTransportViolation::UnexplainedLoss {
                         stage_boundary: "stage04_to_stage06",
@@ -777,7 +1076,6 @@ pub fn audit_exact_token_records(
                             missing.operator, missing.obligation
                         ),
                     });
-            }
         }
     }
 
@@ -1644,13 +1942,54 @@ fn describe_unmatched_downstream_seal(
 }
 
 fn collect_legalized_exact_tokens(
+    module: &TerminalModule,
     legalized_plan: &LegalizedOperationPlan,
     lowered_machines: &[MachineId],
-) -> Vec<ExactOperationTokenRecord> {
+    origins: Option<&operation_evidence::fact_transport::NativeFactTransportTable>,
+) -> (
+    Vec<ExactOperationTokenRecord>,
+    Vec<ProofKey>,
+    OperandDefinitions,
+) {
+    use operation_evidence::fact_transport::{ObligationOrigin, SealedSiteOwner};
+    let mut evidence = Vec::new();
+    if let Some(table) = origins {
+        for row in table.all_sealed_site_facts() {
+            if let SealedSiteOwner::Operation(op) = row.owner {
+                evidence.push((row.machine, op, row.obligation, row.accepted_fact));
+            }
+        }
+        for row in table.obligation_origins() {
+            if let ObligationOrigin::Reconstructed {
+                owner: SealedSiteOwner::Operation(op),
+                accepted_fact,
+            } = row.origin
+            {
+                evidence.push((row.machine, op, row.obligation, accepted_fact));
+            }
+        }
+        evidence.sort_unstable();
+    }
+    let mut retained_proofs = Vec::new();
+    let mut definitions = OperandDefinitions::default();
     let mut tokens = Vec::new();
     for function in &legalized_plan.scalar_functions {
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
+        }
+        collect_single_edge_inputs(function, &mut definitions.forwarded);
+        // Adjacency within one block excludes intervening writes, calls and
+        // predecessor changes. A snapshot captured here can outlive the record.
+        for block in &function.blocks {
+            for pair in block.instructions.windows(2) {
+                if let Some((captured, original)) =
+                    initial_field_snapshot(module, &pair[0], &pair[1])
+                {
+                    definitions
+                        .forwarded
+                        .push((function.machine, captured, original));
+                }
+            }
         }
         for instruction in function.instructions() {
             match instruction.kind {
@@ -1707,11 +2046,31 @@ fn collect_legalized_exact_tokens(
                         right_value: Some(count),
                     });
                 }
-                _ => {}
+                _ => continue,
+            }
+            let record = tokens.last().expect("exact instruction");
+            let key = proof_key(record);
+            if evidence
+                .binary_search(&(key.0, instruction.operation, key.1, key.2))
+                .is_ok()
+            {
+                retained_proofs.push(key);
+                if let Some(result) = instruction.result {
+                    definitions.arithmetic.push(ExactDefinition {
+                        value: result.value,
+                        scalar_type: result.scalar_type,
+                        token: *record,
+                    });
+                }
             }
         }
     }
-    tokens
+    retained_proofs.sort_unstable();
+    definitions
+        .arithmetic
+        .sort_unstable_by_key(|row| (row.token.machine, row.value));
+    definitions.forwarded.sort_unstable();
+    (tokens, retained_proofs, definitions)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1866,27 +2225,38 @@ fn verify_backed_non_exact_token(
     }))
 }
 
+#[cfg(test)]
 fn reconcile_selected_exact_tokens(
     upstream_tokens: &[ExactOperationTokenRecord],
     backed_non_exact_facts: &[BackedNonExactFact],
-    negative_signed_constants: &[(MachineId, ValueId, i128)],
+    integer_constants: &[(MachineId, ValueId, i128)],
+    selected_tokens: Vec<SelectedExactTokenRecord>,
+    strict: bool,
+) -> FactTransportAuditReport {
+    reconcile_selected_tokens_with_provenance(
+        upstream_tokens,
+        &[],
+        &OperandDefinitions::default(),
+        backed_non_exact_facts,
+        integer_constants,
+        selected_tokens,
+        strict,
+    )
+}
+
+fn reconcile_selected_tokens_with_provenance(
+    upstream_tokens: &[ExactOperationTokenRecord],
+    retained_proofs: &[ProofKey],
+    definitions: &OperandDefinitions,
+    backed_non_exact_facts: &[BackedNonExactFact],
+    integer_constants: &[(MachineId, ValueId, i128)],
     selected_tokens: Vec<SelectedExactTokenRecord>,
     strict: bool,
 ) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
 
-    let mut upstream_keys: Vec<(MachineId, ObligationId, [u8; 32])> = upstream_tokens
-        .iter()
-        .map(|record| {
-            (
-                record.machine,
-                record.obligation,
-                record.accepted_fact.bytes(),
-            )
-        })
-        .collect();
-    upstream_keys.sort_unstable();
-    upstream_keys.dedup();
+    let mut indexed: Vec<_> = upstream_tokens.iter().collect();
+    indexed.sort_unstable_by_key(|record| proof_key(record));
 
     let zero_identity = AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
     let mut remaining_downstream = Vec::with_capacity(selected_tokens.len());
@@ -1896,9 +2266,11 @@ fn reconcile_selected_exact_tokens(
             selected_token.record.obligation,
             selected_token.record.accepted_fact.bytes(),
         );
-        if selected_token.record.accepted_fact != zero_identity
-            && upstream_keys.binary_search(&key).is_err()
-        {
+        let original = indexed
+            .binary_search_by_key(&key, |record| proof_key(record))
+            .ok()
+            .map(|index| indexed[index]);
+        if selected_token.record.accepted_fact != zero_identity && original.is_none() {
             let backed_start = backed_non_exact_facts.partition_point(|entry| {
                 (entry.machine, entry.obligation, entry.accepted_fact) < key
             });
@@ -1937,23 +2309,53 @@ fn reconcile_selected_exact_tokens(
         }
         // Reconcile signed negative-constant immediate folding emitted by instruction-selection
         // (`x + (-c) -> ExactSubtractI64Immediate(x, c)`, `x - (-c) -> ExactAddI64Immediate(x, c)`).
-        if selected_token.immediate.is_some()
+        if let Some(source) = original
+            && source.operator != selected_token.record.operator
+            && selected_token.immediate.is_some()
             && matches!(
                 selected_token.record.operator,
                 ExactArithmeticKind::Add | ExactArithmeticKind::Subtract
             )
             && let Some(flipped_operator) = match_negative_constant_immediate_flip(
-                upstream_tokens,
-                negative_signed_constants,
+                std::slice::from_ref(source),
+                integer_constants,
                 &selected_token,
             )
         {
             selected_token.record.operator = flipped_operator;
+        } else if let (Some(source), Some(immediate)) = (original, selected_token.immediate)
+            && selected_token.record.operator == source.operator
+            && !restore_literal_operand(
+                source,
+                &mut selected_token.record,
+                immediate,
+                integer_constants,
+            )
+        {
+            report.exact_tokens_in += 1;
+            report.exact_tokens_substituted += 1;
+            report
+                .violations
+                .push(FactTransportViolation::SilentSubstitution {
+                    stage_boundary: "stage04_to_stage06",
+                    machine: source.machine,
+                    detail: format!(
+                        "unverified immediate {immediate} on {:?} for {:?}",
+                        source.operator, source.obligation
+                    ),
+                });
+            continue;
         }
         remaining_downstream.push(selected_token.record);
     }
 
-    let token_report = audit_exact_token_records(upstream_tokens, &remaining_downstream, strict);
+    let token_report = audit_tokens_with_provenance(
+        upstream_tokens,
+        &remaining_downstream,
+        retained_proofs,
+        definitions,
+        strict,
+    );
     report.merge(&token_report);
     report
 }
@@ -2097,46 +2499,68 @@ fn collect_backed_non_exact_facts(
     backed
 }
 
-fn collect_negative_signed_constants(
+fn collect_integer_constants(
     legalized_plan: &LegalizedOperationPlan,
     lowered_machines: &[MachineId],
 ) -> Vec<(MachineId, ValueId, i128)> {
-    let mut negatives = Vec::new();
+    let mut constants = Vec::new();
     for function in &legalized_plan.scalar_functions {
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
         for instruction in function.instructions() {
-            if let LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(constant_value)) =
-                instruction.kind
-                && constant_value < 0
+            if let LegalizedScalarInstructionKind::Constant(literal) = instruction.kind
+                && let Some(constant_value) = integer_value_to_i128(literal)
                 && let Some(definition) = instruction.result
             {
-                negatives.push((function.machine, definition.value, constant_value));
+                constants.push((function.machine, definition.value, constant_value));
             }
         }
     }
-    negatives.sort_unstable();
-    negatives.dedup();
-    negatives
+    constants.sort_unstable();
+    constants.dedup();
+    constants
 }
 
-fn lookup_negative_signed_constant(
-    negative_signed_constants: &[(MachineId, ValueId, i128)],
+fn lookup_integer_constant(
+    integer_constants: &[(MachineId, ValueId, i128)],
     machine: MachineId,
     value_id: ValueId,
 ) -> Option<i128> {
-    let position = negative_signed_constants
+    let position = integer_constants
         .binary_search_by_key(&(machine, value_id), |&(entry_machine, entry_value, _)| {
             (entry_machine, entry_value)
         })
         .ok()?;
-    Some(negative_signed_constants[position].2)
+    Some(integer_constants[position].2)
+}
+
+/// A folded immediate has no virtual register. Recover the omitted operand
+/// only from the literal attached to this proof's original instruction.
+fn restore_literal_operand(
+    original: &ExactOperationTokenRecord,
+    selected: &mut ExactOperationTokenRecord,
+    immediate: i128,
+    integer_constants: &[(MachineId, ValueId, i128)],
+) -> bool {
+    let constant = |value: Option<ValueId>| {
+        value.and_then(|id| lookup_integer_constant(integer_constants, original.machine, id))
+    };
+    if constant(original.right_value) == Some(immediate) {
+        selected.right_value = original.right_value;
+        true
+    } else if original.operator.is_commutative() && constant(original.left_value) == Some(immediate)
+    {
+        selected.right_value = original.left_value;
+        true
+    } else {
+        false
+    }
 }
 
 fn match_negative_constant_immediate_flip(
     upstream_tokens: &[ExactOperationTokenRecord],
-    negative_signed_constants: &[(MachineId, ValueId, i128)],
+    integer_constants: &[(MachineId, ValueId, i128)],
     downstream: &SelectedExactTokenRecord,
 ) -> Option<ExactArithmeticKind> {
     let downstream_immediate = downstream.immediate?;
@@ -2154,21 +2578,20 @@ fn match_negative_constant_immediate_flip(
             continue;
         }
         let right_matches_negation = upstream.right_value.is_some_and(|right_id| {
-            lookup_negative_signed_constant(negative_signed_constants, upstream.machine, right_id)
-                .is_some_and(|constant_value| {
-                    constant_value.checked_neg() == Some(downstream_immediate)
-                })
+            lookup_integer_constant(integer_constants, upstream.machine, right_id).is_some_and(
+                |constant_value| {
+                    constant_value < 0 && constant_value.checked_neg() == Some(downstream_immediate)
+                },
+            )
         });
         let left_matches_negation = upstream.operator == ExactArithmeticKind::Add
             && upstream.left_value.is_some_and(|left_id| {
-                lookup_negative_signed_constant(
-                    negative_signed_constants,
-                    upstream.machine,
-                    left_id,
+                lookup_integer_constant(integer_constants, upstream.machine, left_id).is_some_and(
+                    |constant_value| {
+                        constant_value < 0
+                            && constant_value.checked_neg() == Some(downstream_immediate)
+                    },
                 )
-                .is_some_and(|constant_value| {
-                    constant_value.checked_neg() == Some(downstream_immediate)
-                })
             });
         if right_matches_negation
             && (downstream.record.left_value.is_none()
@@ -3228,6 +3651,234 @@ mod tests {
     }
 
     #[test]
+    fn a_forwarded_cursor_must_use_the_same_argument_and_increment() {
+        let machine = MachineId::new(1).unwrap();
+        let value = |index| ValueId::new(index).unwrap();
+        let incoming = value(1);
+        let cursor = value(2);
+        let increment = value(3);
+        let original = ExactOperationTokenRecord {
+            machine,
+            operator: ExactArithmeticKind::Add,
+            obligation: ObligationId::new(1).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([11; 32]),
+            left_value: Some(cursor),
+            right_value: Some(increment),
+        };
+        let check = |argument, literal, forwarded| {
+            let selected = SelectedExactTokenRecord {
+                record: ExactOperationTokenRecord {
+                    left_value: Some(argument),
+                    right_value: None,
+                    ..original
+                },
+                immediate: Some(literal),
+            };
+            reconcile_selected_tokens_with_provenance(
+                &[original],
+                &[proof_key(&original)],
+                &OperandDefinitions {
+                    forwarded,
+                    ..Default::default()
+                },
+                &[],
+                &[(machine, increment, 1)],
+                vec![selected],
+                true,
+            )
+        };
+        let edge = (machine, cursor, incoming);
+        let accepted = check(incoming, 1, vec![edge]);
+        assert!(accepted.is_clean(true));
+        assert_eq!(accepted.translated_count(), 1);
+        for invalid in [
+            check(incoming, 2, vec![edge]),
+            check(cursor, 2, Vec::new()),
+            check(value(4), 1, vec![edge]),
+            check(incoming, 1, Vec::new()),
+            check(incoming, 1, vec![(machine, incoming, cursor)]),
+        ] {
+            assert!(!invalid.is_clean(true));
+            assert_eq!(invalid.silent_substitution_count(), 1);
+            assert!(invalid.denominators_conserved());
+        }
+    }
+
+    #[test]
+    fn initial_field_snapshot_cannot_justify_a_later_load_or_a_different_field() {
+        let machine = MachineId::new(1).unwrap();
+        let value = |index| ValueId::new(index).unwrap();
+        let initializer = value(1);
+        let snapshot = value(2);
+        let after_write = value(3);
+        let sibling = value(4);
+        let inputs = OperandDefinitions {
+            forwarded: vec![(machine, snapshot, initializer)],
+            ..Default::default()
+        };
+        let token = |left| ExactOperationTokenRecord {
+            machine,
+            operator: ExactArithmeticKind::Add,
+            obligation: ObligationId::new(1).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([7; 32]),
+            left_value: Some(left),
+            right_value: Some(value(5)),
+        };
+        let compare = |expected, selected| {
+            audit_tokens_with_provenance(&[token(expected)], &[token(selected)], &[], &inputs, true)
+        };
+        let captured = compare(snapshot, initializer);
+        assert!(captured.is_clean(true));
+        assert_eq!(captured.translated_count(), 1);
+        for (read, replacement) in [
+            (after_write, initializer),
+            (after_write, snapshot),
+            (snapshot, sibling),
+            (initializer, snapshot),
+        ] {
+            assert_eq!(compare(read, replacement).silent_substitution_count(), 1);
+        }
+    }
+
+    #[test]
+    fn sharing_a_result_requires_the_same_typed_expression_and_two_proof_identities() {
+        use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+        let ty = |bits| {
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap())
+        };
+        let value = |raw| ValueId::new(raw).unwrap();
+        let token = |raw, marker| ExactOperationTokenRecord {
+            machine: MachineId::new(1).unwrap(),
+            operator: ExactArithmeticKind::Add,
+            obligation: ObligationId::new(raw).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([marker; 32]),
+            left_value: Some(value(1)),
+            right_value: Some(value(2)),
+        };
+        let first = ExactDefinition {
+            value: value(3),
+            scalar_type: ty(64),
+            token: token(1, 1),
+        };
+        let second = ExactDefinition {
+            value: value(4),
+            scalar_type: ty(64),
+            token: token(2, 2),
+        };
+        let original = ExactOperationTokenRecord {
+            right_value: Some(second.value),
+            ..token(3, 3)
+        };
+        let selected = ExactOperationTokenRecord {
+            right_value: Some(first.value),
+            ..original
+        };
+        let verify = |other| {
+            audit_tokens_with_provenance(
+                &[original],
+                &[selected],
+                &[],
+                &OperandDefinitions {
+                    arithmetic: vec![first, other],
+                    ..Default::default()
+                },
+                true,
+            )
+        };
+        let translated = verify(second);
+        assert!(translated.is_clean(true));
+        assert_eq!(translated.translated_count(), 1);
+        assert_eq!(translated.preserved_count(), 0);
+        for forged in [
+            ExactDefinition {
+                scalar_type: ty(32),
+                ..second
+            },
+            ExactDefinition {
+                token: first.token,
+                ..second
+            },
+            ExactDefinition {
+                token: ExactOperationTokenRecord {
+                    operator: ExactArithmeticKind::Subtract,
+                    ..second.token
+                },
+                ..second
+            },
+            ExactDefinition {
+                token: ExactOperationTokenRecord {
+                    right_value: Some(value(6)),
+                    ..second.token
+                },
+                ..second
+            },
+        ] {
+            assert_eq!(verify(forged).silent_substitution_count(), 1);
+        }
+    }
+
+    #[test]
+    fn exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences() {
+        let original = ExactOperationTokenRecord {
+            machine: MachineId::new(7).unwrap(),
+            operator: ExactArithmeticKind::Subtract,
+            obligation: ObligationId::new(3).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([9; 32]),
+            left_value: Some(ValueId::new(1).unwrap()),
+            right_value: Some(ValueId::new(2).unwrap()),
+        };
+        let proof = proof_key(&original);
+        let report = audit_tokens_with_provenance(
+            &[original],
+            &[],
+            &[proof],
+            &OperandDefinitions::default(),
+            true,
+        );
+        assert!(report.is_clean(true));
+        assert_eq!(report.exact_tokens_as_provenance, 1);
+        assert_eq!(report.preserved_count(), 0);
+        assert_eq!(report.discharged_count(), 0);
+        assert_eq!(report.provenance_count(), 1);
+
+        let forged = (proof.0, proof.1, [8; 32]);
+        assert!(
+            !audit_tokens_with_provenance(
+                &[original],
+                &[],
+                &[forged],
+                &OperandDefinitions::default(),
+                true
+            )
+            .is_clean(true)
+        );
+        assert!(
+            !audit_tokens_with_provenance(
+                &[original, original],
+                &[original],
+                &[proof],
+                &OperandDefinitions::default(),
+                true
+            )
+            .is_clean(true)
+        );
+        let swapped = ExactOperationTokenRecord {
+            left_value: original.right_value,
+            right_value: original.left_value,
+            ..original
+        };
+        let report = audit_tokens_with_provenance(
+            &[original],
+            &[swapped],
+            &[proof],
+            &OperandDefinitions::default(),
+            true,
+        );
+        assert!(!report.is_clean(true));
+        assert_eq!(report.silent_substitution_count(), 1);
+    }
+
+    #[test]
     fn fact_transport_exact_tokens_detect_substitution_commutation_and_strict_loss() {
         let machine_id = MachineId::new(1).unwrap();
         let left_value = ValueId::new(1).unwrap();
@@ -3601,6 +4252,30 @@ mod tests {
         assert!(!unknown_report.is_clean(false));
         assert!(unknown_report.denominators_conserved());
         assert_eq!(unknown_report.silent_substitution_count(), 1);
+    }
+
+    #[test]
+    fn fact_transport_checks_the_accounting_even_without_a_violation_record() {
+        let mut report = FactTransportAuditReport {
+            entry_ranges_in: 1,
+            ..Default::default()
+        };
+        assert!(!report.is_clean(false), "missing outcome");
+        report.entry_ranges_preserved = 1;
+        assert!(report.is_clean(true));
+        report.unsupported_facts = 1;
+        assert!(report.is_clean(false));
+        assert!(!report.is_clean(true));
+        report.unsupported_facts = 0;
+        report.invalidated_reused = 1;
+        assert!(!report.is_clean(false));
+        report.invalidated_reused = 0;
+        report.exact_tokens_in = 1;
+        report.exact_tokens_commuted = 1;
+        assert!(
+            !report.is_clean(false),
+            "commuted without any retained token"
+        );
     }
 
     #[test]

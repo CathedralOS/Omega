@@ -9,9 +9,7 @@ use crate::harness::{
     flip_bit_in_psioevd, is_strict_mode, read_proc_self_vm_hwm_kib, repo_root, truncate_psioevd,
     try_compile_project_to_psi_and_native,
 };
-use compiler::stage_validators::{
-    NativeValidationError, StageValidationResult, StageValidator, StageValidatorRequest,
-};
+use compiler::stage_validators::{StageValidationResult, StageValidator, StageValidatorRequest};
 use optimization_core::OptimizationSelections;
 use std::process::{Command, Stdio};
 use target::TargetProfile;
@@ -244,175 +242,158 @@ fn tier4_m8_zero_default_overhead_and_telemetry() {
 
 #[test]
 fn tier4_native_fact_transport_closure_gate() {
-    let workloads = [
-        (
-            "duplicate_exact_defs",
-            fixtures_root().join("tier3/duplicate_exact_defs/build.omg"),
-        ),
-        (
-            "generics_heavy",
-            repo_root().join("tools/bench/workloads/generics_heavy/build.omg"),
-        ),
-    ];
+    verify_live_workload(
+        "duplicate_exact_defs",
+        &fixtures_root().join("tier3/duplicate_exact_defs/build.omg"),
+    );
+}
 
-    let accounting_request =
-        StageValidatorRequest::from_exact_names(["FactTransportAccounting"], false).ok();
-    let all_registered =
-        StageValidatorRequest::from_exact_names([], true).expect("build --every-validator request");
+#[test]
+fn tier4_native_fact_transport_closure_gate_generics() {
+    verify_live_workload(
+        "generics_heavy",
+        &repo_root().join("tools/bench/workloads/generics_heavy/build.omg"),
+    );
+}
 
-    for (workload_name, manifest) in workloads {
-        // 1. Live non-empty RetainedStageInputs fact-transport audit across Stage 00 -> 02 -> 04 -> 06.
-        let (psi_artifact, _) = compile_project_to_psi_only(&manifest);
-        let retained_body = emit_retained_native_body_for_audit(
-            psi_artifact,
-            TargetProfile::LinuxX64,
-            &OptimizationSelections::default(),
-        );
-        let live_report = published_object_verification::verify_retained_fact_transport(
-            retained_body.published.object(),
-            &retained_body.archive,
-            false,
+#[test]
+fn tier4_native_fact_transport_packet_checksum_loop() {
+    // Compiling the nested checksum loops in debug mode exceeds the test
+    // harness's small stack. Match the compiler's 8 MiB worker stack.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            verify_live_workload(
+                "segmented_packet_checksum",
+                &repo_root()
+                    .join("samples/programs/collections/segmented_packet_checksum/build.omg"),
+            );
+        })
+        .expect("spawn checksum compiler worker")
+        .join()
+        .expect("checksum compiler worker failed");
+}
+
+fn fact_probe_manifest(workload: &str) -> std::path::PathBuf {
+    repo_root().join(concat!(
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/",
+        "02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/"
+    )).join(workload).join("build.omg")
+}
+
+#[test]
+fn tier4_native_fact_transport_closure_gate_fact_probes() {
+    verify_live_workload("fact_probes", &fact_probe_manifest("fact_probes"));
+}
+
+#[test]
+fn tier4_native_fact_transport_closure_gate_range_sweep() {
+    verify_live_workload("range_sweep", &fact_probe_manifest("range_sweep"));
+}
+
+fn verify_live_workload(workload_name: &str, manifest: &std::path::Path) {
+    let (psi_artifact, _) = compile_project_to_psi_only(manifest);
+    let retained_body = emit_retained_native_body_for_audit(
+        psi_artifact,
+        TargetProfile::LinuxX64,
+        &OptimizationSelections::default(),
+    );
+    let live_report = published_object_verification::verify_retained_fact_transport(
+        retained_body.published.object(),
+        &retained_body.archive,
+        true,
+    )
+    .unwrap_or_else(|error| {
+        panic!("live retained fact-transport audit failed on `{workload_name}`: {error:?}")
+    });
+    assert!(
+        live_report.denominators_conserved(),
+        "live fact-transport denominators not conserved on `{workload_name}`: {live_report:?}"
+    );
+    assert_eq!(live_report.unexplained_loss_count(), 0);
+    assert_eq!(live_report.silent_substitution_count(), 0);
+    println!(
+        "{}",
+        live_report.format_report_line(
+            "rust",
+            "stage00_to_stage11_live_retained_body",
+            workload_name
         )
-        .unwrap_or_else(|error| {
-            panic!("live retained fact-transport audit failed on `{workload_name}`: {error:?}")
-        });
-        assert!(
-            live_report.denominators_conserved(),
-            "live fact-transport denominators not conserved on `{workload_name}`: {live_report:?}"
-        );
-        assert_eq!(live_report.unexplained_loss_count(), 0);
-        assert_eq!(live_report.silent_substitution_count(), 0);
-        println!(
-            "{}",
-            live_report.format_report_line(
-                "rust",
-                "stage00_to_stage06_live_retained_body",
-                workload_name
-            )
-        );
+    );
 
-        // 2. StageValidator::FactTransportAccounting registration & real execution check.
-        let (supported, unsupported, unresolved, preserved, unexplained_loss, failure_detail) =
-            if let Some(request) = accounting_request.as_ref() {
-                match try_compile_project_to_psi_and_native(&manifest, Some(request), false) {
-                    Ok(bundle) => {
-                        assert!(
-                            bundle.seal_count > 0,
-                            "workload `{workload_name}` must publish PSIOEVD seals"
-                        );
-                        let passed = bundle.validations.iter().any(|row| {
-                            row.validator.name() == "FactTransportAccounting"
-                                && row.result == StageValidationResult::Passed
-                        });
-                        if passed {
-                            (1, 0, 0, 1, 0, None)
-                        } else {
-                            (
-                                0,
-                                0,
-                                1,
-                                0,
-                                0,
-                                Some(format!(
-                                    "FactTransportAccounting returned no Passed row: {:?}",
-                                    bundle.validations
-                                )),
-                            )
-                        }
-                    }
-                    Err(NativeValidationError::Failed(rows)) => {
-                        (0, 0, 1, 0, 1, Some(format!("validator failed: {rows:?}")))
-                    }
-                    Err(NativeValidationError::Unavailable(diagnostic)) => (
-                        0,
-                        1,
-                        0,
-                        0,
-                        0,
-                        Some(format!("validator unavailable: {diagnostic}")),
-                    ),
-                    Err(NativeValidationError::Compilation(diagnostics)) => {
-                        panic!(
-                            "workload `{workload_name}` failed ordinary native compilation: {diagnostics:?}"
-                        );
-                    }
-                }
-            } else {
-                // Pre-M1: genuinely verify full native compilation + all currently registered
-                // StageValidator::ROSTER checks pass, and honestly report `unsupported = 1`
-                // for the unrun FactTransportAccounting validator.
-                let bundle =
-                    compile_project_to_psi_and_native(&manifest, Some(&all_registered), false);
-                assert!(
-                    bundle.seal_count > 0,
-                    "workload `{workload_name}` must publish PSIOEVD seals"
-                );
-                assert_eq!(bundle.validations.len(), StageValidator::ROSTER.len());
-                assert!(
-                    bundle
-                        .validations
-                        .iter()
-                        .all(|row| row.result == StageValidationResult::Passed),
-                    "registered validators failed on `{workload_name}`: {:?}",
-                    bundle.validations
-                );
-                (
-                    0,
-                    1,
-                    0,
-                    0,
-                    0,
-                    Some(
-                        "StageValidator::FactTransportAccounting is not registered in ROSTER"
-                            .into(),
-                    ),
-                )
-            };
-
-        let validator_row = FactTransportReportRow {
-            implementation: "rust",
-            boundary: "stage_validator_fact_transport_accounting",
-            workload: workload_name.to_string(),
-            supported,
-            unsupported,
-            unresolved,
-            inapplicable: 0,
-            facts_in: 1,
-            preserved,
-            unexplained_loss,
-            ..Default::default()
-        };
-        assert_eq!(
-            validator_row.supported
-                + validator_row.unsupported
-                + validator_row.unresolved
-                + validator_row.inapplicable,
-            validator_row.facts_in,
-            "denominator conservation failed for `{workload_name}`"
-        );
-        validator_row.emit();
-
-        if is_strict_mode() {
-            assert!(
-                unsupported == 0 && unresolved == 0 && unexplained_loss == 0,
-                "OMEGA_FACT_TRANSPORT_STRICT=1 requires FactTransportAccounting to pass on `{workload_name}` (unsupported={unsupported}, unresolved={unresolved}, unexplained_loss={unexplained_loss}): {}",
-                failure_detail.as_deref().unwrap_or("unknown failure")
-            );
-            assert!(
-                live_report.is_clean(true),
-                "OMEGA_FACT_TRANSPORT_STRICT=1 requires zero absent exact tokens/provenance on live `{workload_name}` body: {live_report:?}"
-            );
-        }
+    let request = StageValidatorRequest::from_exact_names(["FactTransportAccounting"], false)
+        .expect("FactTransportAccounting must be registered");
+    let result = try_compile_project_to_psi_and_native(manifest, Some(&request), false);
+    let passed = result.as_ref().is_ok_and(|bundle| {
+        bundle.validations.iter().any(|row| {
+            row.validator.name() == "FactTransportAccounting"
+                && row.result == StageValidationResult::Passed
+        })
+    });
+    FactTransportReportRow {
+        implementation: "rust",
+        boundary: "stage_validator_fact_transport_accounting",
+        workload: workload_name.to_string(),
+        supported: usize::from(passed),
+        unresolved: usize::from(!passed),
+        facts_in: 1,
+        preserved: usize::from(passed),
+        ..Default::default()
     }
+    .emit();
+    let bundle = result.unwrap_or_else(|error| {
+        panic!("FactTransportAccounting failed on `{workload_name}`: {error:?}")
+    });
+    assert!(
+        passed,
+        "missing successful validator on `{workload_name}`: {:?}",
+        bundle.validations
+    );
+    assert!(
+        bundle.seal_count > 0,
+        "workload `{workload_name}` must publish PSIOEVD seals"
+    );
+    assert!(
+        live_report.is_clean(true),
+        "incomplete accounting on `{workload_name}`: {live_report:?}"
+    );
+}
+
+// A seal fingerprint commits to its machine, obligation, proposition, ordered
+// assumptions, axioms and proof. Consume each matching occurrence exactly once.
+fn matched_seals(mut rust: Vec<[u8; 32]>, mut omega: Vec<[u8; 32]>) -> usize {
+    rust.sort_unstable();
+    omega.sort_unstable();
+    let mut omega = omega.into_iter().peekable();
+    let mut matched = 0;
+    for seal in rust {
+        while omega.next_if(|other| *other < seal).is_some() {}
+        matched += usize::from(omega.next_if_eq(&seal).is_some());
+    }
+    matched
+}
+
+#[test]
+fn tier4_seal_agreement_requires_matching_fingerprints_and_multiplicity() {
+    let (a, b, c) = ([1; 32], [2; 32], [3; 32]);
+    assert_eq!(matched_seals(vec![a, b], vec![b, a]), 2);
+    assert_eq!(matched_seals(vec![a, b], vec![a, c]), 1);
+    assert_eq!(matched_seals(vec![a, a, b], vec![a, b, b]), 2);
+    assert_eq!(matched_seals(vec![a], vec![]), 0);
 }
 
 #[test]
 fn tier4_rust_vs_omega_self_host_differential() {
     let manifest = repo_root().join("tools/bench/workloads/floor/build.omg");
     let (rust_psi, rust_bytes) = compile_project_to_psi_only(&manifest);
-    let rust_seals = rust_psi
-        .published_evidence()
-        .map_or(0, |evidence| evidence.seals.len());
+    let rust_evidence = rust_psi.published_evidence().expect("floor evidence");
+    EvidenceSealValidator::validate_all_seals(
+        rust_psi.semantic_module(),
+        &rust_evidence.seals,
+        false,
+    )
+    .expect("rust-produced PSIOEVD seals must pass independent validation");
+    let rust_seals = rust_evidence.seals.len();
     assert!(rust_seals > 0);
 
     let self_host_binary = std::env::var("OMEGA_SELF_HOST_BIN")
@@ -534,22 +515,30 @@ fn tier4_rust_vs_omega_self_host_differential() {
     let omega_bytes = std::fs::read(&omega_psi_path).expect("read omega-produced .psi");
     let omega_artifact =
         CanonicalTerminalArtifact::from_bytes(&omega_bytes).expect("decode omega-produced .psi");
-    let omega_seals = if let Some(evidence) = omega_artifact.published_evidence() {
+    let omega_fingerprints: Vec<_> = if let Some(evidence) = omega_artifact.published_evidence() {
         EvidenceSealValidator::validate_all_seals(
             omega_artifact.semantic_module(),
             &evidence.seals,
             false,
         )
         .expect("omega-produced PSIOEVD seals must pass independent validation");
-        evidence.seals.len()
+        evidence.seals.iter().map(|seal| seal.fingerprint).collect()
     } else {
-        0
+        Vec::new()
     };
 
-    let matched = omega_seals.min(rust_seals);
-    let missing = rust_seals.saturating_sub(omega_seals);
-    let extra = omega_seals.saturating_sub(rust_seals);
-    let total_items = rust_seals.max(omega_seals);
+    let omega_seals = omega_fingerprints.len();
+    let matched = matched_seals(
+        rust_evidence
+            .seals
+            .iter()
+            .map(|seal| seal.fingerprint)
+            .collect(),
+        omega_fingerprints,
+    );
+    let missing = rust_seals - matched;
+    let extra = omega_seals - matched;
+    let total_items = matched + missing + extra;
     let row = FactTransportReportRow {
         implementation: "omega",
         boundary: "rust_vs_omega_self_host_parity",
@@ -561,6 +550,7 @@ fn tier4_rust_vs_omega_self_host_differential() {
         facts_in: total_items,
         preserved: matched,
         unexplained_loss: missing,
+        silent_substitution: extra,
         ..Default::default()
     };
     assert_eq!(
@@ -571,8 +561,9 @@ fn tier4_rust_vs_omega_self_host_differential() {
 
     if is_strict_mode() {
         assert_eq!(
-            omega_seals, rust_seals,
-            "OMEGA_FACT_TRANSPORT_STRICT=1 requires 100% Rust/Omega seal agreement (rust={rust_seals}, omega={omega_seals})"
+            (missing, extra),
+            (0, 0),
+            "strict Rust/Omega seal agreement failed (rust={rust_seals}, omega={omega_seals}, matched={matched})"
         );
     }
 }

@@ -38,7 +38,14 @@ use selected_instruction_analyses::{
     admit_optimized_liveness, publish_legality, publish_live_ranges,
     stage_optimized_allocation_legality,
 };
+pub use selected_instructions::RetainedSelection;
 use selected_instructions::SelectedProgram;
+
+/// The allocation handoff and, on explicit request, the inputs for independent replay.
+pub struct OptimizedSelection {
+    pub program: selected_body::SelectedBody,
+    pub replay: Option<Box<RetainedSelection>>,
+}
 
 /// A caller must supply the result issued by instruction selection.
 ///
@@ -55,7 +62,7 @@ use selected_instructions::SelectedProgram;
 /// ```
 pub fn optimize_selected_instructions(
     selected: selected_instruction_body::SelectedInstructionBody,
-) -> Result<selected_body::SelectedBody, SelectedInstructionOptimizationError> {
+) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
     let selected_instruction_body::SelectedInstructionParts {
         body,
         mut program,
@@ -76,6 +83,9 @@ pub fn optimize_selected_instructions(
     // SIMD inlining can renumber registers before if-conversion reads
     // the selector's block and register IDs.
     invalidate_selected_value_ranges_since(&mut program.plan, &initial_plan);
+    let after_simd = body
+        .retains_stage_inputs()
+        .then(|| std::sync::Arc::clone(&program.plan));
     crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
         &mut program,
         &register_environment,
@@ -110,15 +120,30 @@ pub fn optimize_selected_instructions(
         stage_optimized_liveness(input).map_err(SelectedInstructionOptimizationError::Liveness)?;
     let ranges = stage_optimized_live_ranges(liveness)
         .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
+    let publish = |facts: selected_body::SelectedFactsParts| {
+        let replay = after_simd.map(|after_simd| {
+            Box::new(RetainedSelection {
+                selected: initial_plan,
+                after_simd,
+                after_addressing: post_baseline_plan,
+                after_structural: std::sync::Arc::clone(&verified_input_plan),
+                optimized: std::sync::Arc::clone(&facts.selected.plan),
+            })
+        });
+        OptimizedSelection {
+            program: selected_body::SelectedBody::new(
+                selected_body::issuer::SELECTED_BODY,
+                body,
+                facts,
+            ),
+            replay,
+        }
+    };
     let selections = ranges.selections();
     if !has_executed_selections(selections) {
         #[cfg(feature = "dag-bytes")]
         census.finish(&verified_input_plan);
-        return Ok(selected_body::SelectedBody::new(
-            selected_body::issuer::SELECTED_BODY,
-            body,
-            publish_live_ranges(ranges),
-        ));
+        return Ok(publish(publish_live_ranges(ranges)));
     }
     if unexecutable_catalog_composition(selections).is_some() {
         return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
@@ -161,11 +186,7 @@ pub fn optimize_selected_instructions(
     .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     #[cfg(feature = "dag-bytes")]
     census.finish(current.selected().selected_plan());
-    Ok(selected_body::SelectedBody::new(
-        selected_body::issuer::SELECTED_BODY,
-        body,
-        publish_legality(current),
-    ))
+    Ok(publish(publish_legality(current)))
 }
 
 /// The program a rewrite run ended with and the analyses the run validated

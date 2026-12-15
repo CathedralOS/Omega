@@ -174,6 +174,7 @@ pub(crate) fn admit_abstract_body(
     target: target::NativeTarget,
     selections: &optimization_core::OptimizationSelections,
     budget_per_pass: optimization_core::OptimizationWorkBudget,
+    retain_original: bool,
 ) -> Result<
     (
         optimization_unit::OptimizedAbstractProgram,
@@ -194,6 +195,13 @@ pub(crate) fn admit_abstract_body(
     let (mut plan, lowering_facts) = input.into_plan_and_lowering_facts();
     plan.proved_value_ranges
         .set_sealed_index_orders(index_orders);
+    if retain_original {
+        retain_obligation_origins(
+            &mut plan.proved_value_ranges,
+            &unit,
+            lowering_facts.module(),
+        )?;
+    }
     if !selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
         plan.structural_types = plan
             .structural_types
@@ -210,6 +218,132 @@ pub(crate) fn admit_abstract_body(
     )
     .map_err(AbstractInputError::Publication)?;
     Ok((program, lowering_facts))
+}
+
+/// Preserve site identities for independent validators. This is provenance,
+/// never a source of machine-entry assumptions or permission to move a check.
+fn retain_obligation_origins(
+    ranges: &mut operation_evidence::value_ranges::ProvedValueRanges,
+    unit: &PsiOptimizationUnit,
+    module: &terminal_psi::TerminalModule,
+) -> Result<(), AbstractInputError> {
+    use operation_evidence::fact_transport::{
+        ObligationOrigin, RetainedObligation, SealedSiteFact, SealedSiteOwner,
+    };
+    use semantic_vocabulary::fact_transport::{FactFamily, FactSubjectIdentity, FactValidityScope};
+
+    let mut sites = Vec::new();
+    let mut origins = Vec::new();
+    let mut indexed_machine = None;
+    let mut operation_blocks = Vec::new();
+    for fact in &unit.accepted_obligation_facts {
+        // A reconstructed check without a matching proof bundle isn't a seal.
+        if fact.proof_bundle_fingerprint == [0; 32] {
+            origins.push(RetainedObligation {
+                machine: fact.machine,
+                obligation: fact.obligation,
+                origin: ObligationOrigin::Reconstructed {
+                    owner: fact.owner.sealed_site_owner(),
+                    accepted_fact: fact.identity.bytes(),
+                },
+            });
+            continue;
+        }
+        let owner = fact.owner.sealed_site_owner();
+        let (subject, validity_scope) = match owner {
+            SealedSiteOwner::Operation(operation) => {
+                // The accepted facts are ordered by machine. Keep one compact
+                // operation-to-block index for the current machine only.
+                if indexed_machine != Some(fact.machine) {
+                    operation_blocks.clear();
+                    let machine = module.machine(fact.machine).ok_or(
+                        AbstractInputError::MissingStructuralCatalogMachine(fact.machine),
+                    )?;
+                    for block in &machine.blocks {
+                        operation_blocks
+                            .extend(block.operations.iter().map(|op| (op.id, block.id)));
+                    }
+                    operation_blocks.sort_unstable();
+                    indexed_machine = Some(fact.machine);
+                }
+                let index = operation_blocks
+                    .binary_search_by_key(&operation, |row| row.0)
+                    .map_err(|_| AbstractInputError::MissingReconstructedObligation {
+                        machine: fact.machine,
+                        operation,
+                        obligation: fact.obligation,
+                    })?;
+                (
+                    FactSubjectIdentity::OperationSite {
+                        block_id: operation_blocks[index].1.get(),
+                        operation_id: operation.get(),
+                    },
+                    FactValidityScope::PostOperation(operation.get()),
+                )
+            }
+            SealedSiteOwner::Edge(edge) => (
+                FactSubjectIdentity::EdgeSite(edge.get()),
+                FactValidityScope::BranchEdge(edge.get()),
+            ),
+            SealedSiteOwner::Terminator(block) => (
+                FactSubjectIdentity::TerminatorSite(block.get()),
+                FactValidityScope::BlockDominated(block.get()),
+            ),
+        };
+        sites.push(SealedSiteFact {
+            machine: fact.machine,
+            owner,
+            obligation: fact.obligation,
+            accepted_fact: fact.identity.bytes(),
+            fact_family: FactFamily::OperationSafetyObligation,
+            subject,
+            validity_scope,
+        });
+    }
+    // Calls and guarantees keep their original clause and invocation. These
+    // source obligations need no fabricated instruction or operation seal.
+    for function in unit.functions.iter() {
+        let machine = module.machine(function.machine).ok_or(
+            AbstractInputError::MissingStructuralCatalogMachine(function.machine),
+        )?;
+        for (clause, guarantee) in machine.contract.ensures.iter().enumerate() {
+            origins.push(RetainedObligation {
+                machine: machine.id,
+                obligation: guarantee.obligation,
+                origin: ObligationOrigin::Guarantee {
+                    contract: machine.contract.id,
+                    clause,
+                },
+            });
+        }
+        let mut retain_call = |site, obligations: &[semantic_vocabulary::ObligationId]| {
+            origins.extend(obligations.iter().enumerate().map(|(clause, &obligation)| {
+                RetainedObligation {
+                    machine: machine.id,
+                    obligation,
+                    origin: ObligationOrigin::CallRequirement { site, clause },
+                }
+            }));
+        };
+        for call in machine.module_invocations() {
+            retain_call(call.site, call.inputs.requirement_obligations);
+        }
+        for call in machine.boundary_invocations() {
+            retain_call(call.site, call.requirement_obligations);
+        }
+        for call in machine.callable_invocations() {
+            retain_call(call.site, call.inputs.requirement_obligations);
+        }
+    }
+    if !sites.is_empty() || !origins.is_empty() {
+        let table = ranges.fact_transport().cloned().unwrap_or_default();
+        ranges.set_fact_transport(Some(std::sync::Arc::new(
+            table
+                .with_sealed_site_facts(sites)
+                .with_obligation_origins(origins),
+        )));
+    }
+    Ok(())
 }
 
 fn build_unit(

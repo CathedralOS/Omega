@@ -7,8 +7,8 @@ use crate::harness::{
     FactTransportReportRow, compile_fixture_expect_rejected, compile_fixture_to_psi,
     compile_project_to_psi_and_native, duplicate_first_seal_in_psioevd,
     emit_retained_native_body_for_audit, fixture_rejected_at_checking_stage, fixtures_root,
-    flip_bit_in_psioevd, is_strict_mode, machine_has_name, run_psi_artifact,
-    saved_scalar_route_psi_bytes, strip_psioevd_section, transplant_psioevd, truncate_psioevd,
+    flip_bit_in_psioevd, machine_has_name, run_psi_artifact, saved_scalar_route_psi_bytes,
+    strip_psioevd_section, transplant_psioevd, truncate_psioevd,
 };
 use abstract_operations::{AbstractOperationPlan, StructuralTypeCatalog};
 use compiler::stage_validators::{StageValidationResult, StageValidator, StageValidatorRequest};
@@ -878,11 +878,9 @@ fn tier3_combo_cross_boundary_pipeline_validated_and_parity_checked() {
     let live_report = published_object_verification::verify_retained_fact_transport(
         retained_body.published.object(),
         &retained_body.archive,
-        false,
+        true,
     )
-    .expect(
-        "live retained fact-transport audit must succeed in default mode on combined_boundaries",
-    );
+    .expect("live retained fact-transport audit must succeed on combined_boundaries");
     assert!(
         live_report.denominators_conserved(),
         "live fact-transport denominators not conserved: {live_report:?}"
@@ -914,12 +912,10 @@ fn tier3_combo_cross_boundary_pipeline_validated_and_parity_checked() {
         "{}",
         live_report.format_report_line("rust", "end_to_end_combo", "combined_boundaries")
     );
-    if is_strict_mode() {
-        assert!(
-            live_report.is_clean(true),
-            "OMEGA_FACT_TRANSPORT_STRICT=1 requires zero absent exact tokens/provenance on combined_boundaries: {live_report:?}"
-        );
-    }
+    assert!(
+        live_report.is_clean(true),
+        "incomplete accounting on combined_boundaries: {live_report:?}"
+    );
 }
 
 #[test]
@@ -959,7 +955,7 @@ fn tier3_live_retained_stage_inputs_audit_and_mismatched_archive_rejected() {
         let report = published_object_verification::verify_retained_fact_transport(
             body.published.object(),
             &body.archive,
-            false,
+            true,
         )
         .unwrap_or_else(|error| panic!("live fact-transport audit failed on `{name}`: {error:?}"));
         assert!(

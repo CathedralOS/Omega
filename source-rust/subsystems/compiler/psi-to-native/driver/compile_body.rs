@@ -58,6 +58,7 @@ pub fn plan_native_body(
 
 struct PhysicalPlanningOriginals {
     target_operations: RetainedTargetOperations,
+    selection: Box<selected_rewrites::RetainedSelection>,
     allocation: allocation::RetainedAllocation,
     machine: allocation::RetainedPostAllocationMachine,
 }
@@ -245,7 +246,7 @@ pub(crate) fn prepare_physical_body(
                     Ok(optimized) => BoundaryCounts::new(
                         input,
                         "machine_instructions",
-                        optimized.instruction_count(),
+                        optimized.program.instruction_count(),
                         "machine_instructions",
                     ),
                     Err(_) => BoundaryCounts::input(input, "machine_instructions"),
@@ -257,12 +258,12 @@ pub(crate) fn prepare_physical_body(
     let optimized_instructions = observation
         .timings
         .is_enabled()
-        .then(|| optimized.instruction_count());
+        .then(|| optimized.program.instruction_count());
     let allocation = observation
         .timings
         .measure_counted(
             StageMeta::new("Native 07", "OptimizedInstructions", "FramedBody"),
-            || allocation::stage_register_allocation(optimized),
+            || allocation::stage_register_allocation(optimized.program),
             |result| {
                 let input = optimized_instructions.unwrap_or(0);
                 match result {
@@ -294,21 +295,23 @@ pub(crate) fn prepare_physical_body(
         })?;
     let originals = match (
         target_operations,
+        optimized.replay,
         allocation.machine_replay,
         allocation.replay,
     ) {
-        (Some(target_operations), Some(machine), Some(allocation)) => {
+        (Some(target_operations), Some(selection), Some(machine), Some(allocation)) => {
             Some(PhysicalPlanningOriginals {
                 target_operations,
+                selection,
                 allocation,
                 machine,
             })
         }
-        (None, None, None) => None,
+        (None, None, None, None) => None,
         _ => {
             return Err(BodyEmissionError::Object(vec![
                 diagnostics::Diagnostic::error(
-                    "target, allocation and machine lowering disagree on requested replay evidence",
+                    "target, selection, allocation and machine lowering disagree on requested replay evidence",
                 )
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
             ]));
@@ -459,6 +462,7 @@ pub(crate) fn publish_encoded_body(
         (Some((earlier, encoding)), Some(baseline_layout)) => Some(Box::new(
             published_object_verification::RetainedPhysicalInputs {
                 target_operations: earlier.target_operations,
+                selection: earlier.selection,
                 allocation: earlier.allocation,
                 machine: earlier.machine,
                 encoding,

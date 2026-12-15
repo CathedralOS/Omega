@@ -52,6 +52,8 @@ We timed six alternating pairs of fresh builds of the whole fixture. Median sele
 
 Trace both the default optimization selection and any explicitly enabled pass. A trace inside the packed promotion pass alone missed the baseline scalar path. When two descriptor lengths get distinct IDs, record the exact reads and intervening effects before considering reuse. Check work settlements on ordinary field reads even if the obligation list is empty.
 
+**Open question from [the live audit](https://github.com/CathedralOS/Omega/pull/17467).** Does baseline scalar optimization receive a callee's return bound when no addressing or control-flow rewrite changed the function? Compare `(bounded(word) & (salt << 8)) ^ salt` with a callee that admits 256 instead of 255. Use `salt <= 255` and have each callee return the input within its bound and zero above it. At `word = 256`, `salt = 1`, the answers must be 1 and 257. The Linux x86-64 probe on `b767796eec5` kept a shift, AND and XOR in both bodies. Trace the return range from selection to the graph optimizer and check the first point where the register identity may change.
+
 ### Timing procedure
 
 For compiler costs, pin each compiler process to CPUs 1 and 2 with `taskset -c 1,2`. Use fresh build directories for six pairs and alternate which compiler runs first. Record the third TSV column in microseconds for Native 05 and 06 and measure elapsed process time separately. Omit both validator flags for this timing run.
@@ -70,6 +72,31 @@ To time the loop, make two temporary copies of `fact_probes`. In the entry only,
 
 Run each executable with `time timeout 5 taskset -c "$cpu" "$out/image/omega-program" </dev/null` for 16 pairs per CPU on logical CPUs 1 and 2. Alternate which binary goes first and keep the raw process times.
 
+## Live fact accounting
+
+A comparison of two endpoints can miss a fact that disappears during a rewrite and returns before allocation. With `--validator FactTransportAccounting`, the Rust compiler retains the actual selection output and the plans after SIMD normalization, addressing, structural rewrites and selected optimization. It checks the accepted site, proof identity, contract clause and scope through allocation and the physical program read back from the encoder. The audit also checks exact operations at each distinct selected plan. A shared arithmetic result needs matching typed SSA definitions and both original proofs. A read immediately after record construction can use the scalar initializer of the same field. A block parameter can use the value supplied by its unique incoming edge. The verifier checks a folded immediate against the literal from the original operation.
+
+These counts come from the Linux x86-64 [fact transport tests](../../source-rust/subsystems/compiler/tests/fact_transport/). Each row counts the final inventory once. An exact token and the obligation associated with it are separate records. Provenance identifies the original check even if a rewrite removed its opcode. It grants no new permission to use the proof.
+
+| Workload | Preserved | Translated | Retained as provenance | Unresolved | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `combined_boundaries` | 38 | 0 | 42 | 0 | 80 |
+| `duplicate_exact_defs` | 29 | 0 | 17 | 0 | 46 |
+| `generics_heavy` | 240 | 36 | 437 | 0 | 713 |
+| `fact_probes` | 66 | 0 | 31 | 0 | 97 |
+| `range_sweep` | 112 | 0 | 84 | 0 | 196 |
+| `segmented_packet_checksum` | 57 | 1 | 28 | 0 | 86 |
+| **Total** | **542** | **37** | **639** | **0** | **1,218** |
+
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These six workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+
+```sh
+export OMEGA_LIBRARY_ROOT=$PWD/source/library
+timeout 2400 mbx test --locked -p compiler --test fact_transport -- --nocapture --test-threads=2 </dev/null
+```
+
+The live native tests require complete accounting even in a normal test run. For the additional cross-compiler check, set `OMEGA_SELF_HOST_BIN` to a built Omega-written compiler and `OMEGA_FACT_TRANSPORT_STRICT=1`. The differential compares individual seal fingerprints with multiplicity and checks that the self-host rejects a tampered artifact.
+
 ## Reproduction
 
 From a clean worker, set `case_name=range_sweep` for the first run. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
@@ -83,7 +110,7 @@ case_name=${case_name:-range_sweep}
 cases=source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive
 out=$(mktemp -d)
 timeout 240 "$compiler" build --target linux_x86_64 --compare-tests --build-dir "$out/tests" "$cases/$case_name/build.omg" </dev/null
-timeout 240 "$compiler" build --target linux_x86_64 --timings-tsv --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir "$out/image" "$cases/$case_name/build.omg" </dev/null
+timeout 240 "$compiler" build --target linux_x86_64 --timings-tsv --validator FactTransportAccounting --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir "$out/image" "$cases/$case_name/build.omg" </dev/null
 timeout 10 "$out/image/omega-program" </dev/null
 objdump -D -b binary -m i386:x86-64 --start-address=4096 "$out/image/omega-program"
 ```

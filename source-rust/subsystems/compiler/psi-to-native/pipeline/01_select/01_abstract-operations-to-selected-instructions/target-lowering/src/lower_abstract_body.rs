@@ -78,9 +78,14 @@ pub fn lower_abstract_body(
     request: OptimizedTargetLoweringRequest<'_>,
     retain_original: bool,
 ) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
-    let (optimized, lowering_facts) =
-        abstract_input::admit_abstract_body(input, request.target, selections, budget_per_pass)
-            .map_err(NativeBodyPlanningError::AbstractInput)?;
+    let (optimized, lowering_facts) = abstract_input::admit_abstract_body(
+        input,
+        request.target,
+        selections,
+        budget_per_pass,
+        retain_original,
+    )
+    .map_err(NativeBodyPlanningError::AbstractInput)?;
     target_lowering::lower_native_body(optimized, lowering_facts, request, retain_original)
         .map_err(NativeBodyPlanningError::Target)
 }

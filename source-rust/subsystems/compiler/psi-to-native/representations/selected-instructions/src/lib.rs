@@ -172,6 +172,18 @@ impl SelectedInstructionPlan {
     }
 }
 
+/// Immutable outputs of instruction selection and the rewrite phases, kept only
+/// for explicit stage replay. A later rewrite can replace a plan and release
+/// its last strong reference before allocation publishes its history.
+#[derive(Debug)]
+pub struct RetainedSelection {
+    pub selected: std::sync::Arc<SelectedInstructionPlan>,
+    pub after_simd: std::sync::Arc<SelectedInstructionPlan>,
+    pub after_addressing: std::sync::Arc<SelectedInstructionPlan>,
+    pub after_structural: std::sync::Arc<SelectedInstructionPlan>,
+    pub optimized: std::sync::Arc<SelectedInstructionPlan>,
+}
+
 /// Names a `SelectedInstructionPlan` without keeping its functions alive.
 /// Two handles agree when they name the same plan, or when both plans are
 /// still alive and structurally equal.
