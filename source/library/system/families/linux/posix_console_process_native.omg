@@ -1,7 +1,6 @@
 // Shared Linux native child-process provider over direct kernel syscalls
 // (`pipe2`, `clone`, `setpgid`, `chdir`, `openat`, `dup3`, `fcntl`, `execve`,
-// `wait4`, `kill`, `read`, `write`, `close`, `exit_group`) plus `libc` `memmove`
-// (zero-length identity return) for stack-local argv/envp slab addressing.
+// `wait4`, `kill`, `read`, `write`, `close`, `exit_group`).
 //
 // Process-group containment: both child and parent execute `setpgid(pid, pid)`
 // so the child owns its own process group before `spawn_raw` returns, and
@@ -15,38 +14,104 @@ use families/posix/console_process_host.omg as raw_cp;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 public LinuxPosixConsoleProcessTarget satisfies |raw_cp|::PosixConsoleProcessTarget {
-    machine error_kind(neg_errno: i32) -> |cp|::ProcessErrorKind reaches none {
+    machine error_kind(
+        neg_errno: i32
+    ) -> |cp|::ProcessErrorKind
+        reaches none
+    {
         |raw_cp|::posix_process_errno_to_kind(neg_errno)
     }
 }
 
 const PATH_BUF_CAP: u64 = 4096;
-const SLAB_CAP: u64     = 32768;
-const MAX_ARGV: u64     = 128; // argv[0] + up to 127 args; slot 128 is NULL
-const MAX_ENVP: u64     = 64;  // up to 64 env entries; slot 64 is NULL
-const O_CLOEXEC: i32    = 524288;
-const AT_FDCWD: i32     = -100;
-const F_SETFD: i32      = 2;
-const WNOHANG: i32      = 1;
+const SLAB_CAP: u64 = 32768;
+const MAX_ARGV: u64 = 128; // argv[0] + up to 127 args; slot 128 is NULL
+const MAX_ENVP: u64 = 64; // up to 64 env entries; slot 64 is NULL
+const O_CLOEXEC: i32 = 524288;
+const AT_FDCWD: i32 = -100;
+const F_SETFD: i32 = 2;
+const WNOHANG: i32 = 1;
 const SIGCHLD_FLAG: u64 = 17;
 const MAX_SLAB_BASE: u64 = 18446744073709518847; // u64::MAX - SLAB_CAP
 
 public trait LinuxPosixConsoleProcessIo {
-    machine pipe2(fds: @mutable [i32; 2], flags: i32) -> i32 reaches none;
-    machine clone_fork(flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> i32 reaches |authority|::ProgramLaunch;
-    machine setpgid(pid: i32, pgid: i32) -> i32 reaches none;
-    machine chdir(path: @[u8; 4096]) -> i32 reaches |authority|::ProgramLaunch;
-    machine openat(dirfd: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32 reaches |authority|::ProgramLaunch;
-    machine dup3(oldfd: i32, newfd: i32, flags: i32) -> i32 reaches none;
-    machine fcntl(fd: i32, cmd: i32, arg: i32) -> i32 reaches none;
-    machine execve(path: @[u8; 4096], argv: @[u64; 129], envp: @[u64; 65]) -> i32 reaches |authority|::ProgramLaunch;
-    machine wait4(pid: i32, wstatus: @mutable i32, options: i32, rusage: u64) -> i32 reaches none;
-    machine kill(pid: i32, sig: i32) -> i32 reaches none;
-    machine read(fd: i32, buffer: @mutable [u8]) -> i64 reaches none;
-    machine write(fd: i32, bytes: @[u8]) -> i64 reaches none;
-    machine close(fd: i32) -> i32 reaches none;
-    machine exit_group(status: i32) -> i32 reaches none;
-    machine slab_addr(dst: @mutable [u8; 32768], src: @[u8; 1], zero_len: u64) -> u64 reaches none;
+    machine pipe2(
+        fds: @mutable [i32; 2],
+        flags: i32
+    ) -> i32
+        reaches none;
+    machine clone_fork(
+        flags: u64,
+        stack: u64,
+        ptid: u64,
+        ctid: u64,
+        tls: u64
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+    machine setpgid(
+        pid: i32,
+        pgid: i32
+    ) -> i32
+        reaches none;
+    machine chdir(
+        path: @[u8; 4096]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+    machine openat(
+        dirfd: i32,
+        path: @[u8; 4096],
+        flags: i32,
+        mode: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+    machine dup3(
+        oldfd: i32,
+        newfd: i32,
+        flags: i32
+    ) -> i32
+        reaches none;
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i32
+    ) -> i32
+        reaches none;
+    machine execve(
+        path: @[u8; 4096],
+        argv: @[u64; 129],
+        envp: @[u64; 65]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+    machine wait4(
+        pid: i32,
+        wstatus: @mutable i32,
+        options: i32,
+        rusage: u64
+    ) -> i32
+        reaches none;
+    machine kill(
+        pid: i32,
+        sig: i32
+    ) -> i32
+        reaches none;
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches none;
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches none;
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
+    machine exit_group(
+        status: i32
+    ) -> i32
+        reaches none;
 }
 
 data PackState [copy] {
@@ -54,36 +119,55 @@ data PackState [copy] {
     pos: u64;
 }
 
-machine clamp_u64(v: u64, hi: u64) -> u64
-reaches none
-ensures result <= v && result <= hi {
+machine clamp_u64(
+    v: u64,
+    hi: u64
+) -> u64
+    reaches none
+    ensures result <= v && result <= hi
+{
     transition v <= hi {
         true -> v,
         false -> hi
     }
 }
 
-machine fail_spawn(err: i32) -> |raw_cp|::PosixSpawnRaw
-reaches none {
+machine fail_spawn(
+    err: i32
+) -> |raw_cp|::PosixSpawnRaw
+    reaches none
+{
     |raw_cp|::PosixSpawnRaw { pid: err, stdin_fd: -1, stdout_fd: -1, stderr_fd: -1 }
 }
 
-machine close_if_open<const Io: LinuxPosixConsoleProcessIo>(fd: i32)
-reaches none {
+machine close_if_open<const Io: LinuxPosixConsoleProcessIo>(
+    fd: i32
+)
+    reaches none
+{
     match fd >= 0 {
-        true -> { _ = Io::close(fd); },
+        true -> {
+            _ = Io::close(fd);
+        },
         false -> {}
     };
 }
 
-machine close_pair<const Io: LinuxPosixConsoleProcessIo>(pair: @[i32; 2])
-reaches none {
+machine close_pair<const Io: LinuxPosixConsoleProcessIo>(
+    pair: @[i32; 2]
+)
+    reaches none
+{
     close_if_open::<Io>(pair[0]);
     close_if_open::<Io>(pair[1]);
 }
 
-machine copy_nul_path(src: @[u8], dst: @mutable [u8; 4096]) -> bool
-reaches none {
+machine copy_nul_path(
+    src: @[u8],
+    dst: @mutable [u8; 4096]
+) -> bool
+    reaches none
+{
     transition src.length < PATH_BUF_CAP {
         true -> {
             copy_bytes(src, dst, src.length);
@@ -93,9 +177,14 @@ reaches none {
         false -> false
     }
 
-    machine copy_bytes(src: @[u8], dst: @mutable [u8; 4096], remaining: u64)
-    requires remaining <= src.length && src.length < PATH_BUF_CAP
-    terminates by remaining {
+    machine copy_bytes(
+        src: @[u8],
+        dst: @mutable [u8; 4096],
+        remaining: u64
+    )
+        requires remaining <= src.length && src.length < PATH_BUF_CAP
+        terminates by remaining
+    {
         transition remaining > 0 {
             true -> {
                 let idx: u64 = remaining - 1;
@@ -113,8 +202,9 @@ machine append_cstr_to_slab(
     st: @mutable PackState,
     slab_base: u64
 ) -> u64
-requires slab_base <= MAX_SLAB_BASE
-reaches none {
+    requires slab_base <= MAX_SLAB_BASE
+    reaches none
+{
     let start: u64 = st.pos;
     transition st.ok && start < SLAB_CAP && src.length < SLAB_CAP - start {
         true -> {
@@ -129,9 +219,15 @@ reaches none {
         }
     }
 
-    machine copy_into(src: @[u8], slab: @mutable [u8; 32768], base: u64, remaining: u64)
-    requires base < SLAB_CAP && remaining <= src.length && src.length < SLAB_CAP - base
-    terminates by remaining {
+    machine copy_into(
+        src: @[u8],
+        slab: @mutable [u8; 32768],
+        base: u64,
+        remaining: u64
+    )
+        requires base < SLAB_CAP && remaining <= src.length && src.length < SLAB_CAP - base
+        terminates by remaining
+    {
         transition remaining > 0 {
             true -> {
                 let idx: u64 = remaining - 1;
@@ -150,8 +246,9 @@ machine pack_argv_entries(
     st: @mutable PackState,
     slab_base: u64
 )
-requires slab_base <= MAX_SLAB_BASE && arguments.length <= 127
-reaches none {
+    requires slab_base <= MAX_SLAB_BASE && arguments.length <= 127
+    reaches none
+{
     walk(arguments, slab, argv_ptrs, st, slab_base, 0, arguments.length)
 
     machine walk(
@@ -163,8 +260,9 @@ reaches none {
         i: u64,
         fuel: u64
     )
-    requires slab_base <= MAX_SLAB_BASE && arguments.length <= 127
-    terminates by fuel {
+        requires slab_base <= MAX_SLAB_BASE && arguments.length <= 127
+        terminates by fuel
+    {
         transition i < arguments.length && fuel > 0 {
             true -> {
                 argv_ptrs[1 + i] = append_cstr_to_slab(arguments[i], slab, st, slab_base);
@@ -182,8 +280,9 @@ machine pack_envp_entries(
     st: @mutable PackState,
     slab_base: u64
 )
-requires slab_base <= MAX_SLAB_BASE && environment.length <= MAX_ENVP
-reaches none {
+    requires slab_base <= MAX_SLAB_BASE && environment.length <= MAX_ENVP
+    reaches none
+{
     walk(environment, slab, envp_ptrs, st, slab_base, 0, environment.length)
 
     machine walk(
@@ -195,8 +294,9 @@ reaches none {
         i: u64,
         fuel: u64
     )
-    requires slab_base <= MAX_SLAB_BASE && environment.length <= MAX_ENVP
-    terminates by fuel {
+        requires slab_base <= MAX_SLAB_BASE && environment.length <= MAX_ENVP
+        terminates by fuel
+    {
         transition i < environment.length && fuel > 0 {
             true -> {
                 envp_ptrs[i] = append_cstr_to_slab(environment[i], slab, st, slab_base);
@@ -207,16 +307,24 @@ reaches none {
     }
 }
 
-machine wire_child_fd<const Io: LinuxPosixConsoleProcessIo>(src_fd: i32, dst_fd: i32) -> i32
-reaches none {
+machine wire_child_fd<const Io: LinuxPosixConsoleProcessIo>(
+    src_fd: i32,
+    dst_fd: i32
+) -> i32
+    reaches none
+{
     transition src_fd == dst_fd {
         true -> Io::fcntl(dst_fd, F_SETFD, 0),
         false -> Io::dup3(src_fd, dst_fd, 0)
     }
 }
 
-machine wire_child_devnull<const Io: LinuxPosixConsoleProcessIo>(dst_fd: i32, open_flags: i32) -> i32
-reaches |authority|::ProgramLaunch {
+machine wire_child_devnull<const Io: LinuxPosixConsoleProcessIo>(
+    dst_fd: i32,
+    open_flags: i32
+) -> i32
+    reaches |authority|::ProgramLaunch
+{
     mutable devnull: [u8; 4096];
     // "/dev/null\0"
     devnull[0] = 47;
@@ -234,7 +342,9 @@ reaches |authority|::ProgramLaunch {
         true -> {
             let drc: i32 = wire_child_fd::<Io>(dn, dst_fd);
             match dn != dst_fd {
-                true -> { _ = Io::close(dn); },
+                true -> {
+                    _ = Io::close(dn);
+                },
                 false -> {}
             };
             drc
@@ -249,7 +359,8 @@ machine setup_child_stream<const Io: LinuxPosixConsoleProcessIo>(
     dst_fd: i32,
     devnull_flags: i32
 ) -> i32
-reaches |authority|::ProgramLaunch {
+    reaches |authority|::ProgramLaunch
+{
     transition mode {
         1 -> wire_child_devnull::<Io>(dst_fd, devnull_flags),
         2 -> wire_child_fd::<Io>(pipe_child_fd, dst_fd),
@@ -257,8 +368,12 @@ reaches |authority|::ProgramLaunch {
     }
 }
 
-machine report_child_err_and_exit<const Io: LinuxPosixConsoleProcessIo>(err_write_fd: i32, neg_errno: i32)
-reaches none {
+machine report_child_err_and_exit<const Io: LinuxPosixConsoleProcessIo>(
+    err_write_fd: i32,
+    neg_errno: i32
+)
+    reaches none
+{
     let u: u32 = match neg_errno < 0 && neg_errno >= -4095 {
         true -> (0 - neg_errno) as u32,
         false -> 5u32 // EIO fallback
@@ -273,8 +388,11 @@ reaches none {
     _ = Io::exit_group(127);
 }
 
-machine read_child_exec_status<const Io: LinuxPosixConsoleProcessIo>(err_read_fd: i32) -> i32
-reaches none {
+machine read_child_exec_status<const Io: LinuxPosixConsoleProcessIo>(
+    err_read_fd: i32
+) -> i32
+    reaches none
+{
     mutable buf: [u8; 4];
     let n: i64 = Io::read(err_read_fd, @mutable buf[..]);
     _ = Io::close(err_read_fd);
@@ -284,11 +402,10 @@ reaches none {
         _ -> -5
     }
 
-    machine decode_neg_errno(buf: @[u8; 4]) -> i32 {
-        let code: u32 = (buf[0] as u32)
-            | ((buf[1] as u32) << 8)
-            | ((buf[2] as u32) << 16)
-            | ((buf[3] as u32) << 24);
+    machine decode_neg_errno(
+        buf: @[u8; 4]
+    ) -> i32 {
+        let code: u32 = (buf[0] as u32) | ((buf[1] as u32) << 8) | ((buf[2] as u32) << 16) | ((buf[3] as u32) << 24);
         transition code >= 1 && code <= 4095 {
             true -> 0 - (code as i32),
             false -> -5
@@ -305,7 +422,8 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     stdout_mode: i32,
     stderr_mode: i32
 ) -> |raw_cp|::PosixSpawnRaw
-reaches |authority|::ProgramLaunch {
+    reaches |authority|::ProgramLaunch
+{
     mutable exec_path: [u8; 4096];
     mutable cwd_path: [u8; 4096];
     let has_cwd: bool = working_directory.length > 0;
@@ -315,17 +433,7 @@ reaches |authority|::ProgramLaunch {
         false -> true
     };
     transition ok_exec && ok_cwd && arguments.length <= 127 && environment.length <= MAX_ENVP {
-        true -> pack_and_fork(
-            @exec_path,
-            @cwd_path,
-            has_cwd,
-            executable,
-            arguments,
-            environment,
-            stdin_mode,
-            stdout_mode,
-            stderr_mode
-        ),
+        true -> pack_and_fork(@exec_path, @cwd_path, has_cwd, executable, arguments, environment, stdin_mode, stdout_mode, stderr_mode),
         false -> fail_spawn(-36)
     }
 
@@ -340,25 +448,14 @@ reaches |authority|::ProgramLaunch {
         stdout_mode: i32,
         stderr_mode: i32
     ) -> |raw_cp|::PosixSpawnRaw
-    requires arguments.length <= 127 && environment.length <= MAX_ENVP
-    reaches |authority|::ProgramLaunch {
+        requires arguments.length <= 127 && environment.length <= MAX_ENVP
+        reaches |authority|::ProgramLaunch
+    {
         mutable slab: [u8; 32768];
-        let dummy: [u8; 1] = [0];
-        let slab_base: u64 = Io::slab_addr(@mutable slab, @dummy, 0);
+        // Both pointer tables refer to this slab until execve copies them.
+        let slab_base: u64 = address_of(@slab[0]) as u64;
         transition slab_base > 0 && slab_base <= MAX_SLAB_BASE {
-            true -> do_pack(
-                exec_path,
-                cwd_path,
-                has_cwd,
-                executable,
-                arguments,
-                environment,
-                stdin_mode,
-                stdout_mode,
-                stderr_mode,
-                @mutable slab,
-                slab_base
-            ),
+            true -> do_pack(exec_path, cwd_path, has_cwd, executable, arguments, environment, stdin_mode, stdout_mode, stderr_mode, @mutable slab, slab_base),
             false -> fail_spawn(-22)
         }
     }
@@ -376,8 +473,9 @@ reaches |authority|::ProgramLaunch {
         slab: @mutable [u8; 32768],
         slab_base: u64
     ) -> |raw_cp|::PosixSpawnRaw
-    requires arguments.length <= 127 && environment.length <= MAX_ENVP && slab_base <= MAX_SLAB_BASE
-    reaches |authority|::ProgramLaunch {
+        requires arguments.length <= 127 && environment.length <= MAX_ENVP && slab_base <= MAX_SLAB_BASE
+        reaches |authority|::ProgramLaunch
+    {
         mutable argv_ptrs: [u64; 129];
         mutable envp_ptrs: [u64; 65];
         mutable st: PackState = PackState { ok: true, pos: 0 };
@@ -385,16 +483,7 @@ reaches |authority|::ProgramLaunch {
         pack_argv_entries(arguments, slab, @mutable argv_ptrs, @mutable st, slab_base);
         pack_envp_entries(environment, slab, @mutable envp_ptrs, @mutable st, slab_base);
         transition st.ok {
-            true -> open_pipes_and_fork(
-                exec_path,
-                cwd_path,
-                has_cwd,
-                @argv_ptrs,
-                @envp_ptrs,
-                stdin_mode,
-                stdout_mode,
-                stderr_mode
-            ),
+            true -> open_pipes_and_fork(exec_path, cwd_path, has_cwd, @argv_ptrs, @envp_ptrs, stdin_mode, stdout_mode, stderr_mode),
             false -> fail_spawn(-7) // -E2BIG
         }
     }
@@ -409,11 +498,12 @@ reaches |authority|::ProgramLaunch {
         stdout_mode: i32,
         stderr_mode: i32
     ) -> |raw_cp|::PosixSpawnRaw
-    reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         mutable err_pipe: [i32; 2] = [-1, -1];
-        mutable in_pipe: [i32; 2]  = [-1, -1];
+        mutable in_pipe: [i32; 2] = [-1, -1];
         mutable out_pipe: [i32; 2] = [-1, -1];
-        mutable se_pipe: [i32; 2]  = [-1, -1];
+        mutable se_pipe: [i32; 2] = [-1, -1];
 
         let r_err: i32 = Io::pipe2(@mutable err_pipe, O_CLOEXEC);
         let r_in: i32 = match r_err == 0 && stdin_mode == 2 {
@@ -430,20 +520,7 @@ reaches |authority|::ProgramLaunch {
         };
 
         transition r_err == 0 && r_in == 0 && r_out == 0 && r_se == 0 {
-            true -> do_fork(
-                exec_path,
-                cwd_path,
-                has_cwd,
-                argv_ptrs,
-                envp_ptrs,
-                stdin_mode,
-                stdout_mode,
-                stderr_mode,
-                @err_pipe,
-                @in_pipe,
-                @out_pipe,
-                @se_pipe
-            ),
+            true -> do_fork(exec_path, cwd_path, has_cwd, argv_ptrs, envp_ptrs, stdin_mode, stdout_mode, stderr_mode, @err_pipe, @in_pipe, @out_pipe, @se_pipe),
             false -> {
                 close_pair::<Io>(@err_pipe);
                 close_pair::<Io>(@in_pipe);
@@ -475,23 +552,12 @@ reaches |authority|::ProgramLaunch {
         out_pipe: @[i32; 2],
         se_pipe: @[i32; 2]
     ) -> |raw_cp|::PosixSpawnRaw
-    reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         let pid: i32 = Io::clone_fork(SIGCHLD_FLAG, 0, 0, 0, 0);
         transition {
-            pid == 0 -> child_exec(
-                exec_path,
-                cwd_path,
-                has_cwd,
-                argv_ptrs,
-                envp_ptrs,
-                stdin_mode,
-                stdout_mode,
-                stderr_mode,
-                err_pipe,
-                in_pipe,
-                out_pipe,
-                se_pipe
-            ),
+            pid == 0 ->
+                child_exec(exec_path, cwd_path, has_cwd, argv_ptrs, envp_ptrs, stdin_mode, stdout_mode, stderr_mode, err_pipe, in_pipe, out_pipe, se_pipe),
             pid > 0 -> parent_finish(pid, err_pipe, in_pipe, out_pipe, se_pipe),
             _ -> {
                 close_pair::<Io>(err_pipe);
@@ -517,7 +583,8 @@ reaches |authority|::ProgramLaunch {
         out_pipe: @[i32; 2],
         se_pipe: @[i32; 2]
     ) -> |raw_cp|::PosixSpawnRaw
-    reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         _ = Io::setpgid(0, 0);
         close_if_open::<Io>(err_pipe[0]);
         close_if_open::<Io>(in_pipe[1]);
@@ -558,8 +625,9 @@ reaches |authority|::ProgramLaunch {
         out_pipe: @[i32; 2],
         se_pipe: @[i32; 2]
     ) -> |raw_cp|::PosixSpawnRaw
-    requires pid > 0
-    reaches none {
+        requires pid > 0
+        reaches none
+    {
         _ = Io::setpgid(pid, pid);
         close_if_open::<Io>(err_pipe[1]);
         close_if_open::<Io>(in_pipe[0]);
@@ -569,11 +637,11 @@ reaches |authority|::ProgramLaunch {
         let exec_err: i32 = read_child_exec_status::<Io>(err_pipe[0]);
         transition exec_err == 0 {
             true -> |raw_cp|::PosixSpawnRaw {
-                pid: pid,
-                stdin_fd: in_pipe[1],
-                stdout_fd: out_pipe[0],
-                stderr_fd: se_pipe[0],
-            },
+                    pid: pid,
+                    stdin_fd: in_pipe[1],
+                    stdout_fd: out_pipe[0],
+                    stderr_fd: se_pipe[0]
+                },
             false -> {
                 mutable st: i32 = 0;
                 _ = Io::wait4(pid, @mutable st, 0, 0);
@@ -586,22 +654,32 @@ reaches |authority|::ProgramLaunch {
     }
 }
 
-public machine posix_wait_nonblocking_raw<const Io: LinuxPosixConsoleProcessIo>(pid: i32) -> |raw_cp|::PosixWaitRaw
-reaches none {
+public machine posix_wait_nonblocking_raw<const Io: LinuxPosixConsoleProcessIo>(
+    pid: i32
+) -> |raw_cp|::PosixWaitRaw
+    reaches none
+{
     mutable wstatus: i32 = 0;
     let rc: i32 = Io::wait4(pid, @mutable wstatus, WNOHANG, 0);
     |raw_cp|::PosixWaitRaw { rc: rc, wstatus: wstatus }
 }
 
-public machine posix_wait_blocking_raw<const Io: LinuxPosixConsoleProcessIo>(pid: i32) -> |raw_cp|::PosixWaitRaw
-reaches none {
+public machine posix_wait_blocking_raw<const Io: LinuxPosixConsoleProcessIo>(
+    pid: i32
+) -> |raw_cp|::PosixWaitRaw
+    reaches none
+{
     mutable wstatus: i32 = 0;
     let rc: i32 = Io::wait4(pid, @mutable wstatus, 0, 0);
     |raw_cp|::PosixWaitRaw { rc: rc, wstatus: wstatus }
 }
 
-public machine posix_kill_group_raw<const Io: LinuxPosixConsoleProcessIo>(pgid: i32, sig: i32) -> i32
-reaches none {
+public machine posix_kill_group_raw<const Io: LinuxPosixConsoleProcessIo>(
+    pgid: i32,
+    sig: i32
+) -> i32
+    reaches none
+{
     transition pgid > 0 {
         true -> Io::kill(0 - pgid, sig),
         false -> -22
@@ -613,17 +691,25 @@ public machine posix_pipe_read_raw<const Io: LinuxPosixConsoleProcessIo>(
     buffer: @mutable [u8],
     count: u64
 ) -> i64
-reaches none {
+    reaches none
+{
     let want: u64 = clamp_u64(count, buffer.length);
     Io::read(fd, @mutable buffer[0..want])
 }
 
-public machine posix_pipe_write_raw<const Io: LinuxPosixConsoleProcessIo>(fd: i32, bytes: @[u8]) -> i64
-reaches none {
+public machine posix_pipe_write_raw<const Io: LinuxPosixConsoleProcessIo>(
+    fd: i32,
+    bytes: @[u8]
+) -> i64
+    reaches none
+{
     Io::write(fd, bytes)
 }
 
-public machine posix_pipe_close_raw<const Io: LinuxPosixConsoleProcessIo>(fd: i32) -> i32
-reaches none {
+public machine posix_pipe_close_raw<const Io: LinuxPosixConsoleProcessIo>(
+    fd: i32
+) -> i32
+    reaches none
+{
     Io::close(fd)
 }
