@@ -10,6 +10,7 @@ use source-syntax/resolve_source_batch_test.omg;
 use source-syntax/type_source_batch_test.omg;
 use source-syntax/imported_types_test.omg;
 use source-syntax/overloads_test.omg;
+use source-syntax/direct_call_overloads_test.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
 use source-syntax/arrays_test.omg;
 use source-syntax/operator_chains_test.omg;
@@ -174,6 +175,7 @@ machine build(
     _ = builder.tests.group::<|type_source_batch_test|::TypeSourceBatchTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
     _ = builder.tests.group::<|overloads_test|::OverloadTests::run>();
+    _ = builder.tests.group::<|direct_call_overloads_test|::DirectCallOverloadTests::run>();
     _ = builder.tests.group::<|resolve_pipeline_test|::ResolvePipelineTests::run>();
     _ = builder.tests.group::<|symbol_resolution_pipeline_test|::SymbolResolutionTests::run>();
     _ = builder.tests.group::<|simd_lexer_test|::SimdLexerTests::run, |simd_lexer_test|::with_simd_lexer_fixture>();

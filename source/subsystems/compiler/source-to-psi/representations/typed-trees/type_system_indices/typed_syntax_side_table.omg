@@ -156,6 +156,8 @@ public data TypedSyntaxSideTable {
     static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; MAX_TYPE_REF_TYPES];
     expr_types: [u32; MAX_EXPR_TYPES];
+    // Stage 03 selects a concrete symbol for each overloaded direct call.
+    call_targets: [u32; MAX_EXPR_TYPES];
     refusal: TypeRefusal;
     // Additive ZII-safe canonical Stage 03 side-tables.
     sym_storage_usage: [u8; MAX_TYPED_SYMBOLS];
@@ -613,6 +615,7 @@ public machine init_typed_side_table(
     clear_types(@mutable typed.static_types[..], 0u64);
     clear_types(@mutable typed.type_ref_types[..], 0u64);
     clear_types(@mutable typed.expr_types[..], 0u64);
+    clear_types(@mutable typed.call_targets[..], 0u64);
     clear_bytes(@mutable typed.sym_storage_usage[..], 0u64);
     clear_bytes(@mutable typed.expr_meaning_kinds[..], 0u64);
     clear_bytes(@mutable typed.expr_result_routes[..], 0u64);

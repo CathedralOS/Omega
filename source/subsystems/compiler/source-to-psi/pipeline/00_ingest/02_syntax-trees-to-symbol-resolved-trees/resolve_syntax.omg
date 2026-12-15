@@ -1598,6 +1598,45 @@ machine resolve_constructor(
     }
 }
 
+// Signature-free expressions require a single symbol. A plain call can
+// carry the visible group on the call node until its arguments are typed.
+// The callee name deliberately has no provisional selected symbol.
+machine direct_call_group(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    scope: u32,
+    resolved: @ResolvedSyntaxSideTable
+) -> u32 {
+    let index: u64 = call.callee.arena_index as u64;
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || call.receiver.arena_index != 0 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+            SYMBOL_NONE,
+        _ ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Name { name, members, application } -> {
+                    let start: u64 = name.source_span.span.start;
+                    let end: u64 = name.source_span.span.end;
+                    match members.count <= 1 && name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && application.member.arena_index == 0 && !|exprs|::has_application(application)
+                            && start < end && end <= source.length {
+                        false -> SYMBOL_NONE,
+                        true -> {
+                            let id: u32 = lookup_name_id(@resolved.names, @source[start..end]);
+                            // Lexical lookup walks newest first. Every member
+                            // points back to the first declaration of its group.
+                            let member: u32 = |rside|::lexical_candidate(resolved, scope, id, NS_VALUE | NS_TYPE);
+                            match member > 0 && (member as u64) <= MAX_SYMBOLS {
+                                true -> resolved.machine_overloads[(member - 1) as u64].group,
+                                false -> SYMBOL_NONE
+                            }
+                        }
+                    }
+                },
+                _ -> SYMBOL_NONE
+            }
+    }
+}
+
 machine resolve_name_expression(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -2480,7 +2519,15 @@ machine drain_worklist(
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
                                 match value.receiver.arena_index != 0u32 {
                                     true -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
-                                    false -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved)
+                                    false -> {
+                                        let group: u32 = direct_call_group(source, tables, value, scope_symbol, resolved);
+                                        match group == SYMBOL_NONE {
+                                            true -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
+                                            false -> {
+                                                resolved.expr_syms[slot] = group;
+                                            }
+                                        };
+                                    }
                                 };
                             },
                             |exprs|::ExpressionNode::Binary { expression } -> {

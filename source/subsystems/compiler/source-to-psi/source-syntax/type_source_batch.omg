@@ -189,6 +189,7 @@ public data TypedPage {
     static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
+    call_targets: [u32; |tside|::MAX_EXPR_TYPES];
     membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
     fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_targets: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
@@ -217,6 +218,7 @@ machine load_page(
     typed.static_types = page.static_types;
     typed.type_ref_types = page.type_ref_types;
     typed.expr_types = page.expr_types;
+    typed.call_targets = page.call_targets;
     typed.membership_domains = page.membership_domains;
     typed.fact_values = page.fact_values;
     typed.fact_targets = page.fact_targets;
@@ -271,6 +273,7 @@ machine visit(
             page.static_types = typed.static_types;
             page.type_ref_types = typed.type_ref_types;
             page.expr_types = typed.expr_types;
+            page.call_targets = typed.call_targets;
             page.membership_domains = typed.membership_domains;
             page.fact_values = typed.fact_values;
             page.fact_targets = typed.fact_targets;
