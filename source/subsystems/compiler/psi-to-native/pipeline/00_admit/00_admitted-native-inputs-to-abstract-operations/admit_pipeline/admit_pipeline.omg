@@ -709,13 +709,13 @@ public machine admit_native_inputs_to_abstract_operations(
                                             match |entry_admit|::admit_entry_schema(custody_check) == |entry_admit|::VERDICT_OK {
                                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, 0u64),
                                                 true -> {
-                                                    mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 8];
+                                                    mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 1];
                                                     policy_requests[0u64] = |call_select|::CallingPolicyRequestSummary {
                                                         has_declaration: input.calling_policy.has_declaration,
                                                         declaration_identifier: input.calling_policy.declaration_identifier,
                                                         instance_count: input.calling_policy.instance_count
                                                     };
-                                                    let roster_status: u64 = |call_select|::validate_calling_policy_roster(policy_requests, 1u64);
+                                                    let roster_status: u64 = |call_select|::validate_calling_policy_roster(@policy_requests[..]);
                                                     let ctrl_status: u32 = |call_plans|::check_binding_entry_control(
                                                         input.calling_policy.binding_kind,
                                                         policy_arch,
@@ -732,7 +732,7 @@ public machine admit_native_inputs_to_abstract_operations(
                                                     transition input.calling_policy.settled_count <= 2u64 && input.calling_policy.policy_instance_count <= 1u64 {
                                                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
                                                         true -> {
-                                                            mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 8];
+                                                            mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 2];
                                                             settled_rows[0u64] = |call_select|::SettledCallingApplicationRecord {
                                                                 abi_identifier: input.calling_policy.settled_abi_0,
                                                                 target_identifier: input.calling_policy.settled_target_0,
@@ -745,15 +745,13 @@ public machine admit_native_inputs_to_abstract_operations(
                                                                 owner_application_identifier: input.calling_policy.settled_owner_1,
                                                                 application_identifier: input.calling_policy.settled_app_1
                                                             };
-                                                            mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 8];
+                                                            mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 1];
                                                             policy_instances[0u64] = |call_select|::CallingPolicyInstanceRecord {
                                                                 declaring_application_identifier: input.calling_policy.policy_declaring_app_0
                                                             };
                                                             let selection: |call_select|::CallingSelectionSummary = |call_select|::select_calling_application_or_default(
-                                                                settled_rows,
-                                                                input.calling_policy.settled_count,
-                                                                policy_instances,
-                                                                input.calling_policy.policy_instance_count,
+                                                                @settled_rows[..input.calling_policy.settled_count],
+                                                                @policy_instances[..input.calling_policy.policy_instance_count],
                                                                 input.calling_policy.abi_identifier,
                                                                 (input.target_arch as u64) + 1u64,
                                                                 input.calling_policy.declaring_application_identifier,
