@@ -1,0 +1,59 @@
+// saved_program/input.rs::open_trusted_program. Keep one snapshot in the
+// batch workspace until all selected targets have finished publication.
+use saved_program/input.omg;
+use commands/inspection_error.omg as diagnostics;
+use {application_source_to_native}/application_image.omg as executable;
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/stderr.omg as err;
+
+public machine load(
+    path: @[u8],
+    options: |compile|::PsiInput,
+    artifact: @mutable |executable|::SharedPsi,
+    workspace: @mutable |executable|::Workspace
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    artifact.length = 0;
+    transition !options.trusted {
+        true -> {
+            |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
+            false
+        },
+        false ->
+            match blocks? |input|::read_artifact(path, @mutable artifact.bytes[..], options.limited, options.limit) {
+                |input|::Result::Failed { reason } -> {
+                    |err|::ErrorConsole::write("error: cannot read Psi artifact ");
+                    |err|::ErrorConsole::write(path);
+                    |err|::ErrorConsole::write(": ");
+                    |input|::report(reason);
+                    false
+                },
+                |input|::Result::Ok { length } ->
+                    match length <= artifact.bytes.length {
+                        false -> false,
+                        true ->
+                            match |executable|::inspect_saved_application(@artifact.bytes[..length], options.identity, workspace) {
+                                |executable|::SavedInspection::Malformed { reason } -> {
+                                    |err|::ErrorConsole::write("error: ");
+                                    |diagnostics|::report(reason);
+                                    false
+                                },
+                                |executable|::SavedInspection::ManifestMismatch -> {
+                                    |err|::ErrorConsole::write_line("error: saved Psi manifest differs from the artifact authorized by this host");
+                                    false
+                                },
+                                |executable|::SavedInspection::Matched -> {
+                                    artifact.manifest = options.identity;
+                                    artifact.length = length;
+                                    true
+                                }
+                            }
+                    }
+            }
+    }
+}

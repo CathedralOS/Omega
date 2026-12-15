@@ -442,8 +442,7 @@ public machine test_positive_psiart_v4_modules(
         @mutable buffers.workspace
     );
     mutable host_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    host_policy.verify_expected_manifest = true;
-    host_policy.expected_manifest = arith_manifest;
+    host_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
 
     let host_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
         @buffers.artifact_bytes[0u64..arith_len],
@@ -463,6 +462,14 @@ public machine test_positive_psiart_v4_modules(
         }
     );
 
+    host_policy.manifest = |verify|::ManifestRequirement::Identity { digest: arith_manifest.identity };
+    let trusted: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+        @buffers.artifact_bytes[..arith_len],
+        @host_policy,
+        @mutable buffers.workspace
+    );
+    require_true(trusted in |refusals|::ArtifactVerifyOutcome::Verified);
+
     // The same verified bytes have a callable root but no target contract.
     host_policy.entry = |verify|::target_entry("linux_x86_64");
     let missing_contract: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
@@ -473,8 +480,7 @@ public machine test_positive_psiart_v4_modules(
     require_true(outcome_refusal_code(missing_contract) == |refusals|::REFUSAL_ENTRY_ROOT);
 
     mutable contained_policy: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
-    contained_policy.verify_expected_manifest = true;
-    contained_policy.expected_manifest = arith_manifest;
+    contained_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
     let contained_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
         @buffers.artifact_bytes[0u64..arith_len],
         @contained_policy,
@@ -589,14 +595,22 @@ public machine test_negative_psiart_v4_refusals(
     let modified_len: u64 = modified_pub.written;
     require_true(modified_pub.ok && modified_len > 64u64 && modified_len <= 16384u64);
     mutable pinned_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    pinned_policy.verify_expected_manifest = true;
-    pinned_policy.expected_manifest = valid_manifest;
+    pinned_policy.manifest = |verify|::ManifestRequirement::Exact { expected: valid_manifest };
     let custody_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
         @buffers.artifact_bytes[0u64..modified_len],
         @pinned_policy,
         @mutable buffers.workspace
     );
     require_true(outcome_refusal_code(custody_outcome) == |refusals|::REFUSAL_MANIFEST_CUSTODY);
+
+    pinned_policy.manifest = |verify|::ManifestRequirement::Identity { digest: valid_manifest.identity };
+    pinned_policy.entry = |verify|::target_entry("linux_x86_64");
+    let wrong_digest: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+        @buffers.artifact_bytes[..modified_len],
+        @pinned_policy,
+        @mutable buffers.workspace
+    );
+    require_true(outcome_refusal_code(wrong_digest) == |refusals|::REFUSAL_MANIFEST_CUSTODY);
 
     // 6. Tampered raw byte inside semantic payload fails closed.
     copy_bytes_slice(@buffers.artifact_bytes[0u64..modified_len], @mutable buffers.tampered_bytes[0u64..modified_len], 0u64, modified_len);

@@ -1,5 +1,6 @@
 use arguments/build_inputs.omg as capture;
 use commands/build_inputs.omg as inventory;
+use commands/saved_psi.omg as saved;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
@@ -233,63 +234,14 @@ machine open_project(
     }
 }
 
+domain<T> T::ProjectMemory;
+
 machine execute_targets(
     entry: @[u8],
     directory: @[u8],
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory
-) -> bool
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
-{
-    let host_id: u8 = |hosted|::HostTarget::profile();
-    let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
-    let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
-    mutable dirs: |output|::Directories = |output|::Directories { .. };
-    mutable path: [u8; 8192];
-    transition parts.parent_end <= entry.length {
-        false -> {
-            unavailable();
-            false
-        },
-        true -> {
-            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable dirs);
-            transition dirs.count > 0 && dirs.count <= dirs.rows.length {
-                false -> {
-                    unavailable();
-                    false
-                },
-                true -> {
-                    let result: |staged|::Preparation = match dirs.any_active {
-                        true -> blocks? |staged|::prepare(parts, entry, windows, @mutable path[..]),
-                        false -> |staged|::Preparation::Unavailable
-                    };
-                    let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
-                    let ok: bool = match blocks? |inventory|::admit(inputs, result, @path[..]) {
-                        true -> blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request),
-                        false -> false
-                    };
-                    blocks? |output|::release(rows, 0);
-                    ok
-                }
-            }
-        }
-    }
-}
-
-domain<T> T::ProjectMemory;
-
-machine compile_batch(
-    rows: @[|output|::Directory],
-    batch: bool,
-    result: |staged|::Preparation,
-    entry: @[u8],
-    path: @[u8],
-    request: |compile|::ProjectBuildRequest
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
@@ -312,13 +264,12 @@ machine compile_batch(
                 },
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<|build|::Project in ProjectMemory, |build|::Project> in |run|::Run::Live<|build|::Project in ProjectMemory, |build|::Project> = |run|::Run::initialize_zeroed::<|build|::Project in ProjectMemory, |build|::Project>(move extent);
-                    let ok: bool = blocks? compile_in_slots(
-                        rows,
-                        batch,
-                        result,
+                    let ok: bool = blocks? prepare_targets(
                         entry,
-                        path,
+                        directory,
+                        targets,
                         request,
+                        inputs,
                         |run|::Run::as_mut_slice::<|build|::Project in ProjectMemory, |build|::Project>(@mutable storage)
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|build|::Project in ProjectMemory, |build|::Project>(move storage);
@@ -330,13 +281,12 @@ machine compile_batch(
     }
 }
 
-machine compile_in_slots(
-    rows: @[|output|::Directory],
-    batch: bool,
-    result: |staged|::Preparation,
+machine prepare_targets(
     entry: @[u8],
-    path: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
     slots: @mutable [|build|::Project]
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -345,7 +295,65 @@ machine compile_in_slots(
     crashes? Trap
     crashes? Abort
 {
-    transition slots.length > 0 && rows.length <= 15 {
+    let host_id: u8 = |hosted|::HostTarget::profile();
+    let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
+    let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
+    mutable dirs: |output|::Directories = |output|::Directories { .. };
+    mutable path: [u8; 8192];
+    let ready: bool = match slots.length > 0 && request.input.saved {
+        true -> {
+            let slot: @mutable |build|::Project = @mutable slots[0];
+            blocks? |saved|::load(entry, request.input, @mutable slot.portable, @mutable slot.emission)
+        },
+        false -> true
+    };
+    transition {
+        !ready -> false,
+        slots.length > 0 && parts.parent_end <= entry.length -> {
+            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable dirs);
+            transition dirs.count > 0 && dirs.count <= dirs.rows.length {
+                false -> {
+                    unavailable();
+                    false
+                },
+                true -> {
+                    let result: |staged|::Preparation = match dirs.any_active && !request.input.saved {
+                        true -> blocks? |staged|::prepare(parts, entry, windows, @mutable path[..]),
+                        false -> |staged|::Preparation::Unavailable
+                    };
+                    let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
+                    let ok: bool = match blocks? |inventory|::admit(inputs, result, @path[..]) {
+                        true -> blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request, @mutable slots[0]),
+                        false -> false
+                    };
+                    blocks? |output|::release(rows, 0);
+                    ok
+                }
+            }
+        },
+        _ -> {
+            unavailable();
+            false
+        }
+    }
+}
+
+machine compile_batch(
+    rows: @[|output|::Directory],
+    batch: bool,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    project: @mutable |build|::Project
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition rows.length <= 15 {
         false -> {
             unavailable();
             false
@@ -354,15 +362,15 @@ machine compile_in_slots(
             let loaded: bool = match result {
                 |staged|::Preparation::Ready { root_end as _, name_start as _, end } ->
                     match end <= path.length {
-                        true -> blocks? |build|::load(@path[..end], entry, request.verbose, @mutable slots[0]),
+                        true -> blocks? |build|::load(@path[..end], entry, request.verbose, project),
                         false -> false
                     },
                 _ -> false
             };
-            slots[0].loaded = loaded;
+            project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(rows, batch, result, entry, path, request, @mutable slots[0], @mutable failed, 0, 0);
-            match batch && count > 0 {
+            let count: u64 = blocks? plan_targets(rows, batch, result, entry, path, request, project, @mutable failed, 0, 0);
+            match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
                     |err|::ErrorConsole::write(" of ");
@@ -375,7 +383,7 @@ machine compile_in_slots(
             };
             transition {
                 count > 0 -> false,
-                request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(@slots[0], rows, request.psi),
+                request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(project, rows, request.psi),
                 _ -> true
             }
         }
@@ -435,7 +443,7 @@ machine plan_targets(
         false -> failures,
         true -> {
             let name: @[u8] = |profile|::profile_target_name(rows[index].target);
-            match batch {
+            match batch && !request.input.saved {
                 true -> {
                     |out|::Console::write("target ");
                     |out|::Console::write(name);
@@ -443,23 +451,27 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            let selected: |staged|::Preparation = match rows[index].destination in |output|::Destination::Refused {
-                true -> |staged|::Preparation::Unavailable,
-                false -> result
-            };
-            let ok: bool = match selected {
-                |staged|::Preparation::Ready { root_end as _, name_start, end } ->
-                    match project.loaded && name_start <= end && end <= path.length {
-                        true -> blocks? |build|::plan_target(project, entry, @path[name_start..end], @rows[index], request),
-                        false -> false
-                    },
-                _ -> {
-                    report_preparation(@rows[index], selected, entry, path, request.verbose);
+            let ok: bool = match {
+                rows[index].destination in |output|::Destination::Refused -> {
+                    report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
-                }
+                },
+                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch),
+                _ ->
+                    match result {
+                        |staged|::Preparation::Ready { root_end as _, name_start, end } ->
+                            match project.loaded && name_start <= end && end <= path.length {
+                                true -> blocks? |build|::plan_target(project, entry, @path[name_start..end], @rows[index], request),
+                                false -> false
+                            },
+                        _ -> {
+                            report_preparation(@rows[index], result, entry, path, request.verbose);
+                            false
+                        }
+                    }
             };
             failed[index] = !ok;
-            match batch && !ok {
+            match batch && !request.input.saved && !ok {
                 true -> {
                     |out|::Console::write("target ");
                     |out|::Console::write(name);
