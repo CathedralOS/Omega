@@ -58,6 +58,7 @@ public const OP_FIELD_READ: u8 = 30u8;
 public const OP_STRUCT_INIT: u8 = 31u8;
 public const OP_INDEX_READ: u8 = 32u8;
 public const OP_CALL: u8 = 33u8;
+public const OP_BLOCK_PARAM: u8 = 34u8;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;
@@ -216,6 +217,29 @@ public machine append_block(
             program.block_count = (slot + 1u64) as u32;
             (slot + 1u64) as u32
         }
+    }
+}
+
+public machine begin_block_insts(
+    program: @mutable LoweredProgram,
+    block_id: u32
+) {
+    transition block_id > 0u32 {
+        true -> {
+            let bslot: u64 = (block_id - 1u32) as u64;
+            match bslot < MAX_LOWERED_BLOCKS {
+                true -> {
+                    match program.blocks[bslot].inst_count == 0u32 {
+                        true -> {
+                            program.blocks[bslot].inst_start = program.inst_count;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        false -> {}
     }
 }
 

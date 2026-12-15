@@ -31,11 +31,17 @@ const WORK_EXPR_FINISH: u8 = 3u8;
 const WORK_STORE_LOCAL: u8 = 4u8;
 const WORK_STORE_ASSIGN: u8 = 5u8;
 const WORK_RETURN_EXPR: u8 = 6u8;
+const WORK_SWITCH_BLOCK: u8 = 7u8;
+const WORK_MATCH_BRANCH: u8 = 8u8;
+const WORK_MATCH_END_ARM: u8 = 9u8;
+const WORK_MATCH_JOIN: u8 = 10u8;
 
 data LowerWorkItem [copy] {
     kind: u8;
     handle: |rel|::PageHandle;
+    aux_handle: |rel|::PageHandle;
     local_id: u32;
+    aux_u32: u32;
 }
 
 data LowerWorkStack {
@@ -185,6 +191,36 @@ machine binary_op_code(
     }
 }
 
+machine push_work_ext(
+    stack: @mutable LowerWorkStack,
+    kind: u8,
+    handle: |rel|::PageHandle,
+    aux_handle: |rel|::PageHandle,
+    local_id: u32,
+    aux_u32: u32,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    transition !|lpir|::is_ok(program) {
+        true -> {},
+        false -> {
+            let slot: u64 = stack.len;
+            transition slot < WORKLIST_CAP {
+                true -> {
+                    stack.items[slot] = LowerWorkItem {
+                        kind: kind,
+                        handle: handle,
+                        aux_handle: aux_handle,
+                        local_id: local_id,
+                        aux_u32: aux_u32
+                    };
+                    stack.len = slot + 1u64;
+                },
+                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
+            }
+        }
+    }
+}
+
 machine push_work(
     stack: @mutable LowerWorkStack,
     kind: u8,
@@ -194,16 +230,7 @@ machine push_work(
 ) {
     transition handle.arena_index == 0u32 || !|lpir|::is_ok(program) {
         true -> {},
-        false -> {
-            let slot: u64 = stack.len;
-            transition slot < WORKLIST_CAP {
-                true -> {
-                    stack.items[slot] = LowerWorkItem { kind: kind, handle: handle, local_id: local_id };
-                    stack.len = slot + 1u64;
-                },
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
-            }
-        }
+        false -> push_work_ext(stack, kind, handle, |rel|::PageHandle { .. }, local_id, 0u32, program)
     }
 }
 
@@ -589,6 +616,156 @@ machine finish_lower_expr(
     }
 }
 
+machine expand_match_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    match_handle: |rel|::PageHandle,
+    match_slot: u64,
+    match_expr: |exprs|::TableMatchExpression,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+)
+    requires match_slot < 2048u64 && match_slot < tables.expressions.spans.length
+{
+    let expr_ty: u32 = typed.expr_types[match_slot];
+    let span_start: u64 = tables.expressions.spans[match_slot].span.start;
+    let span_end: u64 = tables.expressions.spans[match_slot].span.end;
+    transition match_expr.arms.count != 2u32 || match_expr.arms.start.arena_index == 0u32 {
+        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32),
+        false -> {
+            let arm0_slot: u64 = (match_expr.arms.start.arena_index - 1u32) as u64;
+            let arm1_slot: u64 = arm0_slot + 1u64;
+            transition arm1_slot >= tables.expressions.arms.length {
+                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32),
+                false -> {
+                    let arm0: |exprs|::TableMatchArm = tables.expressions.arms[arm0_slot];
+                    let arm1: |exprs|::TableMatchArm = tables.expressions.arms[arm1_slot];
+                    transition match_expr.subjects.count == 0u32 {
+                        true -> {
+                            // Subjectless `match { cond -> arm0, _ -> arm1 }`.
+                            transition arm0.guard.arena_index == 0u32 {
+                                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32),
+                                false ->
+                                    enqueue_two_way_branch(match_handle, expr_ty, arm0.guard, |rel|::PageHandle { .. }, arm0.value, arm1.value, stack, program)
+                            }
+                        },
+                        false -> {
+                            let subj_idx: u32 = match_expr.subjects.start.arena_index;
+                            let pat_idx: u32 = arm0.patterns.start.arena_index;
+                            transition match_expr.subjects.count != 1u32 || arm0.patterns.count != 1u32 || subj_idx == 0u32 || pat_idx == 0u32 {
+                                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32),
+                                false -> {
+                                    let subj_slot: u64 = (subj_idx - 1u32) as u64;
+                                    let pat_slot: u64 = (pat_idx - 1u32) as u64;
+                                    transition subj_slot >= tables.expressions.subjects.length || pat_slot >= tables.expressions.patterns.length {
+                                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32),
+                                        false -> {
+                                            let subj_handle: |rel|::PageHandle = tables.expressions.subjects[subj_slot].subject;
+                                            let pat0: |exprs|::MatchPattern = tables.expressions.patterns[pat_slot];
+                                            match pat0 {
+                                                |exprs|::MatchPattern::Value { value as pat_handle } -> {
+                                                    match pat_handle.arena_index > 0u32 {
+                                                        true -> {
+                                                            let pat_node_slot: u64 = (pat_handle.arena_index - 1u32) as u64;
+                                                            match pat_node_slot < tables.expressions.nodes.length {
+                                                                true -> {
+                                                                    let pat_node: |exprs|::ExpressionNode = tables.expressions.nodes[pat_node_slot];
+                                                                    match pat_node {
+                                                                        |exprs|::ExpressionNode::Boolean { value as is_true } ->
+                                                                            match is_true {
+                                                                                true ->
+                                                                                    enqueue_two_way_branch(
+                                                                                        match_handle,
+                                                                                        expr_ty,
+                                                                                        subj_handle,
+                                                                                        |rel|::PageHandle { .. },
+                                                                                        arm0.value,
+                                                                                        arm1.value,
+                                                                                        stack,
+                                                                                        program
+                                                                                    ),
+                                                                                false ->
+                                                                                    enqueue_two_way_branch(
+                                                                                        match_handle,
+                                                                                        expr_ty,
+                                                                                        subj_handle,
+                                                                                        |rel|::PageHandle { .. },
+                                                                                        arm1.value,
+                                                                                        arm0.value,
+                                                                                        stack,
+                                                                                        program
+                                                                                    )
+                                                                            },
+                                                                        _ ->
+                                                                            enqueue_two_way_branch(
+                                                                                match_handle,
+                                                                                expr_ty,
+                                                                                subj_handle,
+                                                                                pat_handle,
+                                                                                arm0.value,
+                                                                                arm1.value,
+                                                                                stack,
+                                                                                program
+                                                                            )
+                                                                    };
+                                                                },
+                                                                false ->
+                                                                    |lpir|::record_refusal(
+                                                                        program,
+                                                                        |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                                                                        span_start,
+                                                                        span_end,
+                                                                        0u32
+                                                                    )
+                                                            };
+                                                        },
+                                                        false ->
+                                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32)
+                                                    };
+                                                },
+                                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32)
+                                            };
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_two_way_branch(
+        match_handle: |rel|::PageHandle,
+        expr_ty: u32,
+        cond_handle: |rel|::PageHandle,
+        pat_handle: |rel|::PageHandle,
+        true_expr: |rel|::PageHandle,
+        false_expr: |rel|::PageHandle,
+        stack: @mutable LowerWorkStack,
+        program: @mutable |lpir|::LoweredProgram
+    ) {
+        let then_blk: u32 = |lpir|::append_block(program);
+        let else_blk: u32 = |lpir|::append_block(program);
+        let join_blk: u32 = |lpir|::append_block(program);
+        // Push in reverse execution order (LIFO worklist).
+        push_work_ext(stack, WORK_MATCH_JOIN, match_handle, |rel|::PageHandle { .. }, join_blk, expr_ty, program);
+        push_work_ext(stack, WORK_MATCH_END_ARM, false_expr, |rel|::PageHandle { .. }, join_blk, expr_ty, program);
+        push_work(stack, WORK_EXPR_EXPAND, false_expr, 0u32, program);
+        push_work_ext(stack, WORK_SWITCH_BLOCK, |rel|::PageHandle { .. }, |rel|::PageHandle { .. }, else_blk, 0u32, program);
+        push_work_ext(stack, WORK_MATCH_END_ARM, true_expr, |rel|::PageHandle { .. }, join_blk, expr_ty, program);
+        push_work(stack, WORK_EXPR_EXPAND, true_expr, 0u32, program);
+        push_work_ext(stack, WORK_SWITCH_BLOCK, |rel|::PageHandle { .. }, |rel|::PageHandle { .. }, then_blk, 0u32, program);
+        push_work_ext(stack, WORK_MATCH_BRANCH, cond_handle, pat_handle, then_blk, else_blk, program);
+        match pat_handle.arena_index != 0u32 {
+            true -> push_work(stack, WORK_EXPR_EXPAND, pat_handle, 0u32, program),
+            false -> {}
+        };
+        push_work(stack, WORK_EXPR_EXPAND, cond_handle, 0u32, program);
+    }
+}
+
 machine drain_lower_worklist(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -601,7 +778,7 @@ machine drain_lower_worklist(
     val_map: @mutable ExprValueMap,
     program: @mutable |lpir|::LoweredProgram,
     fuel: u64
-)
+) -> u32
     terminates by fuel
 {
     transition fuel == 0u64 || stack.len == 0u64 || !|lpir|::is_ok(program) {
@@ -610,12 +787,16 @@ machine drain_lower_worklist(
                 true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
                 false -> {}
             };
+            block_id
         },
         false -> {
             let top_idx: u64 = stack.len - 1u64;
             stack.len = top_idx;
-            match top_idx < WORKLIST_CAP {
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+            let next_block_id: u32 = match top_idx < WORKLIST_CAP {
+                false -> {
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                    block_id
+                },
                 true -> {
                     let work: LowerWorkItem = stack.items[top_idx];
                     match {
@@ -624,40 +805,60 @@ machine drain_lower_worklist(
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 true -> {
                                     let slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                                    match slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < 2048u64 {
+                                    match slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < 2048u64 && slot < tables.expressions.spans.length {
                                         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                         true -> {
-                                            push_work(stack, WORK_EXPR_FINISH, work.handle, 0u32, program);
                                             let folded: |pside|::ConstValue = prepared.expr_const[slot];
-                                            match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_BOOL {
-                                                true -> {},
-                                                false -> {
-                                                    let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                                            let is_match: bool = match node {
+                                                |exprs|::ExpressionNode::Match { .. } -> true,
+                                                _ -> false
+                                            };
+                                            match is_match && folded.kind == |pside|::CONST_NONE {
+                                                true ->
                                                     match node {
-                                                        |exprs|::ExpressionNode::Unary { expression } ->
-                                                            push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
-                                                        |exprs|::ExpressionNode::Borrow { expression } ->
-                                                            push_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, program),
-                                                        |exprs|::ExpressionNode::Binary { expression } -> {
-                                                            push_work(stack, WORK_EXPR_EXPAND, expression.right, 0u32, program);
-                                                            push_work(stack, WORK_EXPR_EXPAND, expression.left, 0u32, program);
-                                                        },
-                                                        |exprs|::ExpressionNode::Cast { expression } ->
-                                                            push_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, program),
-                                                        |exprs|::ExpressionNode::Call { value } -> push_expr_handles(tables, value.arguments, stack, program),
-                                                        |exprs|::ExpressionNode::Member { value } ->
-                                                            push_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, program),
-                                                        |exprs|::ExpressionNode::StructLiteral { value } ->
-                                                            push_struct_fields(tables, value.fields, stack, program),
-                                                        |exprs|::ExpressionNode::Indexed { expression } -> {
-                                                            push_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, program);
-                                                            push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
-                                                        },
-                                                        |exprs|::ExpressionNode::Block { value } -> {
-                                                            push_work(stack, WORK_EXPR_EXPAND, value.tail, 0u32, program);
-                                                            push_stmt_handles_rev(@tables.statements.block_statements[..], value.statements, stack, program);
-                                                        },
+                                                        |exprs|::ExpressionNode::Match { value } ->
+                                                            expand_match_expr(tables, typed, work.handle, slot, value, stack, program),
                                                         _ -> {}
+                                                    },
+                                                false -> {
+                                                    push_work(stack, WORK_EXPR_FINISH, work.handle, 0u32, program);
+                                                    match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_BOOL {
+                                                        true -> {},
+                                                        false -> {
+                                                            match node {
+                                                                |exprs|::ExpressionNode::Unary { expression } ->
+                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
+                                                                |exprs|::ExpressionNode::Borrow { expression } ->
+                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, program),
+                                                                |exprs|::ExpressionNode::Binary { expression } -> {
+                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.right, 0u32, program);
+                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.left, 0u32, program);
+                                                                },
+                                                                |exprs|::ExpressionNode::Cast { expression } ->
+                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, program),
+                                                                |exprs|::ExpressionNode::Call { value } ->
+                                                                    push_expr_handles(tables, value.arguments, stack, program),
+                                                                |exprs|::ExpressionNode::Member { value } ->
+                                                                    push_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, program),
+                                                                |exprs|::ExpressionNode::StructLiteral { value } ->
+                                                                    push_struct_fields(tables, value.fields, stack, program),
+                                                                |exprs|::ExpressionNode::Indexed { expression } -> {
+                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, program);
+                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
+                                                                },
+                                                                |exprs|::ExpressionNode::Block { value } -> {
+                                                                    push_work(stack, WORK_EXPR_EXPAND, value.tail, 0u32, program);
+                                                                    push_stmt_handles_rev(
+                                                                        @tables.statements.block_statements[..],
+                                                                        value.statements,
+                                                                        stack,
+                                                                        program
+                                                                    );
+                                                                },
+                                                                _ -> {}
+                                                            };
+                                                        }
                                                     };
                                                 }
                                             };
@@ -665,9 +866,12 @@ machine drain_lower_worklist(
                                     };
                                 }
                             };
+                            block_id
                         },
-                        work.kind == WORK_EXPR_FINISH ->
-                            finish_lower_expr(source, tables, resolved, typed, prepared, block_id, local_start, work.handle, val_map, program),
+                        work.kind == WORK_EXPR_FINISH -> {
+                            finish_lower_expr(source, tables, resolved, typed, prepared, block_id, local_start, work.handle, val_map, program);
+                            block_id
+                        },
                         work.kind == WORK_STMT -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
@@ -734,11 +938,13 @@ machine drain_lower_worklist(
                                     };
                                 }
                             };
+                            block_id
                         },
                         work.kind == WORK_STORE_LOCAL -> {
                             let val_id: u32 = get_expr_val(val_map, work.handle);
                             let val_ty: u32 = get_expr_type(typed, work.handle);
                             _ = |lpir|::append_inst(program, block_id, |lpir|::OP_STORE_LOCAL, val_ty, work.local_id, val_id, 0u64);
+                            block_id
                         },
                         work.kind == WORK_STORE_ASSIGN -> {
                             match work.handle.arena_index > 0u32 {
@@ -776,16 +982,67 @@ machine drain_lower_worklist(
                                 },
                                 false -> {}
                             };
+                            block_id
                         },
                         work.kind == WORK_RETURN_EXPR -> {
                             let val_id: u32 = get_expr_val(val_map, work.handle);
                             |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, val_id, 0u32, 0u32, 0u32);
+                            block_id
                         },
-                        _ -> {}
-                    };
+                        work.kind == WORK_SWITCH_BLOCK -> {
+                            |lpir|::begin_block_insts(program, work.local_id);
+                            work.local_id
+                        },
+                        work.kind == WORK_MATCH_BRANCH -> {
+                            let subj_val: u32 = get_expr_val(val_map, work.handle);
+                            let cond_val: u32 = match work.aux_handle.arena_index != 0u32 {
+                                true -> {
+                                    let pat_val: u32 = get_expr_val(val_map, work.aux_handle);
+                                    |lpir|::append_inst(program, block_id, |lpir|::OP_EQ, |tside|::TYPE_BOOL, subj_val, pat_val, 0u64)
+                                },
+                                false -> subj_val
+                            };
+                            |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_BRANCH, cond_val, 0u32, work.local_id, work.aux_u32);
+                            block_id
+                        },
+                        work.kind == WORK_MATCH_END_ARM -> {
+                            match block_id > 0u32 && ((block_id - 1u32) as u64) < |lpir|::MAX_LOWERED_BLOCKS {
+                                true -> {
+                                    match program.blocks[(block_id - 1u32) as u64].terminator_kind == |lpir|::TERM_NONE {
+                                        true -> {
+                                            let arm_val: u32 = match work.aux_u32 != |tside|::TYPE_UNIT && work.aux_u32 != |tside|::TYPE_NONE {
+                                                true -> get_expr_val(val_map, work.handle),
+                                                false -> |lpir|::VALUE_NONE
+                                            };
+                                            |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_JUMP, arm_val, 0u32, work.local_id, 0u32);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            block_id
+                        },
+                        work.kind == WORK_MATCH_JOIN -> {
+                            let join_blk: u32 = work.local_id;
+                            |lpir|::begin_block_insts(program, join_blk);
+                            let join_val: u32 = match work.aux_u32 != |tside|::TYPE_UNIT && work.aux_u32 != |tside|::TYPE_NONE {
+                                true -> |lpir|::append_inst(program, join_blk, |lpir|::OP_BLOCK_PARAM, work.aux_u32, 0u32, 0u32, 0u64),
+                                false -> |lpir|::VALUE_NONE
+                            };
+                            match work.handle.arena_index > 0u32 && ((work.handle.arena_index - 1u32) as u64) < 2048u64 {
+                                true -> {
+                                    val_map.values[(work.handle.arena_index - 1u32) as u64] = join_val;
+                                },
+                                false -> {}
+                            };
+                            join_blk
+                        },
+                        _ -> block_id
+                    }
                 }
             };
-            drain_lower_worklist(source, tables, resolved, typed, prepared, block_id, local_start, stack, val_map, program, fuel - 1u64)
+            drain_lower_worklist(source, tables, resolved, typed, prepared, next_block_id, local_start, stack, val_map, program, fuel - 1u64)
         }
     }
 }
@@ -928,7 +1185,7 @@ machine lower_single_machine(
                     };
 
                     push_stmt_handles_rev(@tables.statements.handles[..], stmts, @mutable stack, program);
-                    drain_lower_worklist(
+                    let final_block: u32 = drain_lower_worklist(
                         source,
                         tables,
                         resolved,
@@ -942,11 +1199,11 @@ machine lower_single_machine(
                         WORKLIST_FUEL
                     );
 
-                    // Ensure void machines have a clean TERM_RETURN terminator.
-                    match entry_block > 0u32 && ((entry_block - 1u32) as u64) < |lpir|::MAX_LOWERED_BLOCKS {
+                    // Ensure void machines have a clean TERM_RETURN terminator on their exit block.
+                    match final_block > 0u32 && ((final_block - 1u32) as u64) < |lpir|::MAX_LOWERED_BLOCKS {
                         true -> {
-                            match program.blocks[(entry_block - 1u32) as u64].terminator_kind == |lpir|::TERM_NONE {
-                                true -> |lpir|::set_block_terminator(program, entry_block, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32),
+                            match program.blocks[(final_block - 1u32) as u64].terminator_kind == |lpir|::TERM_NONE {
+                                true -> |lpir|::set_block_terminator(program, final_block, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32),
                                 false -> {}
                             };
                         },

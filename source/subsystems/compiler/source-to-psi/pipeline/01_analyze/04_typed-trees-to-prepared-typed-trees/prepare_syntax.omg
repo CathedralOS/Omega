@@ -703,6 +703,105 @@ machine finish_prep_expr(
     }
 }
 
+machine push_match_children(
+    tables: @|trees|::SyntaxTreeTables,
+    match_expr: |exprs|::TableMatchExpression,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    match match_expr.arms.count > 0u32 && match_expr.arms.start.arena_index > 0u32 {
+        true -> {
+            let abase: u64 = (match_expr.arms.start.arena_index - 1u32) as u64;
+            let acount: u64 = match_expr.arms.count as u64;
+            match abase <= tables.expressions.arms.length && acount <= tables.expressions.arms.length - abase {
+                true -> push_arms(tables, abase, acount, stack, prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            };
+        },
+        false -> {}
+    };
+    match match_expr.subjects.count > 0u32 && match_expr.subjects.start.arena_index > 0u32 {
+        true -> {
+            let sbase: u64 = (match_expr.subjects.start.arena_index - 1u32) as u64;
+            let scount: u64 = match_expr.subjects.count as u64;
+            match sbase <= tables.expressions.subjects.length && scount <= tables.expressions.subjects.length - sbase {
+                true -> push_subjects(tables, sbase, scount, stack, prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            };
+        },
+        false -> {}
+    };
+
+    machine push_subjects(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        remaining: u64,
+        stack: @mutable PrepWorkStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires base <= tables.expressions.subjects.length && remaining <= tables.expressions.subjects.length - base
+        terminates by remaining
+    {
+        transition remaining > 0u64 && |pside|::is_ok(prepared) {
+            true -> {
+                let idx: u64 = base + (remaining - 1u64);
+                match idx < tables.expressions.subjects.length {
+                    true -> push_work(stack, WORK_EXPR_EXPAND, tables.expressions.subjects[idx].subject, false, prepared),
+                    false -> {}
+                };
+                push_subjects(tables, base, remaining - 1u64, stack, prepared)
+            },
+            false -> {}
+        }
+    }
+
+    machine push_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        remaining: u64,
+        stack: @mutable PrepWorkStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires base <= tables.expressions.arms.length && remaining <= tables.expressions.arms.length - base
+        terminates by remaining
+    {
+        transition remaining > 0u64 && |pside|::is_ok(prepared) {
+            true -> {
+                let idx: u64 = base + (remaining - 1u64);
+                match idx < tables.expressions.arms.length {
+                    true -> {
+                        let arm: |exprs|::TableMatchArm = tables.expressions.arms[idx];
+                        push_work(stack, WORK_EXPR_EXPAND, arm.value, false, prepared);
+                        match arm.guard.arena_index != 0u32 {
+                            true -> push_work(stack, WORK_EXPR_EXPAND, arm.guard, false, prepared),
+                            false -> {}
+                        };
+                        match arm.patterns.count > 0u32 && arm.patterns.start.arena_index > 0u32 {
+                            true -> {
+                                let pslot: u64 = (arm.patterns.start.arena_index - 1u32) as u64;
+                                match pslot < tables.expressions.patterns.length {
+                                    true -> {
+                                        let pat: |exprs|::MatchPattern = tables.expressions.patterns[pslot];
+                                        match pat {
+                                            |exprs|::MatchPattern::Value { value } -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared),
+                                            _ -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                push_arms(tables, base, remaining - 1u64, stack, prepared)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine drain_prep_worklist(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -765,6 +864,7 @@ machine drain_prep_worklist(
                                                     push_work(stack, WORK_EXPR_EXPAND, value.tail, false, prepared);
                                                     push_stmt_handles_rev(@tables.statements.block_statements[..], value.statements, stack, prepared);
                                                 },
+                                                |exprs|::ExpressionNode::Match { value } -> push_match_children(tables, value, stack, prepared),
                                                 _ -> {}
                                             };
                                         }
