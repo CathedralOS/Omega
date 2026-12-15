@@ -1166,6 +1166,10 @@ fn a_value_row_must_pair_each_pattern_with_one_subject() {
             "tuple destructure binding `value` is introduced by more than one subject; rename one binding with `as`",
         ),
         (
+            "(Success { payload; selected: payload }, _)",
+            "pattern binding `payload` is introduced more than once in this arm",
+        ),
+        (
             "(Success { ; selected }, _)",
             "outcome proof selectors are only allowed on a single exact result-case arm",
         ),

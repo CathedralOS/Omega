@@ -270,6 +270,11 @@ public machine test_tuple_components_diagnose_arity_and_duplicates()
     );
     rejected(
         @mutable file,
+        "machine choose() { match (left, right) { (Success { payload; selected: payload }, _) -> 0 } }",
+        "pattern binding `payload` is introduced more than once in this arm"
+    );
+    rejected(
+        @mutable file,
         "machine choose() { match (left, right) { (Success { ; selected }, _) -> 0 } }",
         "outcome proof selectors are only allowed on a single exact result-case arm"
     );

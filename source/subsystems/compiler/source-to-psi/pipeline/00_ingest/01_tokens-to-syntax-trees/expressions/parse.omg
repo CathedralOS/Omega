@@ -2097,7 +2097,10 @@ machine named_pattern(
     transition |named_fields|::parse(source, stream, cursor, @mutable stack.match_fields, @mutable next, first, after_field) {
         |named_fields|::Result::Test { field, start } -> descend(stack, depth, Frame::FieldValue { state: next, field: field }, start),
         |named_fields|::Result::Parsed { rest } -> {
-            finish_named_pattern(source, stream, table, stack, depth, next, first, rest)
+            transition |named_fields|::publish(source, table, @mutable stack.matches, @mutable next, @mutable stack.match_fields, first) {
+                true -> finish_named_pattern(source, stream, table, stack, depth, next, rest),
+                false -> Step::Stop { result: ExpressionResult::Incomplete }
+            }
         },
         |named_fields|::Result::Expected { code, site } -> Step::Stop {
                 result: ExpressionResult::Expected { code: code, site: site }
@@ -2125,32 +2128,28 @@ machine finish_named_pattern(
     stack: @mutable ExpressionStack,
     depth: u64,
     frame: |arms|::Frame,
-    first: u64,
     rest: |input|::ParserCursor
 ) -> Step {
     mutable next: |arms|::Frame = frame;
-    transition |named_fields|::publish(source, table, @mutable stack.matches, @mutable next, @mutable stack.match_fields, first) {
-        false -> Step::Stop { result: ExpressionResult::Incomplete },
-        true -> {
-            transition frame.phase {
-                |arms|::Phase::TuplePattern { offset, start_token } -> {
-                    let slot: u64 = (frame.tuple_start as u64) + (offset as u64);
-                    mutable site: |input|::ParserCursor = rest;
-                    site.pos = start_token as u64;
-                    transition {
-                        next.duplicate.end > next.duplicate.start -> refuse(ExpressionError::DuplicateArmBinding { name: next.duplicate }, site),
-                        next.decomposition.proof_selectors.count != 0 -> refuse(ExpressionError::TupleProofSelector, site),
-                        slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count -> {
-                            table.patterns[slot - 1] = |values|::MatchPattern::Destructure { pattern: next.decomposition };
-                            next.decomposition = |values|::TableDestructurePattern { .. };
-                            tuple_components(source, stream, table, stack, depth, next, rest, offset + 1u32)
-                        },
-                        _ -> Step::Stop { result: ExpressionResult::Incomplete }
-                    }
+    transition frame.phase {
+        |arms|::Phase::TuplePattern { offset, start_token } -> {
+            let slot: u64 = (frame.tuple_start as u64) + (offset as u64);
+            mutable site: |input|::ParserCursor = rest;
+            site.pos = start_token as u64;
+            // Sibling tests must see only the enclosing bindings.
+            stack.matches.bound = frame.binding_base;
+            transition {
+                next.duplicate.end > next.duplicate.start -> refuse(ExpressionError::DuplicateArmBinding { name: next.duplicate }, site),
+                next.decomposition.proof_selectors.count != 0 -> refuse(ExpressionError::TupleProofSelector, site),
+                slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count -> {
+                    table.patterns[slot - 1] = |values|::MatchPattern::Destructure { pattern: next.decomposition };
+                    next.decomposition = |values|::TableDestructurePattern { .. };
+                    tuple_components(source, stream, table, stack, depth, next, rest, offset + 1u32)
                 },
-                _ -> match_after_pattern(stream, stack, depth, next, rest)
+                _ -> Step::Stop { result: ExpressionResult::Incomplete }
             }
-        }
+        },
+        _ -> match_after_pattern(stream, stack, depth, next, rest)
     }
 }
 
@@ -2174,12 +2173,10 @@ public machine resume_proof_selectors(
                     transition result {
                         ExpressionResult::Parsed { rest,.. } -> {
                             transition {
-                                frame.phase in |arms|::Phase::TuplePattern ->
-                                    finish_named_pattern(source, stream, @mutable tables.expressions, stack, depth, frame, first, rest),
                                 !|named_fields|::publish(source, @mutable tables.expressions, @mutable stack.matches, @mutable frame, @mutable stack.match_fields, first) ->
                                     Step::Stop { result: ExpressionResult::Incomplete },
                                 |selectors|::bind(source, @tables.statements.dispatches, @mutable stack.matches, @mutable frame) ->
-                                    match_after_pattern(stream, stack, depth, frame, rest),
+                                    finish_named_pattern(source, stream, @mutable tables.expressions, stack, depth, frame, rest),
                                 _ -> Step::Stop { result: ExpressionResult::Incomplete }
                             }
                         },

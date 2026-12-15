@@ -176,9 +176,8 @@ public machine publish(
             let expression_count: u64 = table.count;
             let bound: u64 = bindings.bound;
             let duplicate: |tokens|::TokenSpan = frame.duplicate;
-            // Tuple field names are checked locally for duplicates. Restore
-            // the enclosing scope before parsing the next component. The
-            // completed row creates each saved subject at its own offset.
+            // Tuple fields and selectors share a local duplicate check.
+            // The completed row saves each subject at its own offset.
             let tuple: bool = frame.phase in |arms|::Phase::TuplePattern;
             let saved: |rel|::PageHandle = match tuple {
                 true -> |rel|::PageHandle { .. },
@@ -202,12 +201,6 @@ public machine publish(
                     false
                 },
                 true -> {
-                    match tuple {
-                        true -> {
-                            bindings.bound = bound;
-                        },
-                        false -> {}
-                    };
                     frame.decomposition.fields = |values|::appended_span(base, head.generation, end - first);
                     table.match_field_count = (used + (end - first)) as u32;
                     pending.used = first;
