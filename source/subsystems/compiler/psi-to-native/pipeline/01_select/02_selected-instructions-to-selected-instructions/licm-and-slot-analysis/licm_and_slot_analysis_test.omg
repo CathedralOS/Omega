@@ -123,6 +123,52 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
     require_true(!bindings[0u64].active);
     require_true(bindings[1u64].active);
     require_true(bindings[2u64].active);
+
+    // 5. Fail-closed checks: OOB dst_idx, conflicting derivation, non-truncated width 257, zero width, OOB accessed.
+    mutable ptr_fc: [|sa|::SlotPtrEntry; 3] = [
+        |sa|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 0u32, offset: 0u32 },
+        |sa|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 1u32, offset: 0u32 },
+        |sa|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 2u32, offset: 0u32 }
+    ];
+    let fc_sizes: [u32; 3] = [32u32, 32u32, 32u32];
+    let fc_md: [bool; 3] = [false, false, false];
+    mutable fc_esc: [bool; 3] = [false, false, false];
+    let fc_edges: [|sa|::PtrEdge; 2] = [
+        |sa|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 99u32, byte_offset: 0u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 1u32, dst: 2u32, byte_offset: 0u32 }
+    ];
+    _ = |sa|::propagate_local_slot_ptrs(@fc_edges[..], @fc_sizes[..], @fc_md[..], @mutable ptr_fc[..], @mutable fc_esc[..]);
+    require_true(fc_esc[0u64] && fc_esc[1u64] && fc_esc[2u64]);
+
+    let trunc_has: [bool; 1] = [true];
+    let trunc_vals: [u64; 1] = [257u64];
+    let trunc_uses: [|sa|::PtrUse; 2] = [
+        |sa|::PtrUse {
+            kind: 3u8,
+            op_pos: 0u8,
+            ptr_vreg: 0u32,
+            aux_vreg: 0u32,
+            byte_offset: 0u32,
+            width: 0u32,
+            in_count: 0u8
+        },
+        |sa|::PtrUse {
+            kind: 5u8,
+            op_pos: 0u8,
+            ptr_vreg: 1u32,
+            aux_vreg: 0u32,
+            byte_offset: 0u32,
+            width: 0u32,
+            in_count: 1u8
+        }
+    ];
+    mutable use_esc: [bool; 3] = [false, false, false];
+    require_true(|sa|::verify_local_slot_uses(@trunc_uses[..], @ptr_fc[..], @fc_sizes[..], @trunc_has[..], @trunc_vals[..], @mutable use_esc[..]) == 2u64);
+    require_true(use_esc[0u64] && use_esc[1u64]);
+
+    mutable oob_b: [|sa|::EtBinding; 1] = [|sa|::EtBinding { is_et_continuation: true, active: true, dest_slot: 5u32, is_prunable: true }];
+    require_true(|sa|::clear_dead_edge_transfer_bindings(@mutable oob_b[..], @non_escaping[..], @accessed[..]) == 0u64);
+    require_true(oob_b[0u64].active);
 }
 
 public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety()
@@ -186,6 +232,16 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
         base_off: 24u32,
         byte_offset: 0u32,
         load_width: 16u32,
+        slot_size: 32u64,
+        has_unknown_write: false,
+        is_written: false,
+        is_escaped: false
+    }));
+    require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 4u8,
+        base_off: 16u32,
+        byte_offset: 0u32,
+        load_width: 0u32,
         slot_size: 32u64,
         has_unknown_write: false,
         is_written: false,
