@@ -2312,7 +2312,7 @@ machine check_machine_owners(
     let end: u64 = writer.offset;
     require_in_bounds(end, buffer.length);
     mutable scratch: [u32; 1];
-    let result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(@buffer[..end], 1, 1, @mutable scratch[..0]);
+    let result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(@buffer[..end], 1, 2, @mutable scratch[..0]);
     require_true(result.status == expected);
     match expected == |codec|::CODEC_OK {
         true -> require_true(result.next == end && result.plan_machine_count == 2 && result.call_summary_count == summaries as u64),
