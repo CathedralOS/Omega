@@ -1,4 +1,5 @@
 use compaction_and_catalog.omg as cc;
+use shifted_alu.omg as shifted;
 
 public data SiTestBufs {
     ws: |cc|::CompactionWorkspace;
@@ -240,4 +241,48 @@ public machine test_foreign_argument_register_ordering(
     require_ok(bufs.foreign_out[2u64].register_id == 100u32);
     require_ok(bufs.foreign_out[3u64].operand_position == 4u64);
     require_ok(bufs.foreign_out[3u64].register_id == 101u32);
+}
+
+public machine test_shifted_alu_results(
+    bufs: @mutable SiTestBufs
+)
+    satisfies SelectedInstructionsTests::run
+    crashes? Trap
+{
+    // 13 and (3 << 1) distinguish the arithmetic and logical operations.
+    check_result(1u8, 13u64, 3u64, 1u8, 19u64);
+    check_result(2u8, 13u64, 3u64, 1u8, 7u64);
+    check_result(3u8, 13u64, 3u64, 1u8, 4u64);
+    check_result(4u8, 13u64, 3u64, 1u8, 15u64);
+    check_result(5u8, 13u64, 3u64, 1u8, 11u64);
+    check_result(6u8, 13u64, 3u64, 1u8, 9u64);
+    check_result(7u8, 13u64, 3u64, 1u8, 0xFFFFFFFFFFFFFFFDu64);
+    check_result(8u8, 13u64, 3u64, 1u8, 0xFFFFFFFFFFFFFFF4u64);
+    // Logical and arithmetic right shift, rotate right and zero rotate.
+    check_result(2u8, 13u64, 12u64, 66u8, 10u64);
+    check_result(1u8, 13u64, 0xFFFFFFFFFFFFFFFCu64, 129u8, 11u64);
+    check_result(4u8, 2u64, 1u64, 193u8, 0x8000000000000002u64);
+    check_result(5u8, 2u64, 1u64, 192u8, 3u64);
+    // Extend before scaling. The low byte of 511 represents signed -1.
+    check_result(9u8, 1u64, 511u64, 4u8, 4081u64);
+    check_result(10u8, 1u64, 511u64, 36u8, 17u64);
+    require_ok(!|shifted|::evaluate(0u8, 0u64, 0u64, 0u8).known);
+    require_ok(!|shifted|::evaluate(11u8, 0u64, 0u64, 0u8).known);
+    require_ok(!|shifted|::evaluate(1u8, 0u64, 0u64, 192u8).known);
+    require_ok(!|shifted|::evaluate(9u8, 0u64, 0u64, 5u8).known);
+    require_ok(!|shifted|::evaluate(10u8, 0u64, 0u64, 24u8).known);
+    require_ok(!|shifted|::evaluate(9u8, 0u64, 0u64, 64u8).known);
+}
+
+machine check_result(
+    operation: u8,
+    left: u64,
+    right: u64,
+    encoding: u8,
+    expected: u64
+)
+    crashes? Trap
+{
+    let actual: |shifted|::ShiftedValue = |shifted|::evaluate(operation, left, right, encoding);
+    require_ok(actual.known && actual.value == expected);
 }

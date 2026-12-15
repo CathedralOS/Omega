@@ -1,0 +1,106 @@
+// Shifted register and extended register forms of SEL_OP_SHIFTED_ALU_RR.
+const ALL_ONES_U64: u64 = 18446744073709551615u64;
+public machine arithmetic_shr_u64(
+    value: u64,
+    shift: u64
+) -> u64
+    requires shift < 64u64
+{
+    match shift == 0u64 {
+        true -> value,
+        false ->
+            match (value >>% 63u64) == 0u64 {
+                true -> value >>% shift,
+                false -> (value >>% shift) | (ALL_ONES_U64 <<% (64u64 - shift))
+            }
+    }
+}
+
+machine eval_extended_add_sub_u64(
+    alu_aux: u8,
+    lhs: u64,
+    rhs: u64,
+    encoded_ext: u8
+) -> u64 {
+    let opt: u8 = (encoded_ext >> 3u8) & 7u8;
+    let imm3: u64 = (encoded_ext & 7u8) as u64;
+    let ext_rhs: u64 = match opt {
+        0u8 -> rhs & 255u64,
+        1u8 -> rhs & 65535u64,
+        2u8 -> rhs & 4294967295u64,
+        4u8 -> arithmetic_shr_u64(rhs <<% 56u64, 56u64),
+        5u8 -> arithmetic_shr_u64(rhs <<% 48u64, 48u64),
+        _ -> arithmetic_shr_u64(rhs <<% 32u64, 32u64)
+    };
+    let shifted: u64 = ext_rhs <<% imm3;
+    match alu_aux == 9u8 {
+        true -> lhs +% shifted,
+        false -> lhs -% shifted
+    }
+}
+
+machine is_valid_shifted_or_ext_alu(
+    alu_aux: u8,
+    encoded_shift: u8
+) -> bool {
+    match {
+        alu_aux >= 1u8 && alu_aux <= 8u8 -> ((encoded_shift >> 6u8) & 3u8) <= 2u8 || alu_aux >= 3u8,
+        alu_aux == 9u8 || alu_aux == 10u8 -> encoded_shift < 64u8 && ((encoded_shift >> 3u8) & 3u8) != 3u8 && (encoded_shift & 7u8) <= 4u8,
+        _ -> false
+    }
+}
+
+machine eval_shifted_alu_u64(
+    alu_aux: u8,
+    lhs: u64,
+    rhs: u64,
+    encoded_shift: u8
+) -> u64 {
+    match alu_aux == 9u8 || alu_aux == 10u8 {
+        true -> eval_extended_add_sub_u64(alu_aux, lhs, rhs, encoded_shift),
+        false -> {
+            let shift_kind: u8 = (encoded_shift >> 6u8) & 3u8;
+            let shift_amt: u64 = (encoded_shift & 63u8) as u64;
+            let shifted_rhs: u64 = match shift_kind {
+                0u8 -> rhs <<% shift_amt,
+                1u8 -> rhs >>% shift_amt,
+                2u8 -> arithmetic_shr_u64(rhs, shift_amt),
+                _ ->
+                    match shift_amt == 0u64 {
+                        true -> rhs,
+                        false -> (rhs >> shift_amt) | (rhs <<% (64u64 -% shift_amt))
+                    }
+            };
+            match alu_aux {
+                1u8 -> lhs +% shifted_rhs,
+                2u8 -> lhs -% shifted_rhs,
+                3u8 -> lhs & shifted_rhs,
+                4u8 -> lhs | shifted_rhs,
+                5u8 -> lhs ^ shifted_rhs,
+                6u8 -> lhs & (shifted_rhs ^ ALL_ONES_U64),
+                7u8 -> lhs | (shifted_rhs ^ ALL_ONES_U64),
+                _ -> lhs ^ (shifted_rhs ^ ALL_ONES_U64)
+            }
+        }
+    }
+}
+
+public data ShiftedValue [copy] {
+    known: bool;
+    value: u64;
+}
+
+public machine evaluate(
+    operation: u8,
+    left: u64,
+    right: u64,
+    encoding: u8
+) -> ShiftedValue {
+    match is_valid_shifted_or_ext_alu(operation, encoding) {
+        false -> ShiftedValue { known: false, value: 0u64 },
+        true -> ShiftedValue {
+                known: true,
+                value: eval_shifted_alu_u64(operation, left, right, encoding)
+            }
+    }
+}

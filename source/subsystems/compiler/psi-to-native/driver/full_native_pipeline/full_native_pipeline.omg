@@ -18,6 +18,7 @@ use {psi_artifact_wire}/semantic_prefix.omg;
 use {backend_target}/target_profile.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_selected_instructions}/shifted_alu.omg;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front_half;
 use {native_driver_back_half_pipeline}/back_half_pipeline.omg as back_half;
 use {bound_framed_machine}/bound_framed_machine.omg as bound_machine;
@@ -740,9 +741,9 @@ machine evaluate_selected_constant_step(
             workspace.domain_const_value[destination_domain] = left_value & 4294967295u64;
         },
         opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR -> {
-            let shifted_right: u64 = right_value <<% ((instruction.shift_amount as u64) & 63u64);
-            workspace.domain_known_const[destination_domain] = left_known && right_known;
-            workspace.domain_const_value[destination_domain] = left_value +% shifted_right;
+            let folded: |shifted_alu|::ShiftedValue = |shifted_alu|::evaluate(instruction.auxiliary_kind, left_value, right_value, instruction.shift_amount);
+            workspace.domain_known_const[destination_domain] = left_known && right_known && folded.known;
+            workspace.domain_const_value[destination_domain] = folded.value;
         },
         _ -> {
             workspace.domain_known_const[destination_domain] = false;
