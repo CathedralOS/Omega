@@ -277,4 +277,55 @@ machine test_proposal_targets_envelope_and_source_diff(
         @mutable bufs.out_indices[..]
     );
     require_true(!dup_req.ok);
+
+    // Duplicate accepted digests must fail closed for both singleton and multi-digest requests without mutating out_indices.
+    bufs.out_indices[0] = 777;
+    bufs.out_indices[1] = 888;
+    bufs.accepted_digests[0] = 10;
+    bufs.accepted_digests[1] = 10;
+    bufs.requested_digests[0] = 10;
+    let dup_single: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(
+        @bufs.accepted_digests[0..2],
+        @bufs.requested_digests[0..1],
+        @mutable bufs.out_indices[..]
+    );
+    require_true(!dup_single.ok && dup_single.matched_len == 0 && bufs.out_indices[0] == 777 && bufs.out_indices[1] == 888);
+
+    bufs.accepted_digests[0] = 10;
+    bufs.accepted_digests[1] = 20;
+    bufs.accepted_digests[2] = 20;
+    bufs.requested_digests[0] = 10;
+    bufs.requested_digests[1] = 20;
+    let dup_trailing: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(
+        @bufs.accepted_digests[0..3],
+        @bufs.requested_digests[0..2],
+        @mutable bufs.out_indices[..]
+    );
+    require_true(!dup_trailing.ok && dup_trailing.matched_len == 0 && bufs.out_indices[0] == 777 && bufs.out_indices[1] == 888);
+
+    // Unsorted baseline keys fail closed instead of running binary search.
+    bufs.accepted_digests[0] = 30;
+    bufs.accepted_digests[1] = 10;
+    bufs.accepted_digests[2] = 20;
+    let unsorted_base: |tp|::LookupResult = |tp|::find_baseline_package(@bufs.accepted_digests[0..3], 10);
+    require_true(!unsorted_base.found);
+
+    // Unsorted packages cannot bypass SELECT_ERR_AMBIGUOUS_NAME, and failing select_update_packages leaves out_selected untouched.
+    bufs.packages[0] = |tp|::ClosurePackage { pkg_id: 300, name_id: 30 };
+    bufs.packages[1] = |tp|::ClosurePackage { pkg_id: 200, name_id: 20 };
+    bufs.packages[2] = |tp|::ClosurePackage { pkg_id: 400, name_id: 30 };
+    bufs.packages[3] = |tp|::ClosurePackage { pkg_id: 100, name_id: 10 };
+    bufs.out_selected[0] = 555;
+    bufs.out_selected[1] = 666;
+    bufs.names[0] = 20;
+    bufs.names[1] = 30;
+    let unsorted_ambig: |tp|::SelectResult = |tp|::select_update_packages(
+        100,
+        @bufs.root_edges[0..0],
+        @bufs.packages[..],
+        @bufs.names[0..2],
+        @mutable bufs.scratch[..],
+        @mutable bufs.out_selected[..]
+    );
+    require_true(unsorted_ambig.status == |tp|::SELECT_ERR_AMBIGUOUS_NAME && bufs.out_selected[0] == 555 && bufs.out_selected[1] == 666);
 }
