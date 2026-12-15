@@ -294,8 +294,29 @@ fn tier4_native_fact_transport_closure_gate_range_sweep() {
 
 #[test]
 fn tier4_native_fact_transport_returned_range() {
-    let (bundle, retained) =
-        verify_live_workload("returned_range", &fact_probe_manifest("returned_range"));
+    check_range_program("returned_range", "mix", &["control"]);
+}
+
+#[test]
+fn tier4_native_fact_transport_private_range() {
+    // Like the packet checksum, this multi-machine program needs the
+    // compiler worker's stack while building debug representations.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            check_range_program(
+                "private_range",
+                "byte_merge",
+                &["wide_merge", "extra_merge"],
+            )
+        })
+        .expect("spawn private range compiler worker")
+        .join()
+        .expect("private range compiler worker failed");
+}
+
+fn check_range_program(name: &str, bounded: &str, controls: &[&str]) {
+    let (bundle, retained) = verify_live_workload(name, &fact_probe_manifest(name));
     let arm = emit_retained_native_body_for_audit(
         bundle.psi.clone(),
         TargetProfile::LinuxArm64,
@@ -304,7 +325,7 @@ fn tier4_native_fact_transport_returned_range() {
     // On Arm64 the shift is already part of the AND. An x64-only
     // comparison would miss loss of the range on that combined operation.
     for body in [&retained, &arm] {
-        assert_return_range_reduces_work(&bundle, body);
+        assert_return_range_reduces_work(&bundle, body, bounded, controls);
     }
 
     let (exit, stdout, stderr) =
@@ -321,6 +342,8 @@ fn tier4_native_fact_transport_returned_range() {
 fn assert_return_range_reduces_work(
     bundle: &ProjectBuildBundle,
     retained: &RetainedNativeAuditBody,
+    bounded_name: &str,
+    controls: &[&str],
 ) {
     let module = bundle.psi.semantic_module();
     let root = retained.archive.root().expect("retained return-range body");
@@ -339,15 +362,15 @@ fn assert_return_range_reduces_work(
             .map(|block| block.instructions.len())
             .sum::<usize>()
     };
-    // The wider callee can set bit eight. Only the first caller can
-    // discard the intersection. Compare the twins without fixing a layout.
-    let bounded = work("mix");
-    let wider = work("control");
-    assert!(
-        bounded < wider,
-        "expected less work after the byte return on {:?}, mix={bounded}, control={wider}",
-        root.selection.optimized.target
-    );
+    let bounded = work(bounded_name);
+    for &control in controls {
+        let wider = work(control);
+        assert!(
+            bounded < wider,
+            "expected less work on {:?}, {bounded_name}={bounded}, {control}={wider}",
+            root.selection.optimized.target
+        );
+    }
 }
 
 fn verify_live_workload(
