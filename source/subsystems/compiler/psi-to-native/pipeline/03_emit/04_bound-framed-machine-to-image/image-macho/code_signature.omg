@@ -269,9 +269,27 @@ public machine sha256_small_bytes(
     sha256_bytes(sha_state, data)
 }
 
+machine ident_has_nul(
+    bytes: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= bytes.length
+    reaches none
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        false -> false,
+        true ->
+            match bytes[idx] == 0u8 {
+                true -> true,
+                false -> ident_has_nul(bytes, idx + 1u64)
+            }
+    }
+}
+
 // Emits an ad-hoc Mach-O `CS_MAGIC_EMBEDDED_SIGNATURE` superblob for x86_64
 // (4 KiB pages) and ARM64 (16 KiB pages) using core SHA-256 into `out[..blob_length]`.
-// Returns `blob_length` on success, or `0` if `out` is too small or page_size > 16384.
+// Returns `blob_length` on success, or `0` if `out` is too small or inputs are invalid.
 public machine write_ad_hoc_code_signature(
     sha_state: @mutable |sha|::Sha256,
     code_bytes: @[u8],
@@ -285,11 +303,12 @@ public machine write_ad_hoc_code_signature(
     ensures result <= out.length
 {
     let layout: CodeSignatureLayout = code_signature_layout(code_bytes.length, identifier.length, isa);
-    match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || layout.blob_length > out.length || layout.blob_length < 256u64
-            || layout.blob_length > 67108864u64 || layout.page_size < 4096u64 || layout.page_size > 16384u64 || layout.page_count > 65536u64 || layout.super_blob_length > layout.blob_length
-            || layout.code_directory_offset != SUPER_BLOB_HEADER_SIZE || layout.identifier_offset != CODE_DIRECTORY_HEADER_SIZE || layout.special_hash_offset > layout.hash_offset
-            || layout.hash_offset > layout.code_directory_length || layout.code_directory_length > layout.requirements_offset || layout.requirements_offset > layout.blob_length - 20u64
-            || layout.entitlements_offset != layout.requirements_offset + REQUIREMENTS_BLOB_LEN || 124u64 + identifier.length + 1u64 > layout.blob_length {
+    match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || identifier.length == 0u64 || ident_has_nul(identifier, 0u64)
+            || layout.blob_length > out.length || layout.blob_length < 256u64 || layout.blob_length > 67108864u64 || layout.page_size < 4096u64
+            || layout.page_size > 16384u64 || layout.page_count > 65536u64 || layout.super_blob_length > layout.blob_length || layout.code_directory_offset != SUPER_BLOB_HEADER_SIZE
+            || layout.identifier_offset != CODE_DIRECTORY_HEADER_SIZE || layout.special_hash_offset > layout.hash_offset || layout.hash_offset > layout.code_directory_length
+            || layout.code_directory_length > layout.requirements_offset || layout.requirements_offset > layout.blob_length - 20u64 || layout.entitlements_offset != layout.requirements_offset + REQUIREMENTS_BLOB_LEN
+            || 124u64 + identifier.length + 1u64 > layout.blob_length {
         true -> 0u64,
         false -> {
             // SuperBlob header (36 bytes): magic, length, count=3, 3 index entries.

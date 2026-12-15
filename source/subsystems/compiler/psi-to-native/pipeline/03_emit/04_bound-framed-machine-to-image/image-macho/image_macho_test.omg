@@ -1943,4 +1943,109 @@ public machine test_emit_macho_and_imports_fail_closed(
     // Positive twin: clean bind_symbol "_c" succeeds.
     let ok_thunk: [|mimp|::MachoImportThunkSpec; 1] = [|mimp|::MachoImportThunkSpec { symbol: |mimp|::TextSpan { start: 4u64, len: 2u64 }, bind_symbol: |mimp|::TextSpan { start: 4u64, len: 2u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u8 }];
     assert_true(|mimp|::encode_macho_bind_info(@pool_with_nul[..], @ok_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_OK);
+
+    // 4. build_macho_rebase_info rejects unknown symbol_section (> SECTION_BSS) as REBASE_ERR_BAD_SYMBOL.
+    let bad_sec_reloc: [|mreb|::RelocationInput; 1] = [|mreb|::RelocationInput { kind: |mreb|::RELOC_ABSOLUTE64, section: |mreb|::SECTION_DATA, offset: 0u64, byte_width: 8u64, symbol_valid: true, symbol_section: 4u8, symbol_offset: 0u64, addend: 0i64 }];
+    mutable reb_sites: [|mreb|::MachoRebaseSite; 2];
+    mutable reb_out: [u8; 32];
+    assert_true(|mreb|::build_macho_rebase_info(@bad_sec_reloc[..], 16u64, 2u8, @mutable reb_sites[..], @mutable reb_out[..]).status == |mreb|::REBASE_ERR_BAD_SYMBOL);
+
+    // 5. plan_macho_dylib_roster rejects empty, embedded-NUL, and OOB library spans as IMPORT_ERR_BAD_LIBRARY.
+    let ok_lib_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 4u64, len: 2u64 };
+    let empty_lib_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 0u64, len: 0u64 };
+    let nul_lib_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 0u64, len: 4u64 };
+    let oob_lib_span: |mimp|::TextSpan = |mimp|::TextSpan { start: 4u64, len: 4u64 };
+    let empty_libs: [|mimp|::TextSpan; 0] = [];
+    let nul_libs: [|mimp|::TextSpan; 1] = [nul_lib_span];
+    let oob_libs: [|mimp|::TextSpan; 1] = [oob_lib_span];
+    mutable roster_out: [|mimp|::TextSpan; 15];
+    assert_true(|mimp|::plan_macho_dylib_roster(@pool_with_nul[..], ok_lib_span, @empty_libs[..], @mutable roster_out[..]).status == |mimp|::IMPORT_OK);
+    assert_true(|mimp|::plan_macho_dylib_roster(@pool_with_nul[..], empty_lib_span, @empty_libs[..], @mutable roster_out[..]).status == |mimp|::IMPORT_ERR_BAD_LIBRARY);
+    assert_true(|mimp|::plan_macho_dylib_roster(@pool_with_nul[..], ok_lib_span, @nul_libs[..], @mutable roster_out[..]).status == |mimp|::IMPORT_ERR_BAD_LIBRARY);
+    assert_true(|mimp|::plan_macho_dylib_roster(@pool_with_nul[..], ok_lib_span, @oob_libs[..], @mutable roster_out[..]).status == |mimp|::IMPORT_ERR_BAD_LIBRARY);
+
+    // 6. validate_macho_import_binding_pairing rejects unknown ISA even when thunks/slots are empty.
+    let no_thunks: [|mimp|::PlacedImportThunk; 0] = [];
+    let no_slots: [|mimp|::PlacedBindingSlot; 0] = [];
+    mutable dec_addrs: [u64; 1];
+    assert_true(|mimp|::validate_macho_import_binding_pairing(
+        @pool_with_nul[..],
+        @bufs.thunk_text[0..4],
+        @no_thunks[..],
+        @no_slots[..],
+        0x100008000u64,
+        |misa|::MACHO_ISA_NONE,
+        @mutable dec_addrs[..]
+    ) == |mimp|::IMPORT_ERR_BAD_THUNK);
+    assert_true(|mimp|::validate_macho_import_binding_pairing(
+        @pool_with_nul[..],
+        @bufs.thunk_text[0..4],
+        @no_thunks[..],
+        @no_slots[..],
+        0x100008000u64,
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable dec_addrs[..]
+    ) == |mimp|::IMPORT_OK);
+
+    // 7. write_ad_hoc_code_signature rejects empty and embedded-NUL signing identifiers.
+    let empty_id_bytes: [u8; 0] = [];
+    assert_true(|cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.thunk_text[0..4],
+        16384u64,
+        @empty_id_bytes[..],
+        |misa|::MACHO_ISA_AARCH64,
+        true,
+        @mutable bufs.sig_blob[..]
+    ) == 0u64);
+    assert_true(|cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.thunk_text[0..4],
+        16384u64,
+        @bad_ident[..],
+        |misa|::MACHO_ISA_AARCH64,
+        true,
+        @mutable bufs.sig_blob[..]
+    ) == 0u64);
+
+    // 8. plan_macho_container rejects non-power-of-two bss_alignment and rebases without a __DATA segment.
+    let plan_bad_align: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
+        text_len: 16u64,
+        data_len: 0u64,
+        bss_size: 8u64,
+        bss_alignment: 6u64,
+        import_count: 0u64,
+        rebase_size: 0u64,
+        bind_size: 0u64,
+        dylib_count: 1u64,
+        dylib_commands_size: 56u64,
+        code_signature_identifier_len: 8u64,
+        isa: |misa|::MACHO_ISA_AARCH64,
+        is_dylib: false,
+        identity_command_size: 0u64,
+        export_size: 0u64,
+        symtab_size: 0u64,
+        strtab_size: 0u64
+    };
+    assert_true(!|mplan|::plan_macho_container(plan_bad_align).ok);
+
+    let plan_bad_rebase: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
+        text_len: 16u64,
+        data_len: 0u64,
+        bss_size: 0u64,
+        bss_alignment: 8u64,
+        import_count: 0u64,
+        rebase_size: 16u64,
+        bind_size: 0u64,
+        dylib_count: 1u64,
+        dylib_commands_size: 56u64,
+        code_signature_identifier_len: 8u64,
+        isa: |misa|::MACHO_ISA_AARCH64,
+        is_dylib: false,
+        identity_command_size: 0u64,
+        export_size: 0u64,
+        symtab_size: 0u64,
+        strtab_size: 0u64
+    };
+    assert_true(!|mplan|::plan_macho_container(plan_bad_rebase).ok);
 }
