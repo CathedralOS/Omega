@@ -193,6 +193,7 @@ machine opcode_is_imm_def_trackable(
         || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RI
         || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
         || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32
+        || opcode == |selected_ir|::SEL_OP_NEG
 }
 
 machine try_reassociate_imm_chain(
@@ -541,6 +542,14 @@ machine try_reassociate_imm_chain(
                         imm: 0u64,
                         shift: 0u8
                     },
+                op2 == |selected_ir|::SEL_OP_NEG && op1 == |selected_ir|::SEL_OP_NEG ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
                 _ -> no_match
             }
         }
@@ -561,7 +570,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR
         || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
-        || opcode == |selected_ir|::SEL_OP_SEXT_I32
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG
 }
 
 machine opcode_is_commutative_rr(
@@ -1035,6 +1044,7 @@ machine try_fold_constant_or_self_cancel(
             };
             ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
         },
+        lhs_known && op == |selected_ir|::SEL_OP_NEG -> ConstantFoldOutcome { kind: 1u8, value: 0u64 -% lhs_val, copy_src: 0u64 },
         // 3. Absorbing and multiplicative/bitwise identities with one known constant.
         op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
@@ -1602,13 +1612,13 @@ machine rewrite_block_instructions_loop(
                             },
                         false -> {}
                     };
-                    // 2d. Fold algebraic zero identities (`x + 0`, `x - 0`, `x | 0`, `x ^ 0`).
+                    // 2d. Fold algebraic zero identities (`x + 0`, `x - 0`, `x | 0`, `x ^ 0`, `0 - x -> NEG`, `x * -1 -> NEG`, `a +/- NEG(b)`).
                     match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_OR_RR
                             || inst.opcode == |selected_ir|::SEL_OP_XOR_RR) {
                         true -> {
                             let rhs_is_zero: bool = inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_right_vreg] && constants.values[inst.source_right_vreg] == 0u64;
-                            let lhs_is_zero: bool = inst.opcode != |selected_ir|::SEL_OP_SUB_RR && inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg]
-                                && constants.values[inst.source_left_vreg] == 0u64;
+                            let lhs_is_zero_raw: bool = inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg] && constants.values[inst.source_left_vreg] == 0u64;
+                            let lhs_is_zero: bool = inst.opcode != |selected_ir|::SEL_OP_SUB_RR && lhs_is_zero_raw;
                             match rhs_is_zero {
                                 true -> {
                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
@@ -1616,15 +1626,60 @@ machine rewrite_block_instructions_loop(
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
                                 false ->
-                                    match lhs_is_zero {
-                                        true -> {
+                                    match {
+                                        lhs_is_zero -> {
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
                                             program.instructions[cursor].source_left_vreg = inst.source_right_vreg;
                                             program.instructions[cursor].source_right_vreg = 0u64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
-                                        false -> {}
+                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && lhs_is_zero_raw -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NEG;
+                                            program.instructions[cursor].source_left_vreg = inst.source_right_vreg;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        inst.opcode == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SUB_RR;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_right_vreg];
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        inst.opcode == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_NEG -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SUB_RR;
+                                            program.instructions[cursor].source_left_vreg = inst.source_right_vreg;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_left_vreg];
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ADD_RR;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_right_vreg];
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        _ -> {}
                                     }
+                            };
+                        },
+                        false -> {}
+                    };
+                    match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_MUL_RR && program.instructions[cursor].auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
+                        true -> {
+                            let mul_lhs: u64 = program.instructions[cursor].source_left_vreg;
+                            let mul_rhs: u64 = program.instructions[cursor].source_right_vreg;
+                            let mul_rhs_neg1: bool = mul_rhs < MAX_REWRITE_VREGS && constants.known[mul_rhs] && constants.values[mul_rhs] == ALL_ONES_U64;
+                            let mul_lhs_neg1: bool = mul_lhs < MAX_REWRITE_VREGS && constants.known[mul_lhs] && constants.values[mul_lhs] == ALL_ONES_U64;
+                            match {
+                                mul_rhs_neg1 -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NEG;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                mul_lhs_neg1 -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NEG;
+                                    program.instructions[cursor].source_left_vreg = mul_rhs;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                _ -> {}
                             };
                         },
                         false -> {}
@@ -2479,7 +2534,7 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8
         || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
-        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MAT_BOOL
 }
 
 machine opcode_reads_left_operand(
