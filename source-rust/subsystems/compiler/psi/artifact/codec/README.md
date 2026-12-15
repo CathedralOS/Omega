@@ -20,9 +20,12 @@ Native code encodes structural domains, access plans and quotient declarations t
   entry. Its publication reports that missing obligation. The receiving
   host can supply an independently authorized cohort root to the visitor.
   The visitor checks the root exists and still emits all other global and
-  body obligations. Publication, interpreter and native admission use
-  `first_unreviewed_row`. A missing boundary declaration, a synchronous
-  reentry contract or an unsupported operation refuses the image.
+  body obligations. Psi execution uses `first_unreviewed_row`, while Psi
+  publication and native lowering use `first_unreviewed_publication_row` so
+  checked hardware assembly (`141`, `142`) reaches native Stage 01 target
+  checking instead of failing before target lowering. A missing boundary
+  declaration, a synchronous reentry contract or an unsupported operation
+  refuses the image.
   Provider selection and progress checks still apply at installation.
 - [entry_receipt.rs](entry_receipt/entry_receipt.rs) binds an exact source declaration
   to one canonical artifact.
