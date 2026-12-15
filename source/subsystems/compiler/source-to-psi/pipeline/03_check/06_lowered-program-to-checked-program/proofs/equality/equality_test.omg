@@ -278,3 +278,73 @@ public machine test_ac_flatten_commute_and_canonicalize()
         }
     }
 }
+
+public machine test_abstraction_and_rearrangement_fail_closed()
+    satisfies EqualityTests::run
+    crashes? Trap
+{
+    // 1. Unknown TermNode kind (> TERM_TWO) must fail closed in structural equality, shift_term, and abstracted.
+    mutable nodes: [|abs|::TermNode; 32];
+    nodes[0u64] = make_const(1u64);
+    nodes[1u64] = make_const(2u64);
+    nodes[2u64] = |abs|::TermNode { kind: 99u8, payload: 0u64, left: 0u64, right: 1u64 };
+    assert_true(!|abs|::structurally_equal_shifted(@nodes[..], 3u64, 2u64, 2u64, 0u64));
+    assert_true(!|abs|::shift_term(@mutable nodes[..], 3u64, 2u64, 0u64, 1u64).ok);
+    assert_true(!|abs|::abstracted(@mutable nodes[..], 3u64, 2u64, 0u64).ok);
+
+    // 2. Unknown expands_mode (> EXPAND_BOTH) must fail closed in count_summands.
+    // Build mul(add(a, b), a) with 3=add, 4=mul, 5=add(0), 6=add(0)(1), 7=mul(6), 8=mul(6)(0)
+    nodes[3u64] = make_const(10u64);
+    nodes[4u64] = make_const(20u64);
+    nodes[5u64] = make_app(3u64, 0u64);
+    nodes[6u64] = make_app(5u64, 1u64);
+    nodes[7u64] = make_app(4u64, 6u64);
+    nodes[8u64] = make_app(7u64, 0u64);
+    let bad_mode: |rear|::SummandCountResult = |rear|::count_summands(@nodes[..], 9u64, 4u64, 3u64, 99u8, 8u64);
+    assert_true(!bad_mode.ok);
+
+    // 3. Undersized entries_out buffer must fail closed in build_expansion_attempts (both one-way and mutual).
+    let one_way_dists: [|rear|::DistributionLaw; 2] = [
+        |rear|::DistributionLaw {
+            outer_op: 2u64,
+            inner_op: 1u64,
+            from_left: true,
+            product_first: true
+        },
+        |rear|::DistributionLaw {
+            outer_op: 2u64,
+            inner_op: 1u64,
+            from_left: false,
+            product_first: true
+        }
+    ];
+    mutable offsets: [u64; 8];
+    mutable tiny_entries: [u64; 1];
+    let ow_trunc: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts(@one_way_dists[..], @mutable offsets[..], @mutable tiny_entries[..]);
+    assert_true(!ow_trunc.ok);
+
+    let mutual_dists: [|rear|::DistributionLaw; 2] = [
+        |rear|::DistributionLaw {
+            outer_op: 10u64,
+            inner_op: 11u64,
+            from_left: true,
+            product_first: true
+        },
+        |rear|::DistributionLaw {
+            outer_op: 11u64,
+            inner_op: 10u64,
+            from_left: true,
+            product_first: true
+        }
+    ];
+    let mut_trunc: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts(@mutual_dists[..], @mutable offsets[..], @mutable tiny_entries[..]);
+    assert_true(!mut_trunc.ok);
+
+    // 4. Undersized operands_out buffer must fail closed in canonicalize_ac_operands.
+    // Build add(add(0, 1), 0) -> 3 operands, buffer capacity 2.
+    nodes[9u64] = make_app(3u64, 6u64);
+    nodes[10u64] = make_app(9u64, 0u64);
+    mutable tiny_ops: [u64; 2];
+    let ac_trunc: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands(@mutable nodes[..], 11u64, 3u64, true, 10u64, @mutable tiny_ops[..]);
+    assert_true(!ac_trunc.ok);
+}

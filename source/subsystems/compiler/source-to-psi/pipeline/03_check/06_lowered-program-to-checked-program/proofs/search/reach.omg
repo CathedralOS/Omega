@@ -92,8 +92,7 @@ public data FactInputUse [copy] {
 public machine unbounded_operation(
     op: u64
 ) -> bool {
-    op == OP_BIT_AND || op == OP_BIT_OR || op == OP_BIT_XOR || op == OP_BIT_NOT || op == OP_WRAP_ADD || op == OP_WRAP_SUB || op == OP_WRAP_MUL
-        || op == OP_WRAP_DIV || op == OP_WRAP_REM || op == OP_WRAP_SHL || op == OP_WRAP_SHR || op == OP_SAT_DIV || op == OP_SAT_REM
+    op >= OP_BIT_AND
 }
 
 // Whether `mask` is a contiguous nonnegative low-bit mask `2^k - 1` (`(mask + 1) & mask == 0`).

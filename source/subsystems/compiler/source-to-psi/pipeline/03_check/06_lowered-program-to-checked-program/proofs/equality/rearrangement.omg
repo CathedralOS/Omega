@@ -207,7 +207,7 @@ machine count_summands_step(
                                                                         }
                                                                     },
                                                                 false ->
-                                                                    match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
+                                                                    match expands_mode == EXPAND_BOTH && top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
                                                                         false -> SummandCountResult { ok: false, count: 0u64 },
                                                                         true -> {
                                                                             let w_new: u64 = |abs|::postorder_weight(frame.tree_depth, 1u8) + |abs|::postorder_weight(
@@ -453,6 +453,17 @@ machine dir_seen_step(
 data PartitionDistsResult [copy] {
     one_way_len: u64;
     dir_len: u64;
+    overflow: bool;
+}
+
+data CopySliceResult [copy] {
+    ok: bool;
+    next_at: u64;
+}
+
+data FlattenAssocResult [copy] {
+    ok: bool;
+    count: u64;
 }
 
 machine partition_dists_step(
@@ -469,7 +480,7 @@ machine partition_dists_step(
     terminates by dists.length - pos
 {
     match pos < dists.length {
-        false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len },
+        false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len, overflow: false },
         true -> {
             let law: DistributionLaw = dists[pos];
             match is_mutual_dist_step(dists, law, 0u64) {
@@ -479,16 +490,20 @@ machine partition_dists_step(
                             one_way[one_way_len] = pos;
                             partition_dists_step(dists, pos + 1u64, one_way, one_way_len + 1u64, dirs, dir_len)
                         },
-                        false -> partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len)
+                        false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len, overflow: true }
                     },
                 true -> {
                     let seen: bool = dir_seen_step(dists, @dirs[..], dir_len, 0u64, law.outer_op, law.inner_op);
-                    match !seen && dir_len < dirs.length {
-                        true -> {
-                            dirs[dir_len] = pos;
-                            partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len + 1u64)
-                        },
-                        false -> partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len)
+                    match seen {
+                        true -> partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len),
+                        false ->
+                            match dir_len < dirs.length {
+                                true -> {
+                                    dirs[dir_len] = pos;
+                                    partition_dists_step(dists, pos + 1u64, one_way, one_way_len, dirs, dir_len + 1u64)
+                                },
+                                false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len, overflow: true }
+                            }
                     }
                 }
             }
@@ -502,19 +517,23 @@ machine copy_u64_slice_step(
     pos: u64,
     dst: @mutable [u64],
     dst_at: u64
-) -> u64
+) -> CopySliceResult
     requires count <= src.length
     requires pos <= count
     requires dst_at <= dst.length
-    ensures result >= dst_at && result <= dst.length
+    ensures result.next_at >= dst_at && result.next_at <= dst.length
     terminates by count - pos
 {
-    match pos < count && dst_at < dst.length {
-        false -> dst_at,
-        true -> {
-            dst[dst_at] = src[pos];
-            copy_u64_slice_step(src, count, pos + 1u64, dst, dst_at + 1u64)
-        }
+    match pos < count {
+        false -> CopySliceResult { ok: true, next_at: dst_at },
+        true ->
+            match dst_at < dst.length {
+                false -> CopySliceResult { ok: false, next_at: dst_at },
+                true -> {
+                    dst[dst_at] = src[pos];
+                    copy_u64_slice_step(src, count, pos + 1u64, dst, dst_at + 1u64)
+                }
+            }
     }
 }
 
@@ -525,21 +544,25 @@ machine append_matching_dir_step(
     pos: u64,
     dst: @mutable [u64],
     dst_at: u64
-) -> u64
+) -> CopySliceResult
     requires pos <= dists.length
     requires dst_at <= dst.length
-    ensures result >= dst_at && result <= dst.length
+    ensures result.next_at >= dst_at && result.next_at <= dst.length
     terminates by dists.length - pos
 {
-    match pos < dists.length && dst_at < dst.length {
-        false -> dst_at,
+    match pos < dists.length {
+        false -> CopySliceResult { ok: true, next_at: dst_at },
         true -> {
             let cur: DistributionLaw = dists[pos];
             match cur.outer_op == outer_op && cur.inner_op == inner_op {
-                true -> {
-                    dst[dst_at] = pos;
-                    append_matching_dir_step(dists, outer_op, inner_op, pos + 1u64, dst, dst_at + 1u64)
-                },
+                true ->
+                    match dst_at < dst.length {
+                        false -> CopySliceResult { ok: false, next_at: dst_at },
+                        true -> {
+                            dst[dst_at] = pos;
+                            append_matching_dir_step(dists, outer_op, inner_op, pos + 1u64, dst, dst_at + 1u64)
+                        }
+                    },
                 false -> append_matching_dir_step(dists, outer_op, inner_op, pos + 1u64, dst, dst_at)
             }
         }
@@ -588,21 +611,46 @@ machine emit_mutual_attempts_step(
                             },
                         true -> {
                             let dir_law: DistributionLaw = dists[d_idx];
-                            let after_one_way: u64 = copy_u64_slice_step(one_way, one_way_len, 0u64, entries_out, entry_cursor);
-                            let after_dir: u64 = append_matching_dir_step(dists, dir_law.outer_op, dir_law.inner_op, 0u64, entries_out, after_one_way);
-                            offsets_out[attempt_idx + 1u64] = after_dir;
-                            emit_mutual_attempts_step(
-                                dists,
-                                one_way,
-                                one_way_len,
-                                dirs,
-                                dir_len,
-                                dir_pos + 1u64,
-                                offsets_out,
-                                attempt_idx + 1u64,
-                                entries_out,
-                                after_dir
-                            )
+                            let after_one_way: CopySliceResult = copy_u64_slice_step(one_way, one_way_len, 0u64, entries_out, entry_cursor);
+                            match after_one_way.ok {
+                                false -> ExpansionAttemptsResult {
+                                        ok: false,
+                                        attempt_count: attempt_idx,
+                                        total_entries: after_one_way.next_at
+                                    },
+                                true -> {
+                                    let after_dir: CopySliceResult = append_matching_dir_step(
+                                        dists,
+                                        dir_law.outer_op,
+                                        dir_law.inner_op,
+                                        0u64,
+                                        entries_out,
+                                        after_one_way.next_at
+                                    );
+                                    match after_dir.ok {
+                                        false -> ExpansionAttemptsResult {
+                                                ok: false,
+                                                attempt_count: attempt_idx,
+                                                total_entries: after_dir.next_at
+                                            },
+                                        true -> {
+                                            offsets_out[attempt_idx + 1u64] = after_dir.next_at;
+                                            emit_mutual_attempts_step(
+                                                dists,
+                                                one_way,
+                                                one_way_len,
+                                                dirs,
+                                                dir_len,
+                                                dir_pos + 1u64,
+                                                offsets_out,
+                                                attempt_idx + 1u64,
+                                                entries_out,
+                                                after_dir.next_at
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -628,7 +676,7 @@ public machine build_expansion_attempts(
             mutable one_way: [u64; 32];
             mutable dirs: [u64; 32];
             let part: PartitionDistsResult = partition_dists_step(dists, 0u64, @mutable one_way[..], 0u64, @mutable dirs[..], 0u64);
-            match part.one_way_len <= 32u64 && part.dir_len <= 32u64 {
+            match !part.overflow && part.one_way_len <= 32u64 && part.dir_len <= 32u64 {
                 false -> ExpansionAttemptsResult { ok: false, attempt_count: 1u64, total_entries: 0u64 },
                 true ->
                     match part.dir_len == 0u64 {
@@ -636,9 +684,14 @@ public machine build_expansion_attempts(
                             match offsets_out.length >= 3u64 {
                                 false -> ExpansionAttemptsResult { ok: false, attempt_count: 1u64, total_entries: 0u64 },
                                 true -> {
-                                    let end1: u64 = copy_u64_slice_step(@one_way[..], part.one_way_len, 0u64, entries_out, 0u64);
-                                    offsets_out[2u64] = end1;
-                                    ExpansionAttemptsResult { ok: true, attempt_count: 2u64, total_entries: end1 }
+                                    let end1: CopySliceResult = copy_u64_slice_step(@one_way[..], part.one_way_len, 0u64, entries_out, 0u64);
+                                    match end1.ok {
+                                        false -> ExpansionAttemptsResult { ok: false, attempt_count: 1u64, total_entries: end1.next_at },
+                                        true -> {
+                                            offsets_out[2u64] = end1.next_at;
+                                            ExpansionAttemptsResult { ok: true, attempt_count: 2u64, total_entries: end1.next_at }
+                                        }
+                                    }
                                 }
                             },
                         false ->
@@ -670,24 +723,24 @@ machine flatten_assoc_step(
     out: @mutable [u64],
     out_len: u64,
     rem_pot: u64
-) -> u64
+) -> FlattenAssocResult
     requires len <= nodes.length
     requires sp <= stack.length
     requires out_len <= out.length
-    ensures result <= out.length
+    ensures result.count <= out.length
     terminates by rem_pot
 {
     match sp == 0u64 {
-        true -> out_len,
+        true -> FlattenAssocResult { ok: true, count: out_len },
         false -> {
             let top_idx: u64 = sp - 1u64;
             let frame: FlattenFrame = stack[top_idx];
             match frame.tree_depth <= MAX_TREE_DEPTH {
-                false -> out_len,
+                false -> FlattenAssocResult { ok: false, count: out_len },
                 true -> {
                     let w_old: u64 = |abs|::preorder_weight(frame.tree_depth);
                     match w_old <= rem_pot {
-                        false -> out_len,
+                        false -> FlattenAssocResult { ok: false, count: out_len },
                         true -> {
                             let pair: |abs|::BinaryOperands = |abs|::operands_of(nodes, len, op, frame.term);
                             match pair.found {
@@ -703,10 +756,10 @@ machine flatten_assoc_step(
                                                     stack[top_idx + 1u64] = FlattenFrame { term: pair.first, tree_depth: frame.tree_depth + 1u64 };
                                                     flatten_assoc_step(nodes, len, op, stack, top_idx + 2u64, out, out_len, rem_pot - (w_old - w_new))
                                                 },
-                                                false -> out_len
+                                                false -> FlattenAssocResult { ok: false, count: out_len }
                                             }
                                         },
-                                        false -> out_len
+                                        false -> FlattenAssocResult { ok: false, count: out_len }
                                     },
                                 false ->
                                     match out_len < out.length {
@@ -714,7 +767,7 @@ machine flatten_assoc_step(
                                             out[out_len] = frame.term;
                                             flatten_assoc_step(nodes, len, op, stack, top_idx, out, out_len + 1u64, rem_pot - w_old)
                                         },
-                                        false -> out_len
+                                        false -> FlattenAssocResult { ok: false, count: out_len }
                                     }
                             }
                         }
@@ -845,8 +898,9 @@ public machine canonicalize_ac_operands(
 {
     mutable stack: [FlattenFrame; 64];
     stack[0u64] = FlattenFrame { term: root, tree_depth: 0u64 };
-    let count: u64 = flatten_assoc_step(@nodes[..], len, op, @mutable stack[..], 1u64, operands_out, 0u64, |abs|::preorder_weight(0u64));
-    match count == 0u64 {
+    let flat: FlattenAssocResult = flatten_assoc_step(@nodes[..], len, op, @mutable stack[..], 1u64, operands_out, 0u64, |abs|::preorder_weight(0u64));
+    let count: u64 = flat.count;
+    match !flat.ok || count == 0u64 {
         true -> AcCanonicalResult {
                 ok: false,
                 operand_count: 0u64,
