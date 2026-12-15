@@ -1004,4 +1004,89 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         1u64
     );
     require_ok(bad_word_store_cnt.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+
+    // 8. scan_instruction_victim_operands refuses mixed inst_idx and duplicate operand_idx.
+    let op_a: |u|::OperandEvent = |u|::OperandEvent {
+        inst_idx: 3u64,
+        operand_idx: 0u16,
+        access: |u|::ACCESS_USE,
+        matches_victim_class: true,
+        is_primary_def: false,
+        is_established_store: false,
+        is_valid_established_store_kind: false,
+        is_fixed_view: false,
+        has_tied_to: false,
+        is_early_clobber: false,
+        has_tied_def_early_clobber_with_co_use: false,
+        has_invalid_tied_def: false
+    };
+    let mixed_inst_ops: [|u|::OperandEvent; 2] = [
+        op_a,
+        |u|::OperandEvent {
+            inst_idx: 4u64,
+            operand_idx: 1u16,
+            access: |u|::ACCESS_USE,
+            matches_victim_class: true,
+            is_primary_def: false,
+            is_established_store: false,
+            is_valid_established_store_kind: false,
+            is_fixed_view: false,
+            has_tied_to: false,
+            is_early_clobber: false,
+            has_tied_def_early_clobber_with_co_use: false,
+            has_invalid_tied_def: false
+        }
+    ];
+    require_ok(|u|::scan_instruction_victim_operands(@mixed_inst_ops[..], true).verdict == |u|::SCAN_UNSUPPORTED_USE);
+    let dup_operand_ops: [|u|::OperandEvent; 2] = [op_a, op_a];
+    require_ok(|u|::scan_instruction_victim_operands(@dup_operand_ops[..], true).verdict == |u|::SCAN_UNSUPPORTED_USE);
+
+    // 9. plan_post_def_retention fails closed on unsorted unpinned rows and zero op_count rows.
+    let unsorted_unpinned: [|u|::RetainableUseRow; 3] = [
+        |u|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
+        |u|::RetainableUseRow { inst_idx: 5u64, op_count: 1u64, retainable: true },
+        |u|::RetainableUseRow { inst_idx: 3u64, op_count: 1u64, retainable: false }
+    ];
+    let no_u64: [u64; 0] = [];
+    let r_unsorted_ret: |u|::PostDefRetainResult = |u|::plan_post_def_retention(
+        1u64,
+        true,
+        1u64,
+        false,
+        true,
+        @unsorted_unpinned[..],
+        @no_u64[..],
+        @no_u64[..],
+        4u64
+    );
+    require_ok(r_unsorted_ret.retained_inst_count == 0u64 && r_unsorted_ret.remaining_reloaded == 4u64);
+
+    let zero_op_unpinned: [|u|::RetainableUseRow; 2] = [
+        |u|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
+        |u|::RetainableUseRow { inst_idx: 3u64, op_count: 0u64, retainable: true }
+    ];
+    let r_zero_first: |u|::PostDefRetainResult = |u|::plan_post_def_retention(
+        1u64,
+        true,
+        0u64,
+        false,
+        true,
+        @zero_op_unpinned[..],
+        @no_u64[..],
+        @no_u64[..],
+        4u64
+    );
+    require_ok(r_zero_first.retained_inst_count == 0u64 && r_zero_first.remaining_reloaded == 4u64);
+    let r_zero_tail: |u|::PostDefRetainResult = |u|::plan_post_def_retention(
+        1u64,
+        true,
+        1u64,
+        false,
+        true,
+        @zero_op_unpinned[..],
+        @no_u64[..],
+        @no_u64[..],
+        4u64
+    );
+    require_ok(r_zero_tail.retained_inst_count == 1u64 && r_zero_tail.remaining_reloaded == 3u64);
 }

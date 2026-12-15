@@ -927,4 +927,39 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
     require_true(valid_cert.valid);
     let route_unknown_mode: |fr|::RouteChoice = |fr|::choose_frontier_route(99u8, valid_cert, sc_ok, sc_ok, sc_ok);
     require_true(route_unknown_mode.winning_route == |fr|::ROUTE_ORDINARY && route_unknown_mode.attempts == 1u64);
+
+    // 6. empty_certificate initializes simultaneous_count and simultaneous, duplicate domain_rows register_id fails closed,
+    //    and self-edges do not inflate peer degrees in certify_shortage.
+    let empty_c: |fr|::ShortageCertificate = |fr|::empty_certificate();
+    require_true(!empty_c.valid && empty_c.simultaneous_count == 0u64 && empty_c.simultaneous[0u64] == 0u32);
+    require_true(valid_cert.simultaneous_count == 0u64 && valid_cert.simultaneous[0u64] == 0u32);
+
+    let dup_reg_rows: [|fr|::FrontierDomainRow; 3] = [rows_unsorted[0u64], rows_unsorted[0u64], rows_unsorted[2u64]];
+    let cert_dup_reg: |fr|::ShortageCertificate = |fr|::certify_shortage(
+        |selections|::opt_selections_empty(),
+        3u64,
+        @dup_reg_rows[..],
+        @sorted_views[..],
+        @f_edges[..],
+        @f_failures[..],
+        false
+    );
+    require_true(!cert_dup_reg.valid);
+
+    let self_and_k3_edges: [|fr|::FrontierEdge; 4] = [
+        |fr|::FrontierEdge { lower: 0u32, higher: 0u32 },
+        |fr|::FrontierEdge { lower: 0u32, higher: 1u32 },
+        |fr|::FrontierEdge { lower: 0u32, higher: 2u32 },
+        |fr|::FrontierEdge { lower: 1u32, higher: 2u32 }
+    ];
+    let cert_self_edge: |fr|::ShortageCertificate = |fr|::certify_shortage(
+        |selections|::opt_selections_empty(),
+        3u64,
+        @rows_unsorted[..],
+        @sorted_views[..],
+        @self_and_k3_edges[..],
+        @f_failures[..],
+        false
+    );
+    require_true(cert_self_edge.valid && cert_self_edge.member_count == 3u64 && cert_self_edge.obstruction_count == 1u64);
 }

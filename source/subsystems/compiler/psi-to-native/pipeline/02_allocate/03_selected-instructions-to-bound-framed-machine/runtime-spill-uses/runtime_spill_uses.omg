@@ -227,11 +227,66 @@ machine scan_single_inst_loop(
     }
 }
 
+machine operand_idx_seen_earlier(
+    ops: @[OperandEvent],
+    operand_idx: u16,
+    limit: u64,
+    scan: u64
+) -> bool
+    requires limit <= ops.length && scan <= limit
+    terminates by limit - scan
+{
+    match scan < limit {
+        false -> false,
+        true ->
+            match ops[scan].operand_idx == operand_idx {
+                true -> true,
+                false -> operand_idx_seen_earlier(ops, operand_idx, limit, scan + 1u64)
+            }
+    }
+}
+
+machine ops_valid_single_inst_loop(
+    ops: @[OperandEvent],
+    expected_inst_idx: u64,
+    idx: u64
+) -> bool
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx < ops.length {
+        false -> true,
+        true -> {
+            let op: OperandEvent = ops[idx];
+            match op.inst_idx == expected_inst_idx && !operand_idx_seen_earlier(ops, op.operand_idx, idx, 0u64) {
+                true -> ops_valid_single_inst_loop(ops, expected_inst_idx, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine scan_instruction_victim_operands(
     ops: @[OperandEvent],
     defined_before: bool
 ) -> InstScanSummary {
-    scan_single_inst_loop(ops, 0u64, defined_before, false, false, 0u64, 0u64, 0u64)
+    let valid_ops: bool = match ops.length == 0u64 {
+        true -> true,
+        false -> ops_valid_single_inst_loop(ops, ops[0u64].inst_idx, 1u64)
+    };
+    match valid_ops {
+        false ->
+            InstScanSummary {
+                verdict: SCAN_UNSUPPORTED_USE,
+                defined_after: defined_before,
+                redef_added: false,
+                usedef_added: false,
+                retained_count: 0u64,
+                dedicated_tie_count: 0u64,
+                reloaded_use_count: 0u64
+            },
+        true -> scan_single_inst_loop(ops, 0u64, defined_before, false, false, 0u64, 0u64, 0u64)
+    }
 }
 
 machine any_in_half_open_range_loop(
@@ -276,6 +331,23 @@ machine any_close_in_range_loop(
     }
 }
 
+machine unpinned_strictly_increasing_loop(
+    unpinned: @[RetainableUseRow],
+    idx: u64
+) -> bool
+    requires idx <= unpinned.length
+    terminates by unpinned.length - idx
+{
+    match idx < unpinned.length {
+        false -> true,
+        true ->
+            match idx > 0u64 && unpinned[idx].inst_idx <= unpinned[idx - 1u64].inst_idx {
+                true -> false,
+                false -> unpinned_strictly_increasing_loop(unpinned, idx + 1u64)
+            }
+    }
+}
+
 machine retain_span_tail_loop(
     unpinned: @[RetainableUseRow],
     closes: @[u64],
@@ -300,7 +372,7 @@ machine retain_span_tail_loop(
                 false -> {
                     let blocked_close: bool = any_close_in_range_loop(closes, prev_idx, row.inst_idx, 0u64);
                     let blocked_pin: bool = any_in_half_open_range_loop(pinned_or_dedicated, prev_idx, row.inst_idx, 0u64);
-                    match blocked_close || blocked_pin || !row.retainable || remaining_reloaded <= row.op_count || retained_insts >= 1000000000u64 {
+                    match blocked_close || blocked_pin || !row.retainable || row.op_count == 0u64 || remaining_reloaded <= row.op_count || retained_insts >= 1000000000u64 {
                         true -> PostDefRetainResult {
                                 retained_inst_count: retained_insts,
                                 remaining_reloaded: remaining_reloaded
@@ -334,7 +406,11 @@ public machine plan_post_def_retention(
     pinned_or_dedicated: @[u64],
     total_reloaded_uses: u64
 ) -> PostDefRetainResult {
-    match total_reloaded_uses <= 1u64 || !first_use_retainable || total_reloaded_uses <= first_use_ops {
+    let unpinned_ok: bool = match unpinned.length <= 1u64 {
+        true -> true,
+        false -> unpinned_strictly_increasing_loop(unpinned, 1u64)
+    };
+    match !unpinned_ok || first_use_ops == 0u64 || total_reloaded_uses <= 1u64 || !first_use_retainable || total_reloaded_uses <= first_use_ops {
         true -> PostDefRetainResult {
                 retained_inst_count: 0u64,
                 remaining_reloaded: total_reloaded_uses
