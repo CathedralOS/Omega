@@ -1956,6 +1956,22 @@ machine write_word_suffix(
     write_op_trailer(writer, buffer);
 }
 
+machine write_word_pair(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    op_id: u64,
+    destination: u64,
+    first: u64,
+    second: u64
+) {
+    write_op_header_struct(writer, buffer, op_id, destination, 31u64);
+    _ = |wire|::write_u8(writer, buffer, 64u8);
+    _ = |wire|::write_u32(writer, buffer, 2u32);
+    _ = |wire|::write_id(writer, buffer, first);
+    _ = |wire|::write_id(writer, buffer, second);
+    write_op_trailer(writer, buffer);
+}
+
 data WordSource [copy] {
     case Whole;
     case Suffix;
@@ -2003,13 +2019,9 @@ machine run_scalar_representation(
         @mutable writer,
         @mutable bufs.semantic[..],
         10u64,
-        match suffix {
+        match suffix || nested {
             true -> 11u32,
-            false ->
-                match nested {
-                    true -> 10u32,
-                    false -> 9u32
-                }
+            false -> 9u32
         }
     );
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 600u64, 1u64, scalar_u32_type(), 0x01234567u64, 0u64);
@@ -2017,12 +2029,7 @@ machine run_scalar_representation(
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 602u64, 3u64, scalar_u64_type(), 1u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 603u64, 4u64, scalar_u64_type(), 2u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 604u64, 5u64, scalar_u64_type(), index, 0u64);
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 605u64, 1u64, 31u64);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 64u8);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
-    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_word_pair(@mutable writer, @mutable bufs.semantic[..], 605u64, 1u64, 1u64, 2u64);
     match suffix {
         true -> {
             write_word_suffix(@mutable writer, @mutable bufs.semantic[..]);
@@ -2031,10 +2038,12 @@ machine run_scalar_representation(
     };
     match nested {
         true -> {
+            // Reverse the first row so a read from the wrong row is observable.
+            write_word_pair(@mutable writer, @mutable bufs.semantic[..], 606u64, 2u64, 2u64, 1u64);
             write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 607u64, 3u64, 32u64);
             _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 107u8);
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
-            write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u8);
+            write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2u64, 1u8);
             write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u8);
             write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
         },

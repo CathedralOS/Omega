@@ -4316,7 +4316,9 @@ machine representation_backing_layout(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState,
+    outer: u64,
     element: u64,
+    cells: u64,
     remaining: u64
 ) -> |st|::ScalarViewLayout
     terminates by remaining
@@ -4326,18 +4328,20 @@ machine representation_backing_layout(
         false -> {
             let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, element);
             transition {
-                shape.element == 0u64 -> scalar_view_layout(semantic, stypes, element),
-                shape.extent == 0u64 -> |st|::plain_layout(),
+                shape.element == 0u64 -> {
+                    mutable leaf: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, element);
+                    leaf.array_type = match outer == element {
+                        true -> 0u64,
+                        false -> outer
+                    };
+                    leaf.cells_per_element = cells;
+                    leaf
+                },
                 _ -> {
-                    mutable child: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, shape.element, remaining - 1u64);
-                    let cells: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, child.cells_per_element, shape.extent, 1u64);
-                    transition !cells.ok || child.tag == 0u8 {
-                        true -> |st|::plain_layout(),
-                        false -> {
-                            child.array_type = element;
-                            child.cells_per_element = cells.value;
-                            child
-                        }
+                    let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, cells, shape.extent, 1u64);
+                    transition count.ok {
+                        false -> |st|::plain_layout(),
+                        true -> representation_backing_layout(semantic, stypes, vm, outer, shape.element, count.value, remaining - 1u64)
                     }
                 }
             }
@@ -4362,7 +4366,7 @@ machine bind_whole_representation(
     let original: |st|::ScalarViewLayout = match {
         source.layout.backing_bytes != 0u8 -> source.layout,
         target.tag == 0u8 || depth >= |st|::MAX_PATH_DEPTH -> |st|::plain_layout(),
-        _ -> representation_backing_layout(semantic, stypes, vm, source_element, |vals|::wsub64(|st|::MAX_PATH_DEPTH, depth))
+        _ -> representation_backing_layout(semantic, stypes, vm, source_element, source_element, 1u64, |vals|::wsub64(|st|::MAX_PATH_DEPTH, depth))
     };
     let source_width: u64 = original.element_bytes as u64;
     let target_width: u64 = target.element_bytes as u64;
