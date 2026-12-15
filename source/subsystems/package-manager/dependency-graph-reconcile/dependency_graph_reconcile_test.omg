@@ -36,8 +36,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -659,4 +658,84 @@ machine test_sorted_package_order_and_kahn_queue_reconciliation(
         @mutable bufs.out_edges
     );
     require_true(cycle_result.status == |rec|::RECONCILE_ERR_CYCLE);
+
+    // Negative: unknown edge purpose fails closed (cannot bypass alias uniqueness).
+    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
+        purpose: 99u8,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 1u64
+    };
+    bufs.custodies[0u64].edges_start = 0u64;
+    bufs.custodies[0u64].edges_len = 1u64;
+    bufs.custodies[1u64].edges_start = 0u64;
+    bufs.custodies[1u64].edges_len = 0u64;
+    let bad_purpose: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..2u64],
+        0u64,
+        @bufs.dep_edges[0u64..1u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(bad_purpose.status == |rec|::RECONCILE_ERR_INVALID_ROLE);
+
+    // Negative: unknown root role fails closed.
+    bufs.dep_edges[0u64].purpose = |rec|::PURPOSE_PRODUCT;
+    bufs.custodies[0u64].role = 99u8;
+    let bad_root_role: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..2u64],
+        0u64,
+        @bufs.dep_edges[0u64..1u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(bad_root_role.status == |rec|::RECONCILE_ERR_INVALID_ROLE);
+    bufs.custodies[0u64].role = |rec|::ROLE_PACKAGE;
+
+    // Negative: OOB edges_start even with edges_len == 0 fails closed.
+    bufs.custodies[1u64].edges_start = 99u64;
+    bufs.custodies[1u64].edges_len = 0u64;
+    let bad_leaf_start: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..2u64],
+        0u64,
+        @bufs.dep_edges[0u64..1u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(bad_leaf_start.status == |rec|::RECONCILE_ERR_LIMIT_REQUESTS);
+
+    // Negative: closure_has_cycle fails closed (true) on OOB node edge slice or unresolvable target_key.
+    bufs.nodes[0u64] = |rec|::AcceptedNode {
+        key_id: 1u32,
+        custody_hash: 1u64,
+        depth: 0u64,
+        edges_start: 0u64,
+        edges_len: 5u64,
+        has_conflict: false
+    };
+    bufs.nodes[1u64] = |rec|::AcceptedNode {
+        key_id: 2u32,
+        custody_hash: 2u64,
+        depth: 1u64,
+        edges_start: 0u64,
+        edges_len: 0u64,
+        has_conflict: false
+    };
+    bufs.out_edges[0u64] = |rec|::ResolvedEdge {
+        requester_key: 1u32,
+        purpose: |rec|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 2u32,
+        target_key: 2u32,
+        target_node_index: 1u64
+    };
+    require_true(|rec|::closure_has_cycle(@bufs.nodes[..], 2u64, @bufs.out_edges[0u64..1u64], 1u64));
+
+    bufs.nodes[0u64].edges_len = 1u64;
+    bufs.out_edges[0u64].target_key = 999u32;
+    bufs.out_edges[0u64].target_node_index = 99u64;
+    require_true(|rec|::closure_has_cycle(@bufs.nodes[..], 2u64, @bufs.out_edges[0u64..1u64], 1u64));
 }
