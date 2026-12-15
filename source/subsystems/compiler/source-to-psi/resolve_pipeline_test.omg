@@ -435,14 +435,16 @@ public machine test_indexed_domain_rebinds_each_closed_argument()
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine f() -> bool { (8u64 in u64::AtMost::<7>) || (8u64 in AtMost::<8>) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 7);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 9);
     require_ok(workspace.lowered.insts[1].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[1].imm_u64 == 7);
     require_ok(workspace.lowered.insts[4].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[4].imm_u64 == 8);
     let first: |lpir|::LoweredInst = workspace.lowered.insts[2];
     let second: |lpir|::LoweredInst = workspace.lowered.insts[5];
     require_ok(first.op == |lpir|::OP_LE && first.arg_a == 1 && first.arg_b == 2);
     require_ok(second.op == |lpir|::OP_LE && second.arg_a == 4 && second.arg_b == 5);
-    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_LOG_OR && workspace.lowered.insts[6].arg_a == 3 && workspace.lowered.insts[6].arg_b == 6);
+    require_ok(workspace.lowered.blocks[0].term_val_a == 3 && workspace.lowered.blocks[0].term_target_true == 2);
+    require_ok(workspace.lowered.blocks[0].term_target_false == 5 && workspace.lowered.blocks[4].term_val_a == 6);
+    require_ok(workspace.lowered.insts[8].op == |lpir|::OP_BLOCK_PARAM && workspace.lowered.blocks[3].term_val_a == 9);
 }
 
 public machine test_indexed_domain_facts_keep_the_outer_parameter()
@@ -593,12 +595,13 @@ public machine test_domain_predicate_rebinds_self_for_each_membership()
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "domain bool::Live requires self; machine f(x: bool, y: bool) -> bool { (x in Live) && (y in Live) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 5);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 7);
     let left: |lpir|::LoweredInst = workspace.lowered.insts[2];
     let right: |lpir|::LoweredInst = workspace.lowered.insts[3];
     require_ok(left.op == |lpir|::OP_LOAD_LOCAL && right.op == |lpir|::OP_LOAD_LOCAL && left.arg_a != right.arg_a);
-    let both: |lpir|::LoweredInst = workspace.lowered.insts[4];
-    require_ok(both.op == |lpir|::OP_LOG_AND && both.arg_a == 3 && both.arg_b == 4);
+    require_ok(workspace.lowered.blocks[0].term_val_a == 3 && workspace.lowered.blocks[0].term_target_true == 5);
+    require_ok(workspace.lowered.blocks[0].term_target_false == 3 && workspace.lowered.blocks[4].term_val_a == 4);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_BLOCK_PARAM && workspace.lowered.blocks[3].term_val_a == 7);
 }
 
 public machine test_domain_predicate_replays_the_selected_case_fact()
@@ -643,6 +646,68 @@ public machine test_domain_membership_reads_the_carrier_and_checks_literal_width
     require_ok(|envelope|::parse_through_check_text(large, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
 
+public machine test_short_circuit_value_in_a_call_argument()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "machine tick(x: bool) -> bool { x } machine choose(a: bool, b: bool, c: bool) -> bool { tick(a || b && tick(c)) }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+    require_ok(ir.block_count == 7 && ir.inst_count == 13);
+    // a skips b and the inner call. A failed b skips only that call.
+    require_ok(ir.blocks[1].term_target_true == 3 && ir.blocks[1].term_target_false == 6);
+    require_ok(ir.blocks[5].term_target_true == 7 && ir.blocks[5].term_target_false == 4);
+    require_ok(ir.insts[8].op == |lpir|::OP_CALL && ir.blocks[6].term_val_a == 9);
+    require_ok(ir.blocks[6].term_target_true == 3 && ir.blocks[6].term_target_false == 4);
+    require_ok(ir.insts[9].op == |lpir|::OP_CONST_BOOL && ir.insts[9].imm_u64 == 1);
+    require_ok(ir.insts[10].op == |lpir|::OP_CONST_BOOL && ir.insts[10].imm_u64 == 0);
+    require_ok(ir.blocks[2].term_target_true == 5 && ir.blocks[3].term_target_true == 5);
+    require_ok(ir.insts[11].op == |lpir|::OP_BLOCK_PARAM && ir.insts[12].op == |lpir|::OP_CALL);
+    require_ok(ir.arg_count == 2 && ir.args[0] == 8 && ir.args[1] == 12);
+    require_ok(ir.blocks[4].terminator_kind == |lpir|::TERM_RETURN && ir.blocks[4].term_val_a == 13);
+}
+
+public machine test_crash_arms_have_no_normal_result()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let guarded: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> true, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let wrong: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> 7u64, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    let missing: @[u8] = "machine must(x: bool) -> bool { transition x { true -> true, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
+
+public machine test_application_publishes_short_circuit_values()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let conjunction: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> true, false -> { crash Trap; } } } machine main() crashes? Trap { let open: bool = false; let result: bool = open && must(open); transition result { false -> {}, true -> { crash Trap; } } }";
+    let disjunction: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> true, false -> { crash Trap; } } } machine main() crashes? Trap { let open: bool = true; let result: bool = open || must(!open); transition result { true -> {}, false -> { crash Trap; } } }";
+    check(conjunction, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(disjunction, @mutable workspace, @mutable publication, @mutable bytes[..]);
+
+    machine check(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+        require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+    }
+}
+
 public machine test_domain_call_binds_once_and_runs_for_each_subject()
     satisfies ResolvePipelineTests::run
     crashes? Trap
@@ -651,15 +716,16 @@ public machine test_domain_call_binds_once_and_runs_for_each_subject()
     let source: @[u8] = "domain bool::Live requires echo(self); machine echo(x: bool) -> bool { x } machine f(a: bool, b: bool) -> bool { (a in Live) && (b in Live) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
-    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 9);
+    require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 11);
     let echo: u32 = workspace.lowered.machines[0].spec_id;
     let left: |lpir|::LoweredInst = workspace.lowered.insts[5];
     let right: |lpir|::LoweredInst = workspace.lowered.insts[7];
     require_ok(echo != 0 && left.op == |lpir|::OP_CALL && left.arg_a == echo);
     require_ok(right.op == |lpir|::OP_CALL && right.arg_a == echo);
     require_ok(workspace.lowered.arg_count == 2 && workspace.lowered.args[0] == 5 && workspace.lowered.args[1] == 7);
-    let both: |lpir|::LoweredInst = workspace.lowered.insts[8];
-    require_ok(both.op == |lpir|::OP_LOG_AND && both.arg_a == 6 && both.arg_b == 8);
+    require_ok(workspace.lowered.blocks[1].term_val_a == 6 && workspace.lowered.blocks[1].term_target_true == 6);
+    require_ok(workspace.lowered.blocks[1].term_target_false == 4 && workspace.lowered.blocks[5].term_val_a == 8);
+    require_ok(workspace.lowered.insts[10].op == |lpir|::OP_BLOCK_PARAM && workspace.lowered.blocks[4].term_val_a == 11);
 }
 
 public machine test_domain_facts_share_the_prepared_call_and_its_result()

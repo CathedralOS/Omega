@@ -2784,9 +2784,10 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::ArrayLiteral { elements } -> unify_array_elements(tables, elements, typed),
                         |exprs|::ExpressionNode::Block { value } ->
-                            match value.tail.arena_index != 0u32 {
-                                true -> get_expr_type(typed, value.tail),
-                                false -> |tside|::TYPE_UNIT
+                            match {
+                                value.tail.arena_index != 0 -> get_expr_type(typed, value.tail),
+                                |flow|::ends_in_crash(@tables.statements, value) -> |tside|::TYPE_NEVER,
+                                _ -> |tside|::TYPE_UNIT
                             },
                         |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value, typed),
                         |exprs|::ExpressionNode::Membership { expression } -> {
