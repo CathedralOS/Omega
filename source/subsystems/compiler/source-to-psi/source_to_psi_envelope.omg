@@ -1197,8 +1197,8 @@ machine supported_expressions(
         index == roots.tables.expressions.count -> true,
         index >= roots.tables.expressions.nodes.length -> false,
         _ -> {
-            let expression: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
-            let supported: bool = match expression {
+            let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
+            let supported: bool = match node {
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && typed.expr_types[index] == |tside|::TYPE_U64 && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT
                         || expression.policy == |numeric|::ARITH_WRAPPING) && (expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
