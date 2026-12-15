@@ -3,8 +3,10 @@
 //! selection, so cycles cannot bootstrap a proof with the result of this join.
 
 use super::scalar_graph::fact_transport::SelectedFunctionBundle;
+use calling_conventions::ValueLocation;
 use legalized_operations::LegalizedScalarArgument;
 use operation_evidence::value_ranges::ValueRange;
+use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedCallContract, SelectedInstruction, SelectedProgramContracts, VirtualRegister,
@@ -25,22 +27,46 @@ struct DirectCall<'a> {
 }
 
 impl DirectCall<'_> {
-    fn site(&self) -> (MachineId, OperationId) {
+    fn site(&self) -> Site {
         (self.caller.function.machine, self.operation)
     }
 
-    fn input(&self, formal: &VirtualRegister, slot: usize) -> Option<ValueRange> {
-        let LegalizedScalarArgument::Scalar { source, .. } = self.arguments.get(slot)? else {
+    fn input(
+        &self,
+        formal: &VirtualRegister,
+        slot: usize,
+        environment: &ValidatedTargetRegisterEnvironment,
+    ) -> Option<ValueRange> {
+        let LegalizedScalarArgument::Scalar { source, placement } = self.arguments.get(slot)?
+        else {
             return None;
         };
         let view = formal.entry_fixed_view?;
+        let [
+            ValueLocation::Register {
+                register,
+                value_byte_offset: 0,
+                byte_size,
+            },
+        ] = placement.locations.as_slice()
+        else {
+            return None;
+        };
+        if *byte_size != placement.shape.byte_size
+            || environment.fixed_register_view(*register) != Some(view)
+        {
+            return None;
+        }
         let mut inputs = self
             .instruction
             .operands
             .iter()
             .filter(|operand| operand.access.reads() && operand.fixed_view == Some(view));
         let input = inputs.next()?;
-        if inputs.next().is_some() || input.access != RegisterOperandAccess::Use {
+        if inputs.next().is_some()
+            || input.access != RegisterOperandAccess::Use
+            || input.class != formal.class
+        {
             return None;
         }
         let register = self
@@ -102,10 +128,35 @@ fn direct_call<'a>(
     })
 }
 
+type Site = (MachineId, OperationId);
+
+// 'direct_call' has already matched each selected record to a checked
+// site of this callee. Matching the count proves completeness only if
+// those sites are distinct. One missing register proof vetoes the join.
+fn join_inputs(
+    expected: usize,
+    mut inputs: impl ExactSizeIterator<Item = Option<(Site, ValueRange)>>,
+) -> Option<ValueRange> {
+    if expected != inputs.len() {
+        return None;
+    }
+    let (mut previous, mut range) = inputs.next()??;
+    for input in inputs {
+        let (site, next) = input?;
+        if site <= previous {
+            return None;
+        }
+        previous = site;
+        range = range.union(next);
+    }
+    Some(range)
+}
+
 pub(super) fn refine(
     bundles: &mut [SelectedFunctionBundle],
     contracts: &SelectedProgramContracts,
     reach: &ReachableCallableInvocations,
+    environment: &ValidatedTargetRegisterEnvironment,
 ) {
     if reach.invocations.is_empty()
         || reach
@@ -119,9 +170,14 @@ pub(super) fn refine(
     // independently so a deleted call cannot strengthen a universal bound.
     let mut expected = Vec::new();
     for reached in &reach.invocations {
-        if let ReachedCallableTarget::Declaration(machine) = reached.target {
+        if let ReachedCallableTarget::Declaration(machine) = reached.target
+            && !contracts.requires_entry_integer_normalization(machine)
+        {
             expected.push(machine);
         }
+    }
+    if expected.is_empty() {
+        return;
     }
     expected.sort_unstable();
     let mut incoming = Vec::new();
@@ -137,10 +193,16 @@ pub(super) fn refine(
             if contracts.requires_entry_integer_normalization(callee) {
                 continue;
             }
+            let at = records.partition_point(|row| row.instruction < instruction.id);
             let call = records
-                .binary_search_by_key(&instruction.id, |row| row.instruction)
-                .ok()
-                .and_then(|i| direct_call(caller, instruction, records[i], callee, reach));
+                .get(at)
+                .filter(|row| {
+                    row.instruction == instruction.id
+                        && records
+                            .get(at + 1)
+                            .is_none_or(|next| next.instruction != instruction.id)
+                })
+                .and_then(|row| direct_call(caller, instruction, row, callee, reach));
             incoming.push((callee, call));
         }
     }
@@ -151,14 +213,6 @@ pub(super) fn refine(
         let machine = calls[0].0;
         let start = expected.partition_point(|&id| id < machine);
         let count = expected[start..].partition_point(|&id| id == machine);
-        if calls.len() != count
-            || calls[0].1.is_none()
-            || calls.windows(2).any(|pair| {
-                pair[0].1.as_ref().map(DirectCall::site) == pair[1].1.as_ref().map(DirectCall::site)
-            })
-        {
-            continue;
-        }
         let Ok(index) = bundles.binary_search_by_key(&machine, |bundle| bundle.function.machine)
         else {
             continue;
@@ -177,13 +231,16 @@ pub(super) fn refine(
             else {
                 continue;
             };
-            let mut inputs = calls
-                .iter()
-                .map(|(_, call)| call.as_ref()?.input(formal, parameter_index));
-            let joined = inputs
-                .next()
-                .flatten()
-                .and_then(|first| inputs.try_fold(first, |range, input| Some(range.union(input?))));
+            let joined = join_inputs(
+                count,
+                calls.iter().map(|(_, call)| {
+                    let call = call.as_ref()?;
+                    Some((
+                        call.site(),
+                        call.input(formal, parameter_index, environment)?,
+                    ))
+                }),
+            );
             if let Some(narrower) = joined.and_then(|range| existing.intersect(range))
                 && narrower != existing
             {
@@ -195,5 +252,36 @@ pub(super) fn refine(
         if let Some(ranges) = &mut bundles[index].transport.selected_value_ranges {
             Arc::make_mut(&mut Arc::make_mut(ranges).register_ranges)[offset].1 = narrower;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_ranges_require_every_distinct_site_and_argument() {
+        let machine = MachineId::new(1).unwrap();
+        let other = MachineId::new(2).unwrap();
+        let first = OperationId::new(1).unwrap();
+        let second = OperationId::new(2).unwrap();
+        let byte = ValueRange { min: 0, max: 255 };
+        let literal = Some(((machine, first), ValueRange { min: 7, max: 7 }));
+        let returned = Some(((machine, second), byte));
+        let wider = Some(((other, first), ValueRange { min: 256, max: 256 }));
+        let join = |count, inputs: &[Option<(Site, ValueRange)>]| {
+            join_inputs(count, inputs.iter().copied())
+        };
+        assert_eq!(join(2, &[literal, returned]), Some(byte));
+        assert_eq!(
+            join(3, &[literal, returned, wider]),
+            ValueRange::new(0, 256)
+        );
+        assert_eq!(join(0, &[]), None);
+        assert_eq!(join(3, &[literal, returned]), None);
+        assert_eq!(join(2, &[literal, returned, wider]), None);
+        assert_eq!(join(3, &[literal, returned, returned]), None);
+        assert_eq!(join(3, &[literal, None, wider]), None);
+        assert_eq!(join(2, &[None, returned]), None);
     }
 }

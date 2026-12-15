@@ -117,6 +117,7 @@ pub(crate) fn build_plan(
         &mut bundles,
         &base_contracts,
         legalized.callable_invocations(),
+        environment,
     );
     let mut selected_value_ranges = Vec::new();
     let mut functions = Vec::with_capacity(bundles.len());

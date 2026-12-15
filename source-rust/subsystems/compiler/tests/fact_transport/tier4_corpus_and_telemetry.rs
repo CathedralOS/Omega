@@ -294,7 +294,7 @@ fn tier4_native_fact_transport_closure_gate_range_sweep() {
 
 #[test]
 fn tier4_native_fact_transport_returned_range() {
-    check_range_program("returned_range", "mix", &["control"]);
+    check_range_program("returned_range", ("mix", None), &[("control", None)]);
 }
 
 #[test]
@@ -306,8 +306,8 @@ fn tier4_native_fact_transport_private_range() {
         .spawn(|| {
             check_range_program(
                 "private_range",
-                "byte_merge",
-                &["wide_merge", "extra_merge"],
+                ("byte_merge", Some(255)),
+                &[("wide_merge", Some(256)), ("extra_merge", Some(256))],
             )
         })
         .expect("spawn private range compiler worker")
@@ -315,7 +315,12 @@ fn tier4_native_fact_transport_private_range() {
         .expect("private range compiler worker failed");
 }
 
-fn check_range_program(name: &str, bounded: &str, controls: &[&str]) {
+// For private callees check parameter zero at selection independently
+// of the optimized instruction count. The return-only probe has no
+// corresponding entry bound.
+type RangeProbe<'a> = (&'a str, Option<i128>);
+
+fn check_range_program(name: &str, bounded: RangeProbe<'_>, controls: &[RangeProbe<'_>]) {
     let (bundle, retained) = verify_live_workload(name, &fact_probe_manifest(name));
     let arm = emit_retained_native_body_for_audit(
         bundle.psi.clone(),
@@ -325,11 +330,11 @@ fn check_range_program(name: &str, bounded: &str, controls: &[&str]) {
     // On Arm64 the shift is already part of the AND. An x64-only
     // comparison would miss loss of the range on that combined operation.
     for body in [&retained, &arm] {
-        assert_return_range_reduces_work(&bundle, body, bounded, controls);
+        assert_range_reduces_work(&bundle, body, bounded, controls);
     }
 
     let (exit, stdout, stderr) =
-        run_psi_artifact(&bundle.psi, false).expect("execute the two return bounds in Psi");
+        run_psi_artifact(&bundle.psi, false).expect("execute the range probes in Psi");
     assert_eq!(exit, 0);
     assert!(stdout.is_empty() && stderr.is_empty());
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -339,36 +344,63 @@ fn check_range_program(name: &str, bounded: &str, controls: &[&str]) {
     );
 }
 
-fn assert_return_range_reduces_work(
+fn assert_range_reduces_work(
     bundle: &ProjectBuildBundle,
     retained: &RetainedNativeAuditBody,
-    bounded_name: &str,
-    controls: &[&str],
+    bounded_probe: RangeProbe<'_>,
+    controls: &[RangeProbe<'_>],
 ) {
     let module = bundle.psi.semantic_module();
     let root = retained.archive.root().expect("retained return-range body");
-    let work = |name: &str| {
+    let work = |(name, entry_max): RangeProbe<'_>| {
         let machine = module
             .machines
             .iter()
             .find(|candidate| machine_has_name(module, candidate, name))
-            .unwrap_or_else(|| panic!("missing caller {name}"));
+            .unwrap_or_else(|| panic!("missing machine {name}"));
+        if let Some(max) = entry_max {
+            use operation_evidence::provenance::ValueDefinitionSite;
+            let plan = &root.selection.selected;
+            let selected = plan.function(machine.id).expect("selected range probe");
+            let entry = selected
+                .virtual_registers
+                .iter()
+                .find(|register| {
+                    register.origin.is_entry_defined()
+                        && register.definition_site
+                            == Some(ValueDefinitionSite::FunctionParameter(0))
+                })
+                .expect("first incoming range parameter");
+            let range = plan
+                .contracts
+                .selected_value_ranges(machine.id)
+                .and_then(|ranges| ranges.register_range(entry.id))
+                .unwrap_or_else(|| panic!("no entry range for {name}"));
+            assert_eq!(
+                (range.min, range.max),
+                (0, max),
+                "{name} on {:?}",
+                plan.target
+            );
+        }
         root.selection
             .optimized
             .function(machine.id)
-            .unwrap_or_else(|| panic!("missing optimized caller {name}"))
+            .unwrap_or_else(|| panic!("missing optimized machine {name}"))
             .blocks
             .iter()
             .map(|block| block.instructions.len())
             .sum::<usize>()
     };
-    let bounded = work(bounded_name);
-    for &control in controls {
-        let wider = work(control);
+    let bounded = work(bounded_probe);
+    for &probe in controls {
+        let wider = work(probe);
         assert!(
             bounded < wider,
-            "expected less work on {:?}, {bounded_name}={bounded}, {control}={wider}",
-            root.selection.optimized.target
+            "expected less work on {:?}, {}={bounded}, {}={wider}",
+            root.selection.optimized.target,
+            bounded_probe.0,
+            probe.0
         );
     }
 }
