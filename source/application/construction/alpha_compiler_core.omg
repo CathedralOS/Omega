@@ -91,6 +91,14 @@ public const SCALAR_U32: u64 = 22;
 public const SCALAR_U64: u64 = 23;
 public const SCALAR_BOOL: u64 = 24;
 public const SCALAR_ADDRESS: u64 = 25;
+// A known reference or aggregate parameter must not unify with a scalar.
+// This tag is only used in the five-bit parameter shape.
+public const INDIRECT_PARAMETER: u64 = 26;
+// A name outside the scalar table may be a narrower integer carrier.
+// It permits an untyped magnitude, but cannot equal a known scalar.
+public const UNKNOWN_PARAMETER: u64 = 27;
+const SIGNED_MAGNITUDE: u64 = 28;
+const WIDE_MAGNITUDE: u64 = 29;
 // Array tags follow the scalar order. The low six decimal digits
 // of a parsed type hold the storage size before field alignment.
 public const ARRAY_U8: u64 = 34;
@@ -2815,19 +2823,52 @@ machine loan_size(
     }
 }
 
-// A borrowed child's offset locates its siblings. The child is not
-// an owned scalar that the ordinary single-word load or store may use.
-public machine require_scalar_field(
+// Resolve a scalar or array field in place. A completed linear layout
+// embeds children inline. Add each relative offset once, keeping the
+// final field kind above the offset just as for a parsed type and size.
+public machine field_path(
     st: @mutable CompilerState,
-    field: u64
-)
-    requires field < MAX_FIELDS
+    owner: u64,
+    base: u64,
+    fuel: u64
+) -> u64
+    requires base <= MAX_RECORD_BYTES
+    terminates by fuel
 {
-    let owner: u64 = st.f_owner[field];
-    match owner < MAX_DATAS && st.d_loan[owner] != 0 && st.f_child[field] < MAX_DATAS {
-        true -> set_err(st, ERR_UNSUPPORTED),
-        _ -> {}
-    };
+    next_tok(st);
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
+    expect(st, TK_IDENT);
+    let field: u64 = find_field(st, owner, s, l);
+    transition owner < MAX_DATAS && field < MAX_FIELDS {
+        true -> {
+            let off: u64 = st.f_off[field];
+            let kind: u64 = st.f_kind[field];
+            let child: u64 = st.f_child[field];
+            let linear: bool = st.d_loan[owner] > 1;
+            transition {
+                fuel == 0 || off > MAX_RECORD_BYTES - base || kind > ARRAY_BOOL -> field_error(st, ERR_CAPACITY),
+                linear && child < MAX_DATAS -> {
+                    transition st.tok_kind == TK_DOT && st.d_loan[child] > 1 {
+                        true -> field_path(st, child, base + off, fuel - 1),
+                        _ -> field_error(st, ERR_UNSUPPORTED)
+                    }
+                },
+                fuel < MAX_DATAS && (!linear || kind < SCALAR_U8 || kind > SCALAR_ADDRESS) -> field_error(st, ERR_UNSUPPORTED),
+                st.tok_kind == TK_DOT -> field_error(st, ERR_RESOLUTION),
+                _ -> kind * TYPE_STRIDE + (base + off)
+            }
+        },
+        _ -> field_error(st, ERR_RESOLUTION)
+    }
+}
+
+machine field_error(
+    st: @mutable CompilerState,
+    code: u64
+) -> u64 {
+    set_err(st, code);
+    0
 }
 
 public machine find_field(
@@ -3349,10 +3390,56 @@ machine accepts_shape(
     transition {
         required == supplied -> true,
         required == MAX_DATAS && supplied >= MAX_DATAS -> true,
+        required == UNKNOWN_PARAMETER -> supplied >= EXPR_INTEGER && supplied <= UNSIGNED_WIDE,
         required == EXPR_INTEGER -> integer,
         required == WIDE_INTEGER -> wide,
         required == UNSIGNED_WIDE -> unsigned,
         _ -> false
+    }
+}
+
+// Preserve contextual magnitudes until the formal is known. A leading
+// minus or a large unsuffixed literal need not have the declared type
+// i32 or u64 when passed to an unclassified integer parameter.
+public machine parameter_operand(
+    source: u64
+) -> u64 {
+    transition {
+        negative_i32(source) || source == NEGATED_I32 -> SIGNED_MAGNITUDE,
+        source == EXPR_U64_ONLY -> WIDE_MAGNITUDE,
+        _ -> scalar_shape(source)
+    }
+}
+
+machine parameter_carrier(
+    tag: u64
+) -> u64 {
+    transition {
+        tag == SIGNED_MAGNITUDE -> SCALAR_I32,
+        tag == WIDE_MAGNITUDE -> SCALAR_U64,
+        _ -> tag
+    }
+}
+
+machine compatible_parameter(
+    required: u64,
+    supplied: u64
+) -> bool {
+    transition required == UNKNOWN_PARAMETER && supplied >= SIGNED_MAGNITUDE {
+        true -> true,
+        _ -> accepts_shape(parameter_carrier(required), parameter_carrier(supplied))
+    }
+}
+
+// Prefer a concrete type over a contextual magnitude, in either order.
+machine prefer_prior(
+    prior: u64,
+    shape: u64
+) -> bool {
+    transition {
+        prior >= SIGNED_MAGNITUDE && shape >= SCALAR_U8 && shape < SIGNED_MAGNITUDE -> false,
+        shape >= SIGNED_MAGNITUDE && prior >= SCALAR_U8 && prior < SIGNED_MAGNITUDE -> true,
+        _ -> prior > shape
     }
 }
 
@@ -3370,7 +3457,7 @@ public machine constrain_parameter(
     shape: u64,
     possible: bool
 ) {
-    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= SCALAR_ADDRESS && access <= EXCLUSIVE {
+    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= WIDE_MAGNITUDE && access <= EXCLUSIVE {
         true -> constrain(compiler, machine_index, position, access, shape, possible),
         _ -> set_err(compiler, ERR_CAPACITY)
     }
@@ -3383,7 +3470,7 @@ public machine constrain_parameter(
         shape: u64,
         possible: bool
     )
-        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= SCALAR_ADDRESS, access <= EXCLUSIVE
+        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= WIDE_MAGNITUDE, access <= EXCLUSIVE
     {
         let slot: u64 = machine_index * MAX_VARS + position;
         let packed: u64 = compiler.m_param[slot] as u64;
@@ -3398,11 +3485,11 @@ public machine constrain_parameter(
         let excluded: bool = packed >= 128 || !possible;
         transition {
             address && excluded -> set_err(compiler, ERR_TYPING),
-            !address && !accepts_shape(previous, shape) && !accepts_shape(shape, previous) -> set_err(compiler, ERR_TYPING),
+            !address && !compatible_parameter(previous, shape) && !compatible_parameter(shape, previous) -> set_err(compiler, ERR_TYPING),
             prior != 0 && access != 0 && prior != access as u64 -> set_err(compiler, ERR_CHECKING),
             _ -> {
                 // Retain each restriction independently across later calls.
-                let merged_tag: u64 = match previous_tag > tag {
+                let merged_tag: u64 = match prefer_prior(previous, shape) {
                     true -> previous_tag,
                     _ -> tag
                 };
@@ -5311,6 +5398,8 @@ public machine check_scalar_value(
     let kind: u64 = st.last_expr_kind;
     let shape: u64 = scalar_shape(kind);
     transition {
+        slot == 0 && kind >= SCALAR_U8 && kind <= SCALAR_ADDRESS -> set_err(st, ERR_TYPING),
+        shape != 0 && ((slot >= 1 && slot <= 3) || (slot >= ARRAY_U8 && slot <= ARRAY_BOOL)) -> set_err(st, ERR_TYPING),
         slot < SCALAR_U8 || slot > SCALAR_ADDRESS -> {},
         kind == EXPR_UNIT -> set_err(st, ERR_TYPING),
         kind == EXPR_CALL -> {

@@ -572,6 +572,16 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
                   "boolean_operands", "scalar_dispatch", "scalar_fields", "integer_signs", "integer_negation", "integer_casts",
                   "call_statements", "match_results", "array_elements", "scalar_comparisons"):
         cases.extend((249, row) for row in fixture_rows(directory / suite))
+    # Only complete projections to scalar fields are supported. Passing
+    # child loans and enforcing predicates on the child are separate work.
+    projected = {
+        "read": 0, "write": 0, "tail": 0, "deep": 0, "forward": 0,
+        "unknown": 248, "shared": 247, "absent": 248, "duplicate": 248,
+        "direct": 246, "loop": 246, "same": 246, "wrapped": 246, "copied": 246,
+        "owned": 246, "returned": 246, "fixed": 246,
+    }
+    cases.extend((projected[row[0]], row)
+                 for row in fixture_rows(directory / "nested_linear_loans") if row[0] in projected)
     cases.extend((251, row) for row in fixture_rows(directory / "directory_quoted"))
     # Escape spelling and UTF-8 source width both affect the decoded byte offset.
     spelling = br'\x2A\n\0\r\t\"\\' + "é".encode()
@@ -751,6 +761,60 @@ machine fetch() -> u8 { 42 }
     for compiler in (binary, gen2):
         result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
         assert (result.returncode, result.stdout, result.stderr) == (249, b"", b""), compiler
+
+    # An unsuffixed magnitude may still fit an integer type outside
+    # the scalar table, even when the declaration follows the call.
+    for kind, value, status in (("i16", "-1", 0), ("i64", "4294967296", 0),
+                                ("u64", "-1", 249), ("i32", "4294967296", 249)):
+        formal = f"machine f(n:{kind})->u8 {{42}} "
+        caller = f"machine main()->u8 {{f({value})}} "
+        for source in (formal + caller, caller + formal):
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(binary, gen2, packet, status, 42 if not status else None, source)
+
+    # A borrowed linear value cannot be created by this subset. Compare
+    # the emitted machine with one that uses the same flattened layout.
+    nested = """
+data Part [linear] { pad:address; length:u64; }
+data Pair [linear] { tag:u8; left:Part; right:Part; count:u64; }
+data Box [linear] { prefix:address; pair:Pair; }
+"""
+    flat = """
+data Box [linear] {
+    prefix:address; tag:u8; lp:address; ll:u64; rp:address; rl:u64; count:u64;
+}
+"""
+    def projection_packet(layout: str, body: str, result: str = "u64") -> bytes:
+        source = (layout + f"machine probe(x:@mutable Box)->{result} {{ {body} }} "
+                  "machine main()->u8 {42}")
+        return encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+
+    for body, equivalent, result in (
+        ("x.pair.right.length=x.pair.left.length; x.pair.right.length", "x.rl=x.ll; x.rl", "u64"),
+        ("x.pair.count=x.pair.left.length; x.pair.count", "x.count=x.ll; x.count", "u64"),
+        ("x.pair.left.pad=x.pair.right.pad; x.pair.left.pad", "x.lp=x.rp; x.lp", "address"),
+    ):
+        for compiler in (binary, gen2):
+            direct = compiled.execute(compiler, projection_packet(flat, equivalent, result), 30)
+            path = compiled.execute(compiler, projection_packet(nested, body, result), 30)
+            assert direct[0] == 0 and direct[1] and path == direct, (compiler, body)
+
+    for body, result, status in (
+        ("x.pair.left.length.extra", "u64", 248),
+        ("x.pair.left.length", "address", 249),
+        ("x.pair.right.pad", "u64", 249),
+        ("x.pair.right.length=x.pair.left.pad; 0", "u64", 249),
+        ('x.pair.right.length="bad"; 0', "u64", 249),
+        ("x.pair.left.length", "@Part", 249),
+        ("let k:@u64=x.pair.left.length; 0", "u64", 249),
+        ("take(x.pair.left.length)", "u64", 249),
+        ("x.pair.left.length", "i16", 249),
+        ("let k:Missing=x.pair.left.length; 0", "u64", 249),
+        ("narrow(x.pair.left.length)", "u64", 249),
+    ):
+        helpers = "machine take(n:@u64)->u64 {0} machine narrow(n:i16)->u64 {0}"
+        packet = projection_packet(nested + helpers, body, result)
+        check_resolution(binary, gen2, packet, status, None, body)
 
     # A packed record size must never spill into the type tag, even
     # after alignment or when Alpha treats the count as a negative word.

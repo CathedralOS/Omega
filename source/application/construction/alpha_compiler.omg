@@ -1022,47 +1022,12 @@ machine expr_field_access(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 8
 {
-    |acor|::next_tok(st);
-    let fs: u64 = st.tok_start;
-    let fl: u64 = st.tok_len;
-    |acor|::expect(st, |acor|::TK_IDENT);
-    let fi: u64 = |acor|::find_field(st, var_dtype, fs, fl);
-    transition fi < |acor|::MAX_FIELDS {
-        true -> expr_field_ok(st, base, var_off, var_kind, fi, fuel),
-        _ -> expr_field_err(st, base, fuel)
-    }
-}
-
-machine expr_field_err(
-    st: @mutable |acor|::CompilerState,
-    base: u64,
-    fuel: u64
-)
-    requires fuel > 0, fuel <= EXPR_FUEL
-    terminates by 24 * fuel + 7
-{
-    |acor|::set_err(st, |acor|::ERR_RESOLUTION);
+    let field: u64 = |acor|::field_path(st, var_dtype, 0, |acor|::MAX_DATAS);
+    let foff: u64 = field % |acor|::TYPE_STRIDE;
+    let fkind: u64 = field / |acor|::TYPE_STRIDE;
     transition {
-        _ -> expr_have_val(st, base, fuel - 1)
-    }
-}
-
-machine expr_field_ok(
-    st: @mutable |acor|::CompilerState,
-    base: u64,
-    var_off: u64,
-    var_kind: u64,
-    fi: u64,
-    fuel: u64
-)
-    requires fi < |acor|::MAX_FIELDS, fuel > 0, fuel <= EXPR_FUEL
-    terminates by 24 * fuel + 7
-{
-    |acor|::require_scalar_field(st, fi);
-    let foff: u64 = st.f_off[fi];
-    let fkind: u64 = st.f_kind[fi];
-    transition indexed_scalar(fkind) != 0 {
-        true -> expr_field_index(st, base, var_off, var_kind, foff, fkind, fuel),
+        st.err != 0 -> {},
+        indexed_scalar(fkind) != 0 -> expr_field_index(st, base, var_off, var_kind, foff, fkind, fuel),
         _ -> expr_field_scalar(st, base, var_off, var_kind, foff, fkind, fuel)
     }
 }
@@ -1460,7 +1425,7 @@ machine argument_shape(
     kind: u64,
     record: u64
 ) -> u64 {
-    let shape: u64 = |acor|::scalar_shape(kind);
+    let shape: u64 = |acor|::parameter_operand(kind);
     transition shape != 0 {
         true -> shape,
         _ -> record
@@ -2492,36 +2457,22 @@ machine compile_field_assign(
     var_dtype: u64,
     writable: bool
 ) {
-    |acor|::next_tok(st);
-    let fs: u64 = st.tok_start;
-    let fl: u64 = st.tok_len;
-    |acor|::expect(st, |acor|::TK_IDENT);
-    let fi: u64 = |acor|::find_field(st, var_dtype, fs, fl);
-    transition fi < |acor|::MAX_FIELDS {
-        true -> compile_field_assign_ok(st, var_off, var_kind, fi, writable),
-        _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
-    }
-}
-
-machine compile_field_assign_ok(
-    st: @mutable |acor|::CompilerState,
-    var_off: u64,
-    var_kind: u64,
-    fi: u64,
-    writable: bool
-)
-    requires fi < |acor|::MAX_FIELDS
-{
-    |acor|::require_scalar_field(st, fi);
-    let foff: u64 = st.f_off[fi];
-    let fkind: u64 = st.f_kind[fi];
-    match indexed_scalar(fkind) == 0 {
-        true -> {
+    let field: u64 = |acor|::field_path(st, var_dtype, 0, |acor|::MAX_DATAS);
+    let foff: u64 = field % |acor|::TYPE_STRIDE;
+    let fkind: u64 = field / |acor|::TYPE_STRIDE;
+    transition {
+        st.err != 0 -> {},
+        indexed_scalar(fkind) == 0 -> {
             match st.tok_kind == |acor|::TK_EQ {
                 true -> {
                     require_write(st, writable);
                     |acor|::next_tok(st);
                     compile_expr(st);
+                    let value: u64 = st.last_expr_kind;
+                    match var_dtype < |acor|::MAX_DATAS && st.d_loan[var_dtype] != 0 && value != |acor|::EXPR_CALL && |acor|::scalar_shape(value) == 0 {
+                        true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+                        _ -> {}
+                    };
                     |acor|::check_scalar_value(st, fkind);
                     |acor|::expect(st, |acor|::TK_SEMI);
                     st.last_expr_kind = |acor|::EXPR_UNIT;
@@ -2589,7 +2540,7 @@ machine compile_field_assign_ok(
                 }
             };
         }
-    };
+    }
 }
 
 // --- Top-level declarations ---
@@ -3387,6 +3338,17 @@ machine parse_params(
     }
 }
 
+machine parameter_shape(
+    kind: u64,
+    record: u64
+) -> u64 {
+    transition {
+        kind == 0 -> |acor|::UNKNOWN_PARAMETER,
+        record == |acor|::MAX_DATAS && (kind == 1 || kind == 3 || (kind >= |acor|::ARRAY_U8 && kind <= |acor|::ARRAY_BOOL)) -> |acor|::INDIRECT_PARAMETER,
+        _ -> argument_shape(scalar_read_kind(kind), record)
+    }
+}
+
 machine parse_param_one(
     st: @mutable |acor|::CompilerState,
     count: u64,
@@ -3407,7 +3369,7 @@ machine parse_param_one(
         true -> |acor|::EXCLUSIVE,
         _ -> 0
     };
-    let shape: u64 = argument_shape(scalar_read_kind(kind), record);
+    let shape: u64 = parameter_shape(kind, record);
     // By-value record parameters need a copy, not a borrowed address.
     match kind == 2 {
         true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
@@ -3596,7 +3558,7 @@ machine check_argument_result(
         true -> {
             // Both declarations are available by the time calls are patched.
             let tag: u64 = st.m_param[slot] as u64 % 128 / 4;
-            transition tag >= |acor|::SCALAR_U8 + 1 && tag <= |acor|::SCALAR_ADDRESS + 1 {
+            transition tag >= |acor|::SCALAR_U8 + 1 && tag <= |acor|::UNKNOWN_PARAMETER + 1 {
                 true -> |acor|::constrain_result(st, callee, |acor|::slot_result(tag - 1)),
                 _ -> {}
             }
