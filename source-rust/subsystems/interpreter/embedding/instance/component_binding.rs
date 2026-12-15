@@ -60,6 +60,11 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         {
             return Err("component binding names another artifact or callable entry".into());
         }
+        // Refuse unsupported component code before the receiver can
+        // perform guest work, including for a deferred installation.
+        program
+            .check_synchronization_rows(selected.candidate())
+            .map_err(|error| format!("component synchronization admission: {error:?}"))?;
         let requirements = program
             .execution_requirements(Some(&supplies))
             .map_err(|error| format!("component closure admission: {error:?}"))?;

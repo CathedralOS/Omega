@@ -255,15 +255,7 @@ pub fn execute_installed(
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    execute_installed_mode(host, installation, quantum, ObservationMode::Capture, false)
-}
-
-pub fn execute_installed_strict_serial(
-    host: HostedTerminalProgram<'_>,
-    installation: TerminalRuntimeSupplies,
-    quantum: std::num::NonZeroU64,
-) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    execute_installed_mode(host, installation, quantum, ObservationMode::Capture, true)
+    execute_installed_mode(host, installation, quantum, ObservationMode::Capture)
 }
 
 pub fn execute_installed_streaming(
@@ -271,7 +263,7 @@ pub fn execute_installed_streaming(
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    execute_installed_mode(host, installation, quantum, ObservationMode::Stream, false)
+    execute_installed_mode(host, installation, quantum, ObservationMode::Stream)
 }
 
 pub(crate) enum ObservationMode {
@@ -285,7 +277,6 @@ pub(crate) fn execute_installed_mode(
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
     mode: ObservationMode,
-    strict_serial: bool,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     // Public embedders may pass supplies admitted for a different request.
     // Rebuild the expected selection from this host. Only the linked code
@@ -313,7 +304,6 @@ pub(crate) fn execute_installed_mode(
         &callable_analysis,
         quantum,
         mode,
-        strict_serial,
     )
 }
 
@@ -333,11 +323,9 @@ pub(crate) fn execute_installed_with_analysis<'program>(
         callable_analysis,
         quantum,
         ObservationMode::Capture,
-        false,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn execute_installed_with_analysis_mode<'program>(
     program: &TerminalProgram<'program>,
     cohort_entry: Option<semantic_vocabulary::MachineId>,
@@ -346,7 +334,6 @@ fn execute_installed_with_analysis_mode<'program>(
     callable_analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, 'program>,
     quantum: std::num::NonZeroU64,
     mode: ObservationMode,
-    strict_serial: bool,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let stream_to_host_stdio = matches!(mode, ObservationMode::Stream);
     let component_products = request
@@ -539,14 +526,8 @@ fn execute_installed_with_analysis_mode<'program>(
     }
     // Consume the instance after the final binding. Only the checked owner
     // can start it or resume it on a later sponsor quantum.
-    let mut invocation = serial::Invocation::prepare_hosted(
-        instance,
-        request.artifact,
-        cohort_entry,
-        installed_entry.machine,
-        &adapters,
-        strict_serial,
-    )?;
+    let mut invocation =
+        serial::Invocation::prepare(instance, request.artifact, cohort_entry, &adapters)?;
     let first_quantum = request.work_budget.min(quantum.get());
     let mut remaining = request.work_budget - first_quantum;
     let mut work = terminal_work::WorkMeter::with_budget(first_quantum);

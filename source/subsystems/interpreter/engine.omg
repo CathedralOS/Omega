@@ -1,7 +1,7 @@
 // Pure, off-stack, zero-heap Terminal Psi (`PSITERM\0`) execution engine.
-// Consumes a validated `module_inspection::ModuleSummary` + `ModuleCatalogTables`
-// and drives execution in a caller-owned `storage::InterpreterState`, yielding
-// only on host stdout/stderr output or terminal completion/crash/budget exhaustion.
+// The only public execution entry decodes, admits and executes a single
+// immutable artifact. The caller supplies scratch space, never a live frame
+// or an independently prepared catalog.
 
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomics;
@@ -12,10 +12,16 @@ use {interpreter_host_numerics}/c_integer_word.omg as c_int;
 use {interpreter_host_numerics}/integer_division.omg as c_div;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_scalar_array_init_loans}/ieee_binary16.omg as f16;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/envelope.omg as env;
 use {psi_artifact_codec}/module_inspection.omg as mi;
+use {psi_artifact_codec}/module_psi_report.omg as report;
+use {psi_publication_records}/published_entry.omg as publication;
+use {wire}/digest_encoder.omg as digest;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/machine_body_catalog.omg as machine_body;
+use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_catalog.omg as structural;
@@ -35,6 +41,10 @@ public const INIT_ERR_CAPACITY: u8 = 3u8;
 public const INIT_ERR_MALFORMED: u8 = 4u8;
 
 public data RunEvent [copy] {
+    case InvalidArtifact;
+    case NoTargetEntry;
+    case ManifestMismatch;
+    case SynchronizationRefused;
     case WriteStdout(length: u64);
     case WriteStderr(length: u64);
     case CompleteUnit;
@@ -150,9 +160,49 @@ machine read_u128_le(
 // Block indexing during `init`
 // ============================================================================
 
+// A new wire operation must have an explicit decision in this interpreter,
+// even when a future report decoder assigns it a neutral projection.
+machine indexable_operation(
+    tag: u8,
+    payload: u64,
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow]
+) -> bool {
+    transition {
+        tag == 33u8 || tag == 34u8 || tag == 39u8 || tag == 41u8 || tag == 50u8 -> {
+            mutable call: |wire|::WireReader = |wire|::WireReader { offset: payload };
+            let callee: |wire|::ReadU64Result = |wire|::read_id(@mutable call, semantic);
+            callee.status == |codec|::CODEC_OK && |st|::find_machine_index(machines, callee.value).found
+        },
+        // Indexing also serves the package's fixed instruction tests.
+        // The public runner independently rejects boundary and atomic
+        // effects before indexing, even in an unselected machine.
+        tag == 35u8 || tag == 93u8 || tag == 131u8 -> true,
+        tag == 45u8 || tag == 65u8 || tag == 99u8 || tag == 153u8 -> true,
+        tag == 58u8 || tag == 59u8 || tag == 60u8 || tag == 86u8 || tag == 100u8 || tag == 106u8 -> true,
+        tag == 95u8 || tag == 96u8 || tag == 104u8 || tag == 77u8 || tag == 107u8 -> true,
+        tag == 81u8 || tag == 92u8 || tag == 97u8 || tag == 144u8 || tag == 147u8 -> true,
+        tag >= 1u8 && tag <= 32u8 -> true,
+        tag == 37u8 || tag == 38u8 || tag == 40u8 || tag == 42u8 || tag == 43u8 || tag == 44u8 || tag == 46u8 || tag == 47u8 -> true,
+        tag == 62u8 || tag == 64u8 || tag == 66u8 || tag == 68u8 || tag == 69u8 || tag == 70u8 || tag == 75u8 || tag == 78u8 || tag == 79u8 -> true,
+        tag == 83u8 || tag == 84u8 || tag == 85u8 || tag == 89u8 || tag == 90u8 || tag == 91u8 || tag == 94u8 || tag == 98u8 -> true,
+        tag == 101u8 || tag == 102u8 || tag == 103u8 || tag == 105u8 || tag == 108u8 || tag == 111u8 -> true,
+        tag >= 112u8 && tag <= 118u8 -> true,
+        tag == 124u8 || tag == 138u8 || tag == 140u8 || tag == 151u8 || tag == 152u8 || tag == 155u8 || tag == 157u8 || tag == 159u8 -> true,
+        _ -> false
+    }
+}
+
+machine admitted_terminator(
+    tag: u8
+) -> bool {
+    tag == 2u8 || tag == 4u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || tag == 18u8
+}
+
 machine skip_ops_for_index(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
     remaining: u64
 ) -> u8
     terminates by remaining
@@ -187,9 +237,9 @@ machine skip_ops_for_index(
                         true -> rs,
                         false -> {
                             let op_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                            let ks: u8 = match op_tag.status == |codec|::CODEC_OK {
+                            let ks: u8 = match op_tag.status == |codec|::CODEC_OK && indexable_operation(op_tag.value, reader.offset, semantic, machines) {
                                 true -> |machine_body|::skip_operation_kind_payload_pub(reader, semantic, op_tag.value),
-                                false -> op_tag.status
+                                false -> |codec|::CODEC_ERR_INVALID_TAG
                             };
                             let ts: u8 = match ks == |codec|::CODEC_OK {
                                 true -> |wire|::read_optional_id(reader, semantic).status,
@@ -197,7 +247,7 @@ machine skip_ops_for_index(
                             };
                             match ts != |codec|::CODEC_OK {
                                 true -> ts,
-                                false -> skip_ops_for_index(reader, semantic, remaining - 1u64)
+                                false -> skip_ops_for_index(reader, semantic, machines, remaining - 1u64)
                             }
                         }
                     }
@@ -210,6 +260,7 @@ machine skip_ops_for_index(
 machine index_machine_blocks_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
     entry_block: u64,
     vm: @mutable |st|::InterpreterState,
     remaining: u64
@@ -248,16 +299,16 @@ machine index_machine_blocks_loop(
                         false -> {
                             let op_cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
                             let os: u8 = match op_cnt.status == |codec|::CODEC_OK {
-                                true -> skip_ops_for_index(reader, semantic, op_cnt.value as u64),
+                                true -> skip_ops_for_index(reader, semantic, machines, op_cnt.value as u64),
                                 false -> op_cnt.status
                             };
                             match os != |codec|::CODEC_OK {
                                 true -> INIT_ERR_MALFORMED,
                                 false -> {
                                     let ttag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                                    let ts: u8 = match ttag.status == |codec|::CODEC_OK {
+                                    let ts: u8 = match ttag.status == |codec|::CODEC_OK && admitted_terminator(ttag.value) {
                                         true -> |machine_body|::skip_terminator_payload_pub(reader, semantic, ttag.value),
-                                        false -> ttag.status
+                                        false -> |codec|::CODEC_ERR_INVALID_TAG
                                     };
                                     let as_s: u8 = match ts == |codec|::CODEC_OK {
                                         true -> |machine_body|::skip_optional_assembly_exit_pub(reader, semantic),
@@ -265,7 +316,7 @@ machine index_machine_blocks_loop(
                                     };
                                     match as_s != |codec|::CODEC_OK {
                                         true -> INIT_ERR_MALFORMED,
-                                        false -> index_machine_blocks_loop(reader, semantic, entry_block, vm, remaining - 1u64)
+                                        false -> index_machine_blocks_loop(reader, semantic, machines, entry_block, vm, remaining - 1u64)
                                     }
                                 }
                             }
@@ -301,10 +352,11 @@ machine index_all_machines(
                             let start_slot: u64 = vm.block_total;
                             vm.machine_block_starts[idx] = start_slot;
                             vm.machine_block_counts[idx] = bcnt.value as u64;
-                            let st_code: u8 = index_machine_blocks_loop(@mutable r, semantic, m.body.entry_block, vm, bcnt.value as u64);
-                            match st_code != INIT_OK {
-                                true -> st_code,
-                                false -> index_all_machines(semantic, machines, vm, idx + 1u64)
+                            let st_code: u8 = index_machine_blocks_loop(@mutable r, semantic, machines, m.body.entry_block, vm, bcnt.value as u64);
+                            match {
+                                st_code != INIT_OK -> st_code,
+                                r.offset != m.body.blocks_end -> INIT_ERR_MALFORMED,
+                                _ -> index_all_machines(semantic, machines, vm, idx + 1u64)
                             }
                         }
                     }
@@ -801,7 +853,7 @@ machine push_call_frame(
 // Public initialization entry
 // ============================================================================
 
-public machine init(
+machine init(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
@@ -5044,7 +5096,7 @@ machine exec_terminator(
 // Main execution loop (yields on stdout/stderr output or halt)
 // ============================================================================
 
-public machine step_until_event(
+machine step_until_event(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
@@ -5067,5 +5119,118 @@ public machine step_until_event(
                 false -> step_until_event(semantic, identities, summary, tables, vm)
             }
         }
+    }
+}
+
+machine hex_nibble(
+    ch: u8
+) -> u8 {
+    transition {
+        ch >= 48u8 && ch <= 57u8 -> ch - 48u8,
+        ch >= 97u8 && ch <= 102u8 -> ch - 87u8,
+        ch >= 65u8 && ch <= 70u8 -> ch - 55u8,
+        _ -> 255u8
+    }
+}
+
+machine digest_matches_hex_loop(
+    digest_bytes: @[u8; 32],
+    hex: @[u8],
+    idx: u64
+) -> bool
+    requires hex.length == 64u64, idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx >= 32u64 {
+        true -> true,
+        false -> {
+            let hi: u8 = hex_nibble(hex[idx * 2u64]);
+            let lo: u8 = hex_nibble(hex[idx * 2u64 + 1u64]);
+            match hi < 16u8 && lo < 16u8 && ((hi << 4u8) | lo) == digest_bytes[idx] {
+                false -> false,
+                true -> digest_matches_hex_loop(digest_bytes, hex, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine verify_trusted_manifest(
+    artifact: @[u8],
+    summary: @|mi|::ModuleSummary,
+    hex: @[u8]
+) -> bool
+    requires hex.length == 64u64
+{
+    mutable enc: |digest|::DomainDigestEncoder;
+    let empty_slice: [u8; 1] = [0u8];
+    let sem_id: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
+        vocabulary_marker: summary.identity.vocabulary_marker,
+        program_fingerprint: summary.identity.program_fingerprint
+    };
+    let base: |env|::TerminalArtifactManifest = |env|::manifest_build(
+        @mutable enc,
+        sem_id,
+        summary.optimization_identity,
+        false,
+        @empty_slice[..0],
+        false,
+        @empty_slice[..0]
+    );
+    let at: |env|::EnvelopeSlices = summary.sections;
+    let final_manifest: |env|::TerminalArtifactManifest = match at.has_publication && at.publication_start <= artifact.length && at.publication_len <= artifact.length - at.publication_start {
+        true -> |env|::manifest_with_publication(@mutable enc, base, @artifact[at.publication_start..at.publication_start + at.publication_len]),
+        false -> base
+    };
+    digest_matches_hex_loop(@final_manifest.identity, hex, 0u64)
+}
+
+// The graph and VM are rebuilt from these bytes before every launch.
+// Manifest authorization is optional and never discharges synchronization.
+public machine execute_artifact(
+    artifact: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    trusted_manifest: @[u8],
+    target: @[u8],
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates?
+{
+    match |mi|::read(artifact, limits, identities, declaration_scratch, metadata, tables) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let length: u64 = summary.sections.semantic_len;
+            transition {
+                start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
+                trusted_manifest.length != 0u64 && trusted_manifest.length != 64u64 -> RunEvent::ManifestMismatch,
+                trusted_manifest.length == 64u64 && !verify_trusted_manifest(artifact, @summary, trusted_manifest) -> RunEvent::ManifestMismatch,
+                _ -> {
+                    let semantic: @[u8] = @artifact[start..start + length];
+                    let entry: u64 = |contracts|::entry_for_target(
+                        semantic,
+                        @tables.program_entry_contracts[..],
+                        summary.counts.program_entry_contract_count,
+                        target
+                    );
+                    transition entry == 0u64 {
+                        true -> RunEvent::NoTargetEntry,
+                        false -> {
+                            mutable selected: |mi|::ModuleSummary = summary;
+                            selected.entry = |prefix|::CallableEntry::Machine { id: entry };
+                            transition {
+                                !|report|::synchronization_free(semantic, @selected, tables) -> RunEvent::SynchronizationRefused,
+                                init(semantic, @selected, tables, work_budget, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
+                                _ -> step_until_event(semantic, identities, @selected, tables, vm)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> RunEvent::InvalidArtifact
     }
 }

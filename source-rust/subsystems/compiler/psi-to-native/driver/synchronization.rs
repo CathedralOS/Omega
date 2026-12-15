@@ -14,7 +14,7 @@ pub(super) fn admit(module: &TerminalModule, reached: &[MachineId]) -> Result<()
     let root = module
         .entry
         .or_else(|| reached.first().copied().map(TargetMachineCallable::Machine));
-    if let Some((machine, tag)) = terminal_codec::first_disallowed_ordinary_row(module, root) {
+    if let Some((machine, tag)) = terminal_codec::first_unreviewed_row(module, root) {
         return Err(vec![
             Diagnostic::error(format!(
                 "native synchronization admission refused machine {machine}, tag {tag}"
@@ -35,17 +35,26 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_features_are_admitted_while_malformed_bodies_are_refused() {
+    fn synchronization_screen_checks_default_and_component_roots() {
         let fixture_bytes = include_bytes!(
             "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(fixture_bytes)
             .expect("decode scalar fixture");
         let mut module = artifact.semantic_module().clone();
-        module.execution.suspension_call_plan_count = 1;
         assert!(admit(&module, &[]).is_ok());
-
-        module.machines[0].blocks.clear();
+        module.execution.suspension_call_plan_count = 1;
         assert!(admit(&module, &[]).is_err());
+
+        // Exports and cohorts can have an authorized root without a
+        // default entry. Losing the default must never drop obligations.
+        let root = module.machines[0].id;
+        module.entry = None;
+        assert!(admit(&module, &[root]).is_err());
+        module.execution.suspension_call_plan_count = 0;
+        assert!(admit(&module, &[root]).is_ok());
+        assert!(admit(&module, &[]).is_err());
+        module.machines[0].blocks.clear();
+        assert!(admit(&module, &[root]).is_err());
     }
 }

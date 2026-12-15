@@ -144,6 +144,33 @@ pub(crate) struct AdmittedTerminalMechanism {
     pub mechanism: terminal_authority_receipts::TerminalMechanismIdentity,
 }
 
+// Psi identifies a boundary call. Only the settled builtin identifies an
+// implicit wait, worker or interrupt operation. Require a decision on every
+// new builtin before it can cross the serial synchronization boundary.
+fn serial_builtin(execution: target_vocabulary::CompilerBuiltinExecution) -> bool {
+    use target_vocabulary::CompilerBuiltinExecution::*;
+    match execution {
+        FixedActivation(_)
+        | StaticInterrupt { .. }
+        | WasmAtomicWait32
+        | WasmAtomicWait64
+        | WasmAtomicNotify => false,
+        EmptyRunRelease
+        | RunPartition(_)
+        | RunSlice(_)
+        | ByteRun(_)
+        | ZeroedRun
+        | AccessLifecycle { .. }
+        | AccessorScalarAccess { .. }
+        | HostedExitProcessI32
+        | ProgramImageRetainedSuffixStart
+        | ProgramStorageEntry
+        | HostedWriteByteI32
+        | WasmMemoryGrow
+        | NearestIeeeFloatArithmetic { .. } => true,
+    }
+}
+
 pub fn admit_native_providers<'request>(
     input: &AdmissionSource,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
@@ -322,6 +349,20 @@ pub fn admit_native_providers<'request>(
         access_lifecycles::settle_empty_releases(input, request.terminal_authority_policy)?;
     settlements.extend(run_settlements);
     mechanisms.extend(run_mechanisms);
+    for settlement in &settlements {
+        if let AdmittedBoundaryExecution::CompilerBuiltin(builtin) = settlement.execution
+            && !serial_builtin(builtin.execution())
+        {
+            return Err(realization_error(
+                "synchronization admission",
+                format!(
+                    "unreviewed builtin {:?} at boundary {}",
+                    builtin.execution(),
+                    settlement.boundary.get()
+                ),
+            ));
+        }
+    }
     posix_imports::classify_checked_calls(
         artifact,
         input.plan(),
@@ -604,6 +645,20 @@ fn settlement_allows_qualified_result(
             }
         )
     )
+}
+
+#[cfg(test)]
+mod synchronization_tests {
+    use super::serial_builtin;
+    use target_vocabulary::CompilerBuiltinExecution::*;
+
+    #[test]
+    fn wasm_memory_management_cannot_authorize_atomic_waits() {
+        assert!(serial_builtin(WasmMemoryGrow));
+        for event in [WasmAtomicWait32, WasmAtomicWait64, WasmAtomicNotify] {
+            assert!(!serial_builtin(event));
+        }
+    }
 }
 
 #[cfg(test)]

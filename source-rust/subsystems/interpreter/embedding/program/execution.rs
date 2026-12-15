@@ -1,69 +1,5 @@
 use super::*;
 
-// An installed auxiliary entry (for example an ABI calling policy)
-// can share its artifact with the program it prepares. Recompute its
-// complete local call closure from the immutable module. No provider,
-// indirect call, missing body or global obligation can enter this proof.
-#[cfg(test)]
-pub(super) fn isolated_local_entry(module: &TerminalModule, entry: MachineId) -> bool {
-    use terminal_codec::SynchronizationRow as Row;
-    let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
-    if module.entry == root {
-        return false;
-    }
-    let mut pending = vec![entry];
-    let mut live = std::collections::BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !live.insert(id) {
-            continue;
-        }
-        let Some(body) = module.machine(id) else {
-            return false;
-        };
-        pending.extend(body.module_invocations().map(|call| call.inputs.callee));
-    }
-    // Validate the proposed set independently of traversal order.
-    // The call iterator includes no-normal transfers and cleanups.
-    if !live.contains(&entry)
-        || !module.machines.iter().all(|body| {
-            !live.contains(&body.id)
-                || body.module_invocations().all(|call| {
-                    live.contains(&call.inputs.callee)
-                        && module.machine(call.inputs.callee).is_some()
-                })
-        })
-    {
-        return false;
-    }
-    let callbacks_outside_live =
-        module
-            .interfaces
-            .callback_applications
-            .iter()
-            .all(|application| {
-                !live.contains(&application.registrar_machine)
-                    && module.machine(application.registrar_machine).is_some()
-            });
-    let mut local = true;
-    terminal_codec::visit_synchronization_rows_at(module, root, |owner, row| {
-        let Some(body) = owner else {
-            // An auxiliary pure-local entry (such as a package calling policy)
-            // cannot invoke boundaries or materialize callbacks; unrelated
-            // callback registrations elsewhere in the package do not reach it.
-            if !matches!(row, Row::Other(152)) || !callbacks_outside_live {
-                local = false;
-            }
-            return;
-        };
-        if matches!(row, Row::Other(255))
-            || live.contains(&body.id) && !matches!(row, Row::Other(0) | Row::MayBlock)
-        {
-            local = false;
-        }
-    });
-    local
-}
-
 /// External code requires host authorization; only its producer may reuse
 /// locally produced code without it.
 fn require_produced(
@@ -709,6 +645,22 @@ impl<'artifact> TerminalProgram<'artifact> {
         }
     }
 
+    // Scope and selected entry affect progress analysis, never the set of
+    // rows to screen. A package policy and a component must account for the
+    // same immutable module as an ordinary entry.
+    pub(in crate::embedding) fn check_synchronization_rows(
+        &self,
+        entry: MachineId,
+    ) -> Result<(), TerminalInterpretError> {
+        let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+        if terminal_codec::first_unreviewed_row(self.module(), root).is_some() {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "unreviewed synchronization in executable Psi",
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::embedding) fn invocation_progress_failure<'a>(
         &self,
         execution: &crate::engine::execution::TerminalExecution<'_>,
@@ -807,16 +759,8 @@ impl<'artifact> TerminalProgram<'artifact> {
                 _ => None,
             },
         );
-        if failure.is_none()
-            && terminal_codec::first_disallowed_ordinary_row(
-                self.module(),
-                Some(terminal_psi::TargetMachineCallable::Machine(entry)),
-            )
-            .is_some()
-        {
-            return Err(crate::TerminalInterpretError::UnsupportedSemanticVariant(
-                "unreviewed synchronization in executable Psi",
-            ));
+        if failure.is_none() {
+            self.check_synchronization_rows(entry)?;
         }
         Ok(failure)
     }
@@ -830,7 +774,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         crate::engine::execution::TerminalExecution<'artifact>,
         TerminalArtifactInterpretError,
     > {
-        let (execution, _) = self.prepare_execution(
+        let (execution, requirements) = self.prepare_execution(
             TerminalInstantiation {
                 float_evaluation: Default::default(),
                 scalar_arguments,
@@ -853,6 +797,16 @@ impl<'artifact> TerminalProgram<'artifact> {
             .map_err(TerminalArtifactInterpretError::Execution)?
         {
             return Err(TerminalArtifactInterpretError::Synchronization(failure));
+        }
+        // Raw resume accepts a new handler every quantum. It cannot retain
+        // an admitted adapter or an isolated completion domain. Only a
+        // bound instance can discharge those obligations.
+        if !requirements.imports.is_empty() || !requirements.external_completions.is_empty() {
+            return Err(TerminalArtifactInterpretError::Execution(
+                TerminalInterpretError::UnsupportedSemanticVariant(
+                    "executable Psi with external effects requires a bound instance",
+                ),
+            ));
         }
         Ok(execution)
     }

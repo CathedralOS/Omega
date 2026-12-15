@@ -388,55 +388,6 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
         })
     }
 
-    pub(super) fn prepare_hosted(
-        instance: TerminalInstance<'host, 'artifact>,
-        artifact: &terminal_codec::CanonicalTerminalArtifact,
-        cohort: Option<semantic_vocabulary::MachineId>,
-        installed_entry: semantic_vocabulary::MachineId,
-        adapters: &InstalledAdapters,
-        strict_serial: bool,
-    ) -> Result<Self, TerminalRuntimeError> {
-        let program = instance.program();
-        let closed = program
-            .closed_module()
-            .map_err(TerminalRuntimeError::Requirements)?;
-        if !std::ptr::eq(program.module(), closed.module())
-            || closed.semantic_bytes() != artifact.semantic_bytes()
-        {
-            return Err(TerminalRuntimeError::InvalidProvision(
-                "Psi synchronization admission requires the exact installed program",
-            ));
-        }
-        let closed_module = artifact.closed_module().module();
-        let ordinary_root = Some(terminal_psi::TargetMachineCallable::Machine(
-            installed_entry,
-        ));
-        if strict_serial || module_requires_serial_admission(closed_module, ordinary_root) {
-            return Self::prepare(instance, artifact, cohort, adapters);
-        }
-        let Some(projection) = Projection::capture(&instance, cohort, adapters) else {
-            return Ok(Self {
-                instance,
-                report: String::new(),
-            });
-        };
-        if projection.check().is_err() {
-            return Ok(Self {
-                instance,
-                report: String::new(),
-            });
-        }
-        if !projection.matches(closed_module) {
-            return Err(TerminalRuntimeError::InvalidProvision(
-                "Psi synchronization admission requires matching calls and provider bindings",
-            ));
-        }
-        Ok(Self {
-            instance,
-            report: projection.report(),
-        })
-    }
-
     pub(super) fn invoke(
         &mut self,
         work: &mut terminal_work::WorkMeter,
@@ -451,18 +402,6 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
     pub(super) fn finish(self) -> String {
         self.report
     }
-}
-
-/// Structural invalidity (`255`: missing/unknown entry, empty body, illegal
-/// atomic ordering) and closed-worker synchronization tags (`170..=176`) always
-/// force strict closed serial admission (which fails closed). Ordinary hosted
-/// programs outside the Lean-checked `PSISYNC-V6.2` closed-serial fragment
-/// require strict admission only when requested by the host (`strict_serial`).
-pub(super) fn module_requires_serial_admission(
-    module: &terminal_psi::TerminalModule,
-    root: Option<terminal_psi::TargetMachineCallable>,
-) -> bool {
-    terminal_codec::first_disallowed_ordinary_row(module, root).is_some()
 }
 
 #[cfg(test)]
@@ -637,66 +576,20 @@ mod tests {
     }
 
     #[test]
-    fn serial_admission_gate_triggers_for_disallowed_ordinary_rows_only() {
-        let fixture_bytes = include_bytes!(
-            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
-        );
-        let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(fixture_bytes)
-            .expect("decode scalar fixture");
-        let base_module = artifact.semantic_module().clone();
-        assert!(!module_requires_serial_admission(
-            &base_module,
-            base_module.entry
-        ));
-
-        // Ordinary Omega features outside PSISYNC-V6.2 (atomic fences,
-        // suspension plans) do not force strict serial refusal on ordinary
-        // hosted runs; explicit strict-serial invocations still refuse them
-        // through `allowed`/`Projection::check`.
-        let mut fence_module = base_module.clone();
-        fence_module.machines[0].blocks[0]
-            .operations
-            .push(terminal_psi::Operation::unsuspended(
-                semantic_vocabulary::OperationId::new(9001).unwrap(),
-                terminal_psi::OperationResult::Unit,
-                terminal_psi::OperationKind::AtomicFence {
-                    ordering: language_core::atomic::FenceOrdering::ReceivePublish,
-                },
-            ));
-        assert!(!module_requires_serial_admission(
-            &fence_module,
-            fence_module.entry
-        ));
-        assert!(!allowed(76, 255, true));
-
-        let mut suspension_module = base_module.clone();
-        suspension_module.execution.suspension_call_plan_count = 1;
-        assert!(!module_requires_serial_admission(
-            &suspension_module,
-            suspension_module.entry
-        ));
-
-        // Structural invalidity (missing entry, empty machine, illegal atomic
-        // ordering -> tag 255) always triggers fail-closed serial admission.
-        assert!(module_requires_serial_admission(&base_module, None));
-        let mut illegal_atomic_module = base_module;
-        illegal_atomic_module.machines[0].blocks[0].operations.push(
-            terminal_psi::Operation::unsuspended(
-                semantic_vocabulary::OperationId::new(9002).unwrap(),
-                terminal_psi::OperationResult::Unit,
-                terminal_psi::OperationKind::AtomicAccess {
-                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
-                    path: Vec::new(),
-                    event: terminal_psi::AtomicAccessEvent::Load {
-                        ordering: terminal_psi::MemoryOrdering::Publish,
-                    },
-                    resident_obligation: None,
-                },
-            ),
-        );
-        assert!(module_requires_serial_admission(
-            &illegal_atomic_module,
-            illegal_atomic_module.entry
-        ));
+    fn every_body_rejects_unreviewed_effects_before_invocation() {
+        for tag in [38, 76, 77, 111, 121, 122, 125, 142, 152, 153, 170, 176, 255] {
+            for index in [0, 2] {
+                let mut graph = sample();
+                graph.bodies[index].rows.push((tag, 255));
+                assert!(matches!(
+                    graph.check(),
+                    Err(TerminalRuntimeError::UnsupportedSynchronization {
+                        tag: rejected,
+                        fact: 255,
+                        ..
+                    }) if rejected == tag
+                ));
+            }
+        }
     }
 }

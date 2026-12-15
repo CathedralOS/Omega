@@ -173,11 +173,6 @@ pub fn prepare_project(
         },
         present_test,
     )?;
-    if let Some(product) = &report
-        && request.keep_artifacts
-    {
-        retained_artifacts::retain(product, &build_dir)?;
-    }
     Ok(PreparedProjectRun {
         _output_directory: output_directory,
         build_dir,
@@ -237,6 +232,8 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
         },
     ));
     if keep_artifacts && let TerminalOutcome::Completed(observation) = &outcome {
+        // Only retain code after the host has admitted the actual installation.
+        retained_artifacts::retain(&report, &build_dir)?;
         retain_terminal_observation(&build_dir, observation, psi_work_budget)?;
     }
     Ok(RunOutcome {

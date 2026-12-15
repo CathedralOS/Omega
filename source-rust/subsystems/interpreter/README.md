@@ -8,8 +8,17 @@ Execution follows the verified
 [Hosted execution](host/README.md#serial-admission) inspects the final
 installed instance before its first instruction. The visitor resolves
 providers and completion slots from that instance and uses the selected
-entry for shared test images. Low-level embedders supply their own
-environments. The hosted guarantee does not cover those interfaces.
+entry for shared test images.
+
+Every low-level start and instance invocation checks the full module's
+typed synchronization rows, including dormant bodies. A raw
+`TerminalExecution::start_artifact` refuses imports and external completions
+because each resume can receive a different handler. A `TerminalInstance`
+checks progress against its selected entry and installed providers before
+guest work. Binding a component checks its module and invalidates cached
+progress, including during a readiness pause. The host must still supply
+conforming external adapters. The hosted guarantee does not extend to
+arbitrary embedder implementations.
 
 This crate also owns the live storage ledgers under `memory/`: the
 [extent ledger](memory/extents/) (`extents`),

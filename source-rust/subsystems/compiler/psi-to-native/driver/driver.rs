@@ -9,7 +9,8 @@ retained `RetainedTerminalArtifact` + `NativeCompileRequest` into the same
 linear front stages inside `produce_inner`:
   1. `inputs::prepare` (Native 01): validate entry settlement, private entry RAM,
      and completed scalar applications against the bound program.
-  2. `image::components::{bind, emit}`: bind and compile independent component
+  2. `synchronization::admit` screens every body, including contained programs.
+     `image::components::{bind, emit}` binds and compiles independent component
      suppliers (refused if the artifact is admitted only for contained execution).
   3. `provider_realization::abstract_lowering::lower` + `admit_realization`
      (Native 02): lower bound Psi to abstract operations and run provider/authority
@@ -259,6 +260,12 @@ fn produce_inner(
     let artifact = retained.shared_artifact();
     let proposal = retained.native_realization_proposal();
     let optimizations = proposal.post_terminal_optimizations().selections();
+    // Screen the same retained input for images, cohorts and Psi runtime
+    // provisions. Do this before binding or emitting any supplier.
+    synchronization::admit(
+        artifact.semantic_module(),
+        execution.scope().reach().machines(),
+    )?;
     let exports = image::components::bind(
         proposal,
         artifact.semantic_module(),
@@ -269,10 +276,6 @@ fn produce_inner(
     // components, and component emission compiles native code.
     let contained = retained.authorization().is_contained();
     if engine == ExecutionEngine::Native && !contained {
-        synchronization::admit(
-            artifact.semantic_module(),
-            execution.scope().reach().machines(),
-        )?;
         request
             .policy_source
             .admit_native_emission(artifact, execution.scope().reach().machines())?;

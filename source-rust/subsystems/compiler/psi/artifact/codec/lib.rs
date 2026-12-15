@@ -39,7 +39,7 @@ mod observation;
 mod synchronization;
 pub use closed_module::ClosedTerminalModule;
 pub use synchronization::{
-    SynchronizationReport, SynchronizationRow, first_disallowed_ordinary_row, first_unreviewed_row,
+    SynchronizationReport, SynchronizationRow, admit_psi_publication, first_unreviewed_row,
     visit as visit_synchronization_rows, visit_at as visit_synchronization_rows_at,
 };
 #[path = "entry_receipt/entry_receipt.rs"]

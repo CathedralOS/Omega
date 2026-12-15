@@ -130,6 +130,44 @@ impl SynchronizationRow {
     }
 }
 
+// Boundary calls share the same wire tag. Classify the declaration as well
+// so activation, interrupts and reentry cannot hide behind an ordinary call.
+fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+    use terminal_psi::CheckedBoundaryExecution::*;
+    let Some(decl) = module.boundary_machine(id) else {
+        return false;
+    };
+    if !decl.published_synchronous_entries.is_empty() {
+        return false;
+    }
+    // A requirement without a checked callable cannot select a sealed operation.
+    // Its actual supply still needs independent installation admission.
+    let Some(callable) = &decl.declaration else {
+        return true;
+    };
+    match callable.execution {
+        OwnedActivation(_)
+        | StaticInterruptInstall
+        | StaticInterruptContext
+        | StaticInterruptBeginCompletion
+        | StaticInterruptFinishCompletion
+        | StaticInterruptArrivalFrame => false,
+        Provider
+        | NumericPrimitive
+        | LayoutTargetFacts
+        | HostedPrimitive { .. }
+        | AccessInitialize
+        | AccessMoveOut
+        | AccessRelocate
+        | AccessView
+        | EmptyRunRelease
+        | RunPartition(_)
+        | RunSlice(_)
+        | ByteRun(_)
+        | ZeroedRun { .. } => true,
+    }
+}
+
 fn reviewed(row: SynchronizationRow) -> bool {
     match row {
         SynchronizationRow::Other(0) => true,
@@ -142,7 +180,7 @@ fn reviewed(row: SynchronizationRow) -> bool {
     }
 }
 
-/// Check every body before strict-serial interpretation. The caller selects
+/// Check every body before publication, execution or lowering. The caller selects
 /// the actual root. Typed boundary calls and completion sites still require
 /// separate installation and provider checks.
 pub fn first_unreviewed_row(
@@ -151,31 +189,39 @@ pub fn first_unreviewed_row(
 ) -> Option<(u64, u8)> {
     let mut rejected = None;
     visit_at(module, root, |machine, row| {
-        if !reviewed(row) && rejected.is_none() {
+        if rejected.is_some() {
+            return;
+        }
+        let accepted = match row {
+            SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
+                reviewed_boundary(module, id)
+            }
+            _ => reviewed(row),
+        };
+        if !accepted {
             rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
         }
     });
     rejected
 }
 
-/// Check every body for malformed structure (`255`: missing/unknown entry,
-/// empty body, illegal atomic ordering) or closed-worker synchronization tags
-/// (`170..=176`). Ordinary Omega features outside the Lean-checked
-/// `PSISYNC-V6.2` closed-serial fragment (`AtomicFence`, suspension, bounded
-/// activation claims, native borrows, checked assembly, callbacks, interrupts)
-/// remain admitted for ordinary compilation and execution; strict-serial runs
-/// still enforce `first_unreviewed_row` and the full `PSISYNC-V6.2` table.
-pub fn first_disallowed_ordinary_row(
-    module: &TerminalModule,
-    root: Option<TargetMachineCallable>,
-) -> Option<(u64, u8)> {
-    let mut rejected = None;
-    visit_at(module, root, |machine, row| {
-        if matches!(row, SynchronizationRow::Other(170..=176 | 255)) && rejected.is_none() {
-            rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
-        }
+/// Reject unsupported executable content before writing any Psi bytes.
+/// Cohorts and components may have no default entry. A representative
+/// machine checks membership only. All bodies are scanned, and the host
+/// must independently admit the actual root and its provider installation.
+pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
+    let root = module.entry.or_else(|| {
+        module
+            .machines
+            .first()
+            .map(|body| TargetMachineCallable::Machine(body.id))
     });
-    rejected
+    if let Some((machine, tag)) = first_unreviewed_row(module, root) {
+        return Err(format!(
+            "Psi synchronization admission refused machine {machine}, tag {tag}"
+        ));
+    }
+    Ok(())
 }
 
 /// Visit the same ordered rows for publication, reload and pre-invocation
@@ -445,37 +491,28 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_admission_rejects_malformed_rows_and_allows_ordinary_features() {
-        let empty = TerminalModule::declarations();
-        assert_eq!(first_unreviewed_row(&empty, None), Some((0, 255)));
-        assert_eq!(first_disallowed_ordinary_row(&empty, None), Some((0, 255)));
-
-        let fixture_bytes = include_bytes!(
+    fn publication_checks_all_rows_even_without_a_default_entry() {
+        assert!(admit_psi_publication(&TerminalModule::declarations()).is_err());
+        let bytes = include_bytes!(
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
-        let artifact = crate::CanonicalTerminalArtifact::from_bytes(fixture_bytes).unwrap();
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
         let mut module = artifact.semantic_module().clone();
-        assert_eq!(first_unreviewed_row(&module, module.entry), None);
-        assert_eq!(first_disallowed_ordinary_row(&module, module.entry), None);
-
-        // Ordinary suspension metadata stays unreviewed for strict PSISYNC-V6.2
-        // but is admitted for ordinary compilation and execution.
+        admit_psi_publication(&module).unwrap();
+        module.entry = None;
+        admit_psi_publication(&module).unwrap();
         module.execution.suspension_call_plan_count = 1;
-        assert_eq!(first_unreviewed_row(&module, module.entry), Some((0, 121)));
-        assert_eq!(first_disallowed_ordinary_row(&module, module.entry), None);
-        module.execution.suspension_call_plan_count = 0;
-
-        // A machine with no blocks is structurally malformed (tag 255) and
-        // remains refused on both ordinary and strict-serial paths.
-        let machine_id = module.machines[0].id.get();
-        module.machines[0].blocks.clear();
-        assert_eq!(
-            first_unreviewed_row(&module, module.entry),
-            Some((machine_id, 255))
+        assert!(
+            admit_psi_publication(&module)
+                .unwrap_err()
+                .contains("tag 121")
         );
-        assert_eq!(
-            first_disallowed_ordinary_row(&module, module.entry),
-            Some((machine_id, 255))
+        module.execution.suspension_call_plan_count = 0;
+        module.machines.last_mut().unwrap().blocks.clear();
+        assert!(
+            admit_psi_publication(&module)
+                .unwrap_err()
+                .contains("tag 255")
         );
     }
 }

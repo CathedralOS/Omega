@@ -5882,6 +5882,31 @@ machine scan_machines_sync(
     }
 }
 
+// The saved-image interpreter currently has no certified provider or
+// synchronization installer. Admit only a complete, nonempty zero-effect
+// projection of the decoded module, including dormant bodies and globals.
+// This is the same traversal used by inspection. No report text is trusted.
+public machine synchronization_free(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    let count: u64 = summary.counts.machine_count;
+    transition {
+        count == 0u64 || count > tables.machines.length -> false,
+        semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> false,
+        _ -> {
+            let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];
+            mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+            mutable unused: [u8; 1];
+            observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
+            // Indirect calls always create an obligation, even for a closed catalog.
+            scan_machines_sync(semantic, machines, false, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
+            stats.out_ok && stats.rows > 0u64 && stats.obligations == 0u64 && !stats.has_slots
+        }
+    }
+}
+
 machine write_sync_layout_machines(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],

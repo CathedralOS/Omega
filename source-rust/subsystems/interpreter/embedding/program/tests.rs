@@ -274,131 +274,79 @@ mod instance_containment_tests {
             .unwrap()
     }
 
+    fn assert_raw_refusal(module: TerminalModule) -> terminal_codec::CanonicalTerminalArtifact {
+        let optimization =
+            terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+        let artifact =
+            terminal_codec::CanonicalTerminalArtifact::from_parts(module, optimization, None)
+                .unwrap();
+        let program = TerminalProgram::borrow(artifact.view()).unwrap();
+        let unreviewed = TerminalInterpretError::UnsupportedSemanticVariant(
+            "unreviewed synchronization in executable Psi",
+        );
+        let start = program.start_execution(&[], Default::default(), None);
+        assert!(matches!(
+            start,
+            Err(TerminalArtifactInterpretError::Execution(error)) if error == unreviewed
+        ));
+
+        artifact
+    }
+
+    fn assert_unreviewed_module(module: TerminalModule) {
+        let artifact = assert_raw_refusal(module);
+        let unreviewed = TerminalInterpretError::UnsupportedSemanticVariant(
+            "unreviewed synchronization in executable Psi",
+        );
+        // Authorizing the actual serialized artifact cannot skip admission.
+        let host = psi_authorization::HostProducerTrust::accept("containment test host");
+        let authorized = psi_authorization::authorize_terminal_artifact(
+            std::sync::Arc::new(
+                terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact.to_bytes())
+                    .unwrap(),
+            ),
+            Some(&host),
+        )
+        .unwrap();
+        let start = crate::TerminalExecution::start_artifact(&authorized, &[], Default::default());
+        assert!(matches!(
+            start,
+            Err(TerminalArtifactInterpretError::Execution(error)) if error == unreviewed
+        ));
+        let mut instance = instantiate(&authorized);
+        for mut meter in [
+            terminal_work::WorkMeter::with_budget(1),
+            terminal_work::WorkMeter::unbounded(),
+        ] {
+            assert!(matches!(
+                instance.invoke(&mut meter),
+                Err(TerminalInstanceError::Execution(error)) if error == unreviewed
+            ));
+            assert_eq!(meter.usage().total_units(), 0);
+            assert!(instance.effects().is_empty());
+        }
+    }
+
     #[test]
-    fn a_separate_local_entry_cannot_reach_an_unreviewed_program() {
-        use super::execution::isolated_local_entry;
+    fn unreviewed_synchronization_cannot_start_or_retry() {
         use crate::engine::calls::frames::tests::empty_program;
         use semantic_vocabulary::OperationId;
         use terminal_psi::{Operation, OperationKind, OperationResult};
 
         let mut module = (**empty_program().catalogs).clone();
-        let main = module.machines[0].id;
-        let policy = MachineId::new(2).unwrap();
-        let mut helper = module.machines[0].clone();
-        helper.id = policy;
-        module.machines.push(helper);
-        let op = |kind| {
-            Operation::unsuspended(OperationId::new(1).unwrap(), OperationResult::Unit, kind)
-        };
-        module.machines[0].blocks[0]
-            .operations
-            .push(op(OperationKind::AtomicFence {
-                ordering: language_core::atomic::FenceOrdering::ReceivePublish,
-            }));
-        assert!(isolated_local_entry(&module, policy));
-        assert!(!isolated_local_entry(&module, main));
-        assert!(!isolated_local_entry(&module, MachineId::new(3).unwrap()));
-        module.execution.suspension_call_plan_count = 1;
-        assert!(!isolated_local_entry(&module, policy));
-        module.execution.suspension_call_plan_count = 0;
-        let call = |callee| {
-            op(OperationKind::CallUnit {
-                callee,
-                arguments: vec![],
-                erased_arguments: vec![],
-                erased_proof_arguments: vec![],
-                structural_arguments: vec![],
-                claim_transfers: vec![],
-                requirement_obligations: vec![],
-                crash_continuations: vec![],
-            })
-        };
-        module.machines[1].blocks[0].operations.push(call(policy));
-        assert!(isolated_local_entry(&module, policy));
-        module.machines[1].blocks[0].operations[0] = call(main);
-        assert!(!isolated_local_entry(&module, policy));
-    }
-
-    #[test]
-    fn empty_dormant_body_cannot_start_while_ordinary_fences_execute() {
-        use crate::engine::calls::frames::tests::empty_program;
-        use semantic_vocabulary::OperationId;
-        use terminal_psi::{Operation, OperationKind, OperationResult};
-
-        // Negative: a structurally malformed dormant body (empty blocks -> tag
-        // 255) is refused on direct execution and through an instance.
-        let mut malformed_module = (**empty_program().catalogs).clone();
-        let mut dormant = malformed_module.machines[0].clone();
+        let mut dormant = module.machines[0].clone();
         dormant.id = MachineId::new(2).unwrap();
         dormant.blocks.clear();
-        malformed_module.machines.push(dormant);
-        let malformed_record =
-            terminal_codec::build_identity_optimization_execution_record(&malformed_module)
-                .unwrap();
-        let malformed_artifact = terminal_codec::CanonicalTerminalArtifact::from_parts(
-            malformed_module,
-            malformed_record,
-            None,
-        )
-        .unwrap();
-        let malformed_program = TerminalProgram::borrow(malformed_artifact.view()).unwrap();
-        let start_result = malformed_program.start_execution(&[], Default::default(), None);
+        module.machines.push(dormant);
+        // An empty body has no activation target. Even a borrowed, in-memory
+        // program must refuse it. Serialized input fails earlier during decode.
+        let malformed = assert_raw_refusal(module);
         assert!(
-            matches!(
-                start_result,
-                Err(TerminalArtifactInterpretError::Execution(
-                    TerminalInterpretError::UnsupportedSemanticVariant(
-                        "unreviewed synchronization in executable Psi"
-                    )
-                ))
-            ),
-            "unexpected start_execution result: {:?}",
-            start_result.err()
+            terminal_codec::CanonicalTerminalArtifact::from_bytes(&malformed.to_bytes()).is_err()
         );
-        let host = psi_authorization::HostProducerTrust::accept("containment test host");
-        let malformed_authorized = psi_authorization::authorize_terminal_artifact(
-            std::sync::Arc::new(malformed_artifact),
-            Some(&host),
-        )
-        .unwrap();
-        let artifact_result = crate::TerminalExecution::start_artifact(
-            &malformed_authorized,
-            &[],
-            Default::default(),
-        );
-        assert!(
-            matches!(
-                artifact_result,
-                Err(TerminalArtifactInterpretError::Execution(
-                    TerminalInterpretError::UnsupportedSemanticVariant(
-                        "unreviewed synchronization in executable Psi"
-                    )
-                ))
-            ),
-            "unexpected start_artifact result: {:?}",
-            artifact_result.err()
-        );
-        let mut malformed_instance = instantiate(&malformed_authorized);
-        for _ in 0..2 {
-            let invoke_result =
-                malformed_instance.invoke(&mut terminal_work::WorkMeter::with_budget(1));
-            assert!(
-                matches!(
-                    invoke_result,
-                    Err(TerminalInstanceError::Execution(
-                        TerminalInterpretError::UnsupportedSemanticVariant(
-                            "unreviewed synchronization in executable Psi"
-                        )
-                    ))
-                ),
-                "unexpected invoke result: {invoke_result:?}"
-            );
-        }
 
-        // Positive: an ordinary AtomicFence executes cleanly outside strict-serial
-        // synchronization admission.
-        let mut fence_module = (**empty_program().catalogs).clone();
-        fence_module.machines[0].blocks[0]
+        let mut module = (**empty_program().catalogs).clone();
+        module.machines[0].blocks[0]
             .operations
             .push(Operation::unsuspended(
                 OperationId::new(1).unwrap(),
@@ -407,34 +355,16 @@ mod instance_containment_tests {
                     ordering: language_core::atomic::FenceOrdering::ReceivePublish,
                 },
             ));
-        let fence_record =
-            terminal_codec::build_identity_optimization_execution_record(&fence_module).unwrap();
-        let fence_artifact =
-            terminal_codec::CanonicalTerminalArtifact::from_parts(fence_module, fence_record, None)
-                .unwrap();
-        let fence_program = TerminalProgram::borrow(fence_artifact.view()).unwrap();
-        assert!(
-            fence_program
-                .start_execution(&[], Default::default(), None)
-                .is_ok()
-        );
-        let fence_authorized = psi_authorization::authorize_terminal_artifact(
-            std::sync::Arc::new(
-                terminal_codec::CanonicalTerminalArtifact::from_bytes(&fence_artifact.to_bytes())
-                    .unwrap(),
-            ),
-            Some(&host),
-        )
-        .unwrap();
-        assert!(
-            crate::TerminalExecution::start_artifact(&fence_authorized, &[], Default::default())
-                .is_ok()
-        );
-        let mut fence_instance = instantiate(&fence_authorized);
-        assert!(matches!(
-            fence_instance.invoke(&mut terminal_work::WorkMeter::unbounded()),
-            Ok(TerminalExecutionStatus::Complete(_))
-        ));
+        assert_unreviewed_module(module.clone());
+
+        // A pure second root must not hide an unreviewed dormant body.
+        let entry = MachineId::new(2).unwrap();
+        let mut auxiliary = module.machines[0].clone();
+        auxiliary.id = entry;
+        auxiliary.blocks[0].operations.clear();
+        module.machines.push(auxiliary);
+        module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+        assert_unreviewed_module(module);
     }
 
     // A work-budget pause keeps the activation and its custody: the
@@ -631,7 +561,7 @@ mod private_entry_target_tests {
     }
 
     #[test]
-    fn isolated_local_auxiliary_entry_tolerates_unrelated_package_callbacks() {
+    fn auxiliary_entry_cannot_ignore_unrelated_package_callbacks() {
         use crate::engine::calls::frames::tests::empty_program;
         use semantic_vocabulary::{MachineId, OperationId};
         use terminal_psi::{
@@ -676,26 +606,17 @@ mod private_entry_target_tests {
                     specialization: None,
                 },
             });
-        // Positive: pure-local auxiliary entry does not reach the callback registrar.
-        assert!(super::execution::isolated_local_entry(&module, entry));
-
-        // Negative: default module entry is never admitted as an auxiliary entry.
-        module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
-        assert!(!super::execution::isolated_local_entry(&module, entry));
-        module.entry = None;
-
-        // Negative: another unreviewed global row still causes refusal.
+        let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+        assert_eq!(
+            terminal_codec::first_unreviewed_row(&module, root),
+            Some((0, 152))
+        );
+        module.interfaces.callback_applications.clear();
+        assert_eq!(terminal_codec::first_unreviewed_row(&module, root), None);
         module.execution.suspension_call_plan_count = 1;
-        assert!(!super::execution::isolated_local_entry(&module, entry));
-        module.execution.suspension_call_plan_count = 0;
-
-        // Negative: a callback naming an absent registrar machine fails closed.
-        module.interfaces.callback_applications[0].registrar_machine =
-            MachineId::new(entry.get() + 99).unwrap();
-        assert!(!super::execution::isolated_local_entry(&module, entry));
-
-        // Negative: if the auxiliary entry's own closure owns the callback registrar, refuse it.
-        module.interfaces.callback_applications[0].registrar_machine = entry;
-        assert!(!super::execution::isolated_local_entry(&module, entry));
+        assert_eq!(
+            terminal_codec::first_unreviewed_row(&module, root),
+            Some((0, 121))
+        );
     }
 }
