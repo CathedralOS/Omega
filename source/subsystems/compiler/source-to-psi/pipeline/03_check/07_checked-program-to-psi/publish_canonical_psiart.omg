@@ -1284,7 +1284,7 @@ public machine publish_for_entry(
                     declared_mask == INVALID_CRASH_MASK -> CANONICAL_PUB_UNSUPPORTED_OP,
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     _ -> {
-                        let name_result: |storage|::Name = |storage|::push_name(resolved, lowered_machine.sym_id, "root::", @mutable workspace.input);
+                        let name_result: |storage|::Name = |storage|::push_machine_name(resolved, lowered_machine.sym_id, @mutable workspace.input);
                         transition name_result.len == 0 {
                             true ->
                                 match name_result.full {
