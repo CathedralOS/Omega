@@ -173,6 +173,32 @@ machine init_block_state(
     }
 }
 
+machine reset_block_local_state(
+    state: @mutable BlockSelectionState
+) {
+    clear_local_loop(state, 0u64);
+
+    machine clear_local_loop(
+        target_state: @mutable BlockSelectionState,
+        vreg_index: u64
+    )
+        requires vreg_index <= MAX_TRACKED_VREGS
+        terminates by MAX_TRACKED_VREGS - vreg_index
+    {
+        transition vreg_index < MAX_TRACKED_VREGS {
+            true -> {
+                target_state.is_constant[vreg_index] = false;
+                target_state.constant_negative[vreg_index] = false;
+                target_state.constant_magnitude[vreg_index] = 0u64;
+                target_state.use_counts[vreg_index] = 0u64;
+                target_state.use_summaries[vreg_index] = |branch_plan|::empty_value_use_summary();
+                clear_local_loop(target_state, vreg_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine note_vreg_defined(
     state: @mutable BlockSelectionState,
     vreg_id: u64,
@@ -1466,7 +1492,7 @@ machine select_function_blocks_loop(
             transition ops_start <= abstract_program.operation_count && ops_len <= abstract_program.operation_count - ops_start && abstract_program.operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
-                    init_block_state(state, parameter_count);
+                    reset_block_local_state(state);
                     let inst_start: u64 = out_selected.instruction_count;
                     let ops_status: u32 = select_block_operations_loop(
                         abstract_program,
@@ -1580,6 +1606,7 @@ machine select_functions_loop(
                     match |sel_funcs|::functions_table_push(fn_table, fn_entry.row.machine_id) {
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_FUNCTION_TABLE, function_cursor),
                         true -> {
+                            init_block_state(state, fn_entry.parameter_count);
                             let block_status: u32 = select_function_blocks_loop(
                                 abstract_program,
                                 fn_entry.parameter_count,

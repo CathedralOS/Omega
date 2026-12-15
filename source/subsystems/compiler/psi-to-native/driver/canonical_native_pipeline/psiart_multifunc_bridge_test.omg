@@ -801,3 +801,241 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].branch_condition_kind == 5u64);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8);
 }
+
+public machine test_diamond_phi_block_params_psiart_v4_five_stage_native(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    // Publish a 4-block diamond-phi PSIART v4 artifact (same shape emitted by
+    // Stage 05..07 for `match` expressions):
+    //   block 1: v1 = 10u64; v2 = 20u64; v3 = (v1 < v2); branch v3 -> block 2 / block 3
+    //   block 2: v4 = 42u64; jump block 4(v4)
+    //   block 3: v5 = 7u64;  jump block 4(v5)
+    //   block 4 (v6: u64): v7 = 1u64; v8 = v6 +% v7; return v8
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let word_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+
+    // Block 4 parameter: v6: u64
+    bufs.publish_input.blocks.params[0] = |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_ty };
+    bufs.publish_input.blocks.param_count = 1u64;
+
+    // Edge arguments: block 2 passes v4 (args[0]), block 3 passes v5 (args[1])
+    bufs.publish_input.args[0] = 4u64;
+    bufs.publish_input.args[1] = 5u64;
+    bufs.publish_input.arg_count = 2u64;
+
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 10u64,
+        ..
+    };
+    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 20u64,
+        ..
+    };
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_ty },
+        kind: |scalar_body|::INTEGER_LESS_THAN,
+        left: 1u64,
+        right: 2u64,
+        ..
+    };
+    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 42u64,
+        ..
+    };
+    bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        ..
+    };
+    bufs.publish_input.ops[5] = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 1u64,
+        ..
+    };
+    bufs.publish_input.ops[6] = |scalar_body|::ScalarOperation {
+        id: 7u64,
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: word_ty },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 6u64,
+        right: 7u64,
+        ..
+    };
+    bufs.publish_input.op_count = 7u64;
+
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 3u64,
+        exit: |scalar_body|::ScalarExit::Conditional {
+            condition: 3u64,
+            when_true: |scalar_body|::ScalarSuccessor {
+                edge: 1u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            },
+            when_false: |scalar_body|::ScalarSuccessor {
+                edge: 2u64,
+                target: 3u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            }
+        }
+    };
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 3u64,
+        op_count: 1u64,
+        exit: |scalar_body|::ScalarExit::Jump {
+            successor: |scalar_body|::ScalarSuccessor {
+                edge: 3u64,
+                target: 4u64,
+                argument_start: 0u64,
+                argument_count: 1u64
+            }
+        }
+    };
+    bufs.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
+        id: 3u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 4u64,
+        op_count: 1u64,
+        exit: |scalar_body|::ScalarExit::Jump {
+            successor: |scalar_body|::ScalarSuccessor {
+                edge: 4u64,
+                target: 4u64,
+                argument_start: 1u64,
+                argument_count: 1u64
+            }
+        }
+    };
+    bufs.publish_input.blocks.rows[3] = |scalar_body|::ScalarBlock {
+        id: 4u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_op: 5u64,
+        op_count: 2u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 8u64 }
+    };
+    bufs.publish_input.blocks.count = 4u64;
+
+    let pkg_key: [u8; 32] = [
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8
+    ];
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 4u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: word_ty },
+        ..
+    };
+    bufs.publish_input.machine_count = 1u64;
+
+    let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
+
+    // 1. Linux x86-64 ELF64: 7 original ops + 2 lowered phi copies = 9 abstract ops across 4 blocks.
+    let elf_x64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub_res.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(elf_x64.admitted && elf_x64.failed_stage == |driver|::STAGE_NONE);
+    require_ok(elf_x64.abstract_operation_count == 9u64);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8);
+
+    // 2. Windows x86-64 PE64.
+    let win_x64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub_res.written],
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_x64.admitted && win_x64.failed_stage == |driver|::STAGE_NONE);
+    require_ok(win_x64.abstract_operation_count == 9u64);
+    require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
+
+    // 3. macOS ARM64 signed Mach-O.
+    let mac_arm64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub_res.written],
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(mac_arm64.admitted && mac_arm64.failed_stage == |driver|::STAGE_NONE);
+    require_ok(mac_arm64.abstract_operation_count == 9u64);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8);
+}

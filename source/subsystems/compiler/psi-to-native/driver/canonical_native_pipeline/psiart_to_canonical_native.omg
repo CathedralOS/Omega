@@ -427,6 +427,66 @@ data BlockTranslationStatus [copy] {
     total_ops: u64;
 }
 
+machine find_machine_block_slot(
+    blocks_table: @|scalar_body|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    offset: u64,
+    wanted_block_id: u64
+) -> u64
+    requires offset <= block_count && first_block <= |scalar_body|::MAX_BLOCKS && block_count <= |scalar_body|::MAX_BLOCKS - first_block
+    terminates by block_count - offset
+{
+    transition offset < block_count {
+        false -> |scalar_body|::MAX_BLOCKS,
+        true ->
+            match blocks_table.rows[first_block + offset].id == wanted_block_id {
+                true -> first_block + offset,
+                false -> find_machine_block_slot(blocks_table, first_block, block_count, offset + 1u64, wanted_block_id)
+            }
+    }
+}
+
+machine emit_jump_phi_copies(
+    blocks_table: @|scalar_body|::ScalarBlocks,
+    arguments: @[u64; 64],
+    target_param_start: u64,
+    arg_start: u64,
+    dest_start: u64,
+    offset: u64,
+    count: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> bool
+    requires offset <= count
+        && count <= 4u64
+        && target_param_start <= |scalar_body|::MAX_BLOCK_PARAMS
+        && count <= |scalar_body|::MAX_BLOCK_PARAMS - target_param_start
+        && arg_start <= 64u64
+        && count <= 64u64 - arg_start
+        && dest_start <= 64u64
+        && count <= 64u64 - dest_start
+    terminates by count - offset
+{
+    transition offset < count {
+        false -> true,
+        true -> {
+            let param_val: |scalar_body|::ScalarValue = blocks_table.params[target_param_start + offset];
+            let arg_val_id: u64 = arguments[arg_start + offset];
+            out_input.operations[dest_start + offset] = |abstract_ir|::AdmittedOpInput {
+                operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+                result_value_id: param_val.id,
+                left_value_id: arg_val_id,
+                result_scalar_type: map_scalar_type(param_val.scalar_type),
+                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                scalar_application_kind: 1u8,
+                carrier_matches_result: true,
+                ..
+            };
+            emit_jump_phi_copies(blocks_table, arguments, target_param_start, arg_start, dest_start, offset + 1u64, count, out_input)
+        }
+    }
+}
+
 machine translate_blocks(
     blocks_table: @|scalar_body|::ScalarBlocks,
     params: @[|scalar_body|::ScalarValue; 64],
@@ -467,7 +527,7 @@ machine translate_blocks(
             let blk: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
             let local_op_start: u64 = blk.first_op;
             let op_count: u64 = blk.op_count;
-            transition blk.param_count != 0u64 || local_op_start > 64u64 - machine_op_base || op_count > 64u64 - (machine_op_base + local_op_start)
+            transition blk.param_count > 4u64 || local_op_start > 64u64 - machine_op_base || op_count > 64u64 - (machine_op_base + local_op_start)
                     || op_count > 64u64 - op_cursor {
                 true ->
                     BlockTranslationStatus {
@@ -508,6 +568,8 @@ machine translate_blocks(
                             mutable term_ret_kind: u8 = 0u8;
                             mutable true_target: u64 = 0u64;
                             mutable false_target: u64 = 0u64;
+                            mutable extra_copy_ops: u64 = 0u64;
+                            let post_op_cursor: u64 = op_cursor + op_count;
                             match blk.exit {
                                 |scalar_body|::ScalarExit::Return { value,.. } -> {
                                     term_kind = |abstract_ir|::ADMIT_TERM_RETURN_VALUE;
@@ -524,7 +586,43 @@ machine translate_blocks(
                                             term_kind = |abstract_ir|::ADMIT_TERM_JUMP;
                                             true_target = successor.target;
                                         },
-                                        false -> {}
+                                        false -> {
+                                            let arg_count: u64 = successor.argument_count;
+                                            let arg_start: u64 = successor.argument_start;
+                                            let target_slot: u64 = find_machine_block_slot(blocks_table, first_block, block_count, 0u64, successor.target);
+                                            match target_slot < |scalar_body|::MAX_BLOCKS && arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start
+                                                    && arg_count <= 64u64 - post_op_cursor {
+                                                true -> {
+                                                    let target_blk: |scalar_body|::ScalarBlock = blocks_table.rows[target_slot];
+                                                    let target_pstart: u64 = target_blk.first_param;
+                                                    match target_blk.param_count == arg_count && target_pstart <= |scalar_body|::MAX_BLOCK_PARAMS
+                                                            && arg_count <= |scalar_body|::MAX_BLOCK_PARAMS - target_pstart {
+                                                        true -> {
+                                                            let copied: bool = emit_jump_phi_copies(
+                                                                blocks_table,
+                                                                arguments,
+                                                                target_pstart,
+                                                                arg_start,
+                                                                post_op_cursor,
+                                                                0u64,
+                                                                arg_count,
+                                                                out_input
+                                                            );
+                                                            match copied {
+                                                                true -> {
+                                                                    term_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+                                                                    true_target = successor.target;
+                                                                    extra_copy_ops = arg_count;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        }
                                     };
                                 },
                                 |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } -> {
@@ -540,7 +638,8 @@ machine translate_blocks(
                                 },
                                 _ -> {}
                             };
-                            transition term_kind == 0u8 {
+                            let final_extra: u64 = extra_copy_ops;
+                            transition term_kind == 0u8 || post_op_cursor > 64u64 || final_extra > 64u64 - post_op_cursor || final_extra > 64u64 - op_count {
                                 true ->
                                     BlockTranslationStatus {
                                         ok: false,
@@ -550,12 +649,14 @@ machine translate_blocks(
                                         total_ops: op_cursor
                                     },
                                 false -> {
+                                    let next_op_cursor: u64 = post_op_cursor + final_extra;
+                                    let block_total_ops: u64 = op_count + final_extra;
                                     out_input.blocks[dest_block_start + block_offset] = |abstract_ir|::AdmittedBlockInput {
                                         block_id: blk.id,
                                         scalar_param_count: 0u64,
                                         structural_param_count: 0u64,
                                         operations_start: op_cursor,
-                                        operations_len: op_count,
+                                        operations_len: block_total_ops,
                                         terminator_kind: term_kind,
                                         terminator_value_id: term_val,
                                         terminator_return_kind: term_ret_kind,
@@ -577,7 +678,7 @@ machine translate_blocks(
                                         dest_block_start,
                                         block_offset + 1u64,
                                         block_count,
-                                        op_cursor + op_count,
+                                        next_op_cursor,
                                         out_input
                                     )
                                 }
