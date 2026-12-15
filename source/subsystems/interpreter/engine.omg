@@ -830,6 +830,7 @@ data ZeroFrame [copy] {
     path: |st|::PathKey;
     cursor: u64;
     prior_cases: u64;
+    materialize_input: bool;
 }
 
 data ZeroStep [copy] {
@@ -852,13 +853,18 @@ machine next_zero_step(
             let tag: u8 = stypes[found.index].header.shape.shape_tag;
             let shape: |st|::ZeroShape = vm.zero_shapes[found.index];
             transition {
+                // The host has no referents, service backing or proofs to lend.
+                // Check every selected child before allowing the first instruction.
+                frame.materialize_input && stypes[found.index].header.shape.declares_requires -> ZeroStep::Invalid,
+                frame.materialize_input && tag != |stype|::TAG_RECORD_PACKED && tag != |stype|::TAG_RECORD_AUTHORED && tag != |stype|::TAG_FIXED_ARRAY && tag != |stype|::TAG_SUM && tag != |stype|::TAG_MIXED && tag != |stype|::TAG_PRIMITIVE_SCALAR ->
+                    ZeroStep::Invalid,
                 // A target-defined tag needs its own resolved mapping for zero.
                 tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES -> ZeroStep::Invalid,
                 tag == |stype|::TAG_FIXED_ARRAY -> {
                     let array: |st|::ArrayShape = |st|::lookup_array_shape(vm, frame.type_id);
                     transition {
                         array.element == 0 -> ZeroStep::Invalid,
-                        frame.cursor >= array.extent || (frame.cursor > 0 && vm.case_count == frame.prior_cases) -> ZeroStep::Done,
+                        frame.cursor >= array.extent || (!frame.materialize_input && frame.cursor > 0 && vm.case_count == frame.prior_cases) -> ZeroStep::Done,
                         frame.path.len as u64 >= |st|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
                         _ -> ZeroStep::Child {
                                 type_id: array.element,
@@ -882,7 +888,8 @@ machine next_zero_step(
                                 false -> frame.path
                             };
                             transition {
-                                child == 0 && payload && vm.field_zeros[index].tag != |vals|::VAL_UNIT -> {
+                                child == 0 && frame.materialize_input && vm.field_zeros[index].tag == |vals|::VAL_UNIT -> ZeroStep::Invalid,
+                                child == 0 && (payload || frame.materialize_input) && vm.field_zeros[index].tag != |vals|::VAL_UNIT -> {
                                     let scalar_path: |st|::PathKey = |st|::path_append(frame.path, |st|::SEG_KIND_FIELD, vm.field_identities[index] as u64);
                                     let zero: |vals|::ScalarVal = vm.field_zeros[index];
                                     match (frame.path.len as u64) < |st|::MAX_PATH_DEPTH && |st|::cell_set(vm, root, scalar_path, zero) {
@@ -908,14 +915,16 @@ machine next_zero_step(
 machine establish_zero_cases(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    home: |st|::PlaceBinding
+    home: |st|::PlaceBinding,
+    materialize_input: bool
 ) -> bool {
     mutable frames: [ZeroFrame; 9];
     frames[0] = ZeroFrame {
         type_id: home.type_id,
         path: home.path,
         cursor: 0,
-        prior_cases: vm.case_count
+        prior_cases: vm.case_count,
+        materialize_input: materialize_input
     };
     visit(stypes, vm, home.root_id, @mutable frames, 0, MAX_ZERO_VISITS)
 
@@ -960,7 +969,8 @@ machine establish_zero_cases(
                                     type_id: type_id,
                                     path: path,
                                     cursor: 0,
-                                    prior_cases: vm.case_count
+                                    prior_cases: vm.case_count,
+                                    materialize_input: frame.materialize_input
                                 };
                                 visit(stypes, vm, root, frames, depth + 1, remaining - 1)
                             }
@@ -1340,7 +1350,7 @@ machine launch_entry(
                 ..
             };
             vm.tmp_places[0] = home;
-            transition establish_zero_cases(stypes, vm, home) && push_call_frame(semantic, machines, vm, id, 0, 1, false) {
+            transition establish_zero_cases(stypes, vm, home, true) && push_call_frame(semantic, machines, vm, id, 0, 1, false) {
                 false -> INIT_ERR_MALFORMED,
                 true -> {
                     input.root_id = home.root_id;
@@ -2415,7 +2425,7 @@ machine exec_op_payload(
                 cap: ext,
                 path: |st|::empty_path()
             };
-            match has_pres && establish_zero_cases(stypes, vm, b) && |st|::frame_set_place(vm, pres_id, b) {
+            match has_pres && establish_zero_cases(stypes, vm, b, false) && |st|::frame_set_place(vm, pres_id, b) {
                 true -> cont_op(),
                 false -> yield_op(RunEvent::Malformed { code: 46u8 })
             }
@@ -6206,6 +6216,7 @@ machine execute_bound(
                 start > artifact.length || length > artifact.length - start || summary.matched_seal_count != summary.seal_count -> RunEvent::InvalidArtifact,
                 summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> RunEvent::NoTargetEntry,
                 !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> RunEvent::ManifestMismatch,
+                input.record_type != 0 && summary.counts.boundary_machine_count != 0 -> RunEvent::NoTargetEntry,
                 _ ->
                     match summary.entry {
                         |prefix|::CallableEntry::Machine { id } -> {
