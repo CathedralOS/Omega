@@ -1021,6 +1021,16 @@ machine supported_clauses(
     }
 }
 
+machine names_local(
+    kinds: @[u8; |rside|::MAX_SYMBOLS],
+    symbol: u32
+) -> bool {
+    transition symbol > 0u32 && symbol as u64 <= kinds.length {
+        true -> kinds[(symbol - 1u32) as u64] == |rside|::KIND_LOCAL,
+        false -> false
+    }
+}
+
 // Stage 06 checks initialization, write permission and loans. Stage 07
 // remaps each scalar store to the value consumed by subsequent local loads.
 machine supported_local_store(
@@ -1035,12 +1045,11 @@ machine supported_local_store(
             let slot: u64 = target -1;
             let symbol: u32 = workspace.resolved.expr_syms[slot];
             let type_id: u32 = workspace.typed.expr_types[slot];
-            transition symbol > 0 && symbol as u64 <= workspace.resolved.symbol_kind.length {
+            transition names_local(@workspace.resolved.symbol_kind, symbol) {
                 false -> false,
                 true ->
-                    roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && workspace.resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_LOCAL
-                        && (type_id == |tside|::TYPE_BOOL || unsigned_scalar(type_id) || type_id == |tside|::TYPE_I8 || type_id == |tside|::TYPE_I16
-                        || type_id == |tside|::TYPE_I32 || type_id == |tside|::TYPE_I64)
+                    roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && (type_id == |tside|::TYPE_BOOL || unsigned_scalar(type_id)
+                        || type_id == |tside|::TYPE_I8 || type_id == |tside|::TYPE_I16 || type_id == |tside|::TYPE_I32 || type_id == |tside|::TYPE_I64)
             }
         }
     }

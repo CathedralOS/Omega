@@ -9,6 +9,11 @@ reassigned before a terminal dispatch. Check the new value by crashing on
 the wrong branch, and keep an immutable-store twin. If checking succeeds
 but both commands stop at publication, compare the application statement
 filter with the lowered instructions and the existing Stage 07 mappings.
+If indexing a second table through a resolved symbol fails proof, reduce
+the nested lookup before rebuilding. Compare widening the index with
+passing the symbol and table to a helper that checks the one-based ID
+against the table length and indexes in the same branch. Keep invalid IDs
+refused. See [the local store probe](https://github.com/CathedralOS/Omega/pull/17445).
 
 ## Scope and evidence
 
