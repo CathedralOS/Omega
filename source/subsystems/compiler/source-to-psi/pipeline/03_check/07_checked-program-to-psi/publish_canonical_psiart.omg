@@ -2,6 +2,7 @@ use stored_views.omg as views;
 use constructors.omg;
 use boundary_calls.omg;
 use call_arguments.omg;
+use machine_results.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
@@ -1050,7 +1051,7 @@ machine emit_place(
                             let record: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_DATA;
                             let producer: u8 = program.insts[source].op;
                             let fresh: bool = match {
-                                record -> b == slot && establishes_storage(producer),
+                                record -> b == slot && (establishes_storage(producer) || producer == |lowered_ir|::OP_CALL),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
@@ -1304,7 +1305,15 @@ machine publish_selected(
                 let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
                 let machine_id: u64 = machine_slot + 1u64;
                 let declared_mask: u8 = declared_crash_mask(program, machine_id, 0, 0);
-                let return_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, lowered_machine.return_type);
+                let shape: |machine_results|::Shape = |machine_results|::describe(
+                    resolved,
+                    typed,
+                    program,
+                    lowered_machine.return_type,
+                    @mutable workspace.storage_types,
+                    @mutable workspace.input
+                );
+                let return_scalar_type: |scalar_body|::ScalarType = shape.carrier;
                 let return_is_unit: bool = is_unit_scalar(return_scalar_type);
                 let return_is_valid: bool = return_is_unit || is_value_scalar(return_scalar_type);
                 transition {
@@ -1323,6 +1332,7 @@ machine publish_selected(
 
                                 let first_param: u64 = workspace.input.param_count;
                                 let first_place: u64 = workspace.input.structural_place_count;
+                                let first_extension: u64 = workspace.input.block_ext_count;
                                 workspace.byte_literal_count = 0;
                                 let first_storage: u64 = workspace.input.structural_param_count;
                                 let first_order: u64 = workspace.input.machine_param_order_count;
@@ -1337,7 +1347,12 @@ machine publish_selected(
                                     true -> emit_params(resolved, typed, program, param_start, 0, param_count, first_param, first_storage, workspace),
                                     false -> CANONICAL_PUB_CAPACITY
                                 };
+                                let result_place: u64 = match shape.storage != 0 && params_error == CANONICAL_PUB_OK {
+                                    true -> |canonical_publish|::push_result_place(@mutable workspace.input),
+                                    false -> 0
+                                };
                                 transition {
+                                    shape.storage != 0 && result_place == 0 -> CANONICAL_PUB_CAPACITY,
                                     params_error != CANONICAL_PUB_OK -> params_error,
                                     workspace.input.param_count < first_param || workspace.input.structural_param_count < first_storage || workspace.input.machine_param_order_count < first_order ->
                                         CANONICAL_PUB_INVALID_OPERAND,
@@ -1379,13 +1394,14 @@ machine publish_selected(
                                                             block_count,
                                                             local_start,
                                                             local_count,
-                                                            return_scalar_type,
-                                                            return_is_unit,
+                                                            shape,
                                                             initial_state,
                                                             workspace
                                                         );
                                                         transition {
                                                             final_state.error_code != CANONICAL_PUB_OK -> final_state.error_code,
+                                                            first_extension > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS ->
+                                                                CANONICAL_PUB_CAPACITY,
                                                             first_order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER || order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER - first_order || first_storage > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS || places > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS - first_storage ->
                                                                 CANONICAL_PUB_CAPACITY,
                                                             workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES ->
@@ -1419,6 +1435,12 @@ machine publish_selected(
                                                                     first_param_order: first_order as u32,
                                                                     param_order_count: order as u32,
                                                                     first_structural_place: first_place as u32,
+                                                                    first_block_ext: first_extension as u32,
+                                                                    block_ext_count: (workspace.input.block_ext_count -| first_extension) as u32,
+                                                                    result_kind: shape.kind,
+                                                                    result_place_id: result_place,
+                                                                    result_structural_type: shape.storage,
+                                                                    result_multiplicity: shape.multiplicity,
                                                                     structural_place_count: (workspace.input.structural_place_count -| first_place) as u32,
                                                                     first_block: first_output_block,
                                                                     block_count: block_count,
@@ -1583,8 +1605,7 @@ machine publish_selected(
         block_count: u64,
         local_start: u64,
         local_count: u64,
-        return_scalar_type: |scalar_body|::ScalarType,
-        return_is_unit: bool,
+        shape: |machine_results|::Shape,
         state: MachineBlockState,
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> MachineBlockState
@@ -1623,94 +1644,63 @@ machine publish_selected(
                                 match {
                                     term_kind == |lowered_ir|::TERM_RETURN -> {
                                         let edge_id: u64 = ops_state.next_edge_id;
-                                        let next_edge_id: u64 = increment_u64_clamped(edge_id);
-                                        transition return_is_unit {
+                                        let source: u32 = lowered_block.term_val_a;
+                                        let unit: bool = is_unit_scalar(shape.carrier);
+                                        let value: u64 = lookup_remapped_value(@workspace.val_remap, source);
+                                        let ty: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, source);
+                                        let valid: bool = match {
+                                            shape.storage != 0 ->
+                                                |machine_results|::return_place(
+                                                    shape,
+                                                    program,
+                                                    source,
+                                                    @workspace.value_places[..],
+                                                    output_block_slot,
+                                                    edge_id,
+                                                    @mutable workspace.input
+                                                ),
+                                            unit -> source == |lowered_ir|::VALUE_NONE || is_unit_scalar(ty),
+                                            _ -> value != 0 && |scalar_body|::same_type(ty, shape.carrier)
+                                        };
+                                        transition valid {
+                                            false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             true -> {
-                                                let unit_return_ok: bool = lowered_block.term_val_a == |lowered_ir|::VALUE_NONE || is_unit_scalar(lookup_remapped_type(
-                                                    @workspace.val_types,
-                                                    lowered_block.term_val_a
-                                                ));
-                                                transition !unit_return_ok {
-                                                    true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                                                    false -> {
-                                                        workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
-                                                            id: local_block_id,
-                                                            first_param: first_block_param,
-                                                            param_count: emitted_param_count,
-                                                            first_op: first_op,
-                                                            op_count: emitted_op_count,
-                                                            exit: |scalar_body|::ScalarExit::ReturnUnit { edge: edge_id }
-                                                        };
-                                                        workspace.input.blocks.count = output_block_slot + 1u64;
-                                                        let next_state: MachineBlockState = block_state_after_exit(
-                                                            ops_state,
-                                                            next_edge_id,
-                                                            ops_state.crash_mask,
-                                                            ops_state.return_value_id
-                                                        );
-                                                        translate_machine_blocks(
-                                                            resolved,
-                                                            typed,
-                                                            verdict,
-                                                            program,
-                                                            block_start,
-                                                            block_offset + 1u64,
-                                                            block_count,
-                                                            local_start,
-                                                            local_count,
-                                                            return_scalar_type,
-                                                            return_is_unit,
-                                                            next_state,
-                                                            workspace
-                                                        )
+                                                workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
+                                                    id: local_block_id,
+                                                    first_param: first_block_param,
+                                                    param_count: emitted_param_count,
+                                                    first_op: first_op,
+                                                    op_count: emitted_op_count,
+                                                    exit: match unit {
+                                                        true -> |scalar_body|::ScalarExit::ReturnUnit { edge: edge_id },
+                                                        false -> |scalar_body|::ScalarExit::Return { edge: edge_id, value: value }
                                                     }
-                                                }
-                                            },
-                                            false -> {
-                                                let return_value: u64 = lookup_remapped_value(@workspace.val_remap, lowered_block.term_val_a);
-                                                let return_value_type: |scalar_body|::ScalarType = lookup_remapped_type(
-                                                    @workspace.val_types,
-                                                    lowered_block.term_val_a
+                                                };
+                                                workspace.input.blocks.count = output_block_slot + 1u64;
+                                                let recorded_return: u64 = match !unit && ops_state.return_value_id == 0 {
+                                                    true -> value,
+                                                    false -> ops_state.return_value_id
+                                                };
+                                                let next_state: MachineBlockState = block_state_after_exit(
+                                                    ops_state,
+                                                    increment_u64_clamped(edge_id),
+                                                    ops_state.crash_mask,
+                                                    recorded_return
                                                 );
-                                                transition return_value == 0u64 || !|scalar_body|::same_type(return_value_type, return_scalar_type) {
-                                                    true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                                                    false -> {
-                                                        workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
-                                                            id: local_block_id,
-                                                            first_param: first_block_param,
-                                                            param_count: emitted_param_count,
-                                                            first_op: first_op,
-                                                            op_count: emitted_op_count,
-                                                            exit: |scalar_body|::ScalarExit::Return { edge: edge_id, value: return_value }
-                                                        };
-                                                        workspace.input.blocks.count = output_block_slot + 1u64;
-                                                        let recorded_return: u64 = match ops_state.return_value_id == 0u64 {
-                                                            true -> return_value,
-                                                            false -> ops_state.return_value_id
-                                                        };
-                                                        let next_state: MachineBlockState = block_state_after_exit(
-                                                            ops_state,
-                                                            next_edge_id,
-                                                            ops_state.crash_mask,
-                                                            recorded_return
-                                                        );
-                                                        translate_machine_blocks(
-                                                            resolved,
-                                                            typed,
-                                                            verdict,
-                                                            program,
-                                                            block_start,
-                                                            block_offset + 1u64,
-                                                            block_count,
-                                                            local_start,
-                                                            local_count,
-                                                            return_scalar_type,
-                                                            return_is_unit,
-                                                            next_state,
-                                                            workspace
-                                                        )
-                                                    }
-                                                }
+                                                translate_machine_blocks(
+                                                    resolved,
+                                                    typed,
+                                                    verdict,
+                                                    program,
+                                                    block_start,
+                                                    block_offset + 1u64,
+                                                    block_count,
+                                                    local_start,
+                                                    local_count,
+                                                    shape,
+                                                    next_state,
+                                                    workspace
+                                                )
                                             }
                                         }
                                     },
@@ -1781,8 +1771,7 @@ machine publish_selected(
                                                                     block_count,
                                                                     local_start,
                                                                     local_count,
-                                                                    return_scalar_type,
-                                                                    return_is_unit,
+                                                                    shape,
                                                                     next_state,
                                                                     workspace
                                                                 )
@@ -1846,8 +1835,7 @@ machine publish_selected(
                                                             block_count,
                                                             local_start,
                                                             local_count,
-                                                            return_scalar_type,
-                                                            return_is_unit,
+                                                            shape,
                                                             next_state,
                                                             workspace
                                                         )
@@ -1896,8 +1884,7 @@ machine publish_selected(
                                                     block_count,
                                                     local_start,
                                                     local_count,
-                                                    return_scalar_type,
-                                                    return_is_unit,
+                                                    shape,
                                                     next_state,
                                                     workspace
                                                 )
@@ -2108,22 +2095,65 @@ machine publish_selected(
                         }
                     },
                     opcode == |lowered_ir|::OP_BOUNDARY_CALL || opcode == |lowered_ir|::OP_CALL -> {
-                        let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                        let result_shape: |machine_results|::Shape = |machine_results|::describe(
+                            resolved,
+                            typed,
+                            program,
+                            instruction.type_id,
+                            @mutable workspace.storage_types,
+                            @mutable workspace.input
+                        );
+                        let carrier: |scalar_body|::ScalarType = result_shape.carrier;
                         let unit: bool = is_unit_scalar(carrier);
                         let value: u64 = match unit {
                             true -> 0,
                             false -> state.next_value_id
                         };
                         let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: value, scalar_type: carrier };
+                        let unsupported: bool = (!unit && !is_value_scalar(carrier)) || (opcode == |lowered_ir|::OP_BOUNDARY_CALL && result_shape.storage != 0);
+                        let emitted: |call_arguments|::Emitted = match {
+                            unsupported -> |call_arguments|::Emitted { .. },
+                            opcode == |lowered_ir|::OP_CALL ->
+                                |call_arguments|::direct(
+                                    typed,
+                                    program,
+                                    inst_slot,
+                                    state.next_op_id,
+                                    output,
+                                    result_shape.storage,
+                                    @workspace.val_remap[..],
+                                    @workspace.val_types[..],
+                                    @workspace.value_places[..],
+                                    @mutable workspace.input
+                                ),
+                            _ ->
+                                |call_arguments|::Emitted {
+                                    ok: |boundary_calls|::emit(
+                                        resolved,
+                                        typed,
+                                        program,
+                                        inst_slot,
+                                        state.next_op_id,
+                                        output,
+                                        @workspace.val_remap[..],
+                                        @workspace.val_types[..],
+                                        @workspace.value_places[..],
+                                        @mutable workspace.boundaries,
+                                        @mutable workspace.input
+                                    ),
+                                    ..
+                                }
+                        };
                         transition {
-                            !unit && !is_value_scalar(carrier) -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
-                            opcode == |lowered_ir|::OP_CALL && !|call_arguments|::direct(typed, program, inst_slot, state.next_op_id, output, @workspace.val_remap[..], @workspace.val_types[..], @workspace.value_places[..], @mutable workspace.input) ->
-                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                            opcode == |lowered_ir|::OP_BOUNDARY_CALL && !|boundary_calls|::emit(resolved, typed, program, inst_slot, state.next_op_id, output, @workspace.val_remap[..], @workspace.val_types[..], @workspace.value_places[..], @mutable workspace.boundaries, @mutable workspace.input) ->
-                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                            unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                            !emitted.ok -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             _ -> {
+                                workspace.value_places[inst_slot] = |projection|::Place { id: emitted.place, storage: result_shape.storage, .. };
                                 workspace.val_remap[inst_slot] = value;
-                                workspace.val_types[inst_slot] = carrier;
+                                workspace.val_types[inst_slot] = match emitted.place == 0 {
+                                    true -> carrier,
+                                    false -> |scalar_body|::unknown_type()
+                                };
                                 let next_value: u64 = match unit {
                                     true -> state.next_value_id,
                                     false -> increment_u64_clamped(value)
