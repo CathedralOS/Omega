@@ -93,7 +93,7 @@ machine parse_signature_clauses(
 ) -> Result
     crashes? Trap
 {
-    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, true, page, table) {
+    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, |clauses|::Owner::Signature, page, table) {
         |clauses|::Result::Expected { site, code } -> Result::Refused { error: |expected|::token(stream, site, code) },
         |clauses|::Result::Type { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
         |clauses|::Result::Expression { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },

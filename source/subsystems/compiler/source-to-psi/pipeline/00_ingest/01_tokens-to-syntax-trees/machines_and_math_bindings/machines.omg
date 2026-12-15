@@ -279,7 +279,11 @@ machine parse_contracts(
 ) -> MachineResult
     crashes? Trap
 {
-    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, trait_name.kind != |ids|::IDENT_KIND_MISSING, page, table) {
+    let owner: |clauses|::Owner = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
+        true -> |clauses|::Owner::Machine,
+        false -> |clauses|::Owner::Signature
+    };
+    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, owner, page, table) {
         |clauses|::Result::Parsed { declaration, rest, explicit_reach } -> {
             let status: u32 = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
                 true -> |traits|::TRAIT_METHOD_OK,

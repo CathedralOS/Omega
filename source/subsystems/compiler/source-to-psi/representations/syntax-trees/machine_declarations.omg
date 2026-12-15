@@ -113,6 +113,10 @@ public data Machine [copy] {
 // uses the machine parameter, clause and statement pages of its file.
 // Its single path component names the requirement.
 public data TraitDefinition [copy] {
+    // A refinement inherits its base requirements. The clause signatures
+    // share the machine page, with an empty path for the wildcard target.
+    refines: |spans|::PageHandle;
+    refinement_clauses: |spans|::PageHandleSpan;
     parents: |spans|::PageHandleSpan;
     generics: |decl|::GenericParameters;
     name: |ids|::Identifier;

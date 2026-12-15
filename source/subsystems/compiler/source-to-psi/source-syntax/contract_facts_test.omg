@@ -399,7 +399,15 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
     let fact: u64 = file.roots.clauses.facts.length - 1;
     file.roots.clauses.used = last as u32;
     file.roots.clauses.fact_count = fact as u32;
-    check(|clauses|::parse_machine_clauses(source, @file.tokens, start, item, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |clauses|::Result::Parsed);
+    check(|clauses|::parse_machine_clauses(
+        source,
+        @file.tokens,
+        start,
+        item,
+        |clauses|::Owner::Machine,
+        @mutable file.roots.clauses,
+        @mutable file.roots.tables
+    ) in |clauses|::Result::Parsed);
     check((file.roots.clauses.used as u64) == capacity);
     check((file.roots.clauses.fact_count as u64) == file.roots.clauses.facts.length);
     check(file.roots.clauses.items[last].facts.start.arena_index == file.roots.clauses.fact_count);
@@ -408,9 +416,25 @@ public machine test_contract_pages_keep_the_last_fact_and_its_location()
     check(file.roots.clauses.fact_spans[fact].span.start == 9 && file.roots.clauses.fact_spans[fact].span.end == 13);
 
     // A free clause slot cannot accommodate a missing fact slot.
-    check(|clauses|::parse_machine_clauses(source, @file.tokens, start, item, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |clauses|::Result::Incomplete);
+    check(|clauses|::parse_machine_clauses(
+        source,
+        @file.tokens,
+        start,
+        item,
+        |clauses|::Owner::Machine,
+        @mutable file.roots.clauses,
+        @mutable file.roots.tables
+    ) in |clauses|::Result::Incomplete);
     file.roots.clauses.used = last as u32;
-    check(|clauses|::parse_machine_clauses(source, @file.tokens, start, item, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |clauses|::Result::Incomplete);
+    check(|clauses|::parse_machine_clauses(
+        source,
+        @file.tokens,
+        start,
+        item,
+        |clauses|::Owner::Machine,
+        @mutable file.roots.clauses,
+        @mutable file.roots.tables
+    ) in |clauses|::Result::Incomplete);
     check(|syntax|::parse_text("machine f() requires true {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.used == 1 && file.roots.clauses.fact_count == 1);
 }

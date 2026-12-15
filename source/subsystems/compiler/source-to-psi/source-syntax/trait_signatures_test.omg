@@ -246,3 +246,58 @@ public machine test_callback_destinations_have_native_positions_only()
     check(|syntax|::parse_text("trait IO { machine f(native callback x from F); }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.parameters.callback_count == 0 && file.roots.signatures.used == 0);
 }
+
+public machine test_refinements_restrict_existing_signatures()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "trait Base<T> { machine run(x: T); } trait Local<T> = Base<T> { machine * reaches none suspends false blocks false; machine Base::run ensures ok: result in Reply::Ok; machine idle; } trait Next { machine end(); }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 3 && file.roots.signatures.used == 5);
+    match file.roots.items[1] {
+        |parser|::Root::Trait { declaration } -> {
+            check(declaration.refines.arena_index != 0 && declaration.refines.generation == 1);
+            check(declaration.parents.count == 0 && declaration.machines.count == 0);
+            check(declaration.refinement_clauses.start.arena_index == 2 && declaration.refinement_clauses.count == 3);
+        },
+        _ -> check(false)
+    };
+    check(file.roots.signatures.items[1].path.count == 0);
+    check(file.roots.signatures.items[1].clauses.count == 3);
+    check(file.roots.clauses.items[0].kind in |declarations|::ClauseKind::ReachesNone);
+    check(file.roots.clauses.items[1].kind in |declarations|::ClauseKind::Suspends);
+    check(file.roots.clauses.items[2].kind in |declarations|::ClauseKind::Blocks);
+    check(file.roots.signatures.items[2].path.count == 1 && file.roots.signatures.items[2].parameters.count == 0);
+    check(file.roots.signatures.items[2].clauses.start.arena_index == 4);
+    check(file.roots.clauses.items[3].kind in |declarations|::ClauseKind::Ensures);
+    check(file.roots.clauses.items[3].facts.count == 1);
+    check(file.roots.signatures.items[3].clauses.count == 0);
+    check(file.roots.parameters.used == 1);
+    check(|syntax|::parse_text("trait A = B { machine f reaches _; machine g terminates? blocks? suspends; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(!file.roots.signatures.items[1].terminates_guarantee && file.roots.signatures.items[1].clauses.count == 3);
+}
+
+public machine test_invalid_refinements_rewind_the_file()
+    satisfies TraitTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("trait A = B { machine read ensures true; machine * ensures false; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.signatures.used == 0 && file.roots.used == 0);
+    check(file.roots.clauses.used == 0 && file.roots.clauses.fact_count == 0 && file.roots.tables.type_references.count == 0);
+    check(|syntax|::parse_text("trait A = B : C {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B requires ready {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { requires C; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine Other::read; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine read(); }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine * blocks false blocks?; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine * suspends false suspends false; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine * reaches <= IO; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine * reaches none reaches none; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine f terminates? terminates?; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine f ensures true }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine * reaches none }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait A = B { machine f; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.signatures.used == 1 && file.roots.clauses.used == 0);
+}
