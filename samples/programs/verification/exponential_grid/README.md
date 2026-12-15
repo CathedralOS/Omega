@@ -55,6 +55,15 @@ natural-number identities with nonnegative remainders to express inequalities.
   with denominator Q it preserves each margin multiplied by (PQ)², plus
   a nonnegative remainder. The upper endpoint includes one extra copy
   of the upper bound on the last term.
+* `grid_coordinates` proves by induction that the forward recurrence
+  followed by a recursive tail gives the exact numerator and denominator
+  of the original sampler. The numerator includes the fixed-point scale.
+  The initial state already includes order one, so depth 15 reaches
+  order 16. The next divisor is then 8704.
+* `grid_rounding` combines those identities with `finish_sum`. Given the
+  three prefix equations and the two strict margins, it puts every
+  later squared sample inside the same rounding cell. The five premises
+  are independent of the number of later terms.
 * `squared_enclosure` uses `bounded` through `extend_enclosure`. Take the
   partial sum to be lower + below, its upper bound to be that sum + above,
   and the upper bound on its last term to be term + term_room. After clearing
@@ -90,9 +99,10 @@ fields are the predecessors of the strict gaps. Omega checks both
 `Identity<Nat>` contracts using the actual endpoints and answer. Adding
 one to each field gives the positive margin used by `stable_rounding`.
 
-Omega checks the base case, the general step and the tail bound separately.
-It does not yet instantiate the recursive proof with all 16 executable
-steps in one theorem or identify the real limit with the exponential.
+The rounding theorem and the convergence proof now refer to the same
+sequence. Instantiating the prefix equations with the sixteen executable
+steps and identifying the limit with the real exponential remain separate
+mathematical arguments.
 The independent theorem below covers the real-valued error of the full grid.
 
 [Exponential.lean](Exponential.lean) proves a strict error below 1/2000000000 for the
