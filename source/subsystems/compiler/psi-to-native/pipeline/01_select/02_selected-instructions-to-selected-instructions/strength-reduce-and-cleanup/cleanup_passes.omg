@@ -83,6 +83,13 @@ public machine fuse_packed_reg_ops_in_block(
                 };
                 let p0_valid: bool = p0.stamp == gen;
                 let p1_valid: bool = p1.stamp == gen;
+                // Invalidate any stale producer entry for `dst` before recording or fusing.
+                match dst_idx < producers.length {
+                    true -> {
+                        producers[dst_idx] = empty_producer();
+                    },
+                    false -> {}
+                };
 
                 match row.kind {
                     1u8 -> {
@@ -97,8 +104,7 @@ public machine fuse_packed_reg_ops_in_block(
                                     shift_count: 0u8
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                     },
@@ -129,8 +135,7 @@ public machine fuse_packed_reg_ops_in_block(
                                             shift_count: 0u8
                                         };
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                                 let nf: u32 = match fused < 4294967295u32 {
                                     true -> fused + 1u32,
@@ -154,8 +159,7 @@ public machine fuse_packed_reg_ops_in_block(
                                             shift_count: 0u8
                                         };
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                                 walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                             }
@@ -172,8 +176,7 @@ public machine fuse_packed_reg_ops_in_block(
                                     shift_count: 0u8
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                     },
@@ -189,8 +192,7 @@ public machine fuse_packed_reg_ops_in_block(
                                     shift_count: 0u8
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                     },
@@ -210,8 +212,7 @@ public machine fuse_packed_reg_ops_in_block(
                                     shift_count: row.shift_count
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                     },
@@ -227,14 +228,13 @@ public machine fuse_packed_reg_ops_in_block(
                                     shift_count: row.shift_count
                                 };
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                     },
                     8u8 -> {
-                        let rhs_hit: bool = is_aarch64 && p1_valid && p1.tag == 1u8;
-                        let lhs_hit: bool = is_aarch64 && !rhs_hit && p0_valid && p0.tag == 1u8;
+                        let rhs_hit: bool = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 1u8;
+                        let lhs_hit: bool = is_aarch64 && row.op0 != row.op1 && !rhs_hit && p0_valid && p0.tag == 1u8;
                         match rhs_hit || lhs_hit {
                             true -> {
                                 let a: u32 = match rhs_hit {
@@ -298,8 +298,8 @@ public machine fuse_packed_reg_ops_in_block(
                                 walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
                             },
                             false -> {
-                                let rhs_umull: bool = is_aarch64 && p1_valid && p1.tag == 3u8;
-                                let lhs_umull: bool = is_aarch64 && !rhs_umull && p0_valid && p0.tag == 3u8;
+                                let rhs_umull: bool = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 3u8;
+                                let lhs_umull: bool = is_aarch64 && row.op0 != row.op1 && !rhs_umull && p0_valid && p0.tag == 3u8;
                                 match rhs_umull || lhs_umull {
                                     true -> {
                                         let a: u32 = match rhs_umull {
@@ -336,8 +336,8 @@ public machine fuse_packed_reg_ops_in_block(
                                         walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
                                     },
                                     false -> {
-                                        let rhs_m16: bool = is_aarch64 && p1_valid && p1.tag == 2u8;
-                                        let lhs_m16: bool = is_aarch64 && !rhs_m16 && p0_valid && p0.tag == 2u8;
+                                        let rhs_m16: bool = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 2u8;
+                                        let lhs_m16: bool = is_aarch64 && row.op0 != row.op1 && !rhs_m16 && p0_valid && p0.tag == 2u8;
                                         match rhs_m16 || lhs_m16 {
                                             true -> {
                                                 let a: u32 = match rhs_m16 {
@@ -380,7 +380,7 @@ public machine fuse_packed_reg_ops_in_block(
                             }
                         },
                     10u8 ->
-                        match is_aarch64 && p1_valid && p1.tag == 2u8 {
+                        match is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 2u8 {
                             true -> {
                                 insts[pos] = PackedInstRow {
                                     kind: 24u8,
