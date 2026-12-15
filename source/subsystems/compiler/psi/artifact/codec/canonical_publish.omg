@@ -10,6 +10,7 @@ using the existing Omega wire and codec encoders.
 
 use {wire}/codec_bytes.omg;
 use program_interfaces.omg as interfaces;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use calling_policy_requests.omg as policies;
 use {psi_application_identity}/encoding.omg as identity;
 use {wire}/digest_encoder.omg as digest;
@@ -711,6 +712,66 @@ public machine push_name_bytes(
             start
         },
         _ -> CANONICAL_MAX_NAMES
+    }
+}
+// The source selector owns the physical digest. The checked module owns
+// the entry machine. Refusal must consume neither a name nor a target row.
+public machine append_program_entry(
+    input: @mutable CanonicalPublishInput,
+    target: @[u8],
+    schema_index: u64,
+    physical_source_digest: [u8; 32]
+) -> bool {
+    let machine_id: u64 = match input.entry {
+        |prefix|::CallableEntry::Machine { id } -> id,
+        _ -> 0
+    };
+    let count: u64 = input.interfaces.entry_count;
+    let used: u64 = input.name_len;
+    transition {
+        machine_id == 0 || machine_id > input.machine_count || input.machine_count > input.machines.length -> false,
+        input.interfaces.schema_count > input.interfaces.schemas.length || schema_index >= input.interfaces.schema_count -> false,
+        count >= input.interfaces.entries.length || target.length == 0 || used > input.name_pool.length || target.length > input.name_pool.length - used ->
+            false,
+        !|pub_entry|::digest_is_nonzero(@physical_source_digest) || !available(@input.interfaces.entries[..count], @input.name_pool[..used], target, 0) -> false,
+        _ -> {
+            let start: u64 = push_name_bytes(input, target);
+            transition start == used {
+                false -> false,
+                true -> {
+                    input.interfaces.entries[count] = |interfaces|::EntryContract {
+                        target: |entry_wire|::ByteSpan { start: start, len: target.length },
+                        machine_id: machine_id,
+                        schema_index: schema_index,
+                        physical_source_digest: physical_source_digest
+                    };
+                    input.interfaces.entry_count = count + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine available(
+        entries: @[|interfaces|::EntryContract],
+        pool: @[u8],
+        name: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition index < entries.length {
+            false -> true,
+            true -> {
+                let span: |entry_wire|::ByteSpan = entries[index].target;
+                span.len > 0 && span.start <= pool.length && span.len <= pool.length - span.start && !bytes_equal(
+                    @pool[span.start..span.start + span.len],
+                    name,
+                    0
+                ) && available(entries, pool, name, index + 1)
+            }
+        }
     }
 }
 
