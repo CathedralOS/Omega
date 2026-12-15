@@ -97,9 +97,9 @@ machine insert_prepared_pairs_batch_loop(
                 signature_symbol: make_symbol(item_index + 500u32, 1u32)
             };
             assert_true(!|pm|::prepared_pair_set_contains(set, overflow_slots, pair));
-            assert_true(|pm|::prepared_pair_set_insert(set, overflow_slots, pair));
+            assert_true(|pm|::prepared_pair_set_insert(set, overflow_slots, pair) == |pm|::PREPARED_PAIR_INSERT_ADDED);
             assert_true(|pm|::prepared_pair_set_contains(set, overflow_slots, pair));
-            assert_true(!|pm|::prepared_pair_set_insert(set, overflow_slots, pair));
+            assert_true(|pm|::prepared_pair_set_insert(set, overflow_slots, pair) == |pm|::PREPARED_PAIR_INSERT_DUPLICATE);
             insert_prepared_pairs_batch_loop(set, overflow_slots, generation, item_index)
         }
     }
@@ -186,15 +186,30 @@ public machine test_prepared_pair_set_inline_and_spill()
     insert_prepared_pairs_batch_loop(@mutable prepared, @mutable overflow_slots[..], 1u32, 16u32);
     assert_true(!prepared.spilled && prepared.inline_count == 16u64 && prepared.occupied_count == 16u64);
 
-    // 17th pair spills into open-addressed slots while preserving prior inline entries.
+    // Undersized overflow table (8 slots for 16 inline pairs) must fail closed without flipping `spilled`.
     let spill_pair: |pm|::PreparedPair = |pm|::PreparedPair {
         member: make_symbol(16u32, 1u32),
         signature_symbol: make_symbol(516u32, 1u32)
     };
+    mutable tiny_overflow: [|pm|::PreparedPairSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable tiny_overflow[..], spill_pair) == |pm|::PREPARED_PAIR_INSERT_FULL);
+    assert_true(!prepared.spilled && prepared.occupied_count == 16u64);
+
+    // 17th pair spills into open-addressed slots while preserving prior inline entries.
     assert_true(!|pm|::prepared_pair_set_contains(@prepared, @overflow_slots[..], spill_pair));
-    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable overflow_slots[..], spill_pair));
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable overflow_slots[..], spill_pair) == |pm|::PREPARED_PAIR_INSERT_ADDED);
     assert_true(prepared.spilled && prepared.occupied_count == 17u64);
     assert_true(|pm|::prepared_pair_set_contains(@prepared, @overflow_slots[..], spill_pair));
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable overflow_slots[..], spill_pair) == |pm|::PREPARED_PAIR_INSERT_DUPLICATE);
 
     // Earlier inline pair is still found after spill.
     let earlier_pair: |pm|::PreparedPair = |pm|::PreparedPair {
@@ -209,7 +224,7 @@ public machine test_prepared_pair_set_inline_and_spill()
         signature_symbol: make_symbol(505u32, 1u32)
     };
     assert_true(!|pm|::prepared_pair_set_contains(@prepared, @overflow_slots[..], gen2_pair));
-    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable overflow_slots[..], gen2_pair));
+    assert_true(|pm|::prepared_pair_set_insert(@mutable prepared, @mutable overflow_slots[..], gen2_pair) == |pm|::PREPARED_PAIR_INSERT_ADDED);
     assert_true(prepared.occupied_count == 18u64);
 }
 

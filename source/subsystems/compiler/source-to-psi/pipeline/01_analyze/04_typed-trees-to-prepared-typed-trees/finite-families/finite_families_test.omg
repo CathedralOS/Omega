@@ -459,7 +459,21 @@ public machine test_identity_record_pool_open_addressed_dedup()
         8u64,
         @mutable out_indices[..]
     );
-    assert_true(summary.unique_records == 3u64 && summary.reused_hits == 3u64);
+    assert_true(!summary.overflow && summary.unique_records == 3u64 && summary.reused_hits == 3u64);
     assert_true(out_indices[0u64] == 0u32 && out_indices[1u64] == 1u32 && out_indices[2u64] == 0u32);
     assert_true(out_indices[3u64] == 2u32 && out_indices[4u64] == 1u32 && out_indices[5u64] == 0u32);
+
+    // Undersized open-addressed table (2 slots for 3 distinct identities) must fail closed with overflow = true.
+    mutable small_occ: [bool; 2] = [false, false];
+    mutable small_keys: [u64; 2] = [0u64, 0u64];
+    mutable small_recs: [u32; 2] = [0u32, 0u32];
+    let full_summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool_open(
+        @identities[..],
+        @mutable small_occ[..],
+        @mutable small_keys[..],
+        @mutable small_recs[..],
+        2u64,
+        @mutable out_indices[..]
+    );
+    assert_true(full_summary.overflow);
 }

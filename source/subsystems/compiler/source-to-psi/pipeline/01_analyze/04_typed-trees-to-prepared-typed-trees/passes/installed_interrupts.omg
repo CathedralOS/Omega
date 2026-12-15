@@ -195,6 +195,11 @@ public machine select_prepared_target(
 // Mirrors `collect_late_static_argument_selections`: traverses a flat `StaticArgNode`
 // arena using an explicit worklist stack (bounded by `fuel`), emitting every
 // `(authored_occurrence, symbol)` pair without cloning argument subtrees.
+data IrqPushResult [copy] {
+    sp: u64;
+    overflow: bool;
+}
+
 public machine collect_late_static_selections(
     nodes: @[StaticArgNode],
     arg_children: @[u32],
@@ -259,27 +264,32 @@ public machine collect_late_static_selections(
         rem: u64,
         work_stack: @mutable [u32],
         sp: u64
-    ) -> u64
+    ) -> IrqPushResult
         requires arg_children.length <= 1048576u64
         requires start <= arg_children.length
         requires rem <= arg_children.length - start
         requires work_stack.length <= 1048576u64
         requires sp <= work_stack.length
-        ensures result <= work_stack.length
+        ensures result.sp <= work_stack.length
         terminates by rem
     {
-        transition rem > 0u64 && sp < work_stack.length {
-            true -> {
-                let idx: u64 = start + (rem - 1u64);
-                transition idx < arg_children.length {
-                    true -> {
-                        work_stack[sp] = arg_children[idx];
-                        push_children_rev(arg_children, start, rem - 1u64, work_stack, sp + 1u64)
-                    },
-                    false -> sp
+        transition rem == 0u64 {
+            true -> IrqPushResult { sp: sp, overflow: false },
+            false -> {
+                transition sp >= work_stack.length {
+                    true -> IrqPushResult { sp: sp, overflow: true },
+                    false -> {
+                        let idx: u64 = start + (rem - 1u64);
+                        transition idx < arg_children.length {
+                            true -> {
+                                work_stack[sp] = arg_children[idx];
+                                push_children_rev(arg_children, start, rem - 1u64, work_stack, sp + 1u64)
+                            },
+                            false -> IrqPushResult { sp: sp, overflow: true }
+                        }
+                    }
                 }
-            },
-            false -> sp
+            }
         }
     }
     machine drain(
@@ -311,7 +321,7 @@ public machine collect_late_static_selections(
                     true -> drain(nodes, arg_children, work_stack, next_sp0, out_pairs, count, seen, seen_len),
                     false -> {
                         transition seen_len < 256u64 {
-                            false -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
+                            false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: count },
                             true -> {
                                 seen[seen_len] = node_raw;
                                 let next_seen: u64 = seen_len + 1u64;
@@ -327,7 +337,7 @@ public machine collect_late_static_selections(
                                             false -> count
                                         };
                                         // Push member first so nested arguments pop before member (matching Rust DFS order).
-                                        let sp1: u64 = match node.has_member && next_sp0 < work_stack.length {
+                                        let sp1: u64 = match node.has_member {
                                             true -> {
                                                 work_stack[next_sp0] = node.member_node;
                                                 next_sp0 + 1u64
@@ -336,13 +346,16 @@ public machine collect_late_static_selections(
                                         };
                                         let st: u64 = node.arg_start as u64;
                                         let ln: u64 = node.arg_len as u64;
-                                        let sp2: u64 = match st <= arg_children.length && ln <= arg_children.length - st {
-                                            true -> push_children_rev(arg_children, st, ln, work_stack, sp1),
-                                            false -> sp1
-                                        };
-                                        transition sp2 <= work_stack.length && next_count <= out_pairs.length && 1048577u64 * (256u64 - next_seen) + sp2 < 1048577u64 * (256u64 - seen_len) + sp {
-                                            true -> drain(nodes, arg_children, work_stack, sp2, out_pairs, next_count, seen, next_seen),
-                                            false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count }
+                                        transition st > arg_children.length || ln > arg_children.length - st {
+                                            true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count },
+                                            false -> {
+                                                let push_res: IrqPushResult = push_children_rev(arg_children, st, ln, work_stack, sp1);
+                                                transition !push_res.overflow && push_res.sp <= work_stack.length && next_count <= out_pairs.length
+                                                        && 1048577u64 * (256u64 - next_seen) + push_res.sp < 1048577u64 * (256u64 - seen_len) + sp {
+                                                    true -> drain(nodes, arg_children, work_stack, push_res.sp, out_pairs, next_count, seen, next_seen),
+                                                    false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: next_count }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -357,14 +370,15 @@ public machine collect_late_static_selections(
 
 // Mirrors `finalize_late_static_selection`: filters candidate pairs to those
 // whose symbol is valid and whose authored selection row is currently
-// `LateBound(CheckedStaticArgument)`.
+// `LateBound(CheckedStaticArgument)`. Fails closed with `IRQ_ERR_CAPACITY` if
+// `out_finalized` cannot hold every surviving pair.
 public machine filter_finalizable_late_selections(
     pairs: @[LateSelectionPair],
     pair_count: u64,
     symbol_valid: @[bool],
     selection_row_kind: @[u8],
     out_finalized: @mutable [LateSelectionPair]
-) -> u64
+) -> LateSelectionCollectResult
     requires pairs.length <= 1048576u64
     requires pair_count <= pairs.length
     requires symbol_valid.length <= 1048576u64
@@ -380,7 +394,7 @@ public machine filter_finalizable_late_selections(
         out_finalized: @mutable [LateSelectionPair],
         i: u64,
         count: u64
-    ) -> u64
+    ) -> LateSelectionCollectResult
         requires pairs.length <= 1048576u64
         requires pair_count <= pairs.length
         requires symbol_valid.length <= 1048576u64
@@ -391,18 +405,23 @@ public machine filter_finalizable_late_selections(
         terminates by pair_count - i
     {
         transition i == pair_count {
-            true -> count,
+            true -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
             false -> {
                 let p: LateSelectionPair = pairs[i];
                 let sidx: u64 = p.symbol as u64;
                 let oidx: u64 = p.occurrence as u64;
                 let keep: bool = p.symbol > 0u32 && sidx < symbol_valid.length && symbol_valid[sidx] && oidx < selection_row_kind.length && selection_row_kind[oidx] == SEL_ROW_LATE_CHECKED_STATIC_ARG;
-                transition keep && count < out_finalized.length {
-                    true -> {
-                        out_finalized[count] = p;
-                        walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count + 1u64)
-                    },
-                    false -> walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count)
+                transition !keep {
+                    true -> walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count),
+                    false -> {
+                        transition count < out_finalized.length {
+                            true -> {
+                                out_finalized[count] = p;
+                                walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count + 1u64)
+                            },
+                            false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: count }
+                        }
+                    }
                 }
             }
         }

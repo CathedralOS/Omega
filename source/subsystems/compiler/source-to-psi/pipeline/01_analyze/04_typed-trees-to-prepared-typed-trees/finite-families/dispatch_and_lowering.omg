@@ -606,6 +606,7 @@ public machine plan_dispatch_machine_layout(
 public data IdentityPoolSummary [copy] {
     unique_records: u64;
     reused_hits: u64;
+    overflow: bool;
 }
 
 public data DispatchLifetimeMergePlan [copy] {
@@ -654,7 +655,11 @@ machine dedup_identity_loop(
     terminates by identities.length - cursor
 {
     transition cursor == identities.length {
-        true -> IdentityPoolSummary { unique_records: unique_count, reused_hits: reused_hits },
+        true -> IdentityPoolSummary {
+                unique_records: unique_count,
+                reused_hits: reused_hits,
+                overflow: false
+            },
         false -> {
             let key: u64 = identities[cursor];
             let found: u64 = find_existing_identity(@unique_keys[..], unique_count, key, 0u64);
@@ -670,7 +675,11 @@ machine dedup_identity_loop(
                             out_record_indices[cursor] = unique_count as u32;
                             dedup_identity_loop(identities, cursor + 1u64, unique_keys, unique_count + 1u64, reused_hits, out_record_indices)
                         },
-                        false -> IdentityPoolSummary { unique_records: unique_count, reused_hits: reused_hits }
+                        false -> IdentityPoolSummary {
+                                unique_records: unique_count,
+                                reused_hits: reused_hits,
+                                overflow: true
+                            }
                     }
                 }
             }
@@ -799,7 +808,11 @@ machine dedup_identity_open_loop(
     terminates by identities.length - cursor
 {
     transition cursor == identities.length {
-        true -> IdentityPoolSummary { unique_records: unique_count, reused_hits: reused_hits },
+        true -> IdentityPoolSummary {
+                unique_records: unique_count,
+                reused_hits: reused_hits,
+                overflow: false
+            },
         false -> {
             let key: u64 = identities[cursor];
             let start_slot: u64 = identity_u64_slot_hash(key) % table_len;
@@ -846,7 +859,11 @@ machine dedup_identity_open_loop(
                                 out_record_indices
                             )
                         },
-                        false -> IdentityPoolSummary { unique_records: unique_count, reused_hits: reused_hits }
+                        false -> IdentityPoolSummary {
+                                unique_records: unique_count,
+                                reused_hits: reused_hits,
+                                overflow: true
+                            }
                     }
             }
         }
