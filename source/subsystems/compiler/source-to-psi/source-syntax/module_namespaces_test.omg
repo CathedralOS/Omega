@@ -62,11 +62,13 @@ machine resolve(
     bytes: @[u8],
     split: u64
 ) -> Result
-    requires split <= bytes.length && bytes.length - split >= 17
+    requires bytes.length >= 17 && split <= bytes.length - 17
     crashes? Trap
 {
     let end: u64 = bytes.length - 3;
-    let files: [|custody|::SourceFile; 3] = [file(0, 0, split), file(1, split, 14), file(2, split + 14, end - (split + 14))];
+    let code: u64 = split +| 14;
+    check(split <= code && code - split == 14 && code <= end);
+    let files: [|custody|::SourceFile; 3] = [file(0, 0, split), file(1, split, 14), file(2, code, end - code)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, namespace_count: 1, .. };
     selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: end, name_end: bytes.length };
