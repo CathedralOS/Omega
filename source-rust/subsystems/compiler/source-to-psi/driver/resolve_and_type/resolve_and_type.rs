@@ -320,7 +320,8 @@ impl ResolveAndTypeRequest {
                 &self.sources,
                 &self.core_scope,
                 &context,
-                (should_store_core, will_retain),
+                (can_use_core_store, will_retain || is_declaration_handoff),
+                &body_demand,
                 &mut used_base,
                 timings,
             )?
@@ -501,7 +502,9 @@ impl ResolveAndTypeRequest {
             context,
             demand_completed,
         });
-        if !used_base && let Some((key, sources_digest)) = core_key_and_digest {
+        if (!used_base || is_declaration_handoff)
+            && let Some((key, sources_digest)) = core_key_and_digest
+        {
             if is_declaration_handoff {
                 core_store::store_finalized_core_with_key(
                     key,
@@ -1220,7 +1223,8 @@ fn try_prepare_via_prechecked_base(
     sources: &Arc<crate::source_inputs::SourceMap>,
     core_scope: &PrecheckedCoreScope,
     context: &SourceContext,
-    (should_store_core, will_retain): (bool, bool),
+    (can_use_core_store, will_retain): (bool, bool),
+    body_demand: &BodyDemandRequest,
     used_base: &mut bool,
     timings: &mut CompileTimings,
 ) -> Result<
@@ -1231,9 +1235,25 @@ fn try_prepare_via_prechecked_base(
     )>,
     Vec<Diagnostic>,
 > {
-    if !should_store_core {
+    if !can_use_core_store {
         return Ok(None);
     }
+    // A declaration handoff completes precisely the authoring files. Its
+    // reusable toolchain prefix may contain no such file. Keep those bodies
+    // deferred, just as EntryFileResolution does for a fresh forest.
+    let declarations_only = match body_demand {
+        BodyDemandRequest::DeclarationEntryFiles(entries) => {
+            if entries.iter().any(|id| {
+                sources
+                    .get(*id)
+                    .is_none_or(|file| file.origin.is_toolchain())
+            }) {
+                return Ok(None);
+            }
+            true
+        }
+        _ => false,
+    };
     let mut root_packages = Vec::new();
     for &root_id in root_sources {
         if let Some(pkg) = sources.get(root_id).and_then(|file| file.package_identity)
@@ -1244,9 +1264,10 @@ fn try_prepare_via_prechecked_base(
     }
     let is_base_file = |file: &source_admission::SourceFile| -> bool {
         file.origin.is_toolchain()
-            || file
-                .package_identity
-                .is_some_and(|pkg| !root_packages.contains(&pkg))
+            || (!declarations_only
+                && file
+                    .package_identity
+                    .is_some_and(|pkg| !root_packages.contains(&pkg)))
     };
     let mut has_base = false;
     let mut has_user = false;
@@ -1281,6 +1302,14 @@ fn try_prepare_via_prechecked_base(
         core_store::source_selection_digest(&base_root_sources, &base_source_items, syntax)
     else {
         return Ok(None);
+    };
+    let base_selection_digest = if declarations_only {
+        super::core_store::hash_domain(
+            b"omega-handoff-toolchain-declarations-v1",
+            &[&base_selection_digest],
+        )
+    } else {
+        base_selection_digest
     };
     let base_bindings: Vec<_> = context
         .bindings
@@ -1343,6 +1372,11 @@ fn try_prepare_via_prechecked_base(
     activation::remove_syntax_for_sources(&mut base_syntax, source_items, &remaining_sources);
 
     let base_pre_check = PreCheckEvaluation::new(context.declaration_scope.clone());
+    let base_demand = if declarations_only {
+        BodyDemandRequest::DeclarationEntryFiles(Vec::new())
+    } else {
+        BodyDemandRequest::Default
+    };
     let Ok(base_frontier) = resolve_eager_bodies(
         resolution::ResolutionRequest {
             syntax: base_syntax,
@@ -1351,7 +1385,7 @@ fn try_prepare_via_prechecked_base(
             retained_base: None,
         },
         resolution::DeferredBodyScope::All,
-        &BodyDemandRequest::Default,
+        &base_demand,
         timings,
     ) else {
         return Ok(None);
@@ -1361,13 +1395,18 @@ fn try_prepare_via_prechecked_base(
     else {
         return Ok(None);
     };
-    let Ok((mut base_typing, _)) = complete_pending_bodies(
-        base_typing,
-        base_frontier,
-        resolution::DeferredBodyScope::All,
-        timings,
-    ) else {
-        return Ok(None);
+    let mut base_typing = if declarations_only {
+        base_typing
+    } else {
+        let Ok((completed, _)) = complete_pending_bodies(
+            base_typing,
+            base_frontier,
+            resolution::DeferredBodyScope::All,
+            timings,
+        ) else {
+            return Ok(None);
+        };
+        completed
     };
     if PreCheckEvaluation::defer_declared_requests(base_typing.typed_mut()).is_err() {
         return Ok(None);

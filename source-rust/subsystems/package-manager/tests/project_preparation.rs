@@ -284,22 +284,23 @@ machine build(builder: @mutable BuildPlan) {{
         let open = |workers| {
             let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
             budget.run(|| {
+                let diagnostics = |errors: Vec<diagnostics::Diagnostic>| {
+                    errors
+                        .into_iter()
+                        .map(|error| (error.message, error.refusal_kind, error.source_span))
+                        .collect::<Vec<_>>()
+                };
                 let products = open_products(
                     ProjectInput::File(&client.join("build.omg")),
                     &[target],
-                    true,
+                    false,
                     false,
                     &scratch.path().join("out"),
                     Default::default(),
                 )
-                .map_err(|errors| {
-                    errors
-                        .into_iter()
-                        .map(|error| error.message)
-                        .collect::<Vec<_>>()
-                })?;
-                let planned = products.select(target).unwrap();
-                Ok::<_, Vec<String>>(
+                .map_err(diagnostics)?;
+                let planned = products.select(target).map_err(diagnostics)?;
+                Ok::<_, Vec<_>>(
                     planned
                         .package_inputs()
                         .unwrap()
@@ -314,7 +315,7 @@ machine build(builder: @mutable BuildPlan) {{
         if duplicate {
             let errors = sequential.unwrap_err();
             assert!(
-                errors.iter().any(|message| message
+                errors.iter().any(|(message, _, _)| message
                     .contains("test group registration repeats the same requirement")),
                 "{errors:#?}"
             );

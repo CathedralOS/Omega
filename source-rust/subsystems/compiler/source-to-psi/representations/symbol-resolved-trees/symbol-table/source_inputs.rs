@@ -654,16 +654,24 @@ impl SourceMap {
 
     pub fn retains_source_storage(&self, predecessor: &Self) -> bool {
         self.files.len() >= predecessor.files.len()
-            && self.files().zip(predecessor.files()).all(|(a, b)| {
-                a.source_id == b.source_id
-                    && a.origin == b.origin
-                    && a.dependency_scope == b.dependency_scope
-                    && a.resolution_stratum == b.resolution_stratum
-                    && a.package_identity == b.package_identity
-                    && a.path == b.path
-                    && a.package_root == b.package_root
-                    && (Arc::ptr_eq(&a.source, &b.source) || a.source == b.source)
-            })
+            && self
+                .files
+                .iter()
+                .zip(&predecessor.files)
+                .all(|(left, right)| {
+                    if Arc::ptr_eq(left, right) {
+                        return true;
+                    }
+                    let (a, b) = (&left.file, &right.file);
+                    a.source_id == b.source_id
+                        && a.origin == b.origin
+                        && a.dependency_scope == b.dependency_scope
+                        && a.resolution_stratum == b.resolution_stratum
+                        && a.package_identity == b.package_identity
+                        && a.path == b.path
+                        && a.package_root == b.package_root
+                        && (Arc::ptr_eq(&a.source, &b.source) || a.source == b.source)
+                })
     }
 
     pub fn select_checked_instance(
@@ -1318,20 +1326,9 @@ impl SourceMap {
             returned_product: Option<(CanonicalRoot, PackageKeyIdentity, PackageKeyIdentity)>,
         }
 
-        fn root_ordinal_for<'a>(
-            distinct_roots: &mut Vec<&'a std::path::Path>,
-            root: &'a std::path::Path,
-        ) -> u64 {
-            if let Some(position) = distinct_roots.iter().position(|existing| *existing == root) {
-                position as u64
-            } else {
-                let index = distinct_roots.len() as u64;
-                distinct_roots.push(root);
-                index
-            }
-        }
-
-        let mut distinct_roots: Vec<&std::path::Path> = Vec::new();
+        // The wire ordinal follows first encounter, independently of path order.
+        // Catalogue prefixes can contain thousands of distinct package roots.
+        let mut distinct_roots = SortedKeyMap::<&std::path::Path, u64>::new();
         let mut files = Vec::with_capacity(self.files.len());
         for row in &self.files {
             let file = &row.file;
@@ -1341,7 +1338,14 @@ impl SourceMap {
                     package_root: file.package_root.to_string_lossy().into_owned(),
                 }
             } else {
-                let root_ordinal = root_ordinal_for(&mut distinct_roots, &file.package_root);
+                let root_ordinal = match distinct_roots.get(file.package_root.as_path()) {
+                    Some(&ordinal) => ordinal,
+                    None => {
+                        let ordinal = distinct_roots.entries.len() as u64;
+                        distinct_roots.insert(&file.package_root, ordinal);
+                        ordinal
+                    }
+                };
                 match &row.logical_filename {
                     Ok(logical_filename) => CanonicalLocation::Logical {
                         root_ordinal,
@@ -1368,13 +1372,10 @@ impl SourceMap {
         }
 
         let encode_root = |root: &std::path::Path| -> CanonicalRoot {
-            distinct_roots
-                .iter()
-                .position(|existing| *existing == root)
-                .map_or_else(
-                    || CanonicalRoot::Raw(root.to_string_lossy().into_owned()),
-                    |position| CanonicalRoot::Ordinal(position as u64),
-                )
+            distinct_roots.get(root).copied().map_or_else(
+                || CanonicalRoot::Raw(root.to_string_lossy().into_owned()),
+                CanonicalRoot::Ordinal,
+            )
         };
         let query_dependencies = self
             .query_dependencies
@@ -2472,6 +2473,28 @@ mod identity_tests {
     }
 
     #[test]
+    fn canonical_root_numbers_follow_first_use_across_relocation() {
+        let encode = |roots: [&str; 3]| {
+            let mut sources = SourceMap::default();
+            for (n, root) in roots.into_iter().enumerate() {
+                sources.add_with_metadata(
+                    PathBuf::from(root).join(format!("{n}.omg")),
+                    "same".to_owned(),
+                    root.into(),
+                    None,
+                    SourceOrigin::User,
+                );
+            }
+            sources
+                .canonical_core_inputs_bytes(record_storage::RecordLimits::default())
+                .unwrap()
+        };
+        let original = encode(["z", "a", "z"]);
+        assert_eq!(original, encode(["first", "second", "first"]));
+        assert_ne!(original, encode(["first", "second", "second"]));
+    }
+
+    #[test]
     fn base_keeps_interior_coordinates_and_ignores_unselected_catalogue_growth() {
         let mut sources = SourceMap::default();
         sources.add("pkg/first.omg".into(), "first".into());
@@ -2504,6 +2527,8 @@ mod identity_tests {
             .with_replaced_sources(&[(SourceId(0), Arc::from("new"))])
             .unwrap();
         assert!(Arc::ptr_eq(&sources.files[1], &rewritten.files[1]));
+        assert!(sources.retains_source_storage(&sources.clone()));
+        assert!(!sources.retains_source_storage(&rewritten));
         assert_eq!(sources.get(SourceId(0)).unwrap().source.as_ref(), "first");
         let limits = record_storage::RecordLimits::default();
         let previous = sources.canonical_core_inputs_bytes(limits).unwrap();

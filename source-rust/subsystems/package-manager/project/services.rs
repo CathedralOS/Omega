@@ -1193,6 +1193,16 @@ impl HandoffSources<'_> {
         target: target::TargetProfile,
         products: &mut DependencyProducts,
     ) -> Result<PackageCompilationInputs, HandoffFailure> {
+        let inputs = self.select_dependency_inputs(settled, purpose, target)?;
+        self.join_dependency_inputs(inputs, target, products)
+    }
+
+    fn select_dependency_inputs(
+        &self,
+        settled: &project_build::SettledDependency,
+        purpose: DependencyPurpose,
+        target: target::TargetProfile,
+    ) -> Result<PackageCompilationInputs, HandoffFailure> {
         let inputs = settled
             .inputs()
             .clone()
@@ -1208,10 +1218,20 @@ impl HandoffSources<'_> {
                 .map_err(refused)?,
             None => inputs,
         };
+        Ok(inputs)
+    }
+
+    fn join_dependency_inputs(
+        &self,
+        inputs: PackageCompilationInputs,
+        target: target::TargetProfile,
+        products: &mut DependencyProducts,
+    ) -> Result<PackageCompilationInputs, HandoffFailure> {
         let required_instances = inputs.required_dependency_source_instances();
         let mut bundles = Vec::with_capacity(required_instances.len());
         // Limit live syntax and typed trees even on machines with many workers.
-        // Flush before recursing into a non-leaf, which can depend on an earlier sibling.
+        // Flush before opening any unresolved descendant. A sibling whose
+        // dependencies have all committed can join the same capture batch.
         let width = if products.check_handoffs.is_some() || products.independent_target.is_some() {
             // The offline check cache can evict entries on commit. Keep its lookup
             // and write order, and avoid batching whole supplier Products.
@@ -1241,17 +1261,22 @@ impl HandoffSources<'_> {
                         refused("dependency graph has no corresponding settled Build")
                     })?;
                 let child = &self.settled[child_index];
+                let selected = self.select_dependency_inputs(&child.build, purpose, deployment)?;
                 if !ready.is_empty()
-                    && !child
-                        .build
-                        .inputs()
+                    && selected
                         .required_dependency_source_instances()
-                        .is_empty()
+                        .into_iter()
+                        .any(|(key, scope)| {
+                            let profile = match scope {
+                                DependencyPurpose::Build => self.profile,
+                                DependencyPurpose::Product => deployment,
+                            };
+                            products.find_completed(key, scope, profile).is_none()
+                        })
                 {
                     finish_handoffs(&mut ready, products, &mut bundles)?;
                 }
-                let child_inputs =
-                    self.dependency_inputs(&child.build, purpose, deployment, products)?;
+                let child_inputs = self.join_dependency_inputs(selected, deployment, products)?;
                 let keep_supplier = purpose == DependencyPurpose::Product
                     && products.independent_target == Some(deployment);
                 if !keep_supplier
