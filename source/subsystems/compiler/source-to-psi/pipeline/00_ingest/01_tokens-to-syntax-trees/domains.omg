@@ -141,7 +141,7 @@ machine segment(
                     complete.name = exposed_name(source, declaration, member, @mutable tables.type_references);
                     transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
                         true -> Result::Incomplete,
-                        false -> predicate(source, stream, tail, generation, complete, clauses, tables)
+                        false -> classification(source, stream, tail, generation, complete, clauses, tables)
                     }
                 }
             }
@@ -317,6 +317,144 @@ machine named_label(
     }
 }
 
+machine classification(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    transition {
+        // A parent membership must be retained before parsing clauses.
+        code == |input|::PUNCT_COLON_COLON -> Result::Incomplete,
+        code == |input|::PUNCT_LEFT_PAREN -> Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::SubjectBinder)
+            },
+        !|keywords|::lexeme_equals(word, "satisfies") -> cleanup(source, stream, cursor, generation, declaration, clauses, tables),
+        _ -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |input|::take_identifier(stream, start, generation) {
+                |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let name: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, start.pos));
+                    transition {
+                        |domains|::classify_domain_classification_word(name) != |domains|::DOMAIN_CLASSIFICATION_PROGRESS_PROFILE ->
+                            Result::Refused {
+                                error: |expected|::domain_error(stream, rest, |expected|::DomainError::UnknownClassification { name: member.source_span.span })
+                            },
+                        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "satisfies") ->
+                            Result::Refused {
+                                error: |expected|::domain_error(stream, rest, |expected|::DomainError::DuplicateClassification)
+                            },
+                        _ -> {
+                            mutable owner: |decl|::DomainDefinition = declaration;
+                            owner.classification = |decl|::DomainClassification::ProgressProfile;
+                            cleanup(source, stream, rest, generation, owner, clauses, tables)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cleanup(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    transition |keywords|::lexeme_equals(word, "dropped") {
+        false -> predicate(source, stream, cursor, generation, declaration, clauses, tables),
+        true -> {
+            let by_word: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, by_word.pos)), "by") {
+                false -> Result::Refused {
+                        error: |expected|::domain_error(stream, by_word, |expected|::DomainError::ExpectedBy)
+                    },
+                true -> {
+                    let start: |input|::ParserCursor = |input|::cursor_advance(stream, by_word);
+                    let selected: Result = selection(source, stream, start, generation, declaration, tables, Selection::Cleanup);
+                    transition selected {
+                        Result::Parsed { declaration as owner, rest } -> predicate(source, stream, rest, generation, owner, clauses, tables),
+                        _ -> selected
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Selection [copy] {
+    case Cleanup;
+    case Access;
+}
+
+machine selection(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    kind: Selection
+) -> Result {
+    transition |refs|::parse_static_selection(source, stream, cursor, generation, tables) {
+        |refs|::TypeResult::Incomplete -> Result::Incomplete,
+        |refs|::TypeResult::Refused { error, site } -> {
+            transition error in |refs|::TypeError::Expression {
+                false -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                true -> {
+                    let issue: |expected|::DomainError = match kind {
+                        Selection::Cleanup -> |expected|::DomainError::CleanupApplication,
+                        Selection::Access -> |expected|::DomainError::PolicyApplication
+                    };
+                    Result::Refused { error: |expected|::domain_error(stream, site, issue) }
+                }
+            }
+        },
+        |refs|::TypeResult::Parsed { handle, rest } -> {
+            mutable owner: |decl|::DomainDefinition = declaration;
+            transition kind {
+                Selection::Cleanup -> {
+                    owner.cleanup_selection = handle;
+                    Result::Parsed { declaration: owner, rest: rest }
+                },
+                Selection::Access -> {
+                    owner.access_policy = handle;
+                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+                    transition {
+                        |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON ->
+                            Result::Parsed {
+                                declaration: owner,
+                                rest: |input|::cursor_advance(stream, rest)
+                            },
+                        |keywords|::lexeme_equals(word, "established") ->
+                            Result::Refused {
+                                error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredEstablished)
+                            },
+                        _ -> Result::Refused {
+                                error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine predicate(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -329,7 +467,7 @@ machine predicate(
     crashes? Trap
 {
     transition |facts|::starts_requirement(source, stream, cursor) {
-        false -> finish(source, stream, cursor, declaration),
+        false -> finish(source, stream, cursor, generation, declaration, tables),
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let first: u32 = clauses.fact_count;
@@ -340,7 +478,7 @@ machine predicate(
                 |expected|::FactResult::Parsed { rest } -> {
                     mutable complete: |decl|::DomainDefinition = declaration;
                     complete.requires_facts = |facts|::row_span(first, clauses.fact_count, generation);
-                    finish(source, stream, rest, complete)
+                    finish(source, stream, rest, generation, complete, tables)
                 }
             }
         }
@@ -351,15 +489,18 @@ machine finish(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    declaration: |decl|::DomainDefinition
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    tables: @mutable |trees|::SyntaxTreeTables
 ) -> Result {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
         code == |input|::PUNCT_SEMICOLON -> Result::Parsed { declaration: declaration, rest: after },
-        code == |input|::PUNCT_LEFT_PAREN -> Result::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::SubjectBinder)
+        |keywords|::lexeme_equals(word, "satisfies") ->
+            Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::LateClassification)
             },
         code == |input|::PUNCT_LEFT_BRACE && |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACE ->
             Result::Refused {
@@ -369,8 +510,12 @@ machine finish(
             Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredEstablished)
             },
-        // Never drop a parent membership, policy or alias.
-        code == |input|::PUNCT_COLON_COLON || code == |input|::PUNCT_LEFT_BRACE || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL || |keywords|::lexeme_equals(word, "satisfies") || |keywords|::lexeme_equals(word, "dropped") || |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "access") ->
+        |keywords|::lexeme_equals(word, "access") -> selection(source, stream, after, generation, declaration, tables, Selection::Access),
+        |keywords|::lexeme_equals(word, "dropped") -> Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
+            },
+        // Never drop a body or alias.
+        code == |input|::PUNCT_LEFT_BRACE || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL || |keywords|::lexeme_equals(word, "requires") ->
             Result::Incomplete,
         // The fact parser can finish at EOF or the first token of a successor.
         declaration.requires_facts.count > 0u32 -> Result::Parsed { declaration: declaration, rest: cursor },

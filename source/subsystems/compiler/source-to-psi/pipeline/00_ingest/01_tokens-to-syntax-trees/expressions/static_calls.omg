@@ -151,6 +151,7 @@ public machine try_parse_static_machine_arguments(
 public data SelectionPosition [copy] {
     case Expression;
     case Type;
+    case Declaration;
 }
 
 // Keep the root beside its selected members on the static argument page.
@@ -218,7 +219,7 @@ machine parse_application(
     }
 }
 
-machine parse_static_argument_list(
+public machine parse_static_argument_list(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     separator: |input|::ParserCursor,
@@ -229,20 +230,25 @@ machine parse_static_argument_list(
     allows_selection: bool
 ) -> Result {
     let less: |input|::ParserCursor = match position {
-        SelectionPosition::Type -> separator,
-        _ -> |input|::cursor_advance(stream, separator)
+        SelectionPosition::Expression -> |input|::cursor_advance(stream, separator),
+        _ -> separator
     };
     transition |input|::after_static_argument_list(stream, less) {
         |input|::StaticArgumentEnd::Unclosed -> Result::Invalid,
         |input|::StaticArgumentEnd::Closed { rest,.. } -> {
             // Only names can carry an application without a call. Check
             // their arguments too, so malformed selections remain errors.
-            let invoked: bool = !(position in SelectionPosition::Type) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN;
+            let invoked: bool = position in SelectionPosition::Expression && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN;
             transition invoked || allows_selection {
                 false -> Result::Invalid,
                 true -> {
                     let first: |input|::ParserCursor = |input|::cursor_advance(stream, less);
                     let list: ArgumentList = ArgumentList {
+                        site: match {
+                            invoked -> ListSite::Call,
+                            position in SelectionPosition::Declaration -> ListSite::Declaration,
+                            _ -> ListSite::Selection
+                        },
                         root_first: pending.count,
                         root_depth: pending.depth,
                         first: pending.count,
@@ -251,7 +257,7 @@ machine parse_static_argument_list(
                         ..
                     };
                     let step: ArgumentStep = ArgumentStep::Read { cursor: first, list: list };
-                    let result: Result = run_arguments(source, stream, generation, table, pending, step, invoked, 3 * |tokens|::COMPACT_MAX_TOKENS);
+                    let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
                     finish_pending(pending, list, result)
                 }
             }
@@ -407,7 +413,7 @@ public machine finish_operand(
 ) -> Result {
     let value: Taken = Taken::Value { item: argument, rest: rest };
     let step: ArgumentStep = store_argument(pending, table.lifetime_count, value, operand.list);
-    let result: Result = run_arguments(source, stream, generation, table, pending, step, true, 3 * |tokens|::COMPACT_MAX_TOKENS);
+    let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
     finish_pending(pending, operand.list, result)
 }
 
@@ -435,7 +441,14 @@ machine finish_list(
 
 // Each list owns a pending suffix. Children publish first so a call
 // inside a constant cannot split the parent's argument span.
+data ListSite [copy] {
+    case Call;
+    case Declaration;
+    case Selection;
+}
+
 public data ArgumentList [copy] {
+    site: ListSite;
     root_first: u64;
     root_depth: u64;
     first: u64;
@@ -498,7 +511,6 @@ machine run_arguments(
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
     step: ArgumentStep,
-    invoked: bool,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -510,11 +522,11 @@ machine run_arguments(
                 false -> Result::Incomplete,
                 true -> {
                     let next: ArgumentStep = match step {
-                        ArgumentStep::Read { cursor, list } -> read_argument(source, stream, cursor, generation, table, pending, list, invoked),
-                        ArgumentStep::Suffix { cursor, list } -> argument_suffix(stream, cursor, generation, table, pending, list, invoked),
+                        ArgumentStep::Read { cursor, list } -> read_argument(source, stream, cursor, generation, table, pending, list),
+                        ArgumentStep::Suffix { cursor, list } -> argument_suffix(stream, cursor, generation, table, pending, list),
                         _ -> step
                     };
-                    run_arguments(source, stream, generation, table, pending, next, invoked, remaining - 1)
+                    run_arguments(source, stream, generation, table, pending, next, remaining - 1)
                 }
             }
         }
@@ -528,13 +540,12 @@ machine read_argument(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
-    list: ArgumentList,
-    invoked: bool
+    list: ArgumentList
 ) -> ArgumentStep {
     let slot: u64 = pending.count;
     let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
     let taken: Taken = take_argument(source, stream, cursor, generation, table, slot == list.first);
-    let route: Route = match invoked && list.owner_count == 0 {
+    let route: Route = match !(list.site in ListSite::Selection) && list.owner_count == 0 {
         true -> operand_route(source, stream, cursor, taken),
         false -> Route::Inline
     };
@@ -660,6 +671,7 @@ machine extend_argument(
                             ArgumentStep::Read {
                                 cursor: first,
                                 list: ArgumentList {
+                                    site: list.site,
                                     root_first: list.root_first,
                                     root_depth: list.root_depth,
                                     first: count,
@@ -683,8 +695,7 @@ machine argument_suffix(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
-    list: ArgumentList,
-    invoked: bool
+    list: ArgumentList
 ) -> ArgumentStep {
     let count: u64 = pending.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -698,7 +709,7 @@ machine argument_suffix(
                 false -> cursor
             };
             transition {
-                |input|::cursor_code(stream, closing) == GREATER -> close_arguments(stream, closing, generation, table, pending, list, invoked),
+                |input|::cursor_code(stream, closing) == GREATER -> close_arguments(stream, closing, generation, table, pending, list),
                 code == |input|::PUNCT_COMMA -> {
                     mutable next: ArgumentList = list;
                     next.owner_count = 0;
@@ -716,8 +727,7 @@ machine close_arguments(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
-    list: ArgumentList,
-    invoked: bool
+    list: ArgumentList
 ) -> ArgumentStep {
     let first: u64 = list.first;
     let end: u64 = pending.count;
@@ -735,8 +745,9 @@ machine close_arguments(
             let lifetimes: |rel|::PageHandleSpan = span(list.lifetime_base, list.lifetime_end, generation);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, closing);
             transition {
-                depth == list.root_depth -> ArgumentStep::Stop {
-                        result: finish_list(stream, closing, after, invoked, arguments, lifetimes)
+                depth == list.root_depth ->
+                    ArgumentStep::Stop {
+                        result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
                     },
                 depth > 0 && depth <= pending.parents.length && first > 0 -> {
                     transition pending.items[first - 1] {
