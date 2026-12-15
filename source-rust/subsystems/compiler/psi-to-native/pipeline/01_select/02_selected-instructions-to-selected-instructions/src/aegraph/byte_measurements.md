@@ -685,8 +685,22 @@ the result through an optional adjacent stack spill and reload. For
 direct predecessors to a single mask writer and compare its input
 load's offset and scale with the selection. The Psi operation must
 use the recorded constant and source, allowing a checked equivalent
-source through block parameters. These checks stop at the input to
-the addition or the addressing registers of the masked source load.
+source through block parameters.
+
+For signed indices the selected input must name a Psi subtraction with
+both operand IDs in order. Follow the bias input backwards along direct
+edges through register copies and fixed stack slots. Require a distinct
+subtraction for every lookup, in load order, and trace the left operand
+to a zero-extending indexed byte load. Pair live uses in code order
+with selections for each payload. When both selected operands come
+from byte loads, require distinct decoded loads even through copies.
+A jump immediately after another
+jump contributes no path if neither a direct branch nor a call enters
+it. The comparison assumes System V register preservation and private
+spill slots across calls. It checks explicit stack-relative writes,
+including partial overlaps. It does not establish stack non-aliasing,
+external entries, the physical origin of right-hand block parameters or the address
+inputs of the byte load and masked source load.
 
 For consecutive byte-array addresses, follow selected copies to a guard
 and two byte loads, or count stack views with matching constant lengths.

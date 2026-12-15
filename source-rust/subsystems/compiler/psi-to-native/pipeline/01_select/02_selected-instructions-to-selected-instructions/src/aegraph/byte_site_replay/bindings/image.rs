@@ -15,6 +15,7 @@ pub(in crate::aegraph::byte_site_replay) struct Quote {
     place: u64,
 }
 struct Index {
+    difference: Option<([ValueId; 2], bool)>,
     values: [ValueId; 3],
     mask: Option<(u8, u64)>,
 }
@@ -87,7 +88,42 @@ impl Input {
                 .any(|field| field == tag),
             "unbound array index input"
         );
-        Index { values, mask }
+        let difference = if mask.is_none() {
+            assert_eq!(source.reads.len(), 2);
+            assert_ne!(source.reads[0], source.reads[1]);
+            let left = &self.registers[source.reads[0]];
+            assert_eq!(left.definitions, 1);
+            let read = &self.rows[left.producer.unwrap()];
+            assert_eq!(read.kind, "Load8Indexed");
+            assert_eq!(read.reads.len(), 2);
+            let mut operands = source
+                .operations
+                .split_terminator(',')
+                .filter_map(|part| part.strip_prefix('v'));
+            let ids = std::array::from_fn(|_| {
+                ValueId::new(operands.next().unwrap().parse().unwrap()).unwrap()
+            });
+            assert_eq!(
+                operands.next().unwrap().parse::<u64>().unwrap(),
+                values[0].get()
+            );
+            assert!(operands.next().is_none());
+            let right = &self.registers[source.reads[1]];
+            let parameter = right.producer.is_none();
+            if let Some(position) = right.producer {
+                assert_eq!(right.definitions, 1);
+                assert_eq!(self.rows[position].kind, "Load8Indexed");
+                assert_eq!(self.rows[position].reads.len(), 2);
+            }
+            Some((ids, parameter))
+        } else {
+            None
+        };
+        Index {
+            values,
+            mask,
+            difference,
+        }
     }
 }
 
@@ -129,7 +165,26 @@ impl Index {
             assert_eq!(immediate, (1i64 << bits) - 1);
             Calculation::Mask { bits, offset }
         } else {
-            Calculation::Bias(immediate)
+            let Some(
+                OperationKind::ExactIntegerSubtract { left, right, .. }
+                | OperationKind::WrappingIntegerSubtract { left, right },
+            ) = definition(machine, source)
+            else {
+                panic!("missing index difference {:?}", definition(machine, source))
+            };
+            let (operands, parameter) = self.difference.unwrap();
+            assert_eq!(operands, [*left, *right]);
+            assert_eq!(
+                machine
+                    .blocks
+                    .iter()
+                    .any(|block| block.parameters.iter().any(|value| value.id == *right)),
+                parameter
+            );
+            Calculation::Bias {
+                immediate,
+                parameter,
+            }
         }
     }
 }

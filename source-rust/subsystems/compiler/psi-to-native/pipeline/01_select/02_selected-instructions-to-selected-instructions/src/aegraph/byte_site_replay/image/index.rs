@@ -1,5 +1,6 @@
 //! Decode the producers of non-byte array indices. A masked index can
 //! survive a diamond, whereas a signed index may be spilled and reloaded.
+mod input;
 use super::consumers::stack_slot;
 use iced_x86::{
     Code, FlowControl, Instruction, InstructionInfoFactory, OpAccess, OpKind, Register,
@@ -7,12 +8,13 @@ use iced_x86::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::aegraph::byte_site_replay) enum Calculation {
-    Bias(i64),
+    Bias { immediate: i64, parameter: bool },
     Mask { bits: u8, offset: u64 },
 }
 
 pub(super) struct Flow<'rows> {
     rows: &'rows [Instruction],
+    differences: Vec<(usize, usize)>,
     branches: Vec<(u64, usize)>,
 }
 
@@ -30,7 +32,11 @@ impl<'rows> Flow<'rows> {
             .map(|(position, row)| (row.near_branch_target(), position))
             .collect();
         branches.sort_unstable();
-        Self { rows, branches }
+        Self {
+            rows,
+            branches,
+            differences: Vec::new(),
+        }
     }
 
     // The incoming fallthrough must be the only edge for adjacent pairs.
@@ -47,7 +53,7 @@ impl<'rows> Flow<'rows> {
         preceding
     }
 
-    fn bias(&self, position: usize, mut index: Register, expected: i64) {
+    fn bias(&mut self, position: usize, mut index: Register, expected: i64, parameter: bool) {
         let mut cursor = position;
         let mut extend = self.prior(cursor);
         if extend.code() == Code::Mov_r64_rm64 {
@@ -80,6 +86,23 @@ impl<'rows> Flow<'rows> {
         assert_ne!(add.op0_register(), Register::RSP);
         assert!(add.memory_base().is_gpr64() && add.memory_index() == Register::None);
         assert_eq!(add.memory_displacement64() as i64, expected, "index bias");
+        let source = self.difference(cursor - 2, add.memory_base(), parameter);
+        let order = self
+            .differences
+            .partition_point(|&(load, _)| load < position);
+        if order > 0 {
+            assert!(
+                self.differences[order - 1].1 < source,
+                "reused or reordered difference before {position}"
+            );
+        }
+        if let Some(&(_, next)) = self.differences.get(order) {
+            assert!(
+                source < next,
+                "reused or reordered difference after {position}"
+            );
+        }
+        self.differences.insert(order, (position, source));
     }
 
     // Walk every predecessor until the first write to any alias. Require
@@ -148,7 +171,7 @@ impl<'rows> Flow<'rows> {
         assert!(writer.is_some(), "no reaching index mask");
     }
 
-    pub(super) fn check(&self, end: u64, calculation: Calculation) {
+    pub(super) fn check(&mut self, end: u64, calculation: Calculation) {
         let position = self
             .rows
             .binary_search_by_key(&end, Instruction::next_ip)
@@ -156,7 +179,10 @@ impl<'rows> Flow<'rows> {
         self.prior(position);
         let index = self.rows[position].memory_index();
         match calculation {
-            Calculation::Bias(expected) => self.bias(position, index, expected),
+            Calculation::Bias {
+                immediate,
+                parameter,
+            } => self.bias(position, index, immediate, parameter),
             Calculation::Mask { bits, offset } => self.mask(position, index, bits, offset),
         }
     }
@@ -189,6 +215,8 @@ mod tests {
     fn byte_index_matches_signed_bias_across_spill() {
         verify(
             &[
+                0x0f, 0xb6, 0x04, 0x0a, // movzx eax,[rdx+rcx]
+                0x48, 0x29, 0xd8, // sub rax,rbx
                 0x48, 0x8d, 0x40, 3, // lea rax,[rax+3]
                 0x48, 0x63, 0xc0, // movsxd rax,eax
                 0x48, 0x89, 0x44, 0x24, 8, // spill
@@ -196,8 +224,20 @@ mod tests {
                 0x48, 0x8b, 0x4c, 0x24, 8, // reload into rcx
                 0x8b, 4, 0x88,
             ],
-            Calculation::Bias(3),
-            &[(3, 4), (6, 0xc2), (9, 0x54), (23, 16), (26, 0x90)],
+            Calculation::Bias {
+                immediate: 3,
+                parameter: true,
+            },
+            &[
+                (1, 0xbe),
+                (5, 1),
+                (6, 0xc0),
+                (10, 4),
+                (13, 0xc2),
+                (16, 0x54),
+                (30, 16),
+                (33, 0x90),
+            ],
         );
     }
 
