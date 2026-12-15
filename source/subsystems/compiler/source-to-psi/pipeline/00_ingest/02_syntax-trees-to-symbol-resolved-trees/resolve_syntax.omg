@@ -15,6 +15,7 @@
 use declaration_lookup.omg as declarations;
 use spelled_integers.omg;
 use root_bindings.omg;
+use stored_view.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/builtin_function.omg as functions;
@@ -524,20 +525,21 @@ machine index_field(
     field: |ids|::Identifier,
     slot: u32,
     resolved: @mutable ResolvedSyntaxSideTable
-) {
+) -> u32 {
     let name: u32 = intern_identifier(source, @tables.type_references.generated_names, field, resolved);
     let span: |rel|::SyntaxSpan = field.source_span.span;
     transition name != 0 && is_ok(resolved) {
         true -> {
             let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, KIND_FIELD);
             transition prior == SYMBOL_NONE {
-                true -> {
-                    _ = insert_symbol_raw(resolved, KIND_FIELD, owner, name, true, slot, span.start, span.end);
-                },
-                false -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, SYMBOL_NONE)
+                true -> insert_symbol_raw(resolved, KIND_FIELD, owner, name, true, slot, span.start, span.end),
+                false -> {
+                    record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, SYMBOL_NONE);
+                    SYMBOL_NONE
+                }
             }
         },
-        false -> {}
+        false -> SYMBOL_NONE
     }
 }
 
@@ -575,7 +577,7 @@ machine index_payload(
             false -> {},
             true -> {
                 let slot: u64 = base + offset;
-                index_field(source, tables, variant, tables.payload_fields[slot].name, slot as u32, resolved);
+                _ = index_field(source, tables, variant, tables.payload_fields[slot].name, slot as u32, resolved);
                 index_fields(source, tables, variant, base, offset + 1, count, resolved)
             }
         }
@@ -616,7 +618,7 @@ public machine index_data_definition(
                         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
                     };
                     index_generic_parameters(source, tables, definition.generics, data_sym, resolved);
-                    index_data_members(source, tables, definition.members, data_sym, resolved);
+                    index_data_members(source, tables, definition.members, data_sym, |stored_view|::sole_binder(source, tables, definition), resolved);
                     match definition.requires_facts.count > 0 {
                         true -> index_predicate_subject(resolved, data_sym, definition.name.source_span.span),
                         false -> {}
@@ -632,6 +634,7 @@ public machine index_data_definition(
         tables: @|trees|::SyntaxTreeTables,
         members_span: |rel|::PageHandleSpan,
         data_sym: u32,
+        binder: |ids|::Identifier,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
         transition members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
@@ -639,7 +642,7 @@ public machine index_data_definition(
                 let start_slot: u64 = (members_span.start.arena_index - 1u32) as u64;
                 let count: u64 = members_span.count as u64;
                 transition start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot {
-                    true -> walk_members(source, tables, start_slot, 0u64, count, data_sym, resolved),
+                    true -> walk_members(source, tables, start_slot, 0u64, count, data_sym, binder, resolved),
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 }
             },
@@ -654,6 +657,7 @@ public machine index_data_definition(
         offset: u64,
         count: u64,
         data_sym: u32,
+        binder: |ids|::Identifier,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.data_members.length && count <= tables.data_members.length - start_slot
@@ -663,7 +667,20 @@ public machine index_data_definition(
             true -> {
                 let member: |decl|::DataMember = tables.data_members[start_slot + offset];
                 match member {
-                    |decl|::DataMember::Field { value } -> index_field(source, tables, data_sym, value.name, (start_slot + offset) as u32, resolved),
+                    |decl|::DataMember::Field { value } -> {
+                        let field: u32 = index_field(source, tables, data_sym, value.name, (start_slot + offset) as u32, resolved);
+                        match field > 0 && (field as u64) <= resolved.stored_view_owner.length && |stored_view|::uses_binder(
+                                source,
+                                @tables.type_references,
+                                value,
+                                binder
+                            ) {
+                            true -> {
+                                resolved.stored_view_owner[(field - 1) as u64] = data_sym;
+                            },
+                            false -> {}
+                        };
+                    },
                     |decl|::DataMember::Variant { name, payload,.. } -> {
                         let variant_name: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
                         match variant_name != 0u32 && is_ok(resolved) {
@@ -708,7 +725,7 @@ public machine index_data_definition(
                         };
                     }
                 };
-                walk_members(source, tables, start_slot, offset + 1u64, count, data_sym, resolved)
+                walk_members(source, tables, start_slot, offset + 1u64, count, data_sym, binder, resolved)
             },
             false -> {}
         }
