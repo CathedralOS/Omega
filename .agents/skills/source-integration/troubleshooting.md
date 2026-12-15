@@ -27,6 +27,38 @@ lowering started importing `stage05_typing_types` and checking imported
 `stage06_effects`. Both were already declared in the full manifests and
 absent from the previous scope.
 
+## Concurrent changes
+
+Check the actual files. A claim can predate a draft PR or cover a parent
+directory. For a batch, save one claims response and query it for each
+path. In a warm POSIX worker with jq, the following example also finds
+claims below a directory.
+
+```sh
+set -o pipefail
+path=source/application/commands/build_sources.omg
+timeout 60 mbx xtask claims status </dev/null |
+  jq -r --arg path "$path" '.claims[] | select(any(.paths[]?; . as $p |
+    $p == $path or ($p | startswith($path + "/")) or ($path | startswith($p + "/")))) |
+    [.item, .ticket, (.note // "")] | @tsv'
+git log -3 --oneline origin/main -- "$path"
+```
+
+An empty result after a failed command proves nothing. Compare the matching
+diff and the planned acceptance. Claims are informational. When a peer is
+wiring the same caller, use that time to exercise its next consumer or add
+a missing control. After a long run, fetch main and use
+`git log --oneline "$tested"..origin/main -- "$path"` with the recorded base.
+If the same change landed, compare the guards and tests before keeping any
+local edits. Check the exact failure on the merged code.
+
+For example, [the hosted import change](https://github.com/CathedralOS/Omega/pull/17257)
+also checks for a dropped selection and short import counts. It superseded
+[the overlapping draft](https://github.com/CathedralOS/Omega/pull/17254).
+The older CLI then reported duplicate declarations in memory/access.omg.
+[Overload indexing](https://github.com/CathedralOS/Omega/pull/17248) had
+already changed that lookup. Test the updated combination first.
+
 ## Repeated failures
 
 For a repeated call-contract refusal, keep the predicate and callee fixed.
