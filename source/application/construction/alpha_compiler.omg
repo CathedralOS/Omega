@@ -883,7 +883,7 @@ machine operand_exclusive(
 machine scalar_read_kind(
     slot: u64
 ) -> u64 {
-    transition slot >= |acor|::SCALAR_U8 && slot <= |acor|::SCALAR_BOOL {
+    transition slot >= |acor|::SCALAR_U8 && slot <= |acor|::SCALAR_ADDRESS {
         true -> slot,
         _ -> 0
     }
@@ -1505,7 +1505,8 @@ machine expr_end_call(
         _ -> |acor|::SHARED
     };
     let shape: u64 = argument_shape(st.last_expr_kind, record);
-    |acor|::constrain_parameter(st, fn_idx, argc, restriction, shape);
+    let possible: bool = st.last_expr_kind == |acor|::EXPR_CALL || |acor|::address_operand(st.last_expr_kind);
+    |acor|::constrain_parameter(st, fn_idx, argc, restriction, shape, possible);
     match st.last_expr_kind == |acor|::EXPR_CALL {
         true -> |acor|::bind_argument_result(st, fn_idx, argc),
         _ -> {}
@@ -2978,6 +2979,7 @@ machine add_integer_const(
     let signed: bool = kind == |acor|::SCALAR_I32;
     let positive: u8 = |acor|::positive_constant_kind(kind, magnitude);
     transition {
+        negative && kind == |acor|::SCALAR_ADDRESS -> |acor|::set_err(st, |acor|::ERR_TYPING),
         negative && !signed && magnitude != 0 -> |acor|::set_err(st, |acor|::ERR_TYPING),
         negative && (magnitude != |acor|::normalized_limb(magnitude) || magnitude > 2147483648) -> |acor|::set_err(st, |acor|::ERR_TYPING),
         negative && magnitude != 0 -> {
@@ -3001,6 +3003,10 @@ machine parse_data_decl(
     |acor|::next_tok(st);
     let s: u64 = st.tok_start;
     let l: u64 = st.tok_len;
+    match |acor|::scalar_type(st) == |acor|::SCALAR_ADDRESS {
+        true -> |acor|::set_err(st, |acor|::ERR_RESOLUTION),
+        _ -> {}
+    };
     |acor|::expect(st, |acor|::TK_IDENT);
     match st.tok_kind == |acor|::TK_LBRACK {
         true -> {
@@ -3383,7 +3389,7 @@ machine parse_param_one(
     // By-value record parameters need a copy, not a borrowed address.
     match kind == 2 {
         true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
-        _ -> |acor|::constrain_parameter(st, machine_index, count, restriction, shape)
+        _ -> |acor|::constrain_parameter(st, machine_index, count, restriction, shape, shape == |acor|::SCALAR_ADDRESS)
     };
     _ = |acor|::add_var(st, s, l, kind, 8, 1, 0);
     match st.tok_kind == |acor|::TK_COMMA {
@@ -3538,8 +3544,8 @@ machine check_argument_result(
     transition slot < |acor|::MAX_MACHINES * |acor|::MAX_VARS && callee < |acor|::MAX_MACHINES {
         true -> {
             // Both declarations are available by the time calls are patched.
-            let tag: u64 = st.m_param[slot] as u64 / 4;
-            transition tag >= |acor|::SCALAR_U8 + 1 && tag <= |acor|::SCALAR_BOOL + 1 {
+            let tag: u64 = st.m_param[slot] as u64 % 128 / 4;
+            transition tag >= |acor|::SCALAR_U8 + 1 && tag <= |acor|::SCALAR_ADDRESS + 1 {
                 true -> |acor|::constrain_result(st, callee, |acor|::slot_result(tag - 1)),
                 _ -> {}
             }

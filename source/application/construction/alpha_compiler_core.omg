@@ -65,7 +65,8 @@ const ABOVE_BYTE_U32: u64 = 12;
 const COMPUTED_INTEGER: u64 = 13;
 const BOUNDED_INTEGER: u64 = 14;
 public const NEGATABLE_I32: u64 = 15;
-const MINIMUM_I32: u64 = 25;
+const MINIMUM_I32: u64 = 47;
+const FOLDED_WIDE: u64 = 48;
 const WIDE_LITERAL: u64 = 26;
 const ABOVE_BYTE_U64: u64 = 27;
 const ABOVE_I32_U32: u64 = 28;
@@ -89,6 +90,7 @@ public const SCALAR_I32: u64 = 21;
 public const SCALAR_U32: u64 = 22;
 public const SCALAR_U64: u64 = 23;
 public const SCALAR_BOOL: u64 = 24;
+public const SCALAR_ADDRESS: u64 = 25;
 // Array tags follow the scalar order. The low six decimal digits
 // of a parsed type hold the storage size before field alignment.
 public const ARRAY_U8: u64 = 34;
@@ -110,6 +112,7 @@ const BELOW_MINUS_ONE_I32: u64 = 46;
 // tags. Literal bytes may still bind to wider types. Typed bytes may not.
 const LITERAL_BYTE: u64 = 64;
 const TYPED_BYTE: u64 = 320;
+const FOLDED_BYTE: u64 = 576;
 const UNKNOWN_BYTE: u64 = 256;
 const MAX_RECORD_BYTES: u64 = 999992;
 
@@ -277,7 +280,8 @@ public data CompilerState {
     m_public: [u8; 1024];
     m_result: [u8; 1024];
     // 1024 machines * 48 parameters. The low two bits store the access
-    // constraint. The remaining bits store a one-based parameter tag.
+    // constraint. The next five bits store a one-based parameter tag.
+    // Bit 7 remembers if any observation rules out an address.
     m_param: [u8; 49152];
     m_parent: [u64; 1024];
     m_count: u64;
@@ -1310,6 +1314,26 @@ public machine integer_kind(
     }
 }
 
+// A folded value can have the same range as a literal without
+// being valid syntax for an address. Retain this distinction until
+// another integer operation consumes the range.
+machine integer_range(
+    kind: u64
+) -> u64 {
+    transition {
+        kind >= FOLDED_BYTE && kind < FOLDED_BYTE + 256 -> kind - FOLDED_BYTE + LITERAL_BYTE,
+        kind == FOLDED_WIDE -> WIDE_LITERAL,
+        _ -> kind
+    }
+}
+
+public machine address_operand(
+    kind: u64
+) -> bool {
+    kind == SCALAR_ADDRESS || (kind >= LITERAL_BYTE && kind < TYPED_BYTE) || kind == WIDE_LITERAL || kind == EXPR_I32_BOUNDARY || kind == UNSIGNED_WIDE
+        || kind == EXPR_U64_ONLY
+}
+
 machine small_literal(
     kind: u64
 ) -> bool {
@@ -1323,8 +1347,9 @@ machine typed_byte(
 }
 
 machine byte_value(
-    kind: u64
+    source: u64
 ) -> u64 {
+    let kind: u64 = integer_range(source);
     transition {
         kind == NON_LITERAL_ZERO -> 0,
         kind >= LITERAL_BYTE && kind < TYPED_BYTE -> kind - LITERAL_BYTE,
@@ -1445,7 +1470,7 @@ machine negate_operand(
 ) {
     // Only a directly negated literal can use the extra unit of magnitude
     // in the signed minimum. A call's return type alone gives no lower bound.
-    let result: u64 = negated_kind(st.last_expr_kind);
+    let result: u64 = negated_kind(integer_range(st.last_expr_kind));
     transition result == 0 {
         true -> set_err(st, ERR_TYPING),
         _ -> {
@@ -2673,8 +2698,9 @@ public machine check_arity(
 }
 
 public machine scalar_shape(
-    kind: u64
+    source: u64
 ) -> u64 {
+    let kind: u64 = integer_range(source);
     transition {
         small_literal(kind) || kind == BOUNDED_BYTE -> EXPR_INTEGER,
         // A signed negation bound does not prove that an untyped result
@@ -2685,7 +2711,7 @@ public machine scalar_shape(
         kind == POSITIVE_BYTE_I32 || kind == NEGATED_I32 || negative_i32(kind) || kind == NEGATABLE_I32 || kind == ABOVE_BYTE_I32 -> SCALAR_I32,
         kind == POSITIVE_BYTE_U32 || kind == ABOVE_BYTE_U32 || kind == ABOVE_I32_U32 -> SCALAR_U32,
         kind == POSITIVE_BYTE_U64 || kind == ABOVE_BYTE_U64 || kind == ABOVE_I32_U64 || kind == ABOVE_U32_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
-        kind >= EXPR_INTEGER && kind <= SCALAR_BOOL -> kind,
+        kind >= EXPR_INTEGER && kind <= SCALAR_ADDRESS -> kind,
         _ -> 0
     }
 }
@@ -2718,10 +2744,11 @@ public machine constrain_parameter(
     machine_index: u64,
     position: u64,
     access: u8,
-    shape: u64
+    shape: u64,
+    possible: bool
 ) {
-    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= SCALAR_BOOL && access <= EXCLUSIVE {
-        true -> constrain(compiler, machine_index, position, access, shape),
+    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= SCALAR_ADDRESS && access <= EXCLUSIVE {
+        true -> constrain(compiler, machine_index, position, access, shape, possible),
         _ -> set_err(compiler, ERR_CAPACITY)
     }
 
@@ -2730,21 +2757,25 @@ public machine constrain_parameter(
         machine_index: u64,
         position: u64,
         access: u8,
-        shape: u64
+        shape: u64,
+        possible: bool
     )
-        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= SCALAR_BOOL, access <= EXCLUSIVE
+        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= SCALAR_ADDRESS, access <= EXCLUSIVE
     {
         let slot: u64 = machine_index * MAX_VARS + position;
         let packed: u64 = compiler.m_param[slot] as u64;
-        let previous_tag: u64 = packed / 4;
+        let previous_tag: u64 = packed % 128 / 4;
         let prior: u64 = packed % 4;
         let tag: u64 = shape + 1;
         let previous: u64 = match previous_tag > 0 {
             true -> previous_tag - 1,
             _ -> shape
         };
+        let address: bool = previous == SCALAR_ADDRESS || shape == SCALAR_ADDRESS;
+        let excluded: bool = packed >= 128 || !possible;
         transition {
-            !accepts_shape(previous, shape) && !accepts_shape(shape, previous) -> set_err(compiler, ERR_TYPING),
+            address && excluded -> set_err(compiler, ERR_TYPING),
+            !address && !accepts_shape(previous, shape) && !accepts_shape(shape, previous) -> set_err(compiler, ERR_TYPING),
             prior != 0 && access != 0 && prior != access as u64 -> set_err(compiler, ERR_CHECKING),
             _ -> {
                 // Retain each restriction independently across later calls.
@@ -2756,7 +2787,11 @@ public machine constrain_parameter(
                     true -> prior,
                     _ -> access as u64
                 };
-                compiler.m_param[slot] = (merged_tag * 4 + merged_access) as u8;
+                let flag: u64 = match excluded {
+                    true -> 128,
+                    _ -> 0
+                };
+                compiler.m_param[slot] = (flag + merged_tag * 4 + merged_access) as u8;
             }
         }
     }
@@ -2895,9 +2930,9 @@ machine check_prior_arguments(
                         true -> set_err(st, ERR_CHECKING),
                         _ -> {
                             let first: u64 = st.op_a[prior];
-                            constrain_parameter(st, first, index, SHARED, record);
+                            constrain_parameter(st, first, index, SHARED, record, false);
                             match callee < MAX_MACHINES {
-                                true -> constrain_parameter(st, callee, position, SHARED, record),
+                                true -> constrain_parameter(st, callee, position, SHARED, record, false),
                                 _ -> {}
                             };
                         }
@@ -3725,6 +3760,7 @@ public machine scalar_type(
         tok_is3(st, 117, 51, 50) -> SCALAR_U32,
         tok_is3(st, 117, 54, 52) -> SCALAR_U64,
         tok_is4(st, 98, 111, 111, 108) -> SCALAR_BOOL,
+        tok_is7(st, 97, 100, 100, 114, 101, 115, 115) -> SCALAR_ADDRESS,
         _ -> 0
     }
 }
@@ -3734,7 +3770,7 @@ machine parse_named_type(
 ) -> u64 {
     let slot: u64 = scalar_type(st);
     mutable res: u64 = 8;
-    match slot != 0 && slot <= SCALAR_BOOL {
+    match slot != 0 && slot <= SCALAR_ADDRESS {
         true -> {
             res = slot * 1000000 + 8;
             next_tok(st);
@@ -4120,10 +4156,10 @@ machine byte_arithmetic(
             transition {
                 result < 256 && typed -> TYPED_BYTE + result,
                 result == 0 -> NON_LITERAL_ZERO,
-                result < 256 -> LITERAL_BYTE + result,
+                result < 256 -> FOLDED_BYTE + result,
                 typed -> 0,
                 k == OPK_SUB -> BOUNDED_INTEGER,
-                _ -> WIDE_LITERAL
+                _ -> FOLDED_WIDE
             }
         },
         // With only the carrier known, prove the full interval [0,255].
@@ -4154,7 +4190,7 @@ machine arithmetic_kind(
     let small_left: bool = small_literal(left);
     let small_right: bool = small_literal(right);
     transition {
-        lhs < EXPR_INTEGER || rhs < EXPR_INTEGER || lhs == SCALAR_BOOL || rhs == SCALAR_BOOL || !compatible -> 0,
+        lhs < EXPR_INTEGER || rhs < EXPR_INTEGER || lhs > SCALAR_U64 || rhs > SCALAR_U64 || !compatible -> 0,
         lhs == SCALAR_U8 || rhs == SCALAR_U8 -> byte_arithmetic(k, left, right, true),
         small_left && small_right -> byte_arithmetic(k, left, right, false),
         lhs >= SCALAR_U8 && lhs <= SCALAR_U64 -> lhs,
@@ -4176,11 +4212,11 @@ machine apply_binop(
     transition k >= OPK_EQ && k <= OPK_GE {
         true -> emit_comparison(st, k, left, right),
         _ -> {
-            let result: u64 = arithmetic_kind(k, left, right);
+            let result: u64 = arithmetic_kind(k, integer_range(left), integer_range(right));
             transition {
                 result == 0 -> set_err(st, ERR_TYPING),
                 k == OPK_DIV || k == OPK_MOD -> {
-                    emit_division(st, k, left, right);
+                    emit_division(st, k, integer_range(left), integer_range(right));
                     st.last_expr_kind = result;
                 },
                 _ -> {
@@ -4318,7 +4354,7 @@ machine call_operand(
 ) -> u64 {
     transition {
         result == UNIT_RESULT as u64 -> EXPR_UNIT,
-        result >= SCALAR_U8 && result <= SCALAR_BOOL -> result,
+        result >= SCALAR_U8 && result <= SCALAR_ADDRESS -> result,
         _ -> 0
     }
 }
@@ -4338,8 +4374,12 @@ machine emit_comparison(
     };
     let lhs: u64 = scalar_shape(left);
     let rhs: u64 = scalar_shape(right);
-    let wide_left: bool = lhs == SCALAR_U64;
-    let wide_right: bool = rhs == SCALAR_U64;
+    match (lhs == SCALAR_ADDRESS && !address_operand(right)) || (rhs == SCALAR_ADDRESS && !address_operand(left)) {
+        true -> set_err(st, ERR_TYPING),
+        _ -> {}
+    };
+    let wide_left: bool = lhs == SCALAR_U64 || lhs == SCALAR_ADDRESS;
+    let wide_right: bool = rhs == SCALAR_U64 || rhs == SCALAR_ADDRESS;
     let signed_peer: bool = (wide_left && rhs == SCALAR_I32) || (wide_right && lhs == SCALAR_I32);
     // For unsigned order, move the cut in Alpha's signed order by
     // half the range. Adding the high bit toggles it modulo 2^64.
@@ -4444,12 +4484,14 @@ public machine check_scalar_value(
     let kind: u64 = st.last_expr_kind;
     let shape: u64 = scalar_shape(kind);
     transition {
-        slot < SCALAR_U8 || slot > SCALAR_BOOL -> {},
+        slot < SCALAR_U8 || slot > SCALAR_ADDRESS -> {},
         kind == EXPR_UNIT -> set_err(st, ERR_TYPING),
         kind == EXPR_CALL -> {
             let callee: u64 = st.last_callee;
             constrain_result(st, callee, slot_result(slot));
         },
+        slot == SCALAR_ADDRESS && address_operand(kind) -> {},
+        slot == SCALAR_ADDRESS -> set_err(st, ERR_TYPING),
         shape != 0 && !accepts_shape(shape, slot) -> set_err(st, ERR_TYPING),
         slot == SCALAR_BOOL && kind != 0 && kind != SCALAR_BOOL -> set_err(st, ERR_TYPING),
         _ -> {}
@@ -4459,7 +4501,7 @@ public machine check_scalar_value(
 public machine slot_result(
     slot: u64
 ) -> u8 {
-    transition slot >= SCALAR_U8 && slot <= SCALAR_BOOL {
+    transition slot >= SCALAR_U8 && slot <= SCALAR_ADDRESS {
         true -> slot as u8,
         _ -> OTHER_RESULT
     }
@@ -4486,8 +4528,9 @@ public machine check_selector(
 // infer a wider carrier from its own declaration. Keep uncertain
 // wide or negated literal subjects out of this path.
 machine pattern_subject(
-    kind: u64
+    source: u64
 ) -> u64 {
+    let kind: u64 = integer_range(source);
     transition {
         small_literal(kind) || kind == BOUNDED_BYTE -> SCALAR_U8,
         kind == EXPR_U64_ONLY || kind == NEGATED_I32 || negative_i32(kind) -> 0,
@@ -4542,7 +4585,7 @@ public machine check_integer_subject(
     let callee: u64 = st.last_callee;
     transition {
         st.last_expr_kind == EXPR_CALL -> constrain_result(st, callee, INTEGER_RESULT),
-        st.last_expr_kind == SCALAR_BOOL -> set_err(st, ERR_TYPING),
+        st.last_expr_kind == SCALAR_BOOL || st.last_expr_kind == SCALAR_ADDRESS -> set_err(st, ERR_TYPING),
         _ -> {}
     }
 }
@@ -4636,12 +4679,19 @@ machine minimum_carrier(
 // for nonnegative values. Negations need a signed destination.
 machine cast_kind(
     target: u64,
-    source: u64
+    raw: u64
 ) -> u64 {
+    let source: u64 = integer_range(raw);
+    let shape: u64 = scalar_shape(source);
     let minimum: u64 = minimum_carrier(source);
     let signed: bool = source == NEGATED_I32 || negative_i32(source);
     let positive: bool = positive_byte(source);
     transition {
+        target == SCALAR_ADDRESS && address_operand(raw) -> SCALAR_ADDRESS,
+        target == SCALAR_ADDRESS && (shape == SCALAR_U8 || shape == SCALAR_U32 || shape == SCALAR_U64) -> SCALAR_ADDRESS,
+        target == SCALAR_ADDRESS -> 0,
+        source == SCALAR_ADDRESS && target == SCALAR_U64 -> SCALAR_U64,
+        source == SCALAR_ADDRESS -> 0,
         target == 0 -> WIDE_INTEGER,
         target == SCALAR_BOOL -> SCALAR_BOOL,
         signed && target != SCALAR_I32 -> 0,
@@ -4738,7 +4788,8 @@ machine compile_cast_step(
                 }
             };
             next_tok(st);
-            let result: u64 = cast_kind(target, st.last_expr_kind);
+            let operand: u64 = binary_operand(st);
+            let result: u64 = cast_kind(target, operand);
             match result == 0 {
                 true -> set_err(st, ERR_TYPING),
                 _ -> {}
