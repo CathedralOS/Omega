@@ -4,6 +4,7 @@ use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use source-syntax/foundation_import.omg as foundation;
+use source-syntax/natural_ranking.omg;
 use source-syntax/parse_source_batch.omg as batch;
 use {symbol_resolved_trees_source_inputs}/source_inputs.omg as file_inputs;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -28,7 +29,7 @@ public machine resolve_parsed_file(
         false -> {},
         true -> {
             mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
-            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, false, resolved);
+            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, PageOrigin::User, resolved);
             resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, false, resolved);
         }
     }
@@ -41,7 +42,7 @@ machine index_roots(
     root_index: u64,
     limit: u64,
     root_syms: @mutable [u32; |parser|::ROOT_ITEM_CAPACITY],
-    build_prelude: bool,
+    origin: PageOrigin,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -77,14 +78,31 @@ machine index_roots(
                     |stage02_resolve|::index_trait_declaration(source, @roots.tables, @roots.signatures, members, declaration, root_index as u32, resolved),
                 |parser|::Root::Capability { declaration } ->
                     |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
-                |parser|::Root::Machine { declaration } ->
-                    |stage02_resolve|::index_machine_declaration(source, @roots.tables, members, module_scope, declaration, root_index as u32, false, resolved),
+                |parser|::Root::Machine { declaration } -> {
+                    let machine_sym: u32 = |stage02_resolve|::index_machine_declaration(
+                        source,
+                        @roots.tables,
+                        members,
+                        module_scope,
+                        declaration,
+                        root_index as u32,
+                        false,
+                        resolved
+                    );
+                    let installed: bool = match origin {
+                        PageOrigin::NaturalRankings { source_id } ->
+                            machine_sym > 0 && (machine_sym as u64) <= resolved.machine_name_spans.length && resolved.machine_name_spans[(machine_sym - 1) as u64].source_id == source_id,
+                        _ -> false
+                    };
+                    |natural_ranking|::check_supply(source, roots, @declaration, machine_sym, installed, resolved);
+                    machine_sym
+                },
                 |parser|::Root::Measure { declaration } -> |stage02_resolve|::index_measure(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
                 |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
             };
             root_syms[root_index] = sym;
-            match build_prelude && sym > 0 && (sym as u64) <= resolved.symbol_name.length {
+            match (origin in PageOrigin::BuildPrelude) && sym > 0 && (sym as u64) <= resolved.symbol_name.length {
                 false -> {},
                 true -> {
                     let slot: u64 = (sym - 1) as u64;
@@ -108,7 +126,7 @@ machine index_roots(
                     };
                 }
             };
-            index_roots(source, roots, members, root_index + 1u64, limit, root_syms, build_prelude, resolved)
+            index_roots(source, roots, members, root_index + 1u64, limit, root_syms, origin, resolved)
         },
         false -> {}
     }
@@ -351,7 +369,7 @@ machine visit(
                                 @pages[index].parsed.roots,
                                 @mutable bindings[index],
                                 resolved,
-                                page_origin(bytes, pages[index].file),
+                                page_origin(bytes, pages[index].file, indexing),
                                 indexing
                             ),
                         false -> false
@@ -371,6 +389,7 @@ machine visit(
 data PageOrigin [copy] {
     case User;
     case Toolchain;
+    case NaturalRankings(source_id: u64);
     case BuildPrelude;
     case BuildNamespace;
 }
@@ -379,13 +398,15 @@ data PageOrigin [copy] {
 // Imports and named prelude modules retain their ordinary toolchain origin.
 machine page_origin(
     bytes: @[u8],
-    file: |custody|::SourceFile
+    file: |custody|::SourceFile,
+    indexing: bool
 ) -> PageOrigin {
     let start: u64 = file.path.start;
     let len: u64 = file.path.len;
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
+        indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::NaturalRankings { source_id: file.source_id.index },
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,
         |custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: module_path.length }, module_path) -> PageOrigin::BuildNamespace,
@@ -424,7 +445,7 @@ machine visit_page(
             resolved.active_module = binding.module_scope;
             binding.source_id = id;
             binding.generation = generation;
-            index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms, origin in PageOrigin::BuildPrelude, resolved);
+            index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms, origin, resolved);
             match binding.module_scope == |rside|::ROOT_SYMBOL && resolved.has_file_selection {
                 true -> {
                     resolved.shared_end = resolved.symbol_count;
@@ -573,7 +594,11 @@ public machine resolve_imported_with_entry(
                                     row.name_start,
                                     row.name_end
                                 );
-                                match page_origin(bytes, pages[at].file) in PageOrigin::BuildNamespace && |rside|::name_equals(@resolved.names, name, "Build") {
+                                match page_origin(bytes, pages[at].file, false) in PageOrigin::BuildNamespace && |rside|::name_equals(
+                                        @resolved.names,
+                                        name,
+                                        "Build"
+                                    ) {
                                     true -> {
                                         resolved.selection_module = bindings[at].module_scope;
                                     },
@@ -754,7 +779,7 @@ public machine resolve_imported_with_entry(
                     id <= entry_id || gen <= entry_binding.generation || (index > 0 && (id <= bindings[index - 1].source_id || gen <= bindings[index - 1].generation)) ->
                         ModuleResult::InvalidPage { index: index },
                     start > end || end > bytes.length || len != end - start -> ModuleResult::InvalidPage { index: index },
-                    !visit_page(@bytes[start..end], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, page_origin(bytes, pages[index].file), indexing) ->
+                    !visit_page(@bytes[start..end], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, page_origin(bytes, pages[index].file, indexing), indexing) ->
                         ModuleResult::InvalidPage { index: index },
                     !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
                     _ -> pass(entry, entry_id, roots, bytes, pages, entry_binding, bindings, resolved, indexing, index + 1)

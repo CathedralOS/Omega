@@ -108,6 +108,7 @@ public const REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH: u8 = 15u8;
 public const REFUSAL_INVALID_DOMAIN_ACCESS_POLICY: u8 = 16u8;
 public const REFUSAL_INVALID_ROOT_BINDING: u8 = 17u8;
 public const REFUSAL_INVALID_COMPUTED_MEASURE: u8 = 18u8;
+public const REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION: u8 = 19u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
@@ -199,6 +200,8 @@ public data ResolvedSyntaxSideTable {
     // Preparation needs only the tag. Premises belong to the checked body.
     checked_termination_kind: [u8; MAX_SYMBOLS];
     ranking_views: [RankingViewSelection; MAX_SYMBOLS];
+    // Indexed by the supplying declaration, independently of callers' selections.
+    natural_ranking_view: [u32; MAX_SYMBOLS];
     // Authored domains only. Constraint seeds are not membership targets.
     domain_count: u64;
     domains: [MembershipDomain; MAX_SYMBOLS];
@@ -747,6 +750,7 @@ public machine insert_symbol_raw(
             // declaration. A new machine has no checked summary yet.
             resolved.checked_termination_kind[slot] = |contracts|::TERM_NO_GUARANTEE;
             resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
+            resolved.natural_ranking_view[slot] = 0;
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
             resolved.alias_target_name[slot] = 0u32;
