@@ -96,6 +96,16 @@ machine verify_nominals_loop(
     }
 }
 
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
 machine aggregate_machines_loop(
     w: @ArrivalWitnessSpec,
     idx: u64,
@@ -127,10 +137,7 @@ machine aggregate_machines_loop(
                                             match m.conflict_count > 0u64 {
                                                 true -> WitnessCheckOutcome { status: 7u64, unproved_total: 0u64 },
                                                 false -> {
-                                                    let next_acc: u64 = match (acc_unproved <= 1000u64) && (m.unproved_count <= 1000u64) {
-                                                        true -> acc_unproved + m.unproved_count,
-                                                        false -> 1000u64
-                                                    };
+                                                    let next_acc: u64 = saturating_add_u64(acc_unproved, m.unproved_count);
                                                     match idx < 3u64 {
                                                         true -> aggregate_machines_loop(w, idx + 1u64, next_acc),
                                                         false -> WitnessCheckOutcome { status: 0u64, unproved_total: next_acc }
@@ -151,12 +158,16 @@ public machine check_witness(
     match w.input_err {
         true -> WitnessCheckOutcome { status: 1u64, unproved_total: 0u64 },
         false ->
-            match verify_nominals_loop(w, 0u64) {
-                false -> WitnessCheckOutcome { status: 2u64, unproved_total: 0u64 },
-                true ->
+            match w.nominal_count > 4u64 || w.required_input_count > 4u64 || !verify_nominals_loop(w, 0u64) {
+                true -> WitnessCheckOutcome { status: 2u64, unproved_total: 0u64 },
+                false ->
                     match w.discharge_err {
                         true -> WitnessCheckOutcome { status: 3u64, unproved_total: 0u64 },
-                        false -> aggregate_machines_loop(w, 0u64, 0u64)
+                        false ->
+                            match w.machine_count > 4u64 {
+                                true -> WitnessCheckOutcome { status: 4u64, unproved_total: 0u64 },
+                                false -> aggregate_machines_loop(w, 0u64, 0u64)
+                            }
                     }
             }
     }
@@ -185,8 +196,8 @@ machine check_all_loop(
                 true -> res.status,
                 false -> first_err
             };
-            let next_acc: u64 = match (res.status == 0u64) && (acc_unproved <= 1000u64) && (res.unproved_total <= 1000u64) {
-                true -> acc_unproved + res.unproved_total,
+            let next_acc: u64 = match res.status == 0u64 {
+                true -> saturating_add_u64(acc_unproved, res.unproved_total),
                 false -> acc_unproved
             };
             match idx < 3u64 {
@@ -205,8 +216,12 @@ public machine check_all_witnesses(
     witnesses: @[ArrivalWitnessSpec; 4],
     count: u64
 ) -> WitnessCheckOutcome {
-    match count == 0u64 {
-        true -> WitnessCheckOutcome { status: 0u64, unproved_total: 0u64 },
-        false -> check_all_loop(witnesses, count, 0u64, 0u64, 0u64)
+    match count > 4u64 {
+        true -> WitnessCheckOutcome { status: 1u64, unproved_total: 0u64 },
+        false ->
+            match count == 0u64 {
+                true -> WitnessCheckOutcome { status: 0u64, unproved_total: 0u64 },
+                false -> check_all_loop(witnesses, count, 0u64, 0u64, 0u64)
+            }
     }
 }

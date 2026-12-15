@@ -256,4 +256,89 @@ public machine test_captured_header_strip_only_and_id_overflow()
     spec.captured_count = 1u64;
     let r_ovf: |cap|::CheckingHeaderResult = |cap|::checking_header(@spec);
     assert_true(r_ovf.status == 3u64);
+
+    // Oversized counts exceeding fixed array capacities fail closed without cloning.
+    mutable bad_cap: |cap|::CapturedHeaderSpec = spec;
+    bad_cap.captured_count = 0u64;
+    bad_cap.membership_count = 5u64;
+    let r_bad_mem: |cap|::CheckingHeaderResult = |cap|::checking_header(@bad_cap);
+    assert_true((r_bad_mem.status == 2u64) && !r_bad_mem.cloned_header);
+
+    bad_cap.membership_count = 1u64;
+    bad_cap.captured_count = 5u64;
+    bad_cap.machine_value_param_count = 5u64;
+    bad_cap.selected_scalar_count = 99u64;
+    let r_bad_cnt: |cap|::CheckingHeaderResult = |cap|::checking_header(@bad_cap);
+    assert_true((r_bad_cnt.status == 2u64) && !r_bad_cnt.cloned_header);
+}
+
+public machine test_oversized_counts_and_large_unproved_totals_fail_closed()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    crashes? Trap
+{
+    let param_o: |arr|::ValueOriginRow = |arr|::ValueOriginRow { origin_kind: 0u64, block_id: 0u64 };
+    let a10: |arr|::ArrivalRow = |arr|::ArrivalRow {
+        edge_id: 10u64,
+        obligation_edge_id: 10u64,
+        obligation_is_arrival: true,
+        edge_dest_block: 2u64
+    };
+    mutable inv: |arr|::InvariantSpec = |arr|::InvariantSpec {
+        entry_block: 1u64,
+        block_ids: [1u64, 2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        block_count: 3u64,
+        header: 2u64,
+        pred_values: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        pred_value_count: 1u64,
+        value_origins: [
+            param_o,
+            param_o,
+            param_o,
+            param_o,
+            param_o,
+            param_o,
+            param_o,
+            param_o
+        ],
+        value_count: 1u64,
+        incoming_edges: [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        incoming_count: 1u64,
+        arrivals: [a10, a10, a10, a10, a10, a10, a10, a10],
+        arrival_count: 1u64
+    };
+    assert_true(|arr|::admit_invariant(@inv).status == 0u64);
+
+    // Oversized pred_value_count, arrival/incoming counts, and block_count fail closed.
+    inv.pred_value_count = 9u64;
+    assert_true(|arr|::admit_invariant(@inv).status == 2u64);
+    inv.pred_value_count = 1u64;
+    inv.incoming_count = 9u64;
+    inv.arrival_count = 9u64;
+    assert_true(|arr|::admit_invariant(@inv).status == 3u64);
+    inv.incoming_count = 1u64;
+    inv.arrival_count = 1u64;
+    inv.block_count = 9u64;
+    assert_true(|arr|::admit_invariant(@inv).status == 1u64);
+
+    // Callable arrival witness oversized counts fail closed and large unproved sums never drop to 0.
+    mutable w: |carr|::ArrivalWitnessSpec = |carr|::empty_witness();
+    w.nominal_count = 5u64;
+    assert_true(|carr|::check_witness(@w).status == 2u64);
+    w.nominal_count = 0u64;
+    w.machine_count = 5u64;
+    assert_true(|carr|::check_witness(@w).status == 4u64);
+
+    w.machine_count = 1u64;
+    w.machines[0u64] = |carr|::DischargedMachineRow {
+        is_requirement: false,
+        unproved_count: 1500u64,
+        has_other_verdict_err: false,
+        has_use_err: false,
+        has_window_err: false,
+        conflict_count: 0u64
+    };
+    let w_list: [|carr|::ArrivalWitnessSpec; 4] = [w, w, w, w];
+    assert_true(|carr|::check_all_witnesses(@w_list, 5u64).status == 1u64);
+    let r_big: |carr|::WitnessCheckOutcome = |carr|::check_all_witnesses(@w_list, 2u64);
+    assert_true((r_big.status == 0u64) && (r_big.unproved_total == 3000u64));
 }
