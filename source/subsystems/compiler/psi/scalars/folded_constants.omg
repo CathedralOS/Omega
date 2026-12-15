@@ -306,6 +306,11 @@ machine contains_digest_loop(
     }
 }
 
+data CollectExpectedResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine collect_expected_digests_loop(
     deps: @[FoldedDep],
     idx: u64,
@@ -314,7 +319,7 @@ machine collect_expected_digests_loop(
     exp_lo: @mutable [u64],
     exp_hi: @mutable [u64],
     exp_count: u64
-) -> u64
+) -> CollectExpectedResult
     requires dep_count <= deps.length
     requires exp_count <= exp_lo.length
     requires exp_count <= exp_hi.length
@@ -322,19 +327,24 @@ machine collect_expected_digests_loop(
     terminates by dep_count - idx
 {
     transition idx >= dep_count {
-        true -> exp_count,
+        true -> CollectExpectedResult { ok: true, count: exp_count },
         false -> {
             let d: FoldedDep = deps[idx];
             let dup: bool = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, d.plan_lo, d.plan_hi);
             let elen: u64 = exp_lo.length;
             let hlen: u64 = exp_hi.length;
-            transition d.target_id == target_id && !dup && exp_count < elen && exp_count < hlen {
+            transition d.target_id == target_id && !dup {
+                false -> collect_expected_digests_loop(deps, idx + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count),
                 true -> {
-                    exp_lo[exp_count] = d.plan_lo;
-                    exp_hi[exp_count] = d.plan_hi;
-                    collect_expected_digests_loop(deps, idx + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count + 1u64)
-                },
-                false -> collect_expected_digests_loop(deps, idx + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count)
+                    transition exp_count < elen && exp_count < hlen {
+                        false -> CollectExpectedResult { ok: false, count: 0u64 },
+                        true -> {
+                            exp_lo[exp_count] = d.plan_lo;
+                            exp_hi[exp_count] = d.plan_hi;
+                            collect_expected_digests_loop(deps, idx + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count + 1u64)
+                        }
+                    }
+                }
             }
         }
     }
@@ -390,12 +400,12 @@ public machine validate_folded_plan_inputs(
     transition !has_target || closure_target_id != query_target_id {
         true -> FC_ERR_OTHER_TARGET,
         false -> {
-            let exp_count: u64 = collect_expected_digests_loop(deps, 0u64, dep_count, query_target_id, exp_lo_scratch, exp_hi_scratch, 0u64);
-            transition sup_count != exp_count {
+            let collected: CollectExpectedResult = collect_expected_digests_loop(deps, 0u64, dep_count, query_target_id, exp_lo_scratch, exp_hi_scratch, 0u64);
+            transition !collected.ok || sup_count != collected.count {
                 true -> FC_ERR_INCOMPLETE_OR_DUP_INPUT,
                 false -> {
-                    transition exp_count <= exp_lo_scratch.length && exp_count <= exp_hi_scratch.length {
-                        true -> check_supplied_unique_and_expected(sup_lo, sup_hi, 0u64, sup_count, exp_lo_scratch, exp_hi_scratch, exp_count),
+                    transition collected.count <= exp_lo_scratch.length && collected.count <= exp_hi_scratch.length {
+                        true -> check_supplied_unique_and_expected(sup_lo, sup_hi, 0u64, sup_count, exp_lo_scratch, exp_hi_scratch, collected.count),
                         false -> FC_ERR_INCOMPLETE_OR_DUP_INPUT
                     }
                 }
