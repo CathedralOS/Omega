@@ -2030,7 +2030,7 @@ public machine normalize_scalar_arena(
                     false ->
                         match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
                             true -> canonicalize_symmetric(arena, scratch, node_index),
-                            false -> false
+                            false -> |scalar_terms|::normalize_wide_result(arena, eval_table, node_index)
                         }
                 }
         }

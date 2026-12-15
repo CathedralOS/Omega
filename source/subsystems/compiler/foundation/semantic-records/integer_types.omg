@@ -501,17 +501,102 @@ public machine compare_signed_magnitudes(
     }
 }
 
-public machine compare_wide_with_compact(
+// A zero length means the inputs were unavailable or the result did
+// not fit the supplied storage. Mathematical zero has one zero limb.
+public data MagnitudeResult [copy] {
+    negative: bool;
+    length: u64;
+}
+
+public machine add_signed_magnitudes(
+    left_negative: bool,
+    left: @[u64],
+    right_negative: bool,
+    right: @[u64],
+    destination: @mutable [u64]
+) -> MagnitudeResult {
+    let subtract: bool = left_negative != right_negative;
+    let order: u8 = compare_signed_magnitudes(false, left, false, right);
+    transition {
+        order == INT_CMP_INVALID || left.length > destination.length || right.length > destination.length -> MagnitudeResult { negative: false, length: 0u64 },
+        order == INT_CMP_LT -> combine(right, left, right_negative, subtract, destination, 0u64, false, 0u64),
+        _ -> combine(left, right, left_negative, subtract, destination, 0u64, false, 0u64)
+    }
+
+    // The greater magnitude goes first so subtraction cannot finish
+    // with a borrow. Track the last nonzero limb as cancellation proceeds.
+    machine combine(
+        first: @[u64],
+        second: @[u64],
+        negative: bool,
+        subtract: bool,
+        destination: @mutable [u64],
+        position: u64,
+        carry: bool,
+        significant: u64
+    ) -> MagnitudeResult
+        requires position <= first.length && first.length <= destination.length
+        terminates by first.length - position
+    {
+        transition {
+            position < first.length -> {
+                let upper: u64 = first[position];
+                let lower: u64 = match position < second.length {
+                    true -> second[position],
+                    false -> 0u64
+                };
+                let incoming: u64 = match carry {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let limb: u64 = match subtract {
+                    true -> (upper -% lower) -% incoming,
+                    false -> (upper +% lower) +% incoming
+                };
+                let outgoing: bool = match subtract {
+                    true -> upper < lower || (carry && upper == lower),
+                    false -> limb < upper || (carry && limb == upper)
+                };
+                destination[position] = limb;
+                let length: u64 = match limb != 0u64 {
+                    true -> position + 1u64,
+                    false -> significant
+                };
+                combine(first, second, negative, subtract, destination, position + 1u64, outgoing, length)
+            },
+            carry && !subtract && position < destination.length -> {
+                destination[position] = 1u64;
+                MagnitudeResult { negative: negative, length: position + 1u64 }
+            },
+            carry -> MagnitudeResult { negative: false, length: 0u64 },
+            significant == 0u64 -> MagnitudeResult { negative: false, length: 1u64 },
+            _ -> MagnitudeResult { negative: negative, length: significant }
+        }
+    }
+}
+
+public machine compact_from_magnitude(
+    carrier: IntegerType,
     negative: bool,
-    limbs: @[u64],
-    compact: IntegerVal,
-    wide_on_left: bool
-) -> u8 {
-    let single: [u64; 1] = [absolute_value(compact)];
-    let compact_negative: bool = compact.is_signed && compact.signed_val < 0i64;
-    match wide_on_left {
-        true -> compare_signed_magnitudes(negative, limbs, compact_negative, @single[..]),
-        false -> compare_signed_magnitudes(compact_negative, @single[..], negative, limbs)
+    limbs: @[u64]
+) -> OptIntegerVal {
+    transition {
+        limbs.length != 1u64 -> none_val(),
+        carrier.sign == |ic|::SIGN_UNSIGNED && !negative -> checked(carrier, int_val_u(limbs[0u64])),
+        carrier.sign != |ic|::SIGN_SIGNED -> none_val(),
+        negative && limbs[0u64] <= 0x8000000000000000u64 -> checked(carrier, int_val_s(u64_bits_to_i64(0u64 -% limbs[0u64]))),
+        !negative && limbs[0u64] <= 0x7fffffffffffffffu64 -> checked(carrier, int_val_s(u64_bits_to_i64(limbs[0u64]))),
+        _ -> none_val()
+    }
+
+    machine checked(
+        carrier: IntegerType,
+        value: IntegerVal
+    ) -> OptIntegerVal {
+        match int_type_admits_val(carrier, value) {
+            true -> some_val(value),
+            false -> none_val()
+        }
     }
 }
 
@@ -670,7 +755,7 @@ public machine int_val_bits(
     }
 }
 
-machine absolute_value(
+public machine absolute_value(
     value: IntegerVal
 ) -> u64 {
     transition value.is_signed && value.signed_val < 0i64 {
