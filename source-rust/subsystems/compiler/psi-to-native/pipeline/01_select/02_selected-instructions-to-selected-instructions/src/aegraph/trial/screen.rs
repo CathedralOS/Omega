@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 struct Candidate {
     key: String,
     width: usize,
+    input_bytes: u64,
     saving: u64,
     copies: usize,
 }
@@ -22,7 +23,8 @@ pub(super) struct Screen {
 impl Screen {
     fn consider(&mut self, candidate: Candidate, original_copies: usize) {
         self.eligible += 1;
-        let width_order = |row: &Candidate| (Reverse(row.width), row.saving);
+        let width_order =
+            |row: &Candidate| (Reverse(row.width), Reverse(row.input_bytes), row.saving);
         if self.widest.as_ref().is_none_or(|current| {
             (width_order(&candidate), &candidate.key) < (width_order(current), &current.key)
         }) {
@@ -83,6 +85,7 @@ pub(super) fn observe(
             Candidate {
                 key: key.to_owned(),
                 width: input.len(),
+                input_bytes: before,
                 saving: before - after,
                 copies: copies(output),
             },
@@ -123,6 +126,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn equal_width_prefers_more_input_bytes_before_smaller_savings() {
+        let mut screen = Screen::default();
+        for (key, input_bytes, saving) in [("small", 42, 10), ("large", 46, 14), ("other", 39, 15)]
+        {
+            screen.consider(
+                Candidate {
+                    key: key.into(),
+                    width: 10,
+                    input_bytes,
+                    saving,
+                    copies: 0,
+                },
+                0,
+            );
+        }
+        assert_eq!(screen.keys(), ["large"]);
+    }
+
+    #[test]
     fn shortlist_is_bounded_distinct_and_independent_of_order() {
         let rows = [
             ("wide", 12, 6, 1),
@@ -140,6 +162,7 @@ mod tests {
                     Candidate {
                         key: key.into(),
                         width,
+                        input_bytes: 48,
                         saving,
                         copies,
                     },
@@ -158,6 +181,7 @@ mod tests {
                 Candidate {
                     key: copies.to_string(),
                     width: copies + 2,
+                    input_bytes: 24,
                     saving: 4,
                     copies,
                 },

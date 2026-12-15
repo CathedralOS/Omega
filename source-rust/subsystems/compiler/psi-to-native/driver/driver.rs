@@ -171,9 +171,11 @@ pub(crate) fn compile(
         }
         let (scope, winner) =
             frontier::compare(&keys.to_string_lossy(), || probe(&Default::default()).0)?;
-        scope.publish();
+        if let Some(scope) = &scope {
+            scope.publish();
+        }
         let result = compile_once(retained, request, clock)?;
-        winner.verify(&scope, &result.0)?;
+        winner.verify(scope.as_ref(), &result.0)?;
         return Ok(result);
     }
     #[cfg(feature = "graph-probes")]
