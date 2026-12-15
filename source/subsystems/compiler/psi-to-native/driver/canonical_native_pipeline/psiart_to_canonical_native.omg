@@ -10,6 +10,7 @@ use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/scalar_inspection.omg;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_artifact_wire}/structural_operation_encode.omg as structural;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use canonical_native_pipeline.omg as driver;
@@ -148,10 +149,16 @@ machine lookup_machine_value_raw_scalar_type(
         terminates by count - offset
     {
         transition offset < count {
-            false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            false -> RawScalarTypeLookup {
+                    found: false,
+                    scalar_type: |scalar_body|::unsigned_type(64u16)
+                },
             true ->
                 match param_table[base + offset].id == wanted_id {
-                    true -> RawScalarTypeLookup { found: true, scalar_type: param_table[base + offset].scalar_type },
+                    true -> RawScalarTypeLookup {
+                            found: true,
+                            scalar_type: param_table[base + offset].scalar_type
+                        },
                     false -> scan_params(param_table, base, offset + 1u64, count, wanted_id)
                 }
         }
@@ -168,10 +175,16 @@ machine lookup_machine_value_raw_scalar_type(
         terminates by count - offset
     {
         transition offset < count {
-            false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            false -> RawScalarTypeLookup {
+                    found: false,
+                    scalar_type: |scalar_body|::unsigned_type(64u16)
+                },
             true ->
                 match op_table[base + offset].result.id == wanted_id {
-                    true -> RawScalarTypeLookup { found: true, scalar_type: op_table[base + offset].result.scalar_type },
+                    true -> RawScalarTypeLookup {
+                            found: true,
+                            scalar_type: op_table[base + offset].result.scalar_type
+                        },
                     false -> scan_ops(op_table, base, offset + 1u64, count, wanted_id)
                 }
         }
@@ -188,10 +201,16 @@ machine lookup_machine_value_raw_scalar_type(
         terminates by count - offset
     {
         transition offset < count {
-            false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            false -> RawScalarTypeLookup {
+                    found: false,
+                    scalar_type: |scalar_body|::unsigned_type(64u16)
+                },
             true ->
                 match blocks.params[base + offset].id == wanted_id {
-                    true -> RawScalarTypeLookup { found: true, scalar_type: blocks.params[base + offset].scalar_type },
+                    true -> RawScalarTypeLookup {
+                            found: true,
+                            scalar_type: blocks.params[base + offset].scalar_type
+                        },
                     false -> scan_one_block_params(blocks, base, offset + 1u64, count, wanted_id)
                 }
         }
@@ -208,12 +227,18 @@ machine lookup_machine_value_raw_scalar_type(
         terminates by total_blocks - block_offset
     {
         transition block_offset < total_blocks {
-            false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            false -> RawScalarTypeLookup {
+                    found: false,
+                    scalar_type: |scalar_body|::unsigned_type(64u16)
+                },
             true -> {
                 let row: |scalar_body|::ScalarBlock = blocks.rows[start_block + block_offset];
                 let found: RawScalarTypeLookup = match row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param {
                     true -> scan_one_block_params(blocks, row.first_param, 0u64, row.param_count, wanted_id),
-                    false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) }
+                    false -> RawScalarTypeLookup {
+                            found: false,
+                            scalar_type: |scalar_body|::unsigned_type(64u16)
+                        }
                 };
                 match found.found {
                     true -> found,
@@ -305,8 +330,7 @@ machine normalize_operand_if_narrow(
     requires dest_cursor <= 64u64
 {
     match ty.width == 64u16 {
-        true ->
-            OperandNormOutcome {
+        true -> OperandNormOutcome {
                 ok: true,
                 vreg: value_id,
                 next_dest: dest_cursor,
@@ -314,8 +338,7 @@ machine normalize_operand_if_narrow(
             },
         false ->
             match dest_cursor < 64u64 && next_temp_vreg < 64u64 {
-                false ->
-                    OperandNormOutcome {
+                false -> OperandNormOutcome {
                         ok: false,
                         vreg: 0u64,
                         next_dest: dest_cursor,
@@ -537,8 +560,7 @@ machine lower_arith_scalar_op(
         |scalar_body|::SATURATING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
         _ -> |abstract_ir|::ADMIT_OP_MUL
     };
-    let is_sat: bool = op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT
-        || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY;
+    let is_sat: bool = op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY;
     match !is_supported_fixed_int(res_ty) {
         true -> failed_scalar_op(dest_cursor, next_temp_vreg),
         false ->
@@ -887,13 +909,7 @@ machine lower_compare_scalar_op(
             match left_raw.found && right_raw.found && is_supported_fixed_int(left_raw.scalar_type) && is_supported_fixed_int(right_raw.scalar_type) {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                 true -> {
-                    let left_norm: OperandNormOutcome = normalize_operand_if_narrow(
-                        op.left,
-                        left_raw.scalar_type,
-                        dest_cursor,
-                        next_temp_vreg,
-                        out_input
-                    );
+                    let left_norm: OperandNormOutcome = normalize_operand_if_narrow(op.left, left_raw.scalar_type, dest_cursor, next_temp_vreg, out_input);
                     match left_norm.ok && left_norm.next_dest <= 64u64 {
                         false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                         true -> {
@@ -1116,9 +1132,7 @@ machine lower_one_scalar_op(
                     }
                 }
             },
-        op_kind == |scalar_body|::WRAPPING_INTEGER_ADD || op_kind == |scalar_body|::WRAPPING_INTEGER_SUBTRACT || op_kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY
-                || op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT
-                || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY ->
+        op_kind == |scalar_body|::WRAPPING_INTEGER_ADD || op_kind == |scalar_body|::WRAPPING_INTEGER_SUBTRACT || op_kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY || op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY ->
             lower_arith_scalar_op(op, dest_cursor, next_temp_vreg, out_input),
         op_kind == |scalar_body|::BOOLEAN_NOT || op_kind == |scalar_body|::INTEGER_BITWISE_NOT ->
             lower_not_scalar_op(op, dest_cursor, next_temp_vreg, out_input),
@@ -1138,8 +1152,8 @@ machine lower_one_scalar_op(
             let src_ty: |scalar_body|::ScalarType = src_lookup.scalar_type;
             let dst_ty: |scalar_body|::ScalarType = op.result.scalar_type;
             let sign_ok: bool = !src_ty.signed || dst_ty.signed;
-            let widen_ok: bool = dest_cursor < 64u64 && src_lookup.found && is_supported_fixed_int(src_ty) && is_supported_fixed_int(dst_ty)
-                && dst_ty.width >= src_ty.width && sign_ok;
+            let widen_ok: bool = dest_cursor < 64u64 && src_lookup.found && is_supported_fixed_int(src_ty) && is_supported_fixed_int(dst_ty) && dst_ty.width >= src_ty.width
+                && sign_ok;
             match widen_ok {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                 true -> {
@@ -1198,10 +1212,68 @@ machine lower_one_scalar_op(
                     }
                 }
             },
+        // TrappingInteger keeps both original carriers. In particular, never
+        // mask the count or normalize the input through wrapping shift lowering.
+        |scalar_body|::is_trapping_shift(@op) -> {
+            let left_raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
+                blocks_table,
+                first_block,
+                block_count,
+                params,
+                machine_param_base,
+                machine_param_count,
+                ops,
+                machine_op_base,
+                machine_op_count,
+                op.left
+            );
+            let right_raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
+                blocks_table,
+                first_block,
+                block_count,
+                params,
+                machine_param_base,
+                machine_param_count,
+                ops,
+                machine_op_base,
+                machine_op_count,
+                op.right
+            );
+            match dest_cursor < 64 && left_raw.found && right_raw.found && is_supported_fixed_int(left_raw.scalar_type) && is_supported_fixed_int(right_raw.scalar_type)
+                    && |scalar_body|::same_type(left_raw.scalar_type, op.result.scalar_type) {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true -> {
+                    let primitive: u8 = match op.constant == (|structural|::TRAPPING_SHIFT_LEFT as u64) {
+                        true -> |abstract_ir|::TRAPPING_SHIFT_LEFT,
+                        false -> |abstract_ir|::TRAPPING_SHIFT_RIGHT
+                    };
+                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+                        result_value_id: op.result.id,
+                        left_value_id: op.left,
+                        right_value_id: op.right,
+                        result_scalar_type: mapped_result_type,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        trapping: |abstract_ir|::TrappingInteger {
+                            psi_operation: op.id,
+                            primitive: primitive,
+                            value_bits: left_raw.scalar_type.width,
+                            count_bits: right_raw.scalar_type.width,
+                            count_signed: right_raw.scalar_type.signed
+                        },
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        next_dest: dest_cursor + 1,
+                        next_temp_vreg: next_temp_vreg
+                    }
+                }
+            }
+        },
         op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT ->
             lower_shift_scalar_op(op, dest_cursor, next_temp_vreg, out_input),
-        op_kind == |scalar_body|::INTEGER_EQUAL || op_kind == |scalar_body|::BOOLEAN_EQUAL || op_kind == |scalar_body|::INTEGER_LESS_THAN
-                || op_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL ->
+        op_kind == |scalar_body|::INTEGER_EQUAL || op_kind == |scalar_body|::BOOLEAN_EQUAL || op_kind == |scalar_body|::INTEGER_LESS_THAN || op_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL ->
             lower_compare_scalar_op(
                 blocks_table,
                 first_block,
@@ -1306,8 +1378,7 @@ machine translate_scalar_ops(
     terminates by count - offset
 {
     transition offset < count {
-        false ->
-            ScalarOpEmitOutcome {
+        false -> ScalarOpEmitOutcome {
                 ok: true,
                 next_dest: dest_cursor,
                 next_temp_vreg: next_temp_vreg
@@ -1479,18 +1550,11 @@ machine compute_machine_max_ids(
             true -> {
                 let row: |scalar_body|::ScalarBlock = blocks.rows[start_block + offset];
                 let next_blk_max: u64 = max_u64(acc.max_block_id, row.id);
-                let next_vreg_max: u64 = match row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS
-                        && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param {
+                let next_vreg_max: u64 = match row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param {
                     true -> scan_block_params_max(blocks, row.first_param, 0u64, row.param_count, acc.max_vreg_id),
                     false -> acc.max_vreg_id
                 };
-                scan_blocks_max(
-                    blocks,
-                    start_block,
-                    offset + 1u64,
-                    count,
-                    MachineMaxIds { max_vreg_id: next_vreg_max, max_block_id: next_blk_max }
-                )
+                scan_blocks_max(blocks, start_block, offset + 1u64, count, MachineMaxIds { max_vreg_id: next_vreg_max, max_block_id: next_blk_max })
             }
         }
     }
@@ -1629,7 +1693,11 @@ machine emit_parallel_phi_copies(
                         true -> {
                             emit_stage_to_temps(blocks_table, arguments, target_param_start, arg_start, dest_start, next_temp_vreg, 0u64, count, out_input);
                             emit_commit_from_temps(blocks_table, target_param_start, commit_start, next_temp_vreg, 0u64, count, out_input);
-                            PhiCopyOutcome { ok: true, emitted_ops: needed_ops, next_temp_vreg: next_temp_vreg + count }
+                            PhiCopyOutcome {
+                                ok: true,
+                                emitted_ops: needed_ops,
+                                next_temp_vreg: next_temp_vreg + count
+                            }
                         }
                     }
                 }
@@ -1799,15 +1867,13 @@ machine lower_conditional_edge(
             let arg_count: u64 = successor.argument_count;
             let arg_start: u64 = successor.argument_start;
             let target_slot: u64 = find_machine_block_slot(blocks_table, first_block, block_count, 0u64, successor.target);
-            match block_cursor < |abstract_ir|::MAX_ABSTRACT_BLOCKS && next_block_id < 18446744073709551615u64
-                    && target_slot < |scalar_body|::MAX_BLOCKS && arg_count <= 4u64 && arg_start <= 64u64
-                    && arg_count <= 64u64 - arg_start {
+            match block_cursor < |abstract_ir|::MAX_ABSTRACT_BLOCKS && next_block_id < 18446744073709551615u64 && target_slot < |scalar_body|::MAX_BLOCKS
+                    && arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
                 false -> fail_res,
                 true -> {
                     let target_blk: |scalar_body|::ScalarBlock = blocks_table.rows[target_slot];
                     let target_pstart: u64 = target_blk.first_param;
-                    match target_blk.param_count == arg_count && target_pstart <= |scalar_body|::MAX_BLOCK_PARAMS
-                            && arg_count <= |scalar_body|::MAX_BLOCK_PARAMS - target_pstart {
+                    match target_blk.param_count == arg_count && target_pstart <= |scalar_body|::MAX_BLOCK_PARAMS && arg_count <= |scalar_body|::MAX_BLOCK_PARAMS - target_pstart {
                         false -> fail_res,
                         true -> {
                             let phi: PhiCopyOutcome = emit_parallel_phi_copies(
@@ -1926,14 +1992,12 @@ machine lower_jump_exit(
             let arg_count: u64 = successor.argument_count;
             let arg_start: u64 = successor.argument_start;
             let target_slot: u64 = find_machine_block_slot(blocks_table, first_block, block_count, 0u64, successor.target);
-            match target_slot < |scalar_body|::MAX_BLOCKS && arg_count <= 4u64 && arg_start <= 64u64
-                    && arg_count <= 64u64 - arg_start {
+            match target_slot < |scalar_body|::MAX_BLOCKS && arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
                 false -> failed_exit_outcome(next_blk_cursor, post_op_cursor, next_block_id, next_temp_vreg),
                 true -> {
                     let target_blk: |scalar_body|::ScalarBlock = blocks_table.rows[target_slot];
                     let target_pstart: u64 = target_blk.first_param;
-                    match target_blk.param_count == arg_count && target_pstart <= |scalar_body|::MAX_BLOCK_PARAMS
-                            && arg_count <= |scalar_body|::MAX_BLOCK_PARAMS - target_pstart {
+                    match target_blk.param_count == arg_count && target_pstart <= |scalar_body|::MAX_BLOCK_PARAMS && arg_count <= |scalar_body|::MAX_BLOCK_PARAMS - target_pstart {
                         false -> failed_exit_outcome(next_blk_cursor, post_op_cursor, next_block_id, next_temp_vreg),
                         true -> {
                             let phi: PhiCopyOutcome = emit_parallel_phi_copies(
@@ -2170,9 +2234,8 @@ machine translate_blocks(
             let blk: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
             let local_op_start: u64 = blk.first_op;
             let op_count: u64 = blk.op_count;
-            transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || blk.param_count > 4u64
-                    || local_op_start > 64u64 - machine_op_base || op_count > 64u64 - (machine_op_base + local_op_start)
-                    || op_count > 64u64 - op_cursor {
+            transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || blk.param_count > 4u64 || local_op_start > 64u64 - machine_op_base
+                    || op_count > 64u64 - (machine_op_base + local_op_start) || op_count > 64u64 - op_cursor {
                 true ->
                     BlockTranslationStatus {
                         ok: false,
@@ -2225,10 +2288,8 @@ machine translate_blocks(
                                 ops_out.next_temp_vreg,
                                 out_input
                             );
-                            transition !lowered_exit.ok || lowered_exit.term_kind == 0u8
-                                    || lowered_exit.extra_copy_ops > 64u64 - emitted_body_ops
-                                    || lowered_exit.next_block_cursor > |abstract_ir|::MAX_ABSTRACT_BLOCKS
-                                    || lowered_exit.next_op_cursor > 64u64 {
+                            transition !lowered_exit.ok || lowered_exit.term_kind == 0u8 || lowered_exit.extra_copy_ops > 64u64 - emitted_body_ops
+                                    || lowered_exit.next_block_cursor > |abstract_ir|::MAX_ABSTRACT_BLOCKS || lowered_exit.next_op_cursor > 64u64 {
                                 true ->
                                     BlockTranslationStatus {
                                         ok: false,
@@ -2366,8 +2427,8 @@ machine translate_machines(
                                 max_ids.max_vreg_id + 1u64,
                                 out_input
                             );
-                            transition !translated.ok || translated.total_blocks < block_cursor
-                                    || translated.total_blocks > |abstract_ir|::MAX_ABSTRACT_BLOCKS || translated.total_ops > 64u64 {
+                            transition !translated.ok || translated.total_blocks < block_cursor || translated.total_blocks > |abstract_ir|::MAX_ABSTRACT_BLOCKS
+                                    || translated.total_ops > 64u64 {
                                 true -> translated,
                                 false -> {
                                     let result_kind: u8 = match machine_summary.body.result.scalar_type.tag != |scalar_body|::unit_result_type().tag {
@@ -2418,7 +2479,7 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
     transition target_arch == 255u8 {
         true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
         false -> {
-            match |scalar_inspection|::read_program(
+            match |scalar_inspection|::read_for_native_admission(
                     artifact_bytes,
                     load_limits,
                     |target_profile_mod|::profile_target_name(selected_profile),

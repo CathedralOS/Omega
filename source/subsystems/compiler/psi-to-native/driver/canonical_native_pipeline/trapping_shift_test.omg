@@ -1,0 +1,191 @@
+use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_codec}/scalar_inspection.omg;
+use {psi_artifact_wire}/structural_operation_encode.omg as structural;
+use {psi_wire_block_wire}/block_wire.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {psi_artifact_codec}/canonical_publish.omg;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/semantic_prefix.omg;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use canonical_native_pipeline.omg as driver;
+use psiart_to_canonical_native.omg as psiart_bridge;
+
+public data TrappingShiftTestBufs {
+    publish_input: |canonical_publish|::CanonicalPublishInput;
+    publish_scratch: |canonical_publish|::CanonicalPublishScratch;
+    psiart_bytes: [u8; 16384];
+    bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+    image_output: [u8; 65536];
+}
+
+public data TrappingShiftTestFn = machine(bufs: @mutable TrappingShiftTestBufs) crashes? Trap;
+
+public machine with_shift_bufs<const Test: TrappingShiftTestFn>()
+    crashes? Trap
+{
+    mutable bufs: TrappingShiftTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait TrappingShiftTests {
+    machine run(
+        bufs: @mutable TrappingShiftTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine publish_shift(
+    bufs: @mutable TrappingShiftTestBufs,
+    crash_mask: u8
+) -> u64
+    crashes? Trap
+{
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let value: |scalar_body|::ScalarType = |scalar_body|::signed_type(16);
+    let count: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 1,
+        result: |scalar_body|::ScalarValue { id: 1, scalar_type: value },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 2,
+        ..
+    };
+    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
+        id: 2,
+        result: |scalar_body|::ScalarValue { id: 2, scalar_type: count },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 16,
+        ..
+    };
+    bufs.publish_input.struct_ops[0] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_TRAPPING_INTEGER,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |structural|::TRAPPING_SHIFT_RIGHT,
+        id_a: 1,
+        id_b: 2,
+        ..
+    };
+    bufs.publish_input.struct_op_count = 1;
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+        id: 3,
+        result: |scalar_body|::ScalarValue { id: 3, scalar_type: value },
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 0,
+        ..
+    };
+    bufs.publish_input.op_count = 3;
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 3 },
+        ..
+    };
+    bufs.publish_input.blocks.count = 1;
+    mutable pkg_key: [u8; 32];
+    pkg_key[0] = 3;
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, crash_mask: crash_mask, .. },
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar_body|::ScalarValue { id: 3, scalar_type: value },
+        ..
+    };
+    bufs.publish_input.machine_count = 1;
+    let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(pub_res.ok);
+    pub_res.written
+}
+
+public machine test_trapping_shift_reaches_selection_without_wrapping(
+    bufs: @mutable TrappingShiftTestBufs
+)
+    satisfies TrappingShiftTests::run
+    crashes? Trap
+{
+    let length: u64 = publish_shift(bufs, |scalar_body|::CRASH_MASK_TRAP);
+    require_ok(length > 0 && length <= 16384);
+    let bytes: @[u8] = @bufs.psiart_bytes[..length];
+    require_ok(
+        match |scalar_inspection|::read_program(
+                bytes,
+                |closed_module|::default_load_limits(),
+                "linux_x86_64",
+                @mutable bufs.bridge_workspace.parameters[..],
+                @mutable bufs.bridge_workspace.operations[..],
+                @mutable bufs.bridge_workspace.arguments[..]
+            ) {
+            |scalar_inspection|::Inspection::UnsupportedShape -> true,
+            _ -> false
+        }
+    );
+    require_ok(
+        match |scalar_inspection|::read_for_native_admission(
+                bytes,
+                |closed_module|::default_load_limits(),
+                "linux_x86_64",
+                @mutable bufs.bridge_workspace.parameters[..],
+                @mutable bufs.bridge_workspace.operations[..],
+                @mutable bufs.bridge_workspace.arguments[..]
+            ) {
+            |scalar_inspection|::Inspection::Program { summary } ->
+                |scalar_inspection|::observation_profile(@summary, @bufs.bridge_workspace.parameters[..], @mutable bufs.image_output[..]) == 0,
+            _ -> false
+        }
+    );
+    let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        bytes,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!result.admitted && result.image_byte_length == 0 && result.failed_stage == |driver|::STAGE_SELECT);
+    require_ok(result.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.admitted);
+    let op: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[2];
+    require_ok(op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && op.trapping.psi_operation == 3);
+    require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_RIGHT && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I32);
+    require_ok(op.trapping.value_bits == 16 && op.trapping.count_bits == 64 && !op.trapping.count_signed);
+    require_ok(op.result_value_id == 3 && op.left_value_id == 1 && op.right_value_id == 2);
+}
+
+public machine test_unrouted_trapping_shift_is_not_admitted(
+    bufs: @mutable TrappingShiftTestBufs
+)
+    satisfies TrappingShiftTests::run
+    crashes? Trap
+{
+    let length: u64 = publish_shift(bufs, 0);
+    require_ok(length > 0 && length <= 16384);
+    let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[..length],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!result.admitted && result.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && result.image_byte_length == 0);
+}

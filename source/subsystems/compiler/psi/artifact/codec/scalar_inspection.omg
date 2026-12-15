@@ -66,6 +66,31 @@ public machine read_program(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
 ) -> Inspection {
+    inspect_program(bytes, limits, target, parameters, operations, arguments, false)
+}
+
+// The canonical bridge carries operation-level Trap sites into Stage 00.
+// Other scalar readers cannot preserve this evidence.
+public machine read_for_native_admission(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    target: @[u8],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
+) -> Inspection {
+    inspect_program(bytes, limits, target, parameters, operations, arguments, true)
+}
+
+machine inspect_program(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    target: @[u8],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool
+) -> Inspection {
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable declaration_scratch: [u8; 65536];
     mutable metadata: |publication|::PublishedEntryMetadata;
@@ -87,7 +112,19 @@ public machine read_program(
                     transition {
                         size > 8192 - count - count || (size == 0 && layout.seal_count != 0) ->
                             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                        _ -> close_scalar(@bytes[start..start + len], layout, @mutable ids[..], size, @metadata, target, parameters, operations, arguments)
+                        _ ->
+                            close_scalar(
+                                @bytes[start..start + len],
+                                layout,
+                                @mutable ids[..],
+                                size,
+                                @metadata,
+                                target,
+                                parameters,
+                                operations,
+                                arguments,
+                                native_admission
+                            )
                     }
                 }
             }
@@ -105,7 +142,8 @@ machine close_scalar(
     target: @[u8],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
-    arguments: @mutable [u64]
+    arguments: @mutable [u64],
+    native_admission: bool
 ) -> Inspection
     requires layout.identity_count <= 4096 && ids.length == 8192 && size <= 8192 - layout.identity_count - layout.identity_count
 {
@@ -175,7 +213,7 @@ machine close_scalar(
                 // precise refusal without handing out a program to a driver.
                 layout.entry in |prefix|::CallableEntry::None -> Inspection::MissingEntry { fingerprint: layout.semantic_identity.program_fingerprint },
                 !|report|::synchronization_free(bytes, @decoded, @tables) -> Inspection::UnsupportedShape,
-                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, native_admission, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
                 !call_rows(@graph, @summary, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters, operations, arguments, 0) ->
                     Inspection::UnsupportedShape,
@@ -195,8 +233,8 @@ machine matches_entry(
     }
 }
 
-// The linked scalar graph admits only internal operations and unranked
-// returns, branches and jumps. Only the selected signature contributes rows.
+// This profile describes explicit crash edges only. It cannot encode an
+// operation-level Trap site from the native admission reader.
 public machine observation_profile(
     program: @ScalarProgram,
     parameters: @[|scalar|::ScalarValue],
@@ -263,6 +301,7 @@ public machine observation_profile(
         transition {
             machine_index == program.count -> written,
             machine_index >= program.machines.length || written > 512 -> 513,
+            program.machines[machine_index].body.has_trapping_shift -> 513,
             _ -> {
                 let machine_row: MachineSummary = program.machines[machine_index];
                 let next_written: u64 = collect_machine_crashes(
@@ -321,6 +360,7 @@ public machine observation_profile(
 
 machine bodies(
     bytes: @[u8],
+    native_admission: bool,
     graph: @|scope|::ScalarGraph,
     scalar_types: @[|scalar|::ScalarType],
     parameters: @mutable [|scalar|::ScalarValue],
@@ -362,12 +402,15 @@ machine bodies(
                         heads
                     );
                     transition {
-                        !|scalar|::supports_scalar_output(@body) || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
+                        !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
-                        // A declared effect alone does not create an obligation.
-                        // Older scalar writers omitted owners for crash exits.
+                        !|scalar|::supports_scalar_output(@body) && !(native_admission && body.has_trapping_shift && !body.has_empty_write_frame && (body.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0) ->
+                            false,
+                        // Rust mints Trap coverage obligations at trapping operations
+                        // as well as explicit exits. A declaration alone is insufficient.
+                        // Older scalar writers omitted owners for crash sites.
                         body.tail_count != 0 && !machine_row.owns_obligations -> false,
-                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit -> false,
+                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_shift -> false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
                                 id: machine_row.decl.machine,
@@ -377,6 +420,7 @@ machine bodies(
                             };
                             bodies(
                                 bytes,
+                                native_admission,
                                 graph,
                                 scalar_types,
                                 parameters,
@@ -558,9 +602,9 @@ machine check_calls(
     transition {
         operation_index == caller.body.operation_count -> true,
         operation_index >= caller_ops.length -> false,
-        // Tags 1 through 20 are internal scalar leaves. A new observable
-        // operation needs its own profile rows before it can be admitted.
-        caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN ->
+        // The native reader alone admits shifts with a checked Trap route.
+        // Keep every other non-leaf subject to the direct-call checks below.
+        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || (caller.body.has_trapping_shift && |scalar|::is_trapping_shift(@caller_ops[operation_index])) ->
             check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {
