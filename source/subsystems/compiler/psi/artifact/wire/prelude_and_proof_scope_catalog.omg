@@ -64,11 +64,21 @@ public data FoldedConstantsResult [copy] {
     next: u64;
 }
 
+// The decoder has checked that owners and callable keys are each unique.
+// Keep the original association rows available to users of the closed module.
+const ASSOCIATION_BYTES: u64 = 13u64;
+
+public data CallableAssociations [copy] {
+    start: u64;
+    end: u64;
+}
+
 public data ProofScopeResult [copy] {
     status: u8;
     declaration_count: u64;
     callable_header_count: u64;
     callable_association_count: u64;
+    callable_associations: CallableAssociations;
     plan_machine_count: u64;
     plan_dependency_count: u64;
     call_summary_count: u64;
@@ -116,6 +126,7 @@ public data PreludeAndProofScopeResult [copy] {
     proof_declaration_count: u64;
     proof_callable_header_count: u64;
     proof_callable_association_count: u64;
+    proof_callable_associations: CallableAssociations;
     proof_plan_machine_count: u64;
     proof_call_summary_count: u64;
     proof_pending_evaluation_condition_count: u64;
@@ -229,6 +240,7 @@ machine failed_proof_scope(
         declaration_count: 0u64,
         callable_header_count: 0u64,
         callable_association_count: 0u64,
+        callable_associations: CallableAssociations { .. },
         plan_machine_count: 0u64,
         plan_dependency_count: 0u64,
         call_summary_count: 0u64,
@@ -286,6 +298,7 @@ machine failed_prelude_and_proof_scope(
         proof_declaration_count: 0u64,
         proof_callable_header_count: 0u64,
         proof_callable_association_count: 0u64,
+        proof_callable_associations: CallableAssociations { .. },
         proof_plan_machine_count: 0u64,
         proof_call_summary_count: 0u64,
         proof_pending_evaluation_condition_count: 0u64,
@@ -509,6 +522,60 @@ machine read_callable_ref(
         _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0 }
     };
     CallableRef { status: id.status, tag: tag.value, id: id.value }
+}
+
+data Association [copy] {
+    case Missing;
+    case Exact;
+    case Conflict;
+    case Invalid;
+}
+
+// Match either key for collision detection, both keys for a policy binding.
+// Declaration ordinals and machine IDs are independent, including when the
+// proof scope contains both boundary and executable callables.
+machine find_association(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64,
+    owner: u32,
+    target: CallableRef
+) -> Association
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> Association::Missing,
+        false -> {
+            let prior: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            let other: CallableRef = read_callable_ref(reader, bytes);
+            let same: bool = other.tag == target.tag && other.id == target.id;
+            transition {
+                prior.status != |codec|::CODEC_OK || other.status != |codec|::CODEC_OK -> Association::Invalid,
+                prior.value == owner && same -> Association::Exact,
+                prior.value == owner || same -> Association::Conflict,
+                _ -> find_association(reader, bytes, remaining - 1, owner, target)
+            }
+        }
+    }
+}
+
+public machine owns_callable(
+    semantic: @[u8],
+    rows: CallableAssociations,
+    count: u64,
+    owner: u32,
+    tag: u8,
+    id: u64
+) -> bool {
+    transition {
+        rows.end > semantic.length || rows.start > rows.end || owner == 0 || id == 0 -> false,
+        (rows.end - rows.start) / ASSOCIATION_BYTES != count || (rows.end - rows.start) % ASSOCIATION_BYTES != 0 -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: rows.start };
+            let target: CallableRef = CallableRef { status: |codec|::CODEC_OK, tag: tag, id: id };
+            find_association(@mutable reader, @semantic[..rows.end], count, owner, target) in Association::Exact
+        }
+    }
 }
 
 // Dense or increasing identifiers need one pass. A collision only requests
@@ -4501,7 +4568,7 @@ public machine decode_proof_scope(
         false -> header_count.status
     };
     let callable_count: |wire|::ReadU64Result = match headers_status == |codec|::CODEC_OK {
-        true -> |wire|::read_bounded_count(@mutable reader, bytes, 13u64),
+        true -> |wire|::read_bounded_count(@mutable reader, bytes, ASSOCIATION_BYTES),
         false -> |wire|::ReadU64Result { status: headers_status, value: 0u64 }
     };
     let association_start: u64 = reader.offset;
@@ -4510,6 +4577,7 @@ public machine decode_proof_scope(
         true -> read_callable_associations(@mutable reader, bytes, decl_count.value, association_start, callable_count.value, 0, @mutable associations),
         false -> callable_count.status
     };
+    let association_end: u64 = reader.offset;
     let has_obligations: |wire|::ReadBoolResult = match callables_status == |codec|::CODEC_OK {
         true -> |wire|::read_bool(@mutable reader, bytes),
         false -> |wire|::ReadBoolResult { status: callables_status, value: false }
@@ -4601,6 +4669,7 @@ public machine decode_proof_scope(
                 declaration_count: decl_count.value,
                 callable_header_count: header_count.value,
                 callable_association_count: callable_count.value,
+                callable_associations: CallableAssociations { start: association_start, end: association_end },
                 plan_machine_count: plan_machine_count.value,
                 plan_dependency_count: plan_dep_count.value,
                 call_summary_count: call_summary_count.value,
@@ -4969,36 +5038,13 @@ public machine decode_proof_scope(
                                 };
                                 let check_owner: bool = possibly_repeated(@mutable seen.owners, owner.value as u64);
                                 mutable previous: |wire|::WireReader = |wire|::WireReader { offset: start };
-                                transition (check_owner || check_target) && conflicts(@mutable previous, bytes, index, owner.value, target) {
+                                transition (check_owner || check_target) && !(find_association(@mutable previous, bytes, index, owner.value, target) in Association::Missing) {
                                     true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                     false -> read_callable_associations(reader, bytes, decl_count, start, count, index + 1, seen)
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    machine conflicts(
-        reader: @mutable |wire|::WireReader,
-        bytes: @[u8],
-        remaining: u64,
-        owner: u32,
-        target: CallableRef
-    ) -> bool
-        terminates by remaining
-    {
-        transition remaining == 0 {
-            true -> false,
-            false -> {
-                let prior: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                let other: CallableRef = read_callable_ref(reader, bytes);
-                transition prior.status != |codec|::CODEC_OK || other.status != |codec|::CODEC_OK || prior.value == owner || (other.tag == target.tag
-                        && other.id == target.id) {
-                    true -> true,
-                    false -> conflicts(reader, bytes, remaining - 1, owner, target)
                 }
             }
         }
@@ -5866,6 +5912,7 @@ public machine decode_prelude_and_proof_scope(
                 proof_declaration_count: applications.proof_scope.declaration_count,
                 proof_callable_header_count: applications.proof_scope.callable_header_count,
                 proof_callable_association_count: applications.proof_scope.callable_association_count,
+                proof_callable_associations: applications.proof_scope.callable_associations,
                 proof_plan_machine_count: applications.proof_scope.plan_machine_count,
                 proof_call_summary_count: applications.proof_scope.call_summary_count,
                 proof_pending_evaluation_condition_count: applications.proof_scope.pending_evaluation_condition_count,

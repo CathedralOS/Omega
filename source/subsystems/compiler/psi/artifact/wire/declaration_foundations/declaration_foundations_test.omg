@@ -545,7 +545,8 @@ public machine test_program_entry_requires_one_callable_policy()
 {
     // Target, followed by a successful policy instance for application 7,
     // declaration 8, machine 1 and the two ABI signature IDs 9 and 10.
-    mutable bytes: [u8; 44] = "test\x07\0\0\0\x01\x08\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x09\0\0\0\0\0\0\0\x0A\0\0\0\0\0\0\0";
+    // The proof rows bind declaration 4 to machine 2 and 8 to machine 1.
+    mutable bytes: [u8; 70] = "test\x07\0\0\0\x01\x08\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x09\0\0\0\0\0\0\0\x0A\0\0\0\0\0\0\0\x04\0\0\0\x01\x02\0\0\0\0\0\0\0\x08\0\0\0\x01\x01\0\0\0\0\0\0\0";
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
         program_entry_contract_count: 1,
@@ -553,6 +554,10 @@ public machine test_program_entry_requires_one_callable_policy()
         calling_abi_signature_count: 2,
         ..
     };
+    counts.proof_declaration_count = 8;
+    counts.proof_callable_association_count = 2;
+    tables.proof_callable_associations.start = 44;
+    tables.proof_callable_associations.end = bytes.length;
     tables.program_entry_contracts[0] = |providers|::ProgramEntryContractRow {
         target_start: 0,
         target_length: 4,
@@ -576,7 +581,7 @@ public machine test_program_entry_requires_one_callable_policy()
         ..
     };
     tables.calling_policy_requests[0] = |calls|::CallingPolicyRequestRow {
-        end: bytes.length,
+        end: 44,
         declaration_ok: true,
         declaration_identity: 5,
         instances_ok: true,
@@ -588,6 +593,16 @@ public machine test_program_entry_requires_one_callable_policy()
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
     counts.calling_policy_request_count = 1;
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 1);
+    // The declaration and the callable each exist, but do not form a pair.
+    bytes[9] = 4;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    bytes[9] = 8;
+    bytes[61] = |calls|::CALLABLE_TARGET_BOUNDARY;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    bytes[61] = |calls|::CALLABLE_TARGET_MACHINE;
+    tables.proof_callable_associations.end = 69;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
+    tables.proof_callable_associations.end = bytes.length;
     tables.calling_policy_requests[1] = tables.calling_policy_requests[0];
     counts.calling_policy_request_count = 2;
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
