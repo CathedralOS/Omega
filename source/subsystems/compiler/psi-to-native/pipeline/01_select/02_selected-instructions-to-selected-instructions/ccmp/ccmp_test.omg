@@ -33,8 +33,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -355,4 +354,126 @@ public machine test_ccmp_reg_operand_swap_and_live_nzcv_guard(
     require_true(res.changed && res.kept_len == 3u64);
     require_true(bufs.insts[1u64].kind == |cm|::INST_CCMP_REG && bufs.insts[1u64].op0 == 2u64 && bufs.insts[1u64].op1 == 1u64);
     require_true(bufs.insts[2u64].kind == |cm|::INST_MAT_BOOL && bufs.insts[2u64].cond == |cm|::COND_ULT);
+}
+
+public machine test_ccmp_fail_closed_guards(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+{
+    _ = reset_bufs(bufs);
+    // 1. Model helpers fail closed on invalid cond, non-Use compare operand, and out-of-range nzcv_live_after.
+    require_true(!|cm|::is_valid_cond(|cm|::COND_NONE));
+    require_true(|cm|::combine_uniform_op(1u64, |cm|::OP_NONE, |cm|::OP_NONE) == |cm|::OP_NONE);
+    let bad_cmp: |cm|::InstRec = |cm|::InstRec {
+        id: 40u64,
+        kind: |cm|::INST_CMP_IMM,
+        cond: |cm|::COND_NONE,
+        nzcv: 0u8,
+        imm_val: 3u64,
+        op_count: 1u8,
+        op0: 0u64,
+        op0_access: |cm|::ACCESS_DEF,
+        op1: 0u64,
+        op1_access: |cm|::ACCESS_NONE,
+        op2: 0u64,
+        op2_access: |cm|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: true,
+        simple: true,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    };
+    require_true(|cm|::ccmp_form_for(bad_cmp, |cm|::COND_EQ, true).form_kind == |cm|::FORM_NONE);
+    require_true(|cm|::ccmp_form_for(make_cmp_imm(41u64, 0u64, 3u64), |cm|::COND_NONE, true).form_kind == |cm|::FORM_NONE);
+    require_true(|cm|::nzcv_live_after(@bufs.insts[..], 17u64, 0u64, false));
+    require_true(|cm|::nzcv_live_after(@bufs.insts[..], 4u64, 4u64, false));
+
+    // 2. Undersized delete_flags or inst_count > insts.length refuses without truncating.
+    bufs.insts[0u64] = make_cmp_imm(50u64, 0u64, 0u64);
+    bufs.insts[1u64] = make_mat_bool(51u64, 3u64, |cm|::COND_EQ);
+    bufs.insts[2u64] = make_mat_i64(52u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_cmp_imm(53u64, 1u64, 5u64);
+    bufs.insts[4u64] = make_select(54u64, 4u64, 3u64, 5u64, |cm|::COND_ULT);
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+
+    let short_del: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[0u64..4u64]
+    );
+    require_true(!short_del.changed && short_del.kept_len == 5u64);
+
+    // 3. Full metas buffer refuses folding rather than silently dropping chain metadata.
+    let no_meta: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[0u64..0u64],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!no_meta.changed && no_meta.kept_len == 5u64);
+
+    // 4. Case B refuses when head_idx has other_origin_dep.
+    bufs.insts[0u64] = make_cmp_imm(60u64, 0u64, 3u64);
+    bufs.insts[0u64].other_origin_dep = true;
+    bufs.insts[1u64] = make_mat_bool(61u64, 3u64, |cm|::COND_EQ);
+    bufs.insts[2u64] = make_mat_i64(62u64, 4u64, 0u64);
+    bufs.insts[3u64] = make_cmp_imm(63u64, 1u64, 100u64);
+    bufs.insts[4u64] = make_select(64u64, 3u64, 4u64, 5u64, |cm|::COND_UGE);
+    let head_dep: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!head_dep.changed && head_dep.kept_len == 5u64);
+
+    // 5. Out-of-range vreg on a trailing MaterializeI64 must NOT be deleted as dead after a fold.
+    _ = reset_bufs(bufs);
+    bufs.insts[0u64] = make_cmp_imm(70u64, 0u64, 0u64);
+    bufs.insts[1u64] = make_mat_bool(71u64, 3u64, |cm|::COND_EQ);
+    bufs.insts[2u64] = make_mat_i64(72u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_cmp_imm(73u64, 1u64, 5u64);
+    bufs.insts[4u64] = make_select(74u64, 4u64, 3u64, 5u64, |cm|::COND_ULT);
+    bufs.insts[5u64] = make_mat_i64(75u64, 99u64, 42u64);
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+    let kept_oob: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        6u64,
+        false,
+        true,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(kept_oob.changed && kept_oob.kept_len == 4u64);
+    require_true(bufs.insts[3u64].id == 75u64 && bufs.insts[3u64].op0 == 99u64);
 }
