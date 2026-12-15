@@ -622,10 +622,24 @@ machine proved_arithmetic(
     }
 }
 
+machine trapping_primitive(
+    opcode: u8
+) -> u8 {
+    match {
+        opcode == |lowered_ir|::OP_ADD -> |structural|::TRAPPING_ADD,
+        opcode == |lowered_ir|::OP_SUB -> |structural|::TRAPPING_SUBTRACT,
+        opcode == |lowered_ir|::OP_MUL -> |structural|::TRAPPING_MULTIPLY,
+        opcode == |lowered_ir|::OP_SHL -> |structural|::TRAPPING_SHIFT_LEFT,
+        opcode == |lowered_ir|::OP_SHR -> |structural|::TRAPPING_SHIFT_RIGHT,
+        _ -> 0u8
+    }
+}
+
 // lower/operations.rs::trapping emits TrappingInteger even when Stage 06
 // discharged the Trap obligation from path facts. Retain both operands and
 // the primitive so the operation never becomes a wrapping scalar leaf.
-machine emit_trapping_shift(
+machine emit_trapping_integer(
+    primitive: u8,
     typed: @|typed_table|::TypedSyntaxSideTable,
     instruction: |lowered_ir|::LoweredInst,
     slot: u64,
@@ -639,17 +653,14 @@ machine emit_trapping_shift(
     let left: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_a);
     let right: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
     let value: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
-    let count: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
+    let rhs: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
+    let shift: bool = primitive == |structural|::TRAPPING_SHIFT_LEFT || primitive == |structural|::TRAPPING_SHIFT_RIGHT;
     let ty: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
     transition {
         target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= |canonical_publish|::CANONICAL_MAX_STRUCT_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
-        left == 0 || right == 0 || !is_local_integer(value) || !is_local_integer(count) || !|scalar_body|::same_type(value, ty) ->
+        left == 0 || right == 0 || !is_local_integer(value) || !is_local_integer(rhs) || !|scalar_body|::same_type(value, ty) || (!shift && !|scalar_body|::same_type(value, rhs)) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
-            let primitive: u8 = match instruction.op == |lowered_ir|::OP_SHL {
-                true -> |structural|::TRAPPING_SHIFT_LEFT,
-                false -> |structural|::TRAPPING_SHIFT_RIGHT
-            };
             workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
                 op_tag: |structural|::OP_TRAPPING_INTEGER,
                 result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
@@ -1643,6 +1654,10 @@ public machine publish_for_entry(
                 let inst_slot: u64 = inst_base + offset;
                 let instruction: |lowered_ir|::LoweredInst = program.insts[inst_slot];
                 let opcode: u8 = instruction.op;
+                let trapping: u8 = match instruction.imm_u64 == 3 {
+                    true -> trapping_primitive(opcode),
+                    false -> 0u8
+                };
                 match {
                     opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL) && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY) -> {
                         let next: MachineBlockState = emit_fixed_array(typed, program, inst_slot, local_start, local_count, state, workspace);
@@ -1913,8 +1928,8 @@ public machine publish_for_entry(
                             }
                         }
                     },
-                    (opcode == |lowered_ir|::OP_SHL || opcode == |lowered_ir|::OP_SHR) && instruction.imm_u64 == 3 -> {
-                        let next: MachineBlockState = emit_trapping_shift(typed, instruction, inst_slot, state, workspace);
+                    trapping != 0 -> {
+                        let next: MachineBlockState = emit_trapping_integer(trapping, typed, instruction, inst_slot, state, workspace);
                         transition next.error_code != CANONICAL_PUB_OK {
                             true -> next,
                             false -> emit_block_ops(typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
