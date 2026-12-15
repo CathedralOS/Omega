@@ -140,6 +140,52 @@ fn parses_machine_termination_argumented_view() {
 }
 
 #[test]
+fn ranking_lists_keep_nested_calls_in_source_order() {
+    let source = "machine walk() terminates by (index, size(first, second)) -> Order::IncreasingTo(limit, distance(lower, upper)) in 0..=limit {}";
+    let parsed = crate::tests::parse_source(source);
+    let machine = crate::tests::root_machine(&parsed, "walk");
+    let spelling = |handle| {
+        let span = parsed.expressions.source_span(handle).span;
+        &source[span.start..span.end]
+    };
+    let [index, size] = parsed
+        .expressions
+        .expression_handles(machine.ranking_subjects)
+    else {
+        panic!("expected two subjects");
+    };
+    let [limit, distance] = parsed
+        .expressions
+        .expression_handles(machine.ranking_view_arguments)
+    else {
+        panic!("expected two view arguments");
+    };
+    assert_eq!(spelling(*index), "index");
+    assert_eq!(spelling(*size), "size(first, second)");
+    assert_eq!(spelling(*limit), "limit");
+    assert_eq!(spelling(*distance), "distance(lower, upper)");
+}
+
+#[test]
+fn ranking_lists_accept_more_than_128_subjects() {
+    let subjects = ["remaining"; 129].join(", ");
+    let source = format!("machine walk() terminates by ({subjects}) {{}}");
+    let parsed = crate::tests::parse_source(&source);
+    let machine = crate::tests::root_machine(&parsed, "walk");
+    assert_expression_count(&parsed, machine.ranking_subjects, 129);
+}
+
+#[test]
+fn ranking_lists_reject_trailing_commas() {
+    for source in [
+        "machine walk() terminates by (limit, index,) {}",
+        "machine walk() terminates by (limit, index) -> Order(bound,) {}",
+    ] {
+        crate::tests::parse_error(source);
+    }
+}
+
+#[test]
 fn parses_trait_requirement_termination_guarantee() {
     let source = r#"
         trait Worker<Work> {
