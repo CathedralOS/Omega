@@ -2570,7 +2570,7 @@ machine resolve_namespace_call(
         let limit: u64 = expressions.static_count as u64;
         transition {
             call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || args.start.generation != call.callee.generation -> false,
-            first == 0 || count == 0 || first + count - 1 > limit || limit > expressions.static_arguments.length -> false,
+            limit > expressions.static_arguments.length || first == 0 || first > limit || count == 0 || count > limit - first + 1 -> false,
             operation == |build_ops|::BUILD_OP_PROVIDER_READINESS -> count == 1,
             _ -> |build_ops|::build_op_product_operand_count_valid(operation, count)
         }
