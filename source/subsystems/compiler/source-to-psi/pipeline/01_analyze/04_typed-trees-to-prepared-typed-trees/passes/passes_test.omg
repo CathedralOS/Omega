@@ -1126,21 +1126,22 @@ public machine test_headers_call_sites_application_classification_and_reflected_
     require_true(found_sites[2].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[2].handle == 0u32);
     require_true(found_sites[3].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[3].handle == 2u32);
 
-    // Runtime-arg prefix fast path vs promoted args.
-    let bk_static: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
-    let be_static: [u32; 2] = [10u32, 20u32];
-    mutable prefix_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let rplan0: |hsrf|::RuntimeArgPlan = |hsrf|::plan_runtime_argument_prefix(@bk_static[..], @be_static[..], @mutable prefix_out[..]);
-    require_true(!rplan0.has_runtime_args && rplan0.promoted_count == 0u64);
+    let static_kinds: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
+    let static_expressions: [u32; 2] = [10u32, 20u32];
+    mutable prefix: [u32; 2] = [11u32, 12u32];
+    let static_plan: |hsrf|::RuntimeArgPlan = |hsrf|::plan_runtime_argument_prefix(@static_kinds[..], @static_expressions[..], @mutable prefix[..]);
+    require_true(static_plan.required_count == 0u64 && static_plan.promoted_count == 0u64);
 
-    let bk_mix: [u8; 3] = [
+    let mixed_kinds: [u8; 3] = [
         |hsrf|::BINDING_STATIC,
         |hsrf|::BINDING_RUNTIME_VALUE,
         |hsrf|::BINDING_RUNTIME_VALUE
     ];
-    let be_mix: [u32; 3] = [10u32, 42u32, 99u32];
-    let rplan1: |hsrf|::RuntimeArgPlan = |hsrf|::plan_runtime_argument_prefix(@bk_mix[..], @be_mix[..], @mutable prefix_out[..]);
-    require_true(rplan1.has_runtime_args && rplan1.promoted_count == 2u64 && prefix_out[0] == 42u32 && prefix_out[1] == 99u32);
+    let mixed_expressions: [u32; 3] = [10u32, 42u32, 99u32];
+    let short_plan: |hsrf|::RuntimeArgPlan = |hsrf|::plan_runtime_argument_prefix(@mixed_kinds[..], @mixed_expressions[..], @mutable prefix[..1]);
+    require_true(short_plan.required_count == 2u64 && short_plan.promoted_count == 0u64 && prefix[0] == 11u32);
+    let mixed_plan: |hsrf|::RuntimeArgPlan = |hsrf|::plan_runtime_argument_prefix(@mixed_kinds[..], @mixed_expressions[..], @mutable prefix[..]);
+    require_true(mixed_plan.required_count == 2u64 && mixed_plan.promoted_count == 2u64 && prefix[0] == 42u32 && prefix[1] == 99u32);
 
     // 3. A proof citation is retained without generating an executable.
     let parameters: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_CONST_SCALAR];

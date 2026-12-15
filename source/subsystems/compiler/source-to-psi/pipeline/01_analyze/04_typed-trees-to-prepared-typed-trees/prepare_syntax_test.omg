@@ -811,16 +811,31 @@ public machine test_call_site_binding_arity_and_runtime_merge()
             expression_valid: true
         }
     ];
-    let existing_args: [u64; 2] = [10u64, 20u64];
-    mutable merged_args: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let existing_arguments: [u64; 2] = [10u64, 20u64];
+    mutable merged_arguments: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let merge_outcome: |call_sites|::EnterRuntimeOutcome = |prep|::prepare_call_site_runtime_merge(
         |call_sites|::SITE_KIND_EXPRESSION,
         @runtime_bindings[..],
-        @existing_args[..],
-        @mutable merged_args[..],
+        @existing_arguments[..],
+        @mutable merged_arguments[..],
         @mutable prepared
     );
-    require_ok(merge_outcome.rewritten && merge_outcome.new_argument_count == 3u64 && merged_args[0] == 77u64 && merged_args[1] == 10u64 && merged_args[2] == 20u64);
+    require_ok(merge_outcome.rewritten && merge_outcome.new_argument_count == 3u64 && merged_arguments[0] == 77u64 && merged_arguments[1] == 10u64
+        && merged_arguments[2] == 20u64);
+
+    let bound_before_refusal: u32 = prepared.metrics.call_sites_bound_count;
+    merged_arguments[0] = 33u64;
+    let refused_merge: |call_sites|::EnterRuntimeOutcome = |prep|::prepare_call_site_runtime_merge(
+        |call_sites|::SITE_KIND_STATEMENT,
+        @runtime_bindings[..],
+        @existing_arguments[..],
+        @mutable merged_arguments[..2],
+        @mutable prepared
+    );
+    require_ok(refused_merge.insufficient_capacity && !refused_merge.rewritten && merged_arguments[0] == 33u64);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CAPACITY && prepared.metrics.call_sites_bound_count == bound_before_refusal);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, target_decl, target_sym, 0u32, @mutable prepared);
 
     // Negative twin 1: wrong runtime argument count fails closed with PREP_REFUSAL_CALL_ARITY_MISMATCH.
     let bad_arity_caller: |machines|::Machine = |machines|::Machine { statements: make_span(2u64, 1u64), .. };

@@ -3013,11 +3013,15 @@ public machine prepare_call_site_runtime_merge(
         existing_arguments.length,
         merged_arguments
     );
-    match outcome.rewritten {
-        true -> {
-            prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
-        },
-        false -> {}
+    match outcome.insufficient_capacity {
+        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+        false ->
+            match outcome.rewritten {
+                true -> {
+                    prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                },
+                false -> {}
+            }
     };
     outcome
 }

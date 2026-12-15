@@ -228,18 +228,18 @@ public machine test_single_buffer_runtime_argument_entry()
     crashes? Trap
 {
     let static_only: [|sites|::ApplicationBindingRow; 1] = [|sites|::ApplicationBindingRow { kind: |sites|::BINDING_KIND_STATIC, subject_symbol: 10u64, expression_handle: 0u64, expression_valid: false }];
-    let existing_args: [u64; 2] = [500u64, 600u64];
-    mutable merged: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let existing_arguments: [u64; 2] = [500u64, 600u64];
+    mutable merged: [u64; 4] = [11u64, 12u64, 13u64, 14u64];
 
     let no_rewrite: |sites|::EnterRuntimeOutcome = |sites|::build_runtime_entered_arguments(
         |sites|::SITE_KIND_EXPRESSION,
         @static_only[..],
         1u64,
-        @existing_args[..],
+        @existing_arguments[..],
         2u64,
         @mutable merged[..]
     );
-    assert_true(!no_rewrite.rewritten);
+    assert_true(!no_rewrite.rewritten && !no_rewrite.insufficient_capacity);
 
     let mixed_bindings: [|sites|::ApplicationBindingRow; 3] = [
         |sites|::ApplicationBindingRow {
@@ -261,11 +261,40 @@ public machine test_single_buffer_runtime_argument_entry()
             expression_valid: false
         }
     ];
+    let machine_value: |sites|::EnterRuntimeOutcome = |sites|::build_runtime_entered_arguments(
+        |sites|::SITE_KIND_MACHINE_VALUE,
+        @mixed_bindings[..],
+        3u64,
+        @existing_arguments[..],
+        2u64,
+        @mutable merged[..1]
+    );
+    assert_true(!machine_value.rewritten && !machine_value.insufficient_capacity);
+    let short_prefix: |sites|::EnterRuntimeOutcome = |sites|::build_runtime_entered_arguments(
+        |sites|::SITE_KIND_STATEMENT,
+        @mixed_bindings[..],
+        3u64,
+        @existing_arguments[..],
+        0u64,
+        @mutable merged[..1]
+    );
+    assert_true(short_prefix.insufficient_capacity && !short_prefix.rewritten && short_prefix.new_argument_count == 0u64 && short_prefix.synthesized_name_count == 0u64);
+    let short_suffix: |sites|::EnterRuntimeOutcome = |sites|::build_runtime_entered_arguments(
+        |sites|::SITE_KIND_EXPRESSION,
+        @mixed_bindings[..],
+        3u64,
+        @existing_arguments[..],
+        2u64,
+        @mutable merged[..3]
+    );
+    assert_true(short_suffix.insufficient_capacity && !short_suffix.rewritten && short_suffix.new_argument_count == 0u64 && short_suffix.synthesized_name_count == 0u64);
+    assert_true(merged[0] == 11u64 && merged[1] == 12u64 && merged[2] == 13u64 && merged[3] == 14u64);
+
     let rewritten: |sites|::EnterRuntimeOutcome = |sites|::build_runtime_entered_arguments(
         |sites|::SITE_KIND_EXPRESSION,
         @mixed_bindings[..],
         3u64,
-        @existing_args[..],
+        @existing_arguments[..],
         2u64,
         @mutable merged[..]
     );
