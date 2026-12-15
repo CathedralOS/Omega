@@ -1636,13 +1636,14 @@ public machine apply_zero_initialized_override(
             index == (path.len as u64) -> owner,
             _ -> {
                 let part: u64 = path.ids[index];
-                transition path_tag(path.tags, index) {
-                    SEG_KIND_FIELD ->
+                let kind: u8 = path_tag(path.tags, index);
+                transition {
+                    kind == SEG_KIND_FIELD ->
                         match part > 0 && part <= 4294967295u64 {
                             true -> parent_type(vm, lookup_field_target_type(vm, owner, empty_path(), part as u32), path, index + 1),
                             false -> 0
                         },
-                    SEG_KIND_INDEX -> {
+                    kind == SEG_KIND_INDEX -> {
                         let array: ArrayShape = lookup_array_shape(vm, owner);
                         transition part < array.extent {
                             true -> parent_type(vm, array.element, path, index + 1),
