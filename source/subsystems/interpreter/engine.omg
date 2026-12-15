@@ -30,6 +30,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {terminal_work}/meter.omg;
 use {terminal_work}/schedule.omg;
@@ -1053,14 +1054,30 @@ machine eval_structural_argument(
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState
 ) -> StructArgRead {
+    eval_structural_argument_with_access(reader, semantic, stypes, vm, 0u8)
+}
+
+// Zero leaves the access choice to the caller. Wire access tags start at one.
+machine eval_structural_argument_with_access(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    required_access: u8
+) -> StructArgRead {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let acc: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
         true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: pid.status, value: 0u8 }
     };
-    match acc.status != |codec|::CODEC_OK {
-        true -> StructArgRead { status: acc.status, binding: |st|::empty_place() },
-        false -> {
+    transition {
+        acc.status != |codec|::CODEC_OK -> StructArgRead { status: acc.status, binding: |st|::empty_place() },
+        required_access != 0u8 && acc.value != required_access ->
+            StructArgRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                binding: |st|::empty_place()
+            },
+        _ -> {
             let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             match base.found {
                 false -> StructArgRead {
@@ -2262,8 +2279,8 @@ machine exec_op_payload(
         118u8 -> exec_store_struct_field(r, semantic, stypes, vm),
         157u8 -> exec_store_struct_field(r, semantic, stypes, vm),
         // 79, 98: EstablishElementView / EstablishMutableElementView
-        79u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id),
-        98u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id),
+        79u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_SHARED_BORROW),
+        98u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_MUTABLE_BORROW),
         // 81, 92: ElementViewRead (whole element or projected scalar leaf)
         81u8 -> exec_elem_view_read(r, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         92u8 -> exec_elem_view_read(r, semantic, stypes, vm, true, has_sres, sres_id, sres_ty),
@@ -4171,11 +4188,12 @@ machine exec_establish_elem_view(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     has_pres: bool,
-    pres_id: u64
+    pres_id: u64,
+    access: u8
 ) -> OpOutcome {
     let dest_place: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let sa: StructArgRead = match dest_place.status == |codec|::CODEC_OK {
-        true -> eval_structural_argument(r, semantic, stypes, vm),
+        true -> eval_structural_argument_with_access(r, semantic, stypes, vm, access),
         false -> StructArgRead { status: dest_place.status, binding: |st|::empty_place() }
     };
     let elem_ty: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
@@ -4186,22 +4204,18 @@ machine exec_establish_elem_view(
         true -> |wire|::read_u8(r, semantic),
         false -> |wire|::ReadU8Result { status: elem_ty.status, value: 0u8 }
     };
-    transition rtag.status == |codec|::CODEC_OK {
+    transition rtag.status == |codec|::CODEC_OK && has_pres && dest_place.value == pres_id {
         false -> yield_op(RunEvent::Malformed { code: 140u8 }),
         true -> {
-            let bind_id: u64 = match has_pres {
-                true -> pres_id,
-                false -> dest_place.value
-            };
             let base_kind: u8 = sa.binding.kind;
             let view_kind: u8 = match base_kind == |st|::PLACE_BYTES_SEMANTIC || base_kind == |st|::PLACE_BYTES_ARENA {
                 true -> base_kind,
                 false -> |st|::PLACE_ELEM_VIEW
             };
+            let whole: |st|::PlaceBinding = whole_collection_view(stypes, vm, sa.binding, view_kind, elem_ty.value);
             match rtag.value {
                 0u8 -> {
-                    let whole: |st|::PlaceBinding = whole_collection_view(stypes, vm, sa.binding, view_kind, elem_ty.value);
-                    match |st|::frame_set_place(vm, bind_id, whole) {
+                    match |st|::frame_set_place(vm, pres_id, whole) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 141u8 })
                     }
@@ -4217,11 +4231,10 @@ machine exec_establish_elem_view(
                     transition en_id.status == |codec|::CODEC_OK && st_v.found && en_v.found {
                         false -> yield_op(RunEvent::Malformed { code: 142u8 }),
                         true -> {
-                            let whole: |st|::PlaceBinding = whole_collection_view(stypes, vm, sa.binding, view_kind, elem_ty.value);
                             let window: |st|::PlaceLookupResult = |st|::subslice_byte_place(whole, st_v.val.lo, en_v.val.lo);
                             transition {
                                 !window.found -> yield_op(RunEvent::Malformed { code: 142u8 }),
-                                !|st|::frame_set_place(vm, bind_id, window.binding) -> yield_op(RunEvent::Malformed { code: 143u8 }),
+                                !|st|::frame_set_place(vm, pres_id, window.binding) -> yield_op(RunEvent::Malformed { code: 143u8 }),
                                 _ -> cont_op()
                             }
                         }
@@ -4230,23 +4243,12 @@ machine exec_establish_elem_view(
                 2u8 -> {
                     let len_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
                     let len_v: |st|::ScalarLookupResult = view_count(vm, len_id.value);
-                    transition len_id.status == |codec|::CODEC_OK && len_v.found {
-                        false -> yield_op(RunEvent::Malformed { code: 144u8 }),
-                        true -> {
-                            let b: |st|::PlaceBinding = |st|::PlaceBinding {
-                                kind: view_kind,
-                                root_id: sa.binding.root_id,
-                                type_id: elem_ty.value,
-                                offset: sa.binding.offset,
-                                len: len_v.val.lo,
-                                cap: len_v.val.lo,
-                                path: sa.binding.path
-                            };
-                            match |st|::frame_set_place(vm, bind_id, b) {
-                                true -> cont_op(),
-                                false -> yield_op(RunEvent::Malformed { code: 145u8 })
-                            }
-                        }
+                    // WholeRepresentation authenticates the captured length. It cannot resize the source window.
+                    transition {
+                        access != |tags|::ACCESS_SHARED_BORROW || len_id.status != |codec|::CODEC_OK || !len_v.found || len_v.val.lo != whole.len ->
+                            yield_op(RunEvent::Malformed { code: 144u8 }),
+                        !|st|::frame_set_place(vm, pres_id, whole) -> yield_op(RunEvent::Malformed { code: 145u8 }),
+                        _ -> cont_op()
                     }
                 },
                 _ -> yield_op(RunEvent::Malformed { code: 146u8 })
