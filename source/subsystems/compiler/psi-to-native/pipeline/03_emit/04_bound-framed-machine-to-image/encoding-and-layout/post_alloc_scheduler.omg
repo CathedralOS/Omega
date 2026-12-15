@@ -218,13 +218,14 @@ public machine schedule_region(
             true -> {
                 let a: DecodedInsn = insns[i];
                 let b: DecodedInsn = insns[j];
+                let barrier_hit: bool = a.is_barrier || b.is_barrier || a.mem_kind > MEM_STORE || b.mem_kind > MEM_STORE;
                 let raw_hit: bool = ((a.writes_lo & b.reads_lo) != 0u64) || (a.writes_flags && b.reads_flags);
                 let waw_hit: bool = ((a.writes_lo & b.writes_lo) != 0u64) || (a.writes_flags && b.writes_flags);
                 let war_hit: bool = ((a.reads_lo & b.writes_lo) != 0u64) || (a.reads_flags && b.writes_flags);
                 let mem_sl: bool = a.mem_kind == MEM_STORE && b.mem_kind == MEM_LOAD && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
                 let mem_ls: bool = a.mem_kind == MEM_LOAD && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
                 let mem_ss: bool = a.mem_kind == MEM_STORE && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
-                let has_dep: bool = raw_hit || waw_hit || war_hit || mem_sl || mem_ls || mem_ss;
+                let has_dep: bool = barrier_hit || raw_hit || waw_hit || war_hit || mem_sl || mem_ls || mem_ss;
                 match !has_dep {
                     true -> build_dag_inner(insns, w, i, j + 1u64, n, mod_lo | b.writes_lo),
                     false -> {
@@ -232,7 +233,7 @@ public machine schedule_region(
                             true -> a.latency,
                             false -> 0u16
                         };
-                        let lat1: u16 = match waw_hit {
+                        let lat1: u16 = match waw_hit || barrier_hit {
                             true -> max_u16(lat0, 1u16),
                             false -> lat0
                         };
@@ -278,7 +279,7 @@ public machine schedule_region(
             false -> i,
             true -> {
                 let a: DecodedInsn = insns[i];
-                let _inner: u64 = match a.writes_lo == 0u64 && a.reads_lo == 0u64 && !a.writes_flags && !a.reads_flags && a.mem_kind == MEM_NONE {
+                let _inner: u64 = match !a.is_barrier && a.writes_lo == 0u64 && a.reads_lo == 0u64 && !a.writes_flags && !a.reads_flags && a.mem_kind == MEM_NONE {
                     true -> n,
                     false -> build_dag_inner(insns, w, i, i + 1u64, n, 0u64)
                 };

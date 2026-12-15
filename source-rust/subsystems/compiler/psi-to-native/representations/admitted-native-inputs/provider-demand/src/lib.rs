@@ -197,7 +197,9 @@ impl IssuedProviderDemand<()> {
             }
         }
         if requested_boundaries.len() > 1 {
-            requested_boundaries.sort_unstable();
+            if !requested_boundaries.is_sorted() {
+                requested_boundaries.sort_unstable();
+            }
             requested_boundaries.dedup();
         }
         Self::close_saved_roots(
@@ -237,7 +239,9 @@ impl IssuedProviderDemand<()> {
             refuse("saved Psi lacks publication metadata; recompile it to publish entry and calling declarations".into())
         })?;
         if requested_boundaries.len() > 1 {
-            requested_boundaries.sort_unstable();
+            if !requested_boundaries.is_sorted() {
+                requested_boundaries.sort_unstable();
+            }
             requested_boundaries.dedup();
         }
         Self::close_saved_roots(

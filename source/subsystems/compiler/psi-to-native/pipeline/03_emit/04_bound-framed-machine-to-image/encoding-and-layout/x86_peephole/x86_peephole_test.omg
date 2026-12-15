@@ -148,4 +148,26 @@ public machine test_fail_closed_x86_peephole()
     };
     let rescan: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(bad_cur, @unknown_ev[..], 0u64, true);
     assert_true(!rescan.dead && rescan.cursor.next_event == 0u64);
+
+    // 6. match_conditional_self_move64 matches only canonical 64-bit register self-CMOVcc.
+    let cmove_rax_self: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0xc0u8];
+    let cmovg_r15_self: [u8; 4] = [0x4du8, 0x0fu8, 0x4fu8, 0xffu8];
+    let cmovo_rcx_self: [u8; 4] = [0x48u8, 0x0fu8, 0x40u8, 0xc9u8];
+    assert_true(|xp|::match_conditional_self_move64(@cmove_rax_self[..]));
+    assert_true(|xp|::match_conditional_self_move64(@cmovg_r15_self[..]));
+    assert_true(|xp|::match_conditional_self_move64(@cmovo_rcx_self[..]));
+
+    // Distinct regs, mismatched REX.R/REX.B, 32-bit, memory operand, non-CMOV opcode, wrong length fail closed.
+    let cmove_rax_rcx: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0xc1u8];
+    let cmove_rax_r8: [u8; 4] = [0x49u8, 0x0fu8, 0x44u8, 0xc0u8];
+    let cmove_r8_rax: [u8; 4] = [0x4cu8, 0x0fu8, 0x44u8, 0xc0u8];
+    let cmove_eax_self: [u8; 3] = [0x0fu8, 0x44u8, 0xc0u8];
+    let cmove_rax_mem: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0x00u8];
+    let non_cmov: [u8; 4] = [0x48u8, 0x0fu8, 0x50u8, 0xc0u8];
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_rax_rcx[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_rax_r8[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_r8_rax[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_eax_self[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_rax_mem[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@non_cmov[..]));
 }

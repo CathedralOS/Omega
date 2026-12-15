@@ -577,6 +577,53 @@ public machine detect_x86_64_loop_headers(
     }
 }
 
+machine clear_elided_fallthrough_loop_headers_loop(
+    block_ids: @[u64],
+    pred_ends_with_elided_jump: @[bool],
+    pred_elided_jump_target: @[u64],
+    headers: @mutable [bool],
+    idx: u64
+)
+    requires block_ids.length == headers.length
+    requires pred_ends_with_elided_jump.length == block_ids.length
+    requires pred_elided_jump_target.length == block_ids.length
+    requires idx >= 1u64 && idx <= block_ids.length
+    terminates by block_ids.length - idx
+{
+    transition idx < block_ids.length {
+        false -> {},
+        true -> {
+            let prev: u64 = idx - 1u64;
+            match headers[idx] && pred_ends_with_elided_jump[prev] && pred_elided_jump_target[prev] == block_ids[idx] {
+                true -> {
+                    headers[idx] = false;
+                },
+                false -> {}
+            };
+            clear_elided_fallthrough_loop_headers_loop(block_ids, pred_ends_with_elided_jump, pred_elided_jump_target, headers, idx + 1u64)
+        }
+    }
+}
+
+// 1:1 port of the `compact-loop-entry` pass in `frame_application/branch_patching.rs::x86_64_loop_header_blocks`.
+// Clears loop-header alignment when the immediately preceding physical block ends with a zero-byte
+// elided jump targeting the header (which would otherwise execute intervening NOP padding on entry).
+public machine clear_elided_fallthrough_loop_headers(
+    block_ids: @[u64],
+    pred_ends_with_elided_jump: @[bool],
+    pred_elided_jump_target: @[u64],
+    headers: @mutable [bool]
+)
+    requires block_ids.length == headers.length
+    requires pred_ends_with_elided_jump.length == block_ids.length
+    requires pred_elided_jump_target.length == block_ids.length
+{
+    match block_ids.length <= 1u64 {
+        true -> {},
+        false -> clear_elided_fallthrough_loop_headers_loop(block_ids, pred_ends_with_elided_jump, pred_elided_jump_target, headers, 1u64)
+    }
+}
+
 public const UNIQUE_LOOKUP_MISSING: u8 = 0u8;
 public const UNIQUE_LOOKUP_OK: u8 = 1u8;
 public const UNIQUE_LOOKUP_AMBIGUOUS: u8 = 2u8;
