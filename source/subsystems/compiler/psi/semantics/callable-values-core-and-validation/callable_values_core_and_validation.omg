@@ -64,6 +64,28 @@ public data LookupResult [copy] {
     index: u64;
 }
 
+machine value_rows_strictly_ascending(
+    rows: @[ValueRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        false ->
+            match idx == 0u64 {
+                true -> value_rows_strictly_ascending(rows, len, 1u64),
+                false ->
+                    match rows[idx - 1u64].value_id < rows[idx].value_id {
+                        false -> false,
+                        true -> value_rows_strictly_ascending(rows, len, idx + 1u64)
+                    }
+            }
+    }
+}
+
 public machine lookup_value_row(
     rows: @[ValueRow],
     len: u64,
@@ -71,7 +93,10 @@ public machine lookup_value_row(
 ) -> LookupResult
     requires len <= rows.length
 {
-    lookup_value_loop(rows, len, value_id, 0u64, len)
+    match value_rows_strictly_ascending(rows, len, 0u64) {
+        false -> LookupResult { found: false, index: 0u64 },
+        true -> lookup_value_loop(rows, len, value_id, 0u64, len)
+    }
 }
 
 machine lookup_value_loop(
@@ -120,14 +145,19 @@ public machine check_insert_value(
 ) -> u32
     requires len <= rows.length
 {
-    let found: LookupResult = lookup_value_row(rows, len, value_id);
-    match found.found && found.index < len {
-        false -> ERR_OK,
+    match value_rows_strictly_ascending(rows, len, 0u64) {
+        false -> ERR_AMBIGUOUS_SSA,
         true -> {
-            let prev: ValueRow = rows[found.index];
-            match entry_parameter && prev.scalar_type_id == scalar_type_id && prev.def_kind == DEF_FORMAL {
-                true -> ERR_OK,
-                false -> ERR_AMBIGUOUS_SSA
+            let found: LookupResult = lookup_value_loop(rows, len, value_id, 0u64, len);
+            match found.found && found.index < len {
+                false -> ERR_OK,
+                true -> {
+                    let prev: ValueRow = rows[found.index];
+                    match entry_parameter && prev.scalar_type_id == scalar_type_id && prev.def_kind == DEF_FORMAL {
+                        true -> ERR_OK,
+                        false -> ERR_AMBIGUOUS_SSA
+                    }
+                }
             }
         }
     }
@@ -207,6 +237,27 @@ public data BoundMachineResult [copy] {
     machine_id: u64;
 }
 
+machine bindings_strictly_ascending(
+    bindings: @[BoundaryBinding],
+    idx: u64
+) -> bool
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> true,
+        false ->
+            match idx == 0u64 {
+                true -> bindings_strictly_ascending(bindings, 1u64),
+                false ->
+                    match bindings[idx - 1u64].boundary_id < bindings[idx].boundary_id {
+                        false -> false,
+                        true -> bindings_strictly_ascending(bindings, idx + 1u64)
+                    }
+            }
+    }
+}
+
 machine lookup_binding_loop(
     bindings: @[BoundaryBinding],
     boundary_id: u64,
@@ -247,27 +298,64 @@ public machine resolve_bound_machine(
     boundary_id: u64,
     target_kind: u8
 ) -> BoundMachineResult {
-    match !has_boundary {
-        true -> BoundMachineResult { status: ERR_OK, is_bound: false, machine_id: 0u64 },
-        false -> {
-            let found: LookupResult = lookup_binding_loop(bindings, boundary_id, 0u64, bindings.length);
-            match found.found && found.index < bindings.length {
-                false -> BoundMachineResult { status: ERR_OK, is_bound: false, machine_id: 0u64 },
-                true ->
-                    match target_kind != TARGET_OPAQUE {
-                        true -> BoundMachineResult {
-                                status: ERR_NON_BOUNDARY_TARGET,
+    match target_kind > TARGET_OPAQUE {
+        true -> BoundMachineResult {
+                status: ERR_NON_BOUNDARY_TARGET,
+                is_bound: false,
+                machine_id: 0u64
+            },
+        false ->
+            match !has_boundary {
+                true -> BoundMachineResult { status: ERR_OK, is_bound: false, machine_id: 0u64 },
+                false ->
+                    match bindings_strictly_ascending(bindings, 0u64) {
+                        false -> BoundMachineResult {
+                                status: ERR_COMPETING_BODIES,
                                 is_bound: false,
                                 machine_id: 0u64
                             },
-                        false -> BoundMachineResult {
-                                status: ERR_OK,
-                                is_bound: true,
-                                machine_id: bindings[found.index].machine_id
+                        true -> {
+                            let found: LookupResult = lookup_binding_loop(bindings, boundary_id, 0u64, bindings.length);
+                            match found.found && found.index < bindings.length {
+                                false -> BoundMachineResult { status: ERR_OK, is_bound: false, machine_id: 0u64 },
+                                true ->
+                                    match target_kind != TARGET_OPAQUE {
+                                        true -> BoundMachineResult {
+                                                status: ERR_NON_BOUNDARY_TARGET,
+                                                is_bound: false,
+                                                machine_id: 0u64
+                                            },
+                                        false -> BoundMachineResult {
+                                                status: ERR_OK,
+                                                is_bound: true,
+                                                machine_id: bindings[found.index].machine_id
+                                            }
+                                    }
                             }
+                        }
                     }
             }
-        }
+    }
+}
+
+machine u64_strictly_ascending(
+    values: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    match idx >= values.length {
+        true -> true,
+        false ->
+            match idx == 0u64 {
+                true -> u64_strictly_ascending(values, 1u64),
+                false ->
+                    match values[idx - 1u64] < values[idx] {
+                        false -> false,
+                        true -> u64_strictly_ascending(values, idx + 1u64)
+                    }
+            }
     }
 }
 
@@ -309,7 +397,10 @@ public machine validate_sorted_bindings(
     bindings: @[BoundaryBinding],
     body_ids: @[u64]
 ) -> u32 {
-    validate_sorted_bindings_loop(bindings, body_ids, 0u64)
+    match u64_strictly_ascending(body_ids, 0u64) {
+        false -> ERR_MISSING_BODY,
+        true -> validate_sorted_bindings_loop(bindings, body_ids, 0u64)
+    }
 }
 
 machine validate_sorted_bindings_loop(
@@ -323,11 +414,11 @@ machine validate_sorted_bindings_loop(
     match idx >= bindings.length {
         true -> ERR_OK,
         false -> {
-            let dup: bool = match idx > 0u64 {
-                true -> bindings[idx - 1u64].boundary_id == bindings[idx].boundary_id,
+            let bad_order: bool = match idx > 0u64 {
+                true -> bindings[idx - 1u64].boundary_id >= bindings[idx].boundary_id,
                 false -> false
             };
-            match dup {
+            match bad_order {
                 true -> ERR_COMPETING_BODIES,
                 false ->
                     match lookup_sorted_u64_loop(body_ids, bindings[idx].machine_id, 0u64, body_ids.length) {
@@ -439,9 +530,13 @@ public machine check_cleanup_input_overlap(
     match ordinal >= actions.length {
         true -> CleanupInputResult { status: ERR_STALE_CLEANUP_ORDINAL, actual_kind: ACTUAL_VALUE },
         false ->
-            match ordinal == 0u64 {
-                true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_VALUE },
-                false -> check_cleanup_overlap_loop(actions, ordinal, 0u64)
+            match actions[ordinal].kind > CLEANUP_INVOKE_OWNED {
+                true -> CleanupInputResult { status: ERR_RETIRED_BY_CLEANUP, actual_kind: ACTUAL_VALUE },
+                false ->
+                    match ordinal == 0u64 {
+                        true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_VALUE },
+                        false -> check_cleanup_overlap_loop(actions, ordinal, 0u64)
+                    }
             }
     }
 }
@@ -458,13 +553,17 @@ machine check_cleanup_overlap_loop(
     match idx >= ordinal {
         true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_VALUE },
         false ->
-            match actions[idx].overlaps_input {
-                true ->
-                    match actions[idx].kind == CLEANUP_INVOKE_OWNED {
-                        true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_CEILING },
-                        false -> CleanupInputResult { status: ERR_RETIRED_BY_CLEANUP, actual_kind: ACTUAL_VALUE }
-                    },
-                false -> check_cleanup_overlap_loop(actions, ordinal, idx + 1u64)
+            match actions[idx].kind > CLEANUP_INVOKE_OWNED {
+                true -> CleanupInputResult { status: ERR_RETIRED_BY_CLEANUP, actual_kind: ACTUAL_VALUE },
+                false ->
+                    match actions[idx].overlaps_input {
+                        true ->
+                            match actions[idx].kind == CLEANUP_INVOKE_OWNED {
+                                true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_CEILING },
+                                false -> CleanupInputResult { status: ERR_RETIRED_BY_CLEANUP, actual_kind: ACTUAL_VALUE }
+                            },
+                        false -> check_cleanup_overlap_loop(actions, ordinal, idx + 1u64)
+                    }
             }
     }
 }
@@ -658,18 +757,19 @@ machine formal_place_slot(
     slot_index: u64,
     probes_done: u64,
     entry_index: u64
-)
+) -> bool
     requires slots.length == FORMAL_SLOT_COUNT
     requires slot_index < FORMAL_SLOT_COUNT
     requires probes_done <= FORMAL_SLOT_COUNT
     terminates by FORMAL_SLOT_COUNT - probes_done
 {
     transition probes_done < FORMAL_SLOT_COUNT {
-        false -> {},
+        false -> false,
         true ->
             match slots[slot_index] == FORMAL_EMPTY_SLOT {
                 true -> {
                     slots[slot_index] = entry_index;
+                    true
                 },
                 false -> formal_place_slot(slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, entry_index)
             }
@@ -680,16 +780,18 @@ machine formal_rebuild_slots(
     table: @mutable FormalInputTable,
     entry_index: u64,
     entry_count: u64
-)
+) -> bool
     requires entry_count <= FORMAL_MAX_ENTRIES && entry_index <= entry_count
     terminates by entry_count - entry_index
 {
     transition entry_index < entry_count {
-        false -> {},
+        false -> true,
         true -> {
             let start_slot: u64 = formal_key_hash(table.entries[entry_index]) & 31u64;
-            formal_place_slot(@mutable table.slots[..], start_slot, 0u64, entry_index);
-            formal_rebuild_slots(table, entry_index + 1u64, entry_count)
+            match formal_place_slot(@mutable table.slots[..], start_slot, 0u64, entry_index) {
+                false -> false,
+                true -> formal_rebuild_slots(table, entry_index + 1u64, entry_count)
+            }
         }
     }
 }
@@ -715,12 +817,14 @@ machine formal_linear_lookup(
 
 machine formal_open_lookup(
     entries: @[FormalInputKey],
+    len: u64,
     slots: @[u64],
     slot_index: u64,
     probes_done: u64,
     key: FormalInputKey
 ) -> LookupResult
     requires entries.length == FORMAL_MAX_ENTRIES
+    requires len <= FORMAL_MAX_ENTRIES
     requires slots.length == FORMAL_SLOT_COUNT
     requires slot_index < FORMAL_SLOT_COUNT
     requires probes_done <= FORMAL_SLOT_COUNT
@@ -733,12 +837,12 @@ machine formal_open_lookup(
             match entry_index == FORMAL_EMPTY_SLOT {
                 true -> LookupResult { found: false, index: FORMAL_MAX_ENTRIES },
                 false ->
-                    match entry_index < FORMAL_MAX_ENTRIES {
+                    match entry_index < len {
                         false -> LookupResult { found: false, index: FORMAL_MAX_ENTRIES },
                         true ->
                             match formal_key_eq(entries[entry_index], key) {
                                 true -> LookupResult { found: true, index: entry_index },
-                                false -> formal_open_lookup(entries, slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, key)
+                                false -> formal_open_lookup(entries, len, slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, key)
                             }
                     }
             }
@@ -757,7 +861,7 @@ public machine formal_input_lookup(
             match table.using_open_slots {
                 true -> {
                     let start_slot: u64 = formal_key_hash(key) & 31u64;
-                    formal_open_lookup(@table.entries[..], @table.slots[..], start_slot, 0u64, key)
+                    formal_open_lookup(@table.entries[..], len, @table.slots[..], start_slot, 0u64, key)
                 },
                 false -> formal_linear_lookup(@table.entries[..], len, 0u64, key)
             }
@@ -778,23 +882,36 @@ public machine formal_input_insert(
                 true -> {
                     table.entries[len] = key;
                     let next_len: u64 = len + 1u64;
-                    table.len = next_len;
                     match table.using_open_slots {
                         true -> {
                             let start_slot: u64 = formal_key_hash(key) & 31u64;
-                            formal_place_slot(@mutable table.slots[..], start_slot, 0u64, len);
+                            match formal_place_slot(@mutable table.slots[..], start_slot, 0u64, len) {
+                                true -> {
+                                    table.len = next_len;
+                                    LookupResult { found: true, index: len }
+                                },
+                                false -> LookupResult { found: false, index: len }
+                            }
                         },
                         false ->
                             match next_len > FORMAL_INLINE_LIMIT {
                                 true -> {
                                     formal_clear_slots(@mutable table.slots[..], 0u64);
-                                    formal_rebuild_slots(table, 0u64, next_len);
-                                    table.using_open_slots = true;
+                                    match formal_rebuild_slots(table, 0u64, next_len) {
+                                        true -> {
+                                            table.len = next_len;
+                                            table.using_open_slots = true;
+                                            LookupResult { found: true, index: len }
+                                        },
+                                        false -> LookupResult { found: false, index: len }
+                                    }
                                 },
-                                false -> {}
+                                false -> {
+                                    table.len = next_len;
+                                    LookupResult { found: true, index: len }
+                                }
                             }
-                    };
-                    LookupResult { found: true, index: len }
+                    }
                 }
             }
         }

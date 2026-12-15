@@ -265,3 +265,59 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
         }
     }
 }
+
+public machine test_fail_closed_unsorted_unknown_tags_and_corrupt_open_slots()
+    satisfies CallableValuesCoreAndValidationTests::run
+    crashes? Trap
+{
+    // Unsorted ValueRow slice must fail closed in both lookup_value_row and check_insert_value.
+    let unsorted_values: [|cv|::ValueRow; 2] = [
+        |cv|::ValueRow {
+            value_id: 20u64,
+            scalar_type_id: 1u64,
+            def_kind: |cv|::DEF_FORMAL
+        },
+        |cv|::ValueRow {
+            value_id: 10u64,
+            scalar_type_id: 1u64,
+            def_kind: |cv|::DEF_FORMAL
+        }
+    ];
+    assert_true(!|cv|::lookup_value_row(@unsorted_values[..], 2u64, 20u64).found);
+    assert_true(|cv|::check_insert_value(@unsorted_values[..], 2u64, 30u64, 1u64, true) == |cv|::ERR_AMBIGUOUS_SSA);
+
+    // Unsorted bindings or unsorted body_ids must fail closed.
+    let unsorted_bindings: [|cv|::BoundaryBinding; 2] = [
+        |cv|::BoundaryBinding { boundary_id: 9u64, machine_id: 200u64 },
+        |cv|::BoundaryBinding { boundary_id: 5u64, machine_id: 100u64 }
+    ];
+    let sorted_bodies: [u64; 2] = [100u64, 200u64];
+    let unsorted_bodies: [u64; 2] = [200u64, 100u64];
+    assert_true(|cv|::validate_sorted_bindings(@unsorted_bindings[..], @sorted_bodies[..]) == |cv|::ERR_COMPETING_BODIES);
+    let sorted_bindings: [|cv|::BoundaryBinding; 1] = [|cv|::BoundaryBinding { boundary_id: 5u64, machine_id: 100u64 }];
+    assert_true(|cv|::validate_sorted_bindings(@sorted_bindings[..], @unsorted_bodies[..]) == |cv|::ERR_MISSING_BODY);
+    assert_true(|cv|::resolve_bound_machine(@unsorted_bindings[..], true, 5u64, |cv|::TARGET_OPAQUE).status == |cv|::ERR_COMPETING_BODIES);
+    assert_true(|cv|::resolve_bound_machine(@sorted_bindings[..], true, 5u64, 99u8).status == |cv|::ERR_NON_BOUNDARY_TARGET);
+
+    // Unknown cleanup action kind must fail closed even when overlaps_input is false.
+    let bad_actions: [|cv|::CleanupActionSpec; 2] = [
+        |cv|::CleanupActionSpec { kind: 99u8, overlaps_input: false },
+        |cv|::CleanupActionSpec { kind: |cv|::CLEANUP_DISCARD, overlaps_input: false }
+    ];
+    assert_true(|cv|::check_cleanup_input_overlap(@bad_actions[..], 0u64).status == |cv|::ERR_RETIRED_BY_CLEANUP);
+    assert_true(|cv|::check_cleanup_input_overlap(@bad_actions[..], 1u64).status == |cv|::ERR_RETIRED_BY_CLEANUP);
+
+    // Corrupt open-addressed FormalInputTable: entry_index >= table.len must not match, and full slots must not increment table.len.
+    mutable corrupt: |cv|::FormalInputTable;
+    corrupt.len = 0u64;
+    corrupt.using_open_slots = true;
+    let ghost_key: |cv|::FormalInputKey = |cv|::FormalInputKey {
+        machine_id: 0u64,
+        contract_id: 0u64,
+        param_kind: 0u8,
+        param_pos: 0u64
+    };
+    assert_true(!|cv|::formal_input_lookup(@corrupt, ghost_key).found);
+    let failed_ins: |cv|::LookupResult = |cv|::formal_input_insert(@mutable corrupt, ghost_key);
+    assert_true(!failed_ins.found && corrupt.len == 0u64);
+}
