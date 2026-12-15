@@ -63,7 +63,7 @@ machine scan_artifact_only_selections(
     match selection_index < selection_count {
         true -> {
             let selection: ProductSelectionSummary = product_selections[selection_index];
-            match selection.operation == BUILD_OPERATION_PROVIDER_SELECTION {
+            match selection.operation == BUILD_OPERATION_PROVIDER_SELECTION || selection.operation > BUILD_OPERATION_NATIVE_BINDING {
                 true -> ARTIFACT_ONLY_REFUSE_PROVIDER_SELECTIONS,
                 false -> {
                     let next_has_native_binding: bool = has_native_binding_selection || selection.operation == BUILD_OPERATION_NATIVE_BINDING;
@@ -205,9 +205,10 @@ machine validate_native_exports_loop(
     match export_index < export_count {
         true -> {
             let current_export: ExecutedNativeExportSummary = exports[export_index];
-            match export_locator_matches_target(current_export.locator_kind, current_export.target) {
-                false -> NATIVE_EXPORTS_TARGET_MISMATCH,
-                true ->
+            match !export_locator_matches_target(current_export.locator_kind, current_export.target) || (current_export.locator_kind != EXPORT_LOCATOR_PE_BY_ORDINAL
+                    && !current_export.has_symbol_name) {
+                true -> NATIVE_EXPORTS_TARGET_MISMATCH,
+                false ->
                     match current_export.locator_kind == EXPORT_LOCATOR_WASM_EXPORT && !current_export.is_valid_utf8 {
                         true -> NATIVE_EXPORTS_INVALID_WASM_UTF8,
                         false -> {

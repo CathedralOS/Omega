@@ -67,15 +67,24 @@ public machine validate_invocation_bind(
     transition {
         spec.target_handle == 0 && spec.layout_handle != 0 -> InvocationBinding { status: INV_OBSERVATION_WITHOUT_TARGET, .. },
         spec.layout_handle > facts.length -> InvocationBinding { status: INV_LAYOUT_TARGET_MISMATCH, .. },
-        _ -> bind_layout_arguments(spec, profiles, facts, input_layout_handles, positions, 0, 0)
+        _ -> {
+            let validation: InvocationBinding = validate_layout_arguments(spec, profiles, facts, input_layout_handles, positions.length, 0, 0);
+            transition validation.status != INV_OK {
+                true -> validation,
+                false -> {
+                    let written: u64 = write_layout_positions(input_layout_handles, positions, 0, 0);
+                    InvocationBinding { status: INV_OK, layout_count: written }
+                }
+            }
+        }
     }
 
-    machine bind_layout_arguments(
+    machine validate_layout_arguments(
         spec: InvocationBindSpec,
         profiles: @[u8],
         facts: @[|layouts|::LayoutTargetFacts],
         input_layout_handles: @[u64],
-        positions: @mutable [u64],
+        positions_cap: u64,
         index: u64,
         count: u64
     ) -> InvocationBinding
@@ -87,7 +96,7 @@ public machine validate_invocation_bind(
                 transition {
                     spec.entry_scalar_param_count != 0 || spec.entry_structural_param_count != input_layout_handles.length ->
                         InvocationBinding { status: INV_INPUT_ARITY_MISMATCH, .. },
-                    count > positions.length -> InvocationBinding { status: INV_LAYOUT_STORAGE_TOO_SMALL, .. },
+                    count > positions_cap -> InvocationBinding { status: INV_LAYOUT_STORAGE_TOO_SMALL, .. },
                     _ -> InvocationBinding { status: INV_OK, layout_count: count }
                 }
             },
@@ -95,14 +104,33 @@ public machine validate_invocation_bind(
                 let handle: u64 = input_layout_handles[index];
                 let selected: u64 = spec.layout_handle;
                 transition {
-                    handle == 0 -> bind_layout_arguments(spec, profiles, facts, input_layout_handles, positions, index + 1, count),
+                    handle == 0 -> validate_layout_arguments(spec, profiles, facts, input_layout_handles, positions_cap, index + 1, count),
                     handle > facts.length || selected == 0 || selected > facts.length -> InvocationBinding { status: INV_LAYOUT_TARGET_MISMATCH, .. },
                     !matches_layout(spec, profiles, @facts[selected - 1], @facts[handle - 1]) -> InvocationBinding { status: INV_LAYOUT_TARGET_MISMATCH, .. },
-                    count < positions.length -> {
+                    _ -> validate_layout_arguments(spec, profiles, facts, input_layout_handles, positions_cap, index + 1, count + 1)
+                }
+            }
+        }
+    }
+
+    machine write_layout_positions(
+        input_layout_handles: @[u64],
+        positions: @mutable [u64],
+        index: u64,
+        count: u64
+    ) -> u64
+        requires index <= input_layout_handles.length, count <= positions.length
+        terminates by input_layout_handles.length - index
+    {
+        transition index < input_layout_handles.length {
+            false -> count,
+            true -> {
+                transition input_layout_handles[index] != 0 && count < positions.length {
+                    true -> {
                         positions[count] = index;
-                        bind_layout_arguments(spec, profiles, facts, input_layout_handles, positions, index + 1, count + 1)
+                        write_layout_positions(input_layout_handles, positions, index + 1, count + 1)
                     },
-                    _ -> bind_layout_arguments(spec, profiles, facts, input_layout_handles, positions, index + 1, count + 1)
+                    false -> write_layout_positions(input_layout_handles, positions, index + 1, count)
                 }
             }
         }

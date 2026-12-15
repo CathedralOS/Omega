@@ -382,6 +382,12 @@ public machine test_preparation_artifact_only_successor_and_native_exports()
 
     let bad_wasm_utf8: [|preparation|::ExecutedNativeExportSummary; 1] = [|preparation|::ExecutedNativeExportSummary { target: |preparation|::PRODUCT_TARGET_WASM32_WASI, locator_kind: |preparation|::EXPORT_LOCATOR_WASM_EXPORT, has_symbol_name: true, symbol_name_hash: 55u64, pe_ordinal: 0u16, is_valid_utf8: false }];
     require_true(|preparation|::validate_native_exports(true, @bad_wasm_utf8[..], 1u64) == |preparation|::NATIVE_EXPORTS_INVALID_WASM_UTF8);
+
+    // Unknown selection.operation and nameless name-based export locators fail closed.
+    let unknown_op_sel: [|preparation|::ProductSelectionSummary; 1] = [|preparation|::ProductSelectionSummary { operation: 99u8, has_test_group: false }];
+    require_true(|preparation|::executable_selection_in_artifact_only(0u64, 0u64, @unknown_op_sel[..], 1u64) != |preparation|::ARTIFACT_ONLY_ALLOWED);
+    let nameless_macho: [|preparation|::ExecutedNativeExportSummary; 1] = [|preparation|::ExecutedNativeExportSummary { target: |preparation|::PRODUCT_TARGET_MACOS_ARM64, locator_kind: |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL, has_symbol_name: false, symbol_name_hash: 0u64, pe_ordinal: 0u16, is_valid_utf8: true }];
+    require_true(|preparation|::validate_native_exports(true, @nameless_macho[..], 1u64) == |preparation|::NATIVE_EXPORTS_TARGET_MISMATCH);
 }
 
 public machine test_project_destination_and_provider_installation()
@@ -395,8 +401,10 @@ public machine test_project_destination_and_provider_installation()
     require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_APPLICATION, false, 1u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_OK);
     require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_APPLICATION, false, 2u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_DUPLICATE_REQUEST);
     require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_PACKAGE, false, 1u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION);
+    require_true(|project_and_providers|::apply_artifact_only_requests(99u8, false, 0u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION);
     require_true(|project_and_providers|::validate_workspace_observation_root(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE, true));
     require_true(!|project_and_providers|::validate_workspace_observation_root(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE, false));
+    require_true(!|project_and_providers|::validate_workspace_observation_root(99u8, true));
 
     require_true(|project_and_providers|::validate_build_provider_backing(true, true, true, true, 2u64) == |project_and_providers|::PROVIDER_BACKING_OK);
     require_true(|project_and_providers|::validate_build_provider_backing(true, true, true, false, 0u64) == |project_and_providers|::PROVIDER_BACKING_OK);
@@ -433,6 +441,19 @@ public machine test_project_destination_and_provider_installation()
     require_true(hit_missing.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
     let hit_above: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 99u64);
     require_true(hit_above.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
+
+    // Unsorted candidates [20, 10, 20] must report AMBIGUOUS, not UNIQUE.
+    let unsorted_cands: [|project_and_providers|::SortedProviderCandidate; 3] = [
+        |project_and_providers|::SortedProviderCandidate { requirement_identity: 20u64, candidate_id: 200u64 },
+        |project_and_providers|::SortedProviderCandidate { requirement_identity: 10u64, candidate_id: 100u64 },
+        |project_and_providers|::SortedProviderCandidate { requirement_identity: 20u64, candidate_id: 201u64 }
+    ];
+    let unsorted_ambig: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
+        @unsorted_cands[..],
+        3u64,
+        20u64
+    );
+    require_true(unsorted_ambig.status == |project_and_providers|::CANDIDATE_LOOKUP_AMBIGUOUS);
 }
 
 public machine test_activation_lifecycle_and_project_coordinator()
