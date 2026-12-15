@@ -836,4 +836,27 @@ public machine test_image_pe_fail_closed_unwind_and_exports()
     require_true(!|sc|::plan_export_directory_layout(0u64, 0u64, 8192u32).ok);
     require_true(!|sc|::plan_export_directory_layout(1u64, 1u64, 4294967248u32).ok);
     require_true(|sc|::plan_export_directory_layout(1u64, 1u64, 8192u32).ok);
+
+    // 7. group_pe_imports_by_library rejects empty, embedded-NUL, and out-of-bounds library spans.
+    let bad_pool: [u8; 8] = [107u8, 51u8, 50u8, 0u8, 46u8, 100u8, 108u8, 108u8];
+    let ok_span: [|imp|::PeImportNameSpan; 1] = [|imp|::PeImportNameSpan { offset: 0u64, length: 3u64 }];
+    let empty_span: [|imp|::PeImportNameSpan; 1] = [|imp|::PeImportNameSpan { offset: 0u64, length: 0u64 }];
+    let nul_span: [|imp|::PeImportNameSpan; 1] = [|imp|::PeImportNameSpan { offset: 0u64, length: 5u64 }];
+    let oob_span: [|imp|::PeImportNameSpan; 1] = [|imp|::PeImportNameSpan { offset: 6u64, length: 4u64 }];
+    mutable grp_buf: [|imp|::PeLibraryGroup; 2];
+    mutable link_buf: [u64; 2];
+    require_true(|imp|::group_pe_imports_by_library(@bad_pool[..], @ok_span[..], @mutable grp_buf[..], @mutable link_buf[..]).ok);
+    require_true(!|imp|::group_pe_imports_by_library(@bad_pool[..], @empty_span[..], @mutable grp_buf[..], @mutable link_buf[..]).ok);
+    require_true(!|imp|::group_pe_imports_by_library(@bad_pool[..], @nul_span[..], @mutable grp_buf[..], @mutable link_buf[..]).ok);
+    require_true(!|imp|::group_pe_imports_by_library(@bad_pool[..], @oob_span[..], @mutable grp_buf[..], @mutable link_buf[..]).ok);
+
+    // 8. plan_pe_import_regions rejects zero-member libraries.
+    let zero_lib: [u64; 2] = [1u64, 0u64];
+    require_true(!|imp|::plan_pe_import_regions(@zero_lib[..], 8192u32).ok);
+
+    // 9. decode_arm64_codes rejects save_reg register index > 11 (x31+) while accepting index == 11 (x30).
+    let ok_save_reg: [u8; 3] = [0xd2u8, 0xc0u8, 0xe4u8]; // index = ((2) << 2) | 3 = 11 -> x30
+    let bad_save_reg: [u8; 3] = [0xd3u8, 0x00u8, 0xe4u8]; // index = ((3) << 2) | 0 = 12 -> x31 (invalid)
+    require_true(|ur|::decode_arm64_codes(@ok_save_reg[..], 0u64).ok);
+    require_true(!|ur|::decode_arm64_codes(@bad_save_reg[..], 0u64).ok);
 }

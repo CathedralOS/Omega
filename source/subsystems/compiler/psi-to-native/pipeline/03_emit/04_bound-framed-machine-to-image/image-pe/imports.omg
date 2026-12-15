@@ -147,7 +147,7 @@ public machine plan_pe_import_regions(
         transition library_index < counts.length {
             true -> {
                 let c: u64 = counts[library_index];
-                transition c > 100000000u64 {
+                transition c == 0u64 || c > 100000000u64 {
                     true -> |sec|::OptU64 { some: false, value: 0u64 },
                     _ -> {
                         let slots: u64 = c + 1u64;
@@ -253,12 +253,40 @@ machine init_next_links(
     terminates by count - idx
 {
     transition idx < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             next_in_library[idx] = NO_NEXT_IMPORT;
             init_next_links(next_in_library, count, idx + 1u64)
         }
+    }
+}
+
+machine span_no_nul_loop(
+    pool: @[u8],
+    offset: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires offset <= pool.length && len <= pool.length - offset && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match pool[offset + idx] == 0u8 {
+                true -> false,
+                false -> span_no_nul_loop(pool, offset, len, idx + 1u64)
+            }
+    }
+}
+
+machine span_name_valid(
+    pool: @[u8],
+    span: PeImportNameSpan
+) -> bool {
+    match span.length == 0u64 || span.offset > pool.length || span.length > pool.length - span.offset {
+        true -> false,
+        false -> span_no_nul_loop(pool, span.offset, span.length, 0u64)
     }
 }
 
@@ -277,40 +305,45 @@ machine group_imports_loop(
         false -> |sec|::OptU64 { some: true, value: group_count },
         true -> {
             let lib: PeImportNameSpan = import_libraries[idx];
-            // O(1) contiguous same-library fast path before scanning earlier groups.
-            let found: u64 = match group_count > 0u64 && span_eq(pool, groups[group_count - 1u64].name, lib) {
-                true -> group_count - 1u64,
-                false -> find_library_group_loop(pool, @groups[..], group_count, lib, 0u64)
-            };
-            match found < group_count {
-                true -> {
-                    let prev_last: u64 = groups[found].last_import;
-                    let prev_members: u64 = groups[found].member_count;
-                    match prev_last < next_in_library.length && prev_members < 18446744073709551615u64 {
-                        false -> |sec|::OptU64 { some: false, value: 0u64 },
+            match !span_name_valid(pool, lib) {
+                true -> |sec|::OptU64 { some: false, value: 0u64 },
+                false -> {
+                    // O(1) contiguous same-library fast path before scanning earlier groups.
+                    let found: u64 = match group_count > 0u64 && span_eq(pool, groups[group_count - 1u64].name, lib) {
+                        true -> group_count - 1u64,
+                        false -> find_library_group_loop(pool, @groups[..], group_count, lib, 0u64)
+                    };
+                    match found < group_count {
                         true -> {
-                            next_in_library[prev_last] = idx;
-                            groups[found].last_import = idx;
-                            groups[found].member_count = prev_members + 1u64;
-                            group_imports_loop(pool, import_libraries, groups, next_in_library, idx + 1u64, group_count)
-                        }
+                            let prev_last: u64 = groups[found].last_import;
+                            let prev_members: u64 = groups[found].member_count;
+                            match prev_last < next_in_library.length && prev_members < 18446744073709551615u64 {
+                                false -> |sec|::OptU64 { some: false, value: 0u64 },
+                                true -> {
+                                    next_in_library[prev_last] = idx;
+                                    groups[found].last_import = idx;
+                                    groups[found].member_count = prev_members + 1u64;
+                                    group_imports_loop(pool, import_libraries, groups, next_in_library, idx + 1u64, group_count)
+                                }
+                            }
+                        },
+                        false ->
+                            match group_count < groups.length {
+                                false -> |sec|::OptU64 { some: false, value: 0u64 },
+                                true -> {
+                                    groups[group_count] = PeLibraryGroup {
+                                        name: lib,
+                                        first_import: idx,
+                                        last_import: idx,
+                                        member_count: 1u64,
+                                        ilt_offset: 0u64,
+                                        dll_name_offset: 0u64
+                                    };
+                                    group_imports_loop(pool, import_libraries, groups, next_in_library, idx + 1u64, group_count + 1u64)
+                                }
+                            }
                     }
-                },
-                false ->
-                    match group_count < groups.length {
-                        false -> |sec|::OptU64 { some: false, value: 0u64 },
-                        true -> {
-                            groups[group_count] = PeLibraryGroup {
-                                name: lib,
-                                first_import: idx,
-                                last_import: idx,
-                                member_count: 1u64,
-                                ilt_offset: 0u64,
-                                dll_name_offset: 0u64
-                            };
-                            group_imports_loop(pool, import_libraries, groups, next_in_library, idx + 1u64, group_count + 1u64)
-                        }
-                    }
+                }
             }
         }
     }
@@ -329,7 +362,7 @@ machine assign_ilt_offsets_loop(
         false -> |sec|::OptU64 { some: true, value: cursor },
         true -> {
             let members: u64 = groups[idx].member_count;
-            match members > 100000000u64 {
+            match members == 0u64 || members > 100000000u64 {
                 true -> |sec|::OptU64 { some: false, value: 0u64 },
                 false -> {
                     let step: u64 = (members + 1u64) * 8u64;
