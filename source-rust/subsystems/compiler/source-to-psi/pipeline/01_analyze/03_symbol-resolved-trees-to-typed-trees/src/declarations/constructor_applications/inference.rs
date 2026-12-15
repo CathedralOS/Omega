@@ -156,44 +156,37 @@ pub(super) fn infer(
             } else if type_symbol.is_valid()
                 && program.symbols.symbols().nodes().is_valid(type_symbol)
                 && program.symbols.get(type_symbol).kind == symbols::SymbolKind::Data
-                && let Some((data_symbol, data_name, has_lifetimes, parameters)) = program
-                    .unique_data_definition_by_symbol(type_symbol)
-                    .map(|data| {
-                        let has_lifetimes = !data.lifetime_parameters.is_empty();
-                        let type_parameters = program.data_type_parameters(data);
-                        let parameters = if !has_lifetimes && !type_parameters.is_empty() {
-                            Some(type_parameters.to_vec())
-                        } else {
-                            None
-                        };
-                        (
-                            data.symbol,
-                            data.name.clone(),
-                            has_lifetimes,
-                            (type_parameters.is_empty(), parameters),
-                        )
-                    })
+                && let Some(data) = program.unique_data_definition_by_symbol(type_symbol)
             {
-                let (is_non_generic, parameters) = parameters;
                 // Lifetime-bearing data names its declaration here but not
                 // its regions; `infer_operand_bindings_recording` keeps such
                 // a bare name from becoming a generic argument.
-                if is_non_generic {
+                if data.type_parameters.is_empty() {
+                    let name = data.name.clone();
                     Some(
                         program
                             .type_reference_table
                             .insert(TypeReferenceNode::Named {
-                                symbol: data_symbol,
-                                name: data_name,
+                                symbol: type_symbol,
+                                name,
                             }),
                     )
-                } else if !has_lifetimes && let Some(parameters) = parameters {
-                    let mut inferred = vec![None; parameters.len()];
+                } else if data.lifetime_parameters.is_empty() {
+                    let data_name = data.name.clone();
+                    let parameters = program.data_type_parameters(data).to_vec();
+                    let mut inline_arguments = [None; 8];
+                    let mut wide_arguments;
+                    let inferred = if parameters.len() <= inline_arguments.len() {
+                        &mut inline_arguments[..parameters.len()]
+                    } else {
+                        wide_arguments = vec![None; parameters.len()];
+                        wide_arguments.as_mut_slice()
+                    };
                     let field_count = program.expression_table.struct_fields(literal_fields).len();
-                    for index in 0..field_count {
+                    for field_index in 0..field_count {
                         let (field_symbol, field_value) = {
-                            let field =
-                                &program.expression_table.struct_fields(literal_fields)[index];
+                            let field = &program.expression_table.struct_fields(literal_fields)
+                                [field_index];
                             (field.field_symbol, field.value)
                         };
                         if let Some(declared) = crate::types::typing_queries::exact_declared_field(
@@ -207,63 +200,32 @@ pub(super) fn infer(
                                 declared,
                                 field_value,
                                 &parameters,
-                                &mut inferred,
+                                inferred,
                                 active,
                                 mutated.as_deref_mut(),
                             )?;
                         }
                     }
-                    // Only the canonical locator vocabulary defines inactive
-                    // coordinates to be zero. Ordinary generic data must have
-                    // every argument determined by its payload or destination.
                     if inferred.iter().any(Option::is_none)
-                        && matches!(
-                            program.core_vocabulary(data_symbol),
-                            Some(language_core::core_vocabulary::CoreVocabulary::ExternalBinding(
-                                language_core::core_vocabulary::ExternalBindingVocabulary::ForeignBinding
-                                | language_core::core_vocabulary::ExternalBindingVocabulary::DllImport
-                                | language_core::core_vocabulary::ExternalBindingVocabulary::ForeignExport
-                            ))
-                        )
+                        && let Some(case_symbol) = case_symbol
                     {
-                        let used: Vec<_> = program
-                            .unique_data_definition_by_symbol(type_symbol)
-                            .into_iter()
-                            .flat_map(|data| program.data_members(data).iter())
-                            .filter_map(|member| match member {
-                                crate::source_state::data::DataMember::Variant(case)
-                                    if Some(case.symbol) == case_symbol =>
-                                {
-                                    Some(case)
-                                }
-                                _ => None,
-                            })
-                            .flat_map(|case| program.data_payload_fields(case))
-                            .flat_map(|field| {
-                                crate::source_state::references::collect_type_symbol_dependencies(
-                                    program,
-                                    field.type_reference,
-                                )
-                            })
-                            .collect();
-                        for (parameter, argument) in parameters.iter().zip(&mut inferred) {
-                            if argument.is_none()
-                                && !used.contains(&parameter.symbol)
-                                && matches!(parameter.kind, TypeParameterKind::Const { .. })
-                            {
-                                *argument = Some(integer_argument(program, 0));
-                            }
-                        }
+                        fill_locator_inactive_const_defaults(
+                            program,
+                            type_symbol,
+                            case_symbol,
+                            &parameters,
+                            inferred,
+                        );
                     }
-                    if let Some(arguments) = inferred.into_iter().collect::<Option<Vec<_>>>() {
-                        let arguments = program
-                            .type_reference_table
-                            .insert_type_reference_handles(arguments);
+                    if inferred.iter().all(Option::is_some) {
+                        let arguments = program.type_reference_table.insert_type_reference_handles(
+                            inferred.iter().copied().map(Option::unwrap),
+                        );
                         Some(
                             program
                                 .type_reference_table
                                 .insert(TypeReferenceNode::Generic {
-                                    base_symbol: data_symbol,
+                                    base_symbol: type_symbol,
                                     base_name: data_name,
                                     arguments,
                                     lifetime_arguments: Vec::new(),
@@ -489,6 +451,60 @@ pub(super) fn infer_array(
         }
     };
     Ok(Some(program.type_reference_table.insert(node)))
+}
+
+/// Only the installed locator cases define unused byte counts to be zero.
+/// Missing payload inputs must still be inferred from the destination.
+fn fill_locator_inactive_const_defaults(
+    program: &mut TypedTrees,
+    type_symbol: symbols::SymbolHandle,
+    case_symbol: symbols::SymbolHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    inferred: &mut [Option<TypeReferenceHandle>],
+) {
+    use language_core::core_vocabulary::{CoreVocabulary, ExternalBindingVocabulary};
+
+    if !matches!(
+        program.core_vocabulary(type_symbol),
+        Some(CoreVocabulary::ExternalBinding(
+            ExternalBindingVocabulary::ForeignBinding
+                | ExternalBindingVocabulary::DllImport
+                | ExternalBindingVocabulary::ForeignExport
+        ))
+    ) {
+        return;
+    }
+    let Some((owner, variant)) = program.variant_owner(case_symbol) else {
+        return;
+    };
+    if owner.symbol != type_symbol {
+        return;
+    }
+    // ForeignBinding, DllImport and ForeignExport each have three u64 widths.
+    let mut used_in_payload = [false; 3];
+    if parameters.len() != used_in_payload.len() {
+        return;
+    }
+    for field in program.data_payload_fields(variant) {
+        let dependencies = crate::source_state::references::collect_type_symbol_dependencies(
+            program,
+            field.type_reference,
+        );
+        for (parameter, used) in parameters.iter().zip(&mut used_in_payload) {
+            *used |= dependencies.contains(&parameter.symbol);
+        }
+    }
+
+    let mut zero = TypeReferenceHandle::default();
+    for ((parameter, argument), used) in parameters.iter().zip(inferred).zip(used_in_payload) {
+        if !used && argument.is_none() && matches!(parameter.kind, TypeParameterKind::Const { .. })
+        {
+            if !zero.is_valid() {
+                zero = integer_argument(program, 0);
+            }
+            *argument = Some(zero);
+        }
+    }
 }
 
 pub(super) fn integer_argument(program: &mut TypedTrees, value: usize) -> TypeReferenceHandle {

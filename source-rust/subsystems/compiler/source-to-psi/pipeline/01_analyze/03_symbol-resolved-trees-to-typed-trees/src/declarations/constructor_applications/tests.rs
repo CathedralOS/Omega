@@ -555,6 +555,86 @@ fn explicit_array_views_infer_slice_element_type_without_coercing_array_borrows(
 }
 
 #[test]
+fn locator_inference_shares_only_the_inactive_lengths() {
+    use crate::qualified_operator_home_tests::{numeric_policy_core_sources, packages};
+
+    let source = r#"
+        use {omega}/language/core/process/external_binding.omg;
+        machine length<const ObjectLength: u64, const SymbolLength: u64, const VersionLength: u64>(
+            locator: |external_binding|::DllImport<ObjectLength, SymbolLength, VersionLength>
+        ) -> u64 { ObjectLength }
+        machine measure() -> u64 {
+            length(|external_binding|::DllImport::PeByOrdinal { library: "core", ordinal: 7u16 })
+        }
+    "#;
+    // Vocabulary recognition checks the installed file's exact source bytes.
+    let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../../source/library/core");
+    let locator_sources = [
+        "process/external_binding.omg",
+        "types/reflect.omg",
+        "types/option.omg",
+    ]
+    .map(|path| (path, std::fs::read_to_string(core.join(path)).unwrap()));
+    let mut units = numeric_policy_core_sources()
+        .iter()
+        .map(|(path, text)| (0, path.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    units.extend(
+        locator_sources
+            .iter()
+            .map(|(path, text)| (0, *path, text.as_str())),
+    );
+    units.push((31, "main.omg", source));
+    let mut program =
+        packages(&units, &[]).expect("the ordinal case supplies only the library length");
+    let literal = program
+        .expression_table
+        .expression_entries()
+        .find_map(|(_, node)| {
+            let ExpressionNode::StructLiteral(literal) = node else {
+                return None;
+            };
+            (literal.case_name.as_ref()?.as_str() == "PeByOrdinal").then_some(literal)
+        })
+        .expect("the locator construction");
+    let application = literal.application_type;
+    assert!(application.is_valid(), "expected a completed locator");
+    let types = &program.type_reference_table;
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(application) else {
+        panic!(
+            "the locator needs its inferred length arguments, found {:?}",
+            types.type_reference(application)
+        )
+    };
+    let [object_length, symbol_length, version_length] = types.type_reference_handles(*arguments)
+    else {
+        panic!("the locator has three length coordinates")
+    };
+    let length = |reference| {
+        program
+            .static_const_literal_from_type_reference(reference)
+            .unwrap()
+            .value_u64()
+    };
+    assert_eq!(length(*object_length), Some(4));
+    assert_eq!(length(*symbol_length), Some(0));
+    assert_eq!(symbol_length, version_length);
+
+    // No case selection means there is no basis for declaring a width unused.
+    let mut unselected = literal.clone();
+    unselected.case_symbol = None;
+    unselected.application_type = TypeReferenceHandle::default();
+    let expression = program
+        .expression_table
+        .insert(ExpressionNode::StructLiteral(unselected));
+    assert_eq!(
+        inference::infer(&mut program, expression, &mut Vec::new(), None).unwrap(),
+        None
+    );
+}
+
+#[test]
 fn quoted_fields_infer_the_same_owned_extent_from_their_encoded_bytes() {
     let source = r#"
             data Pair<const N: u64> { left: [u8; N]; right: [u8; N]; }

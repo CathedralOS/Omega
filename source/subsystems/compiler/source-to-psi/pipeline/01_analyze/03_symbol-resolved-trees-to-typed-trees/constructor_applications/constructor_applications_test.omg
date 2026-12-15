@@ -716,33 +716,55 @@ public machine test_locator_const_defaults_and_operand_binding_source()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
-    let params: [|constructor_inference|::LocatorParamRow; 3] = [
-        |constructor_inference|::LocatorParamRow {
-            symbol: 1u32,
-            is_const_param: true,
-            used_in_case_payload: true
-        },
-        |constructor_inference|::LocatorParamRow {
-            symbol: 2u32,
-            is_const_param: true,
-            used_in_case_payload: false
-        },
-        |constructor_inference|::LocatorParamRow {
-            symbol: 3u32,
-            is_const_param: false,
-            used_in_case_payload: false
-        }
-    ];
-    mutable slots: [u32; 3] = [
-        |constructor_inference|::CTOR_INFER_ABSENT,
-        |constructor_inference|::CTOR_INFER_ABSENT,
-        |constructor_inference|::CTOR_INFER_ABSENT
-    ];
-    let filled: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @params[..], @mutable slots[..], 999u32);
-    assert_equal_bool(filled == 1u64, true);
-    assert_equal_u32(slots[0u64], |constructor_inference|::CTOR_INFER_ABSENT);
-    assert_equal_u32(slots[1u64], 999u32);
-    assert_equal_u32(slots[2u64], |constructor_inference|::CTOR_INFER_ABSENT);
+    let active_length: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
+        symbol: 1u32,
+        is_const_param: true,
+        used_in_case_payload: true
+    };
+    let inactive_length: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
+        symbol: 2u32,
+        is_const_param: true,
+        used_in_case_payload: false
+    };
+    let unused_version: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
+        symbol: 3u32,
+        is_const_param: true,
+        used_in_case_payload: false
+    };
+    let type_parameter: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
+        symbol: 4u32,
+        is_const_param: false,
+        used_in_case_payload: false
+    };
+    let parameters: [|constructor_inference|::LocatorParamRow; 3] = [active_length, inactive_length, unused_version];
+    let absent: u32 = |constructor_inference|::CTOR_INFER_ABSENT;
+    mutable inferred: [u32; 3] = [absent, absent, absent];
+    let incomplete_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(
+        true,
+        @parameters[0u64..2u64],
+        @mutable inferred[0u64..2u64],
+        17u32
+    );
+    assert_equal_bool(incomplete_count == 0u64, true);
+    let ordinary_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(false, @parameters[..], @mutable inferred[..], 17u32);
+    assert_equal_bool(ordinary_count == 0u64, true);
+    let missing_default_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @parameters[..], @mutable inferred[..], absent);
+    assert_equal_bool(missing_default_count == 0u64, true);
+
+    let filled_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @parameters[..], @mutable inferred[..], 0u32);
+    assert_equal_bool(filled_count == 2u64, true);
+    assert_equal_u32(inferred[0u64], absent);
+    assert_equal_u32(inferred[1u64], 0u32);
+    assert_equal_u32(inferred[2u64], 0u32);
+    let repeated_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @parameters[..], @mutable inferred[..], 17u32);
+    assert_equal_bool(repeated_count == 0u64, true);
+    assert_equal_u32(inferred[1u64], 0u32);
+    assert_equal_u32(inferred[2u64], 0u32);
+
+    let mixed_parameters: [|constructor_inference|::LocatorParamRow; 3] = [type_parameter, inactive_length, unused_version];
+    let mixed_count: u64 = |constructor_inference|::fill_locator_inactive_const_defaults(true, @mixed_parameters[..], @mutable inferred[..], 17u32);
+    assert_equal_bool(mixed_count == 0u64, true);
+    assert_equal_u32(inferred[0u64], absent);
 
     assert_equal_u32(
         |constructor_inference|::classify_operand_binding_source(true, true, true, true, false, false),
