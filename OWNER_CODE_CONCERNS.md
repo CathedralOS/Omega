@@ -75,3 +75,9 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### A domain with the wrong owner reaches lowering as a missing theory
+- Category: Verifying costs more than writing.
+- Where: [Stage 05 domain lookup](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/types/domains.rs#L130)
+- Saw: With `data Workspace { count: u64; }` and `domain Other::Storage;`, `size_of::<|run|::Run<Workspace in Other::Storage, Workspace>>()` reports an internal error on the debug and alpha.5 compilers. Declaring and using `Workspace::Storage` or generic placement passes.
+- Cost: The error hides the mismatched domain owner in a generic application. A hosted CLI build spent 92 seconds reaching it. Diagnose the operand at its source span before lowering.
+- Reported: 2026-12-14, Codex, while connecting hosted Build selection.

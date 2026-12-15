@@ -820,9 +820,9 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
     require_true(|src|::lookup_rewrite_rule("redundant-call-markers") == |rw_rules|::RULE_REDUNDANT_CALL_MARKERS);
     require_true(|src|::lookup_rewrite_rule("redundant-terminates") == |rw_rules|::RULE_REDUNDANT_TERMINATES);
     require_true(|src|::lookup_rewrite_rule("unknown") == |rw_rules|::RULE_UNKNOWN);
-    let roster_ok: |rw_rules|::RuleWriteResult = |src|::write_rewrite_rule_roster(@mutable workspace.roster_buffer[..]);
+    let roster_ok: |src|::RewriteRosterResult = |src|::write_rewrite_rule_roster(@mutable workspace.roster_buffer[..]);
     require_true(roster_ok.ok && roster_ok.written_length > 100u64);
-    let roster_small: |rw_rules|::RuleWriteResult = |src|::write_rewrite_rule_roster(@mutable workspace.roster_buffer[0u64..16u64]);
+    let roster_small: |src|::RewriteRosterResult = |src|::write_rewrite_rule_roster(@mutable workspace.roster_buffer[0u64..16u64]);
     require_true(!roster_small.ok);
 
     // 2. Positive twin: end-to-end plan + apply removes redundant `terminates?`.

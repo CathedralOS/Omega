@@ -378,7 +378,7 @@ public machine test_binding_operands_before_target_planning()
     )
         crashes? Trap
     {
-        let source: @[u8] = "build builder Build bind linux_x86_64 ProgramEntry alternate";
+        let source: @[u8] = "build builder Build bind linux_x86_64 ProgramEntry alternate main";
         mutable tables: |trees|::SyntaxTreeTables;
         |trees|::clear(@mutable tables);
         let members: [|ids|::Identifier; 1] = [make_source_ident(0, 5)];
@@ -431,10 +431,14 @@ public machine test_binding_operands_before_target_planning()
         let product: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "application");
         require_true(product.ok);
         manifest.product_name = product.span;
+        let main_members: [|ids|::Identifier; 1] = [make_source_ident(61, 65)];
+        let main: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
+        |extract|::extract_root_machine_into_manifest(source, "", @tables, @main_members[..], @parameters, main, @mutable context, @mutable manifest);
         |extract|::extract_root_machine_into_manifest(source, "", @tables, @members[..], @parameters, declaration, @mutable context, @mutable manifest);
         |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable plan);
+        require_true(manifest.free_main_machine_count == 1 && !plan.default_main_slot.exists);
         match valid {
-            true -> require_true(plan.status == |planner|::PLAN_OK && manifest.bound_profiles_mask != 0),
+            true -> require_true(plan.status == |planner|::PLAN_OK && plan.stage_selection.has_build_root && manifest.bound_profiles_mask != 0),
             false -> require_true(plan.status == |planner|::PLAN_ERR_SYNTAX_OR_MALFORMED && manifest.bound_profiles_mask == 0)
         };
     }

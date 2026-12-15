@@ -30,9 +30,12 @@ The driver currently requires a single-block entry with supported scalar
 operations. An unsupported target or body fails that target. Explicit Build
 execution and registered test builds remain unavailable in the hosted CLI.
 
-Source execution applies [core's default Build](../../wiki/spec/build/command_line.md#build-first-entry-selection)
-to the named file. Neighboring manifests have no effect. A free `build`
-requires explicit Build execution, which this path currently refuses.
+Source `run` and `build` share manifest extraction and target planning for
+the named file. Neighboring manifests have no effect. A free `build` takes
+precedence over `main`. Both commands report malformed bindings during
+planning and refuse explicit Build execution after a successful plan.
+With [core's default Build](../../wiki/spec/build/command_line.md#build-first-entry-selection),
+`run` checks the already parsed source and uses the planner's entry slot.
 A free `main` must take no parameters and return unit. The hosted frontend checks the program and publishes Psi in memory. The
 interpreter checks the publication fingerprint and selected entry before
 running it. This path supports straight-line machines with simple scalar

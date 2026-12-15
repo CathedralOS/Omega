@@ -29,7 +29,8 @@ use {system}/virtual_memory.omg as vmem;
 use commands/inspection_error.omg;
 use commands/staged_entry.omg as staged;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
-use {build_inputs_declarations_and_library}/build_declarations.omg as build;
+use commands/build.omg as project;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use commands/read_file.omg as input;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_source}/source.omg as src;
@@ -382,6 +383,8 @@ public machine run_artifact(
 
 domain SourceRunScratch::RunMemory;
 data SourceRunScratch {
+    manifest: |planner|::ParsedBuildManifest;
+    plan: |planner|::ValidatedBuildPlan;
     frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     execution: RunScratch;
@@ -399,6 +402,8 @@ machine source_failure(
 }
 
 machine compile_and_run(
+    display_path: @[u8],
+    logical_path: @[u8],
     source: @[u8],
     target: u8,
     budget: u64,
@@ -408,31 +413,18 @@ machine compile_and_run(
     terminates?
     crashes? Trap
 {
-    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
-    transition {
-        !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
-            execution_result(|engine|::RunEvent::NoTargetEntry, target),
-        !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> source_failure("invalid source encoding"),
-        !(|frontend|::parse_through_check_text(source, @mutable scratch.frontend_workspace) in |frontend|::ParseThroughCheckResult::Complete) ->
-            source_failure("could not check the selected source"),
-        _ -> {
-            let has_main: bool = |frontend|::has_free_machine(@scratch.frontend_workspace, "main");
-            let selection: |build|::StageSelectionOutcome = |build|::select_stage_roots(
-                |build|::StageSelectionInput {
-                    same_canonical_spelling: true,
-                    selected_is_regular_file: true,
-                    free_build_machine_count: match |frontend|::has_free_machine(@scratch.frontend_workspace, "build") {
-                        true -> 1,
-                        false -> 0
-                    },
-                    has_free_main_machine: has_main,
-                    ..
-                }
-            );
+    transition !|project|::parse_source(display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.manifest) {
+        true -> 200i32,
+        false -> {
+            |project|::select_target(@scratch.manifest, logical_path, target, |planner|::default_plan_request(), @mutable scratch.plan);
+            let slot: |targets|::EntrySlotInfo = scratch.plan.default_main_slot;
             transition {
-                selection.status != |build|::STAGE_STATUS_OK || selection.has_build_root ->
-                    source_failure("explicit Build execution is unavailable for source runs"),
-                !has_main || selection.product_root_kind != |build|::PRODUCT_ROOT_SAME_AS_ENTRY -> source_failure("the selected file has no free main machine"),
+                scratch.plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(scratch.plan.status)),
+                scratch.plan.stage_selection.has_build_root -> source_failure("explicit Build execution is unavailable for source runs"),
+                !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
+                    execution_result(|engine|::RunEvent::NoTargetEntry, target),
+                !(|frontend|::check_parsed_text(source, @mutable scratch.frontend_workspace) in |frontend|::ParseThroughCheckResult::Complete) ->
+                    source_failure("could not check the selected source"),
                 _ -> {
                     let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
                         "main",
@@ -493,7 +485,7 @@ machine run_source_in_slots(
                                 |input|::Result::Loaded { buffer, length } -> {
                                     let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
                                     let code: i32 = match length <= storage.length {
-                                        true -> compile_and_run(@storage[..length], target, budget, @mutable slots[0]),
+                                        true -> compile_and_run(path, @resolved[name_start..end], @storage[..length], target, budget, @mutable slots[0]),
                                         false -> source_failure("invalid source length")
                                     };
                                     |input|::release(move buffer);

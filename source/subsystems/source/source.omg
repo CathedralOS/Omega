@@ -258,12 +258,18 @@ public machine lookup_rewrite_rule(
     |rewrite_rules|::rewrite_rule_from_name(rule_name)
 }
 
+public data RewriteRosterResult [copy] {
+    ok: bool;
+    written_length: u64;
+}
+
 public machine write_rewrite_rule_roster(
     output: @mutable [u8]
-) -> |rewrite_rules|::RuleWriteResult
+) -> RewriteRosterResult
     ensures result.written_length <= output.length
 {
-    |rewrite_rules|::write_rewrite_rule_roster_help(output)
+    let written: |rewrite_rules|::RuleWriteResult = |rewrite_rules|::write_rewrite_rule_roster_help(output);
+    RewriteRosterResult { ok: written.ok, written_length: written.written_length }
 }
 
 public machine write_rewrite_rule_label(
