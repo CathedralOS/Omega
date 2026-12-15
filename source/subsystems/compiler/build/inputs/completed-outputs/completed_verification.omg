@@ -269,8 +269,123 @@ machine shift_expected_right(
     }
 }
 
+machine ref_in_pool(
+    span: |cm|::ByteSliceRef,
+    pool_len: u64
+) -> bool {
+    match span.offset <= pool_len {
+        true -> span.len <= pool_len - span.offset,
+        _ -> false
+    }
+}
+
+machine key_seen_before_in_input(
+    pool: @[u8],
+    input: @[ExpectedEntryRow],
+    limit: u64,
+    target_key: |cm|::ByteSliceRef,
+    idx: u64
+) -> bool
+    requires limit <= input.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> false,
+        _ -> {
+            transition cmp_byte_refs(pool, input[idx].key, target_key) == 0i8 {
+                true -> true,
+                _ -> key_seen_before_in_input(pool, input, limit, target_key, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine precheck_expected_input(
+    pool: @[u8],
+    input: @[ExpectedEntryRow],
+    input_len: u64,
+    idx: u64,
+    rem_cap: u64
+) -> u8
+    requires input_len <= input.length
+    requires idx <= input_len
+    terminates by input_len - idx
+{
+    transition idx == input_len {
+        true -> VERIFY_OK,
+        _ -> {
+            let row: ExpectedEntryRow = input[idx];
+            transition !ref_in_pool(row.key, pool.length) || !ref_in_pool(row.content, pool.length) {
+                true -> VERIFY_ERR_INVALID_SPAN,
+                _ -> {
+                    transition row.kind == |cm|::ENTRY_SYMLINK {
+                        true -> VERIFY_ERR_SYMLINK,
+                        _ -> {
+                            transition row.kind != |cm|::ENTRY_DIR && row.kind != |cm|::ENTRY_FILE {
+                                true -> VERIFY_ERR_WRONG_KIND,
+                                _ -> {
+                                    transition key_seen_before_in_input(pool, input, idx, row.key, 0u64) {
+                                        true -> precheck_expected_input(pool, input, input_len, idx + 1u64, rem_cap),
+                                        _ -> {
+                                            transition rem_cap == 0u64 {
+                                                true -> VERIFY_ERR_CAPACITY,
+                                                _ -> precheck_expected_input(pool, input, input_len, idx + 1u64, rem_cap - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine table_strictly_sorted(
+    pool: @[u8],
+    table: @[ExpectedEntryRow],
+    table_len: u64
+) -> bool
+    requires table_len <= table.length
+{
+    walk_sorted(pool, table, table_len, 0u64)
+    machine walk_sorted(
+        pool: @[u8],
+        table: @[ExpectedEntryRow],
+        table_len: u64,
+        idx: u64
+    ) -> bool
+        requires table_len <= table.length
+        requires idx <= table_len
+        terminates by table_len - idx
+    {
+        transition idx == table_len {
+            true -> true,
+            _ -> {
+                transition !ref_in_pool(table[idx].key, pool.length) {
+                    true -> false,
+                    _ -> {
+                        transition idx > 0u64 {
+                            false -> walk_sorted(pool, table, table_len, idx + 1u64),
+                            true -> {
+                                transition cmp_byte_refs(pool, table[idx - 1u64].key, table[idx].key) == -1i8 {
+                                    true -> walk_sorted(pool, table, table_len, idx + 1u64),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `ExpectedEntryTable::from_entries`: builds sorted table with
-// last-wins duplicate compaction.
+// last-wins duplicate compaction without mutating `out` on error.
 public machine build_expected_entry_table(
     pool: @[u8],
     input: @[ExpectedEntryRow],
@@ -279,7 +394,11 @@ public machine build_expected_entry_table(
 ) -> TableBuildResult
     requires input_len <= input.length
 {
-    walk(pool, input, input_len, out, 0u64, 0u64)
+    let pre: u8 = precheck_expected_input(pool, input, input_len, 0u64, out.length);
+    transition pre != VERIFY_OK {
+        true -> TableBuildResult { status: pre, len: 0u64 },
+        _ -> walk(pool, input, input_len, out, 0u64, 0u64)
+    }
     machine walk(
         pool: @[u8],
         input: @[ExpectedEntryRow],
@@ -297,32 +416,23 @@ public machine build_expected_entry_table(
             true -> TableBuildResult { status: VERIFY_OK, len: len },
             _ -> {
                 let row: ExpectedEntryRow = input[idx];
-                let key_ok: bool = match row.key.offset <= pool.length {
-                    true -> row.key.len <= pool.length - row.key.offset,
-                    _ -> false
-                };
-                transition !key_ok {
-                    true -> TableBuildResult { status: VERIFY_ERR_INVALID_SPAN, len: len },
-                    _ -> {
-                        let hit: SearchSlot = search_expected_rows(pool, @out[..], len, row.key);
-                        transition hit.found {
+                let hit: SearchSlot = search_expected_rows(pool, @out[..], len, row.key);
+                transition hit.found {
+                    true -> {
+                        transition hit.index < out.length {
                             true -> {
-                                transition hit.index < out.length {
-                                    true -> {
-                                        out[hit.index] = row;
-                                        walk(pool, input, input_len, out, idx + 1u64, len)
-                                    },
-                                    _ -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len }
-                                }
+                                out[hit.index] = row;
+                                walk(pool, input, input_len, out, idx + 1u64, len)
                             },
+                            _ -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len }
+                        }
+                    },
+                    _ -> {
+                        transition len == out.length {
+                            true -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len },
                             _ -> {
-                                transition len == out.length {
-                                    true -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len },
-                                    _ -> {
-                                        shift_expected_right(out, len, hit.index, len, row);
-                                        walk(pool, input, input_len, out, idx + 1u64, len + 1u64)
-                                    }
-                                }
+                                shift_expected_right(out, len, hit.index, len, row);
+                                walk(pool, input, input_len, out, idx + 1u64, len + 1u64)
                             }
                         }
                     }
@@ -342,8 +452,7 @@ public machine take_expected_entry(
 ) -> EntryTakeResult
     requires table_len <= table.length
 {
-    let hit: SearchSlot = search_expected_rows(pool, @table[..], table_len, key);
-    transition !hit.found || hit.index >= table_len {
+    transition !table_strictly_sorted(pool, @table[..], table_len) {
         true -> EntryTakeResult {
                 found: false,
                 kind: 0u8,
@@ -351,8 +460,8 @@ public machine take_expected_entry(
                 executable: false
             },
         _ -> {
-            let row: ExpectedEntryRow = table[hit.index];
-            transition !row.present {
+            let hit: SearchSlot = search_expected_rows(pool, @table[..], table_len, key);
+            transition !hit.found || hit.index >= table_len {
                 true -> EntryTakeResult {
                         found: false,
                         kind: 0u8,
@@ -360,12 +469,23 @@ public machine take_expected_entry(
                         executable: false
                     },
                 _ -> {
-                    table[hit.index].present = false;
-                    EntryTakeResult {
-                        found: true,
-                        kind: row.kind,
-                        content: row.content,
-                        executable: row.executable
+                    let row: ExpectedEntryRow = table[hit.index];
+                    transition !row.present {
+                        true -> EntryTakeResult {
+                                found: false,
+                                kind: 0u8,
+                                content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
+                                executable: false
+                            },
+                        _ -> {
+                            table[hit.index].present = false;
+                            EntryTakeResult {
+                                found: true,
+                                kind: row.kind,
+                                content: row.content,
+                                executable: row.executable
+                            }
+                        }
                     }
                 }
             }
