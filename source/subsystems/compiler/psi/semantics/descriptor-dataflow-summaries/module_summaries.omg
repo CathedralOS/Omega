@@ -63,6 +63,30 @@ machine binary_search_machine(
     }
 }
 
+machine roster_strictly_ascending_loop(
+    roster: MachineRoster,
+    idx: u64
+) -> bool
+    requires roster.len <= 8u64
+    requires idx <= roster.len
+    terminates by roster.len - idx
+{
+    transition (idx >= roster.len) {
+        true -> true,
+        false -> {
+            transition (idx == 0u64) {
+                true -> roster_strictly_ascending_loop(roster, 1u64),
+                false -> {
+                    transition (roster.ids[idx - 1u64] < roster.ids[idx]) {
+                        true -> roster_strictly_ascending_loop(roster, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `machine_rank`: O(1) contiguous probe before binary search fallback.
 public machine lookup_machine_rank(
     roster: MachineRoster,
@@ -70,7 +94,7 @@ public machine lookup_machine_rank(
 ) -> u64
     requires roster.len <= 8u64
 {
-    transition (roster.len == 0u64) {
+    transition (roster.len == 0u64 || !roster_strictly_ascending_loop(roster, 0u64)) {
         true -> 8u64,
         false -> {
             let first_id: u64 = roster.ids[0u64];
@@ -274,6 +298,37 @@ machine bfs_invalidate_callers(
     }
 }
 
+machine valid_rank_mask(
+    graph_len: u64
+) -> u64
+    requires graph_len <= 8u64
+{
+    match graph_len == 8u64 {
+        true -> 255u64,
+        false -> (1u64 << graph_len) - 1u64
+    }
+}
+
+machine callee_masks_in_range_loop(
+    graph: SummaryGraph,
+    valid_mask: u64,
+    rank: u64
+) -> bool
+    requires graph.len <= 8u64 && rank <= graph.len
+    terminates by graph.len - rank
+{
+    transition rank < graph.len {
+        false -> true,
+        true -> {
+            let mask: u64 = graph.callee_masks[rank];
+            match (mask & valid_mask) == mask {
+                true -> callee_masks_in_range_loop(graph, valid_mask, rank + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 // Mirrors `ModuleSummaries::from_reusable` (`propagate_invalidated_callers_bfs`):
 // returns surviving published summary bitmask after clearing all mutated machines
 // and every published summary transitively reaching them via reverse-caller BFS.
@@ -283,15 +338,26 @@ public machine surviving_summaries_after_mutation(
 ) -> u64
     requires graph.len <= 8u64
 {
-    transition (mutated_mask == 0u64) {
-        true -> graph.published_mask,
+    let valid_mask: u64 = valid_rank_mask(graph.len);
+    let masks_valid: bool = (graph.published_mask & valid_mask) == graph.published_mask && (mutated_mask & valid_mask) == mutated_mask && callee_masks_in_range_loop(
+        graph,
+        valid_mask,
+        0u64
+    );
+    transition (!masks_valid) {
+        true -> 0u64,
         false -> {
-            mutable caller_masks: [u64; 8];
-            build_published_caller_masks(graph, mutated_mask, 0u64, @mutable caller_masks);
-            mutable worklist: [u64; 8];
-            let seed_count: u64 = seed_mutated_worklist(graph.len, mutated_mask, 0u64, @mutable worklist, 0u64);
-            let full_inv: u64 = bfs_invalidate_callers(graph.len, @caller_masks, @mutable worklist, 0u64, seed_count, mutated_mask, graph.len);
-            graph.published_mask & (255u64 ^ (full_inv & 255u64))
+            transition (mutated_mask == 0u64) {
+                true -> graph.published_mask,
+                false -> {
+                    mutable caller_masks: [u64; 8];
+                    build_published_caller_masks(graph, mutated_mask, 0u64, @mutable caller_masks);
+                    mutable worklist: [u64; 8];
+                    let seed_count: u64 = seed_mutated_worklist(graph.len, mutated_mask, 0u64, @mutable worklist, 0u64);
+                    let full_inv: u64 = bfs_invalidate_callers(graph.len, @caller_masks, @mutable worklist, 0u64, seed_count, mutated_mask, graph.len);
+                    graph.published_mask & (valid_mask ^ (full_inv & valid_mask))
+                }
+            }
         }
     }
 }
@@ -344,6 +410,43 @@ machine written_key_eq(
     path_tag: u64
 ) -> bool {
     left.parameter == parameter && left.path_tag == path_tag
+}
+
+machine written_order_valid_and_sorted_loop(
+    written: @[WrittenEffectRow],
+    order: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= order.length && len <= written.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        false -> {
+            let cur_row_idx: u64 = order[idx];
+            match cur_row_idx < len && cur_row_idx < written.length {
+                false -> false,
+                true ->
+                    match idx == 0u64 {
+                        true -> written_order_valid_and_sorted_loop(written, order, len, 1u64),
+                        false -> {
+                            let prev_row_idx: u64 = order[idx - 1u64];
+                            match prev_row_idx < len && prev_row_idx < written.length {
+                                false -> false,
+                                true -> {
+                                    let cur_row: WrittenEffectRow = written[cur_row_idx];
+                                    match written_key_lt(written[prev_row_idx], cur_row.parameter, cur_row.path_tag) {
+                                        true -> written_order_valid_and_sorted_loop(written, order, len, idx + 1u64),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 // Binary search over flat sorted `order` indices referencing `written` rows
@@ -410,23 +513,27 @@ public machine written_effect_index_find(
 ) -> WrittenEffectHit {
     match len <= order.length && len <= written.length {
         false -> WrittenEffectHit { found: false, row_index: 0u64, origins_mask: 0u64 },
-        true -> {
-            let pos: u64 = written_index_lower_bound(written, order, 0u64, len, parameter, path_tag);
-            match pos < len {
+        true ->
+            match written_order_valid_and_sorted_loop(written, order, len, 0u64) {
                 false -> WrittenEffectHit { found: false, row_index: 0u64, origins_mask: 0u64 },
                 true -> {
-                    let row_idx: u64 = order[pos];
-                    match row_idx < written.length && written_key_eq(written[row_idx], parameter, path_tag) {
-                        true -> WrittenEffectHit {
-                                found: true,
-                                row_index: row_idx,
-                                origins_mask: written[row_idx].origins_mask
-                            },
-                        false -> WrittenEffectHit { found: false, row_index: 0u64, origins_mask: 0u64 }
+                    let pos: u64 = written_index_lower_bound(written, order, 0u64, len, parameter, path_tag);
+                    match pos < len {
+                        false -> WrittenEffectHit { found: false, row_index: 0u64, origins_mask: 0u64 },
+                        true -> {
+                            let row_idx: u64 = order[pos];
+                            match row_idx < written.length && written_key_eq(written[row_idx], parameter, path_tag) {
+                                true -> WrittenEffectHit {
+                                        found: true,
+                                        row_index: row_idx,
+                                        origins_mask: written[row_idx].origins_mask
+                                    },
+                                false -> WrittenEffectHit { found: false, row_index: 0u64, origins_mask: 0u64 }
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -444,39 +551,43 @@ public machine written_effect_index_merge(
     let cur_len: u64 = $len;
     match cur_len <= order.length && cur_len <= written.length {
         false -> false,
-        true -> {
-            let pos: u64 = written_index_lower_bound(written, order, 0u64, cur_len, parameter, path_tag);
-            let existing_idx: u64 = match pos < cur_len {
-                true -> order[pos],
-                false -> written.length
-            };
-            let hit: bool = existing_idx < written.length && written_key_eq(written[existing_idx], parameter, path_tag);
-            match hit {
+        true ->
+            match written_order_valid_and_sorted_loop(written, order, cur_len, 0u64) {
+                false -> false,
                 true -> {
-                    let old: WrittenEffectRow = written[existing_idx];
-                    written[existing_idx] = WrittenEffectRow {
-                        parameter: old.parameter,
-                        path_tag: old.path_tag,
-                        origins_mask: old.origins_mask | origins_mask
+                    let pos: u64 = written_index_lower_bound(written, order, 0u64, cur_len, parameter, path_tag);
+                    let existing_idx: u64 = match pos < cur_len {
+                        true -> order[pos],
+                        false -> written.length
                     };
-                    true
-                },
-                false ->
-                    match cur_len < written.length && cur_len < order.length && pos <= cur_len {
-                        false -> false,
+                    let hit: bool = existing_idx < written.length && written_key_eq(written[existing_idx], parameter, path_tag);
+                    match hit {
                         true -> {
-                            written[cur_len] = WrittenEffectRow {
-                                parameter: parameter,
-                                path_tag: path_tag,
-                                origins_mask: origins_mask
+                            let old: WrittenEffectRow = written[existing_idx];
+                            written[existing_idx] = WrittenEffectRow {
+                                parameter: old.parameter,
+                                path_tag: old.path_tag,
+                                origins_mask: old.origins_mask | origins_mask
                             };
-                            written_order_shift_right(order, pos, cur_len);
-                            order[pos] = cur_len;
-                            $len = cur_len + 1u64;
                             true
-                        }
+                        },
+                        false ->
+                            match cur_len < written.length && cur_len < order.length && pos <= cur_len {
+                                false -> false,
+                                true -> {
+                                    written[cur_len] = WrittenEffectRow {
+                                        parameter: parameter,
+                                        path_tag: path_tag,
+                                        origins_mask: origins_mask
+                                    };
+                                    written_order_shift_right(order, pos, cur_len);
+                                    order[pos] = cur_len;
+                                    $len = cur_len + 1u64;
+                                    true
+                                }
+                            }
                     }
+                }
             }
-        }
     }
 }

@@ -30,9 +30,16 @@ public machine retained_input_debt_flags(
     access: u64,
     is_view_descriptor: bool
 ) -> InputDebtFlags {
-    InputDebtFlags {
-        add_direct_parameter_debt: access != ACCESS_OWNED && !is_view_descriptor,
-        collect_borrowed_contents: access != ACCESS_WRITE_ONLY
+    transition (access > ACCESS_WRITE_ONLY) {
+        true -> InputDebtFlags {
+                add_direct_parameter_debt: true,
+                collect_borrowed_contents: true
+            },
+        false ->
+            InputDebtFlags {
+                add_direct_parameter_debt: access != ACCESS_OWNED && !is_view_descriptor,
+                collect_borrowed_contents: access != ACCESS_WRITE_ONLY
+            }
     }
 }
 
@@ -44,6 +51,7 @@ public machine symbolic_array_unknown_check(
     is_fixed_array: bool
 ) -> u64 {
     transition {
+        unknown_kind > UNKNOWN_SYMBOLIC_ARRAY || formal_access > ACCESS_WRITE_ONLY -> SYM_REJECT,
         unknown_kind != UNKNOWN_SYMBOLIC_ARRAY -> SYM_APPEND_DIRECT,
         formal_access != ACCESS_SHARED || !ends_with_unknown_contents || !is_fixed_array -> SYM_REJECT,
         _ -> SYM_EXPAND_ELEMENT
