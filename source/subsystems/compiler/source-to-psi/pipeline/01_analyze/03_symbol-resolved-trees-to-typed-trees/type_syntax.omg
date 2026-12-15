@@ -2858,6 +2858,23 @@ machine select_direct_call(
     }
 }
 
+// read/invocations/calls/loans.rs checks the access granted to the callee.
+// Preserve the caller's reference type and any explicit borrow for loan checking.
+machine lends_shared_argument(
+    pool: @|tside|::TypePool,
+    formal: u32,
+    actual: u32
+) -> bool {
+    let referent: u32 = |tside|::type_data_a(pool, formal);
+    let access: u32 = |tside|::type_data_b(pool, actual);
+    |tside|::type_kind(pool, formal) == |tside|::TY_KIND_REFERENCE && |tside|::type_kind(pool, actual) == |tside|::TY_KIND_REFERENCE && referent != |tside|::TYPE_NONE
+        && referent <= pool.count && referent == |tside|::type_data_a(pool, actual) && |tside|::type_data_b(pool, formal) == |tside|::REF_ACCESS_SHARED
+        && access != |tside|::REF_ACCESS_SHARED && access <= (|semantics|::REF_WRITE_ONLY as u32) && |semantics|::ref_access_forms(
+        access as u8,
+        |semantics|::REF_SHARED
+    )
+}
+
 machine check_call_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2909,7 +2926,7 @@ machine check_call_arguments(
                 let expected_ty: u32 = typed.pool.args[p_base + offset];
                 // construction_destinations pairs each argument with its selected formal.
                 let arg_ty: u32 = case_destination_type(tables, resolved, arg_handle, expected_ty, typed);
-                match |tside|::types_compatible(@typed.pool, expected_ty, arg_ty) {
+                match |tside|::types_compatible(@typed.pool, expected_ty, arg_ty) || lends_shared_argument(@typed.pool, expected_ty, arg_ty) {
                     true -> {},
                     false ->
                         |tside|::record_refusal(

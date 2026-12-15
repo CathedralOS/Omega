@@ -403,6 +403,66 @@ public machine test_each_match_value_uses_its_subject_type()
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
+public machine test_shared_call_parameters_preserve_the_written_reference()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    let relay: @[u8] = "machine observe(v: @u64) {} machine relay(x: @mutable u64) { observe(x); }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    type_call(relay, @mutable parsed, @mutable resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let formal: u32 = typed.pool.args[0];
+    let argument: u32 = typed.expr_types[1];
+    check(|types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_REFERENCE);
+    check(|types|::type_data_b(@typed.pool, argument) == |types|::REF_ACCESS_MUTABLE);
+    check(|types|::type_data_b(@typed.pool, formal) == |types|::REF_ACCESS_SHARED);
+    check(!|types|::types_compatible(@typed.pool, formal, argument));
+
+    accept("machine observe(v: @u64) {} machine main() { mutable local: u64 = 0; observe(@mutable local); }", true);
+    accept("machine observe(flag: bool, v: @u64) {} machine relay(x: @mutable u64) { observe(true, x); }", true);
+    accept("machine observe(v: @[u8]) {} machine relay(x: @mutable [u8]) { observe(x); }", true);
+    accept("data Plan<'a> { a: @'a [u8]; } machine observe<'a>(v: @Plan<'a>) {} machine relay<'a>(x: @mutable Plan<'a>) { observe(x); }", true);
+    accept("machine observe(v: @mutable u64) {} machine relay(x: @u64) { observe(x); }", false);
+    accept("machine observe(v: @u64) {} machine relay(x: @write u64) { observe(x); }", false);
+    accept("machine observe(v: @i64) {} machine relay(x: @mutable u64) { observe(x); }", false);
+    accept("machine observe(v: @[u16]) {} machine relay(x: @mutable [u8]) { observe(x); }", false);
+    accept("data Other { a: u64; } data Plan { a: u64; } machine observe(v: @Other) {} machine relay(x: @mutable Plan) { observe(x); }", false);
+    accept("machine observe(v: u64) {} machine relay(x: @mutable u64) { observe(x); }", false);
+    accept("machine observe(v: @u64, flag: bool) {} machine relay(x: @mutable u64) { observe(x, 0u8); }", false);
+
+    machine accept(
+        source: @[u8],
+        expected: bool
+    )
+        crashes? Trap
+    {
+        mutable parsed: |syntax|::ParsedText;
+        mutable resolved: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        type_call(source, @mutable parsed, @mutable resolved, @mutable typed);
+        match expected {
+            true -> check(|types|::is_ok(@typed)),
+            false -> check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
+        };
+    }
+
+    machine type_call(
+        source: @[u8],
+        parsed: @mutable |syntax|::ParsedText,
+        resolved: @mutable |side|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        check(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @parsed.roots, resolved);
+        check(|side|::is_ok(resolved));
+        |type_batch|::type_resolved_file(source, @parsed.roots, resolved, typed);
+    }
+}
+
 public machine test_quoted_literals_have_the_shared_byte_view_type()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
