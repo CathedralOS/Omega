@@ -1,4 +1,6 @@
 use source-syntax/foundation_import.omg as foundation;
+use {omega_source}/source.omg as src;
+use {bundled_declarations}/bundled_declarations.omg as bundled;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -106,6 +108,118 @@ public machine test_only_the_installed_foundation_supplies_kernel_names()
     }
 }
 
+public machine test_imported_identity_call_retains_its_fixed_target_and_carrier()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    identity_call(
+        "use {omega}/language/core/proof/foundation.omg as logic; data Nat {} machine check(value: Nat) requires |logic|::Identity::<Nat>(value, value) {}",
+        true,
+        0
+    );
+    identity_call(
+        "use {omega}/language/core/proof/foundation.omg as logic; data Nat {} machine check(value: Nat) requires | logic | :: Identity :: <Nat>(value, value) {}",
+        true,
+        0
+    );
+    identity_call(
+        "use {omega}/language/core/proof/foundation.omg as logic; data Nat {} machine check(value: Nat) requires |logic|::Identity::<Nat>(value, value) {}",
+        false,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    identity_call(
+        "use {omega}/language/core/proof/foundation.omg as logic; data Nat {} machine check(value: Nat) requires |other|::Identity::<Nat>(value, value) {}",
+        true,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    identity_call(
+        "use {omega}/language/core/proof/foundation.omg as logic; data Nat {} machine check(value: Nat) requires |logic|::Identity::<Missing>(value, value) {}",
+        true,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    identity_call(
+        "use {omega}/language/core/proof/foundation.omg as logic; data Nat {} machine check(value: Nat) requires core::Identity::<Nat>(value, value) {}",
+        true,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+}
+
+machine identity_call(
+    entry: @[u8],
+    installed: bool,
+    expected: u8
+)
+    requires entry.length <= 320
+    crashes? Trap
+{
+    mutable storage: [u8; 512];
+    let path: u64 = |src|::append_bytes(@mutable storage[..], 0, entry);
+    let body: u64 = |src|::append_bytes(@mutable storage[..], path, "language/core/proof/foundation.omg");
+    let end: u64 = |src|::append_bytes(@mutable storage[..], body, |bundled|::foundation_bytes());
+    check(path == entry.length && path <= body && body <= end);
+    let bytes: @[u8] = @storage[..end];
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, path), file(1, body, end - body)];
+    files[1].path = |custody|::TextSpan { start: path, len: body - path };
+    files[1].origin = match installed {
+        true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+        false -> |custody|::SOURCE_ORIGIN_USER
+    };
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            |sources|::SourceRoots { shared_count: 0, .. },
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(expected != 0 && source_id == 0 && refusal.kind == expected),
+        |resolve_batch|::ModuleResult::Complete -> {
+            check(expected == 0);
+            let fixed: u32 = symbols.first_fixed_core +| (|builtin|::CORE_IDENTITY as u32);
+            let carrier: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Nat"), |side|::NS_TYPE);
+            check(symbols.first_fixed_core != 0 && carrier != 0);
+            // The call and its callee share the fixed symbol. Only the
+            // authored static operand selects the local Nat declaration.
+            check(count_uses(@first.expr_syms[..], fixed, 0, 0) == 2);
+            check(count_uses(@first.static_syms[..], carrier, 0, 0) == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine count_uses(
+    rows: @[u32],
+    symbol: u32,
+    at: u64,
+    tally: u64
+) -> u64
+    requires at <= rows.length
+    terminates by rows.length - at
+{
+    // Three or more already fails both exact multiplicity checks.
+    transition at < rows.length && tally < 3 {
+        true ->
+            match rows[at] == symbol {
+                true -> count_uses(rows, symbol, at + 1, tally + 1),
+                false -> count_uses(rows, symbol, at + 1, tally)
+            },
+        false -> tally
+    }
+}
+
 public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
     satisfies FoundationImportTests::run
     crashes? Trap
@@ -151,26 +265,6 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
     check(predicate != 0 && later != 0 && predicate != later);
     check(count_uses(@first.expr_syms[..], predicate, 0, 0) == 1);
     check(count_uses(@first.expr_syms[..], later, 0, 0) == 1);
-
-    machine count_uses(
-        rows: @[u32],
-        symbol: u32,
-        at: u64,
-        tally: u64
-    ) -> u64
-        requires at <= rows.length
-        terminates by rows.length - at
-    {
-        // Three or more already fails both exact multiplicity checks.
-        transition at < rows.length && tally < 3 {
-            true ->
-                match rows[at] == symbol {
-                    true -> count_uses(rows, symbol, at + 1, tally + 1),
-                    false -> count_uses(rows, symbol, at + 1, tally)
-                },
-            false -> tally
-        }
-    }
 }
 
 public machine test_strict_comparison_types_its_own_embedded_integers()
