@@ -109,16 +109,22 @@ public machine test_required_outputs_and_scope_policy()
     require_true(|core|::spans_equal(@pool[..], roster[3u64], p0.span));
     require_true(|core|::spans_equal(@pool[..], roster[4u64], p3.span));
 
-    // Verify required outputs against sorted completed list (all present vs missing one).
+    // Verify required outputs against sorted completed list (all present vs missing one vs unsorted).
     require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 5u64, @roster[..], 5u64) == |core|::SCOPE_OK);
     require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 5u64, @roster[..], 4u64) == |core|::SCOPE_ERR_MISSING_REQUIRED_OUTPUT);
+    mutable unsorted_comp: [|core|::TextSpan; 2];
+    unsorted_comp[0u64] = p3.span;
+    unsorted_comp[1u64] = p1.span;
+    require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 1u64, @unsorted_comp[..], 2u64) == |core|::SCOPE_ERR_MISSING_REQUIRED_OUTPUT);
 
-    // 2. Reject duplicates.
+    // 2. Reject duplicates without partially mutating out_roster.
+    roster[0u64] = p13.span;
     inputs[0u64] = p1.span;
     inputs[1u64] = p2.span;
     inputs[2u64] = p1.span;
     let dup: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(@pool[..], @inputs[..], 3u64, @mutable roster[..], @mutable scratch[..]);
     require_true(dup.status == |core|::SCOPE_ERR_DUPLICATE_OR_COLLISION);
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], p13.span));
 
     // 3. Reject ancestor/descendant collision across ASCII siblings ('-'=45, '.'=46, '/'=47).
     inputs[0u64] = p6.span;
@@ -127,25 +133,30 @@ public machine test_required_outputs_and_scope_policy()
     inputs[3u64] = p5.span;
     let collide: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(@pool[..], @inputs[..], 4u64, @mutable roster[..], @mutable scratch[..]);
     require_true(collide.status == |core|::SCOPE_ERR_DUPLICATE_OR_COLLISION);
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], p13.span));
 
-    // 4. Reject non-canonical relative names.
-    inputs[0u64] = p9.span;
+    // 4. Reject non-canonical relative names without mutating out_roster.
+    inputs[0u64] = p1.span;
+    inputs[1u64] = p9.span;
     let bad_name: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(
         @pool[..],
         @inputs[..],
-        1u64,
+        2u64,
         @mutable roster[..],
         @mutable scratch[..]
     );
-    require_true(bad_name.status == |core|::SCOPE_ERR_NON_CANONICAL_NAME);
+    require_true(bad_name.status == |core|::SCOPE_ERR_NON_CANONICAL_NAME && bad_name.conflict_index == 1u64);
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], p13.span));
     require_true(!|core|::relative_name_is_canonical(@pool[..], empty_span, false));
     require_true(|core|::relative_name_is_canonical(@pool[..], empty_span, true));
 
-    // 5. Write-root fence and drift detection.
+    // 5. Write-root fence, drift detection, and OOB span refusal.
+    let oob_key: |core|::TextSpan = |core|::TextSpan { offset: pool.length + 1u64, len: 1u64 };
     require_true(|core|::admit_write_root_keys(@pool[..], p10.span, p11.span, p11.span, p11.span) == |core|::SCOPE_OK);
     require_true(|core|::admit_write_root_keys(@pool[..], p10.span, p12.span, p12.span, p12.span) == |core|::SCOPE_ERR_WRITE_COVERS_SOURCE);
     require_true(|core|::admit_write_root_keys(@pool[..], p10.span, p11.span, p13.span, p11.span) == |core|::SCOPE_ERR_WRITE_KEY_DRIFTED);
     require_true(|core|::admit_write_root_keys(@pool[..], p10.span, p11.span, p11.span, p12.span) == |core|::SCOPE_ERR_WRITE_COVERS_SOURCE);
+    require_true(|core|::admit_write_root_keys(@pool[..], oob_key, p11.span, p11.span, p11.span) == |core|::SCOPE_ERR_NON_CANONICAL_NAME);
 
     // 6. Scope custody state, access summaries, private snapshot check, program admission, preparation policy.
     let s0: |core|::ScopeCustodyState = |core|::scope_for_admitted_root(true, true, false, 0u64);
@@ -174,7 +185,7 @@ public machine test_required_outputs_and_scope_policy()
     require_true(|core|::scope_staged_output_tree_mode(unsponsored, true) == |core|::STAGED_TREE_NONE_UNSPONSORED);
     require_true(|core|::scope_staged_output_tree_mode(s2, true) == |core|::STAGED_TREE_CAPTURE_SPONSORED);
 
-    // Preparation policy checks.
+    // Preparation policy checks (including unknown snapshot_capture_kind > 2).
     let d_combined: |core|::PrepareScopeDecision = |core|::prepare_filesystem_scope_policy(
         true,
         true,
@@ -210,6 +221,8 @@ public machine test_required_outputs_and_scope_policy()
     require_true(d_scoped.uses_admitted_root);
     require_true(d_scoped.provisions_private_sponsor);
     require_true(d_scoped.validates_scoped_subset);
+    let d_unknown: |core|::PrepareScopeDecision = |core|::prepare_filesystem_scope_policy(true, false, true, true, false, true, 99u8);
+    require_true(d_unknown.status == |core|::SCOPE_ERR_SCOPED_SUBSET_MISMATCH);
 }
 
 public machine test_delegated_memory_tree_and_successor_freeze()
@@ -308,6 +321,30 @@ public machine test_delegated_memory_tree_and_successor_freeze()
     require_true(d_under_file.status == |ds|::FS_ERR_INVALID_INPUT);
     let rd_c_sub: |ds|::MemoryReadResult = |ds|::memory_read_file(@pool[..], @files[..], d2.file_count, @dirs[..], d2.dir_count, p_c_sub.span);
     require_true(rd_c_sub.status == |ds|::FS_ERR_IS_A_DIRECTORY);
+
+    // Full files buffer fails closed WITHOUT partially creating new parent dirs in `dirs`.
+    mutable small_files: [|ds|::MemoryFileEntry; 1];
+    mutable small_dirs: [|core|::TextSpan; 4];
+    let sf1: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+        @pool[..],
+        @mutable small_files[..],
+        0u64,
+        @mutable small_dirs[..],
+        0u64,
+        p_a_one.span,
+        p_first.span
+    );
+    require_true(sf1.status == |ds|::FS_OK && sf1.file_count == 1u64 && sf1.dir_count == 1u64);
+    let sf_full: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+        @pool[..],
+        @mutable small_files[..],
+        sf1.file_count,
+        @mutable small_dirs[..],
+        sf1.dir_count,
+        p_b_two.span,
+        p_second.span
+    );
+    require_true(sf_full.status == |ds|::FS_ERR_CAPACITY && sf_full.file_count == 1u64 && sf_full.dir_count == 1u64);
 
     // Delegated header & BuildDirectory helpers.
     let mem_ro: |ds|::DelegatedFilesystemHeader = |ds|::DelegatedFilesystemHeader {
@@ -435,11 +472,13 @@ public machine test_delegated_memory_tree_and_successor_freeze()
     );
     require_true(sel_root.status == |ds|::FS_OK && sel_root.selected_count == 4u64);
 
-    // Out-of-bounds span comparisons must fail closed instead of returning EQUAL (0u8).
+    // Out-of-bounds span comparisons and unsorted slices must fail closed.
     let oob_span: |core|::TextSpan = |core|::TextSpan { offset: pool.length + 1u64, len: 1u64 };
     require_true(|core|::compare_spans(@pool[..], p_board.span, oob_span) == 3u8);
     require_true(|core|::compare_spans(@pool[..], oob_span, p_board.span) == 3u8);
     let dirs_sorted: [|core|::TextSpan; 1] = [p_board.span];
     require_true(|core|::binary_search_span(@pool[..], @dirs_sorted[..], 0u64, 1u64, oob_span) == 1u64);
     require_true(!|ds|::memory_contains_dir(@pool[..], @dirs_sorted[..], 1u64, oob_span));
+    let dirs_unsorted: [|core|::TextSpan; 2] = [p_secret.span, p_board.span];
+    require_true(!|ds|::memory_contains_dir(@pool[..], @dirs_unsorted[..], 2u64, p_board.span));
 }
