@@ -29,10 +29,10 @@ public const CHECK_REFUSAL_NORMAL_RETURN: u8 = 17;
 
 public const CHECK_REFUSAL_PRECONDITION: u8 = 18;
 public const CHECK_REFUSAL_POSTCONDITION: u8 = 19;
-public const CHECK_REFUSAL_DOMAIN_RESTORATION: u8 = 20;
 
 // A missing operation proof is distinct from a demonstrated overflow.
 public const CHECK_REFUSAL_UNPROVED_ARITHMETIC: u8 = 20;
+public const CHECK_REFUSAL_DOMAIN_RESTORATION: u8 = 21;
 
 public data CheckRefusal [copy] {
     kind: u8;
