@@ -157,6 +157,23 @@ impl<'artifact> TerminalExecution<'artifact> {
         outcome
     }
 
+    // A slot locates a grant. Only its owner can authorize this exact
+    // program, simulated process domain, public requirement and outcome.
+    pub(crate) fn admits_external_completion(
+        &self,
+        demand: crate::engine::capabilities::TerminalExternalCompletionDemand,
+    ) -> bool {
+        self.external_bindings
+            .get(&demand.boundary)
+            .is_some_and(|admission| {
+                admission.answers(
+                    self.program.identity.semantic(),
+                    self.process_domain.as_ref(),
+                    demand,
+                )
+            })
+    }
+
     fn resume_operations(
         &mut self,
         meter: &mut dyn ExecutionMeter,
@@ -182,18 +199,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 .external_demands
                 .iter()
                 .copied()
-                .filter(|demand| {
-                    !self
-                        .external_bindings
-                        .get(&demand.boundary)
-                        .is_some_and(|admission| {
-                            admission.answers(
-                                self.program.identity.semantic(),
-                                self.process_domain.as_ref(),
-                                *demand,
-                            )
-                        })
-                })
+                .filter(|demand| !self.admits_external_completion(*demand))
                 .collect::<Vec<_>>();
             if !missing.is_empty() {
                 return Err(TerminalInterpretError::UnboundExternalCompletions { missing });

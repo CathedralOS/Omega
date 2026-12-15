@@ -49,6 +49,7 @@ impl crate::ClosedTerminalModule {
         let mut computed = false;
         let mut layout = String::new();
         let mut slots = String::new();
+        let mut exits = String::new();
         let mut last = None;
         visit(self.module(), |owner, row| {
             if let Some(machine) = owner
@@ -65,6 +66,12 @@ impl crate::ClosedTerminalModule {
                 let sep = if slots.is_empty() { " slots=" } else { "," };
                 write!(slots, "{sep}{id}:{}", u8::from(exit)).unwrap();
             }
+            if let SynchronizationRow::ProcessExit(id) = row {
+                let sep = if exits.is_empty() { " exits=" } else { "," };
+                // Zero cannot be a requirement. Keep invalid sites visible.
+                let requirement = row.exit_requirement(self.module()).map_or(0, |r| r.get());
+                write!(exits, "{sep}{}:{requirement}", id.get()).unwrap();
+            }
             computed |= row == SynchronizationRow::CatalogCall;
             write!(map, "{:02x}", row.tag()).unwrap();
         });
@@ -77,6 +84,7 @@ impl crate::ClosedTerminalModule {
                 sep = ",";
             }
         }
+        line.push_str(&exits);
         if computed {
             let mut sep = " catalog=";
             for d in &self.module().execution.callables.descriptors {
@@ -213,6 +221,22 @@ impl SynchronizationRow {
             Self::ProcessExit(id) => Some((id.get(), true)),
             _ => None,
         }
+    }
+
+    /// A sealed primitive has its own callable ID. Its host grant belongs
+    /// to the public requirement validated by the closed module.
+    pub fn exit_requirement(self, module: &TerminalModule) -> Option<BoundaryMachineId> {
+        let Self::ProcessExit(id) = self else {
+            return None;
+        };
+        let site = module.boundary_machine(id)?;
+        let requirement = site.external_completion_requirement();
+        let public = module.boundary_machine(requirement)?;
+        let exit = terminal_psi::BoundaryCompletion::External(ExternalCompletionKind::ProcessExit);
+        (site.completion == exit
+            && public.completion == exit
+            && public.external_completion_requirement() == requirement)
+            .then_some(requirement)
     }
 
     pub fn tag(self) -> u8 {
