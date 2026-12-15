@@ -378,7 +378,7 @@ public machine test_equality_owns_type_operands()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine f<T>() requires T == Box<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f<T>() requires T == Box<u8> /* suffix */ {}", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::TypeExpression { type_reference } -> {
             let index: u64 = type_reference.arena_index as u64;
@@ -414,4 +414,14 @@ public machine test_type_operands_do_not_consume_comparisons()
     check(|syntax|::parse_text("machine f<T>() requires x < y > z {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
     check(|syntax|::parse_text("machine f<T>() requires x < y {}", @mutable file) in |syntax|::ParseResult::Complete);
+}
+
+public machine test_type_probe_leaves_range_and_case_facts()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data D requires (self in D::A) || (self in D::B) { case A; case B; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f(x: u64) terminates by x in 0..=10 {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f<T>() requires T == A in Index<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
 }
