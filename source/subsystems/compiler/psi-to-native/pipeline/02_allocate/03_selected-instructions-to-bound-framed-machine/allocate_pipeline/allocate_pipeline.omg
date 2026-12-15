@@ -40,6 +40,7 @@ data VregAllocationState {
     copy_from: [u64; 1025];
     across_call: [bool; 1025];
     last_call: u64;
+    return_vreg: u64;
     saved_views: u64;
     defined: [bool; 1025];
     last_use: [u64; 1025];
@@ -131,6 +132,7 @@ machine init_vreg_state(
     state.problem.copies_len = 0u64;
     state.saved_views = 0u64;
     state.last_call = 0u64;
+    state.return_vreg = 0u64;
     state.planned = false;
     clear_vregs(state, 0u64);
     clear_pool(state, 0u64);
@@ -472,6 +474,35 @@ machine plan_registers(
                                 false,
                                 @mutable state.homes[0u64..count]
                             )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Each scalar ABI returns in register zero. Rename two interchangeable
+// volatile slots together so every live range and copy keeps its relation.
+// Entry parameters pin their slots. Calls and distinct return values can
+// impose competing preferences, so leave those assignments alone.
+machine prefer_return_register(
+    state: @mutable VregAllocationState
+) {
+    let result: u64 = state.return_vreg;
+    match state.planned && state.last_call == 0u64 && result > 0u64 && result < MAX_TRACKED_VREGS && state.pool_in_use_by_vreg[0] == 0u64 {
+        false -> {},
+        true -> {
+            let domain: u64 = state.domain_of[result];
+            match domain < state.problem.domain_count && domain < 1024u64 {
+                false -> {},
+                true -> {
+                    let slot: u64 = state.homes[domain];
+                    match slot > 0u64 && slot < state.pool_len && slot < MAX_PHYS_POOL && !state.pool_is_callee_saved[slot] && state.pool_in_use_by_vreg[slot] == 0u64 {
+                        false -> {},
+                        true -> {
+                            state.pool_reg_codes[0] = state.pool_reg_codes[slot];
+                            state.pool_reg_codes[slot] = 0u8;
+                        }
                     }
                 }
             }
@@ -846,6 +877,16 @@ public machine allocate_selected_instructions(
                         scan_block_uses(src, istart, 0u64, ilen, state);
                         let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
                         let term_point: u64 = istart + ilen + 1u64;
+                        match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
+                            true -> {
+                                state.return_vreg = match
+                                state.return_vreg == 0u64 || state.return_vreg == term.condition_vreg {
+                                    true -> term.condition_vreg, false -> MAX_TRACKED_VREGS
+                                }
+                                ;
+                            },
+                            false -> {}
+                        };
                         match term.terminator_kind != |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
                             true -> {
                                 record_vreg_last_use(state, term.condition_vreg, term_point);
@@ -1057,6 +1098,7 @@ public machine allocate_selected_instructions(
                                     false -> {
                                         let planned: bool = plan_registers(state);
                                         state.planned = planned;
+                                        prefer_return_register(state);
                                         let blk_res: AllocStepResult = allocate_function_blocks(src, func.blocks_start, 0u64, func.blocks_len, state, out_prog);
                                         transition blk_res.status != |bound_ir|::ALLOC_OK {
                                             true -> blk_res,
