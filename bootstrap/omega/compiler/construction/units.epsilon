@@ -116,22 +116,22 @@ data OmegaConstructionDirectory {
     aliases: [OmegaConstructionDeclaration; 4096];
     boundary_machines: [OmegaConstructionDeclaration; 4096];
     implementations: [OmegaConstructionDeclaration; 4096];
-    units: [OmegaConstructionUnit; 2049];
+    units: [OmegaConstructionUnit; 16385];
     total: OmegaConstructionUnit;
     active: i32;
     unit_first: i32;
     unit_end: i32;
     parameter_cells: i32;
     ineligible_coordinate: i32;
-    demand_queue: [i32; 2048];
+    demand_queue: [i32; 16384];
     demand_head: i32;
     demand_tail: i32;
     // Only the frozen Product prefix is stable across Build activations.
     preflight_units: i32;
-    validated_import_ends: [i32; 2048];
+    validated_import_ends: [i32; 16384];
     // One bucket and one link per unit in the validated demand inventory.
-    file_heads: [i32; 2048];
-    file_links: [i32; 2048];
+    file_heads: [i32; 16384];
+    file_links: [i32; 16384];
     file_count: i32;
 }
 

@@ -50,7 +50,7 @@ data ConstructionBuildResult {
     services: [GroundServiceReference; 16384];
     // Only registrations of the preceding preparing Build supply Build-purpose files.
     has_preparing_scope: i32;
-    stage_inputs: [i32; 128];
+    stage_inputs: [i32; 2048];
     service_count: i32;
     // Indexed by parsed local declaration. Resolution searches only earlier
     // statements in this particular Build machine.
@@ -683,7 +683,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.provider_definition.end = 0;
     self.build.primitive_definition.end = 0;
     transition (selected_target >= 0) && (selected_target <= 12) &&
-        (config > 0) && (config < 2048) && (entry_unit >= 0) && (entry_unit < config) &&
+        (config > 0) && (config < 16384) && (entry_unit >= 0) && (entry_unit < config) &&
         (self.parser.sources.unit_count == config + 1) {
         true -> validate_scope()
         _ -> return 0

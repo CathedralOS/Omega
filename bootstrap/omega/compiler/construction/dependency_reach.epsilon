@@ -22,7 +22,7 @@ data GroundServiceRange {
 }
 data ConstructionDependencyReach {
     active: i32;
-    ceilings: [GroundServiceRange; 256];
+    ceilings: [GroundServiceRange; 4096];
     sites: [GroundServiceReference; 16384];
     formations: [DeferredProductService; 16384];
     formation_count: i32;
