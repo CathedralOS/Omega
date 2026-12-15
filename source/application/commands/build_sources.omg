@@ -1,3 +1,4 @@
+use {compiler_source_to_psi}/source-syntax/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
@@ -24,6 +25,7 @@ public data Workspace {
     selection: |sources|::SourceSelection;
     prepared: |prelude|::PreparedSources;
     typed_pages: [|typing|::TypedPage; FILE_CAPACITY];
+    prepared_pages: [|preparation|::PreparedPage; FILE_CAPACITY];
     entry_binding: |resolver|::ResolvedPage;
     additional_bindings: [|resolver|::ResolvedPage; |prelude|::PRELUDE_UNIT_COUNT];
     additional: [|batch|::ParsedSource; |prelude|::PRELUDE_UNIT_COUNT];

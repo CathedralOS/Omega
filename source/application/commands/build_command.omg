@@ -1,3 +1,4 @@
+use {compiler_source_to_psi}/source-syntax/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
@@ -289,6 +290,8 @@ public data BuildInputResult [copy] {
     case Resolution(result: |resolver|::ModuleResult);
     case Typing(result: |typing|::ModuleResult);
     case Selection(entry: |execution|::BuildMachineSelectResult);
+    case Preparation(result: |preparation|::ModuleResult);
+    case Prepared(symbol_id: u64);
 }
 
 public machine prepare_build(
@@ -320,12 +323,41 @@ public machine prepare_build(
                     );
                     transition typed in |typing|::ModuleResult::Complete {
                         false -> BuildInputResult::Typing { result: typed },
-                        true ->
-                            BuildInputResult::Selection {
-                                entry: |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed)
-                            }
+                        true -> {
+                            prepare_selected(plan, inputs, frontend_workspace)
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine prepare_selected(
+    plan: @|planner|::SelectedStage,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> BuildInputResult {
+    let entry: |execution|::BuildMachineSelectResult = |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed);
+    let count: u64 = inputs.prepared.units.count;
+    transition {
+        entry.status != |execution|::ADMIT_OK -> BuildInputResult::Selection { entry: entry },
+        count > inputs.additional.length || count > inputs.additional_bindings.length -> BuildInputResult::Capacity,
+        _ -> {
+            let result: |preparation|::ModuleResult = |preparation|::prepare_with_entry(
+                @frontend_workspace.parsed.roots,
+                @inputs.entry_binding,
+                @inputs.additional[..count],
+                @inputs.additional_bindings[..count],
+                @inputs.typed_pages[..],
+                @mutable frontend_workspace.resolved,
+                @mutable frontend_workspace.typed,
+                @mutable frontend_workspace.prepared,
+                @mutable inputs.prepared_pages[..]
+            );
+            transition result in |preparation|::ModuleResult::Complete {
+                true -> BuildInputResult::Prepared { symbol_id: entry.symbol_id },
+                false -> BuildInputResult::Preparation { result: result }
             }
         }
     }
@@ -356,6 +388,11 @@ machine build_location(
         BuildInputResult::Typing { result } ->
             match result {
                 |typing|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
+                _ -> BuildLocation::Unknown
+            },
+        BuildInputResult::Preparation { result } ->
+            match result {
+                |preparation|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
                 _ -> BuildLocation::Unknown
             },
         _ -> BuildLocation::Unknown
@@ -445,10 +482,20 @@ machine build_input_error(
         BuildInputResult::Selection { entry } -> {
             transition {
                 entry.status == |execution|::ADMIT_ERR_AMBIGUOUS -> "multiple typed machines match the Build entry",
-                entry.status != |execution|::ADMIT_OK -> "no typed machine matches the Build entry",
-                _ -> "execution of the selected Build machine is unavailable"
+                _ -> "no typed machine matches the Build entry"
             }
-        }
+        },
+        BuildInputResult::Preparation { result } ->
+            match result {
+                |preparation|::ModuleResult::Refused { source_id,.. } ->
+                    match source_id == 0 {
+                        true -> "could not prepare the authored Build",
+                        false -> "could not prepare installed Build declarations"
+                    },
+                |preparation|::ModuleResult::Capacity -> "Build preparation exceeds hosted storage",
+                _ -> "invalid Build preparation inputs"
+            },
+        BuildInputResult::Prepared { .. } -> "execution of the selected Build machine is unavailable"
     }
 }
 
