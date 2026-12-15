@@ -84,7 +84,8 @@ public machine project_installed_entry(
                             workspace,
                             calling_page,
                             binding,
-                            surface.selection,
+                            surface,
+                            storage,
                             generation,
                             names
                         ) {
@@ -194,19 +195,19 @@ machine complete_parents(
             _ -> consecutive(files, first, index + 1)
         }
     }
+}
 
-    machine extent_index(
-        path: @[u8],
-        index: u64
-    ) -> u64
-        requires index <= |core|::FILE_COUNT
-        terminates by |core|::FILE_COUNT - index
-    {
-        transition {
-            index == |core|::FILE_COUNT -> index,
-            |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, |core|::path(index)) -> index,
-            _ -> extent_index(path, index + 1)
-        }
+machine extent_index(
+    path: @[u8],
+    index: u64
+) -> u64
+    requires index <= |core|::FILE_COUNT
+    terminates by |core|::FILE_COUNT - index
+{
+    transition {
+        index == |core|::FILE_COUNT -> index,
+        |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, |core|::path(index)) -> index,
+        _ -> extent_index(path, index + 1)
     }
 }
 
@@ -219,12 +220,13 @@ machine retain_selected(
     workspace: @|frontend|::Workspace,
     calling_page: @|syntax|::ParsedText,
     binding: |vocabulary|::Binding,
-    selection: |frontend|::Selection,
+    surface: @|projection|::LocalSurface,
+    storage: @|storage_parent|::Page,
     generation: u32,
     names: @mutable |identity|::Names
 ) -> bool {
     let index: u64 = workspace.file_index;
-    transition selection {
+    transition surface.selection {
         |frontend|::Selection::Selected { source_id,.. } ->
             match index < files.length && files[index].source_id == source_id as u64 {
                 true ->
@@ -235,6 +237,10 @@ machine retain_selected(
                         generation,
                         @workspace.page.roots,
                         @calling_page.roots,
+                        @workspace.symbols,
+                        surface,
+                        |core|::source(extent_index("language/core/memory/extent.omg", 0)),
+                        storage,
                         binding,
                         names
                     ),
