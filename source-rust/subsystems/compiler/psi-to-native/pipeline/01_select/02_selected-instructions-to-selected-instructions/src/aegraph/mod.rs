@@ -53,6 +53,8 @@ pub(crate) mod egraph;
 #[cfg(test)]
 mod encoded_cost_tests;
 mod entry_ranges;
+#[cfg(feature = "dag-trial")]
+mod trial;
 pub(crate) use entry_ranges::EntryRanges;
 #[cfg(test)]
 mod entry_tests;
@@ -492,6 +494,13 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &scratch.region_live_units,
                 gpr64_class,
             );
+            #[cfg(feature = "dag-trial")]
+            let decision =
+                trial::Decision::begin(function.machine.get(), block_idx, start, region_slice);
+            #[cfg(feature = "dag-trial")]
+            let trial_model = decision.as_ref().map(|control| control.model(*model));
+            #[cfg(feature = "dag-trial")]
+            let model = trial_model.as_ref().unwrap_or(model);
             let mut solve =
                 |input: &[SelectedInstruction],
                  instruction_id: &mut u32,
@@ -517,6 +526,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
                         trace.then_some(&mut profile),
                         #[cfg(feature = "dag-bytes")]
                         trace.then_some(&mut capture),
+                        #[cfg(feature = "dag-trial")]
+                        decision.as_ref(),
                     )
                 };
             // Charge the fallback after local optimization. A fold must save
@@ -595,6 +606,10 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     selected = Some((folded, saving));
                 }
             }
+            #[cfg(feature = "dag-trial")]
+            if let Some(control) = decision.as_ref() {
+                control.outcome(selected.as_ref().map(|(rows, _)| rows.as_slice()));
+            }
             previous_end = end;
             #[cfg(feature = "dag-bytes")]
             capture.finish(
@@ -645,6 +660,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &mut RegionScratch::new(vreg_cap),
                 Some(&mut profile),
                 #[cfg(feature = "dag-bytes")]
+                None,
+                #[cfg(feature = "dag-trial")]
                 None,
             );
         }
@@ -1631,6 +1648,7 @@ fn optimize_pure_region(
     scratch: &mut RegionScratch,
     #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
     #[cfg(feature = "dag-bytes")] mut capture: Option<&mut byte_capture::Capture>,
+    #[cfg(feature = "dag-trial")] decision: Option<&trial::Decision>,
 ) -> Option<(Vec<SelectedInstruction>, i64)> {
     scratch.reset_touched();
 
@@ -1671,6 +1689,10 @@ fn optimize_pure_region(
             #[cfg(feature = "dag-bytes")]
             if let Some(capture) = capture {
                 capture.empty();
+            }
+            #[cfg(feature = "dag-trial")]
+            if decision.is_some_and(|control| !control.inspect(model.arch, region, &[], true)) {
+                return None;
             }
             return Some((Vec::new(), 0));
         }
@@ -2817,6 +2839,10 @@ fn optimize_pure_region(
         Some((before, after)) if before != after => after < before,
         _ => wins_tie(),
     };
+    #[cfg(feature = "dag-trial")]
+    let improved = decision.map_or(improved, |control| {
+        control.inspect(model.arch, region, &emitted, improved)
+    });
     if !improved {
         return None;
     }

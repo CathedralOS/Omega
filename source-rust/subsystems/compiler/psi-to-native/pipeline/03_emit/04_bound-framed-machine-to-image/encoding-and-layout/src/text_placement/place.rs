@@ -236,6 +236,14 @@ pub(crate) fn place_fixed_frame(
             padded_function_byte_count(fragments.target.architecture, function.byte_count)?;
         let pad_bytes = usize::try_from(padded_byte_count - function.byte_count)
             .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+        #[cfg(feature = "recovery-trace")]
+        if std::env::var_os("OMEGA_RECOVERY_TRACE").is_some() {
+            eprintln!(
+                "placed {} {section_offset} {} {pad_bytes} {padded_byte_count}",
+                function.machine.get(),
+                function.byte_count
+            );
+        }
         if pad_bytes > 0 {
             append_x86_64_nop_padding(&mut bytes, pad_bytes);
         }
