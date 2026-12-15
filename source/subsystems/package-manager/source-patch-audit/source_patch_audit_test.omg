@@ -100,10 +100,14 @@ machine test_bounded_output_and_escaping(
     require_true(|spa|::bounded_out_push_escaped(@mutable bufs.out, @raw[..]) == |spa|::AUDIT_OK);
     require_true(eq_out(@bufs.out, "ab\\\\c\\x09\\x00de\\x7f"));
 
-    // Output ceiling triggers ERR_OUTPUT_EXCEEDED without truncating silently.
+    // Output ceiling triggers ERR_OUTPUT_EXCEEDED without truncating silently or partially mutating out.
     |spa|::bounded_out_init(@mutable bufs.out, 5u64);
     require_true(|spa|::bounded_out_push(@mutable bufs.out, "hello") == |spa|::AUDIT_OK);
     require_true(|spa|::bounded_out_push(@mutable bufs.out, "!") == |spa|::ERR_OUTPUT_EXCEEDED);
+    |spa|::bounded_out_init(@mutable bufs.out, 4u64);
+    require_true(|spa|::bounded_out_push(@mutable bufs.out, "x") == |spa|::AUDIT_OK);
+    require_true(|spa|::bounded_out_push_escaped(@mutable bufs.out, @raw[..]) == |spa|::ERR_OUTPUT_EXCEEDED);
+    require_true(eq_out(@bufs.out, "x"));
 
     // File content commitment is deterministic and sensitive to content changes.
     let c1: [u8; 32] = |spa|::file_content_commitment(@mutable bufs.enc, "abc");
@@ -174,6 +178,12 @@ machine test_lines_snapshot_merge_and_hunks(
     let m: |spa|::MergeDiffSummary = |spa|::merge_changed_entries(@bufs.base_snaps[..], 3u64, @bufs.cand_snaps[..], 3u64);
     require_true(!m.capacity_exceeded && m.changed_count == 3u64 && m.incomplete_count == 1u64);
 
+    // Unsorted or duplicate path_id in merge_changed_entries fails closed.
+    bufs.base_snaps[1].path_id = 3;
+    bufs.base_snaps[2].path_id = 2;
+    let m_unsorted: |spa|::MergeDiffSummary = |spa|::merge_changed_entries(@bufs.base_snaps[..], 3u64, @bufs.cand_snaps[..], 3u64);
+    require_true(m_unsorted.capacity_exceeded && m_unsorted.incomplete_count == 1u64);
+
     // 14 edits: changes at 1, 5 (overlap -> single hunk [0..9]) and 13 (separate hunk [10..14]).
     bufs.edits[0] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 0 };
     bufs.edits[1] = |spa|::EditStep { kind: |spa|::EDIT_REMOVE, line_idx: 1 };
@@ -192,6 +202,11 @@ machine test_lines_snapshot_merge_and_hunks(
     let hc: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges(@bufs.edits[..], 14u64, @mutable bufs.hunks);
     require_true(!hc.capacity_exceeded && hc.count == 2u64 && bufs.hunks[0].start == 0u64 && bufs.hunks[0].end == 9u64 && bufs.hunks[1].start == 10u64
         && bufs.hunks[1].end == 14u64);
+
+    // Unknown EditStep.kind fails closed without mutating hunks.
+    bufs.edits[13] = |spa|::EditStep { kind: 99u8, line_idx: 13 };
+    let hc_bad: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges(@bufs.edits[..], 14u64, @mutable bufs.hunks);
+    require_true(hc_bad.capacity_exceeded && hc_bad.count == 0u64 && bufs.hunks[0].start == 0u64 && bufs.hunks[0].end == 9u64);
 }
 
 // Test 3: SourceAdapter and PackageSourceRequest::parse precedence (`inspect_source/request.rs`).
@@ -264,4 +279,10 @@ machine test_path_depth_scan_and_snapshot_compaction(
     require_true(bufs.base_snaps[0].path_id == 1u64 && bufs.base_snaps[0].kind_and_content_hash == 100u64);
     require_true(bufs.base_snaps[1].path_id == 2u64 && bufs.base_snaps[1].kind_and_content_hash == 250u64 && bufs.base_snaps[1].requires_standalone_audit);
     require_true(bufs.base_snaps[2].path_id == 3u64 && bufs.base_snaps[2].kind_and_content_hash == 300u64);
+
+    // Unsorted snapshot entries fail closed without mutating entries.
+    bufs.base_snaps[0].path_id = 5u64;
+    bufs.base_snaps[1].path_id = 2u64;
+    let bad_compact: u64 = |spa|::compact_sorted_snapshot_entries_keep_last(@mutable bufs.base_snaps[..], 2u64);
+    require_true(bad_compact == 0u64 && bufs.base_snaps[0].path_id == 5u64 && bufs.base_snaps[1].path_id == 2u64);
 }

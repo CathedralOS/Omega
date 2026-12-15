@@ -219,11 +219,44 @@ machine push_escaped_loop(
     }
 }
 
+machine escaped_fits_loop(
+    bytes: @[u8],
+    idx: u64,
+    rem: u64
+) -> bool
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        false -> true,
+        true -> {
+            let b: u8 = bytes[idx];
+            let need: u64 = match is_clean_printable(b) {
+                true -> 1u64,
+                false ->
+                    match b == 92u8 {
+                        true -> 2u64,
+                        false -> 4u64
+                    }
+            };
+            transition need <= rem {
+                false -> false,
+                true -> escaped_fits_loop(bytes, idx + 1u64, rem - need)
+            }
+        }
+    }
+}
+
 public machine bounded_out_push_escaped(
     out: @mutable BoundedOut,
     bytes: @[u8]
 ) -> u8 {
-    push_escaped_loop(out, bytes, 0u64, 0u64)
+    let cur: u64 = out.len;
+    let lim: u64 = out.max_bytes;
+    transition cur <= lim && lim <= MAX_OUT_BUF && escaped_fits_loop(bytes, 0u64, lim - cur) {
+        false -> ERR_OUTPUT_EXCEEDED,
+        true -> push_escaped_loop(out, bytes, 0u64, 0u64)
+    }
 }
 
 // =========================================================================
@@ -501,6 +534,25 @@ machine merge_snapshots_loop(
     }
 }
 
+machine snapshots_strictly_ascending_loop(
+    entries: @[SnapshotEntrySummary],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= entries.length, idx <= len
+    terminates by len - idx
+{
+    transition len > 1u64 && idx < len - 1u64 {
+        false -> true,
+        true -> {
+            match entries[idx].path_id < entries[idx + 1u64].path_id {
+                true -> snapshots_strictly_ascending_loop(entries, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine merge_changed_entries(
     base: @[SnapshotEntrySummary],
     base_len: u64,
@@ -509,7 +561,11 @@ public machine merge_changed_entries(
 ) -> MergeDiffSummary
     requires base_len <= base.length, cand_len <= cand.length
 {
-    transition base_len <= 1000000u64 && cand_len <= 1000000u64 {
+    transition base_len <= 1000000u64 && cand_len <= 1000000u64 && snapshots_strictly_ascending_loop(base, base_len, 0u64) && snapshots_strictly_ascending_loop(
+            cand,
+            cand_len,
+            0u64
+        ) {
         true -> merge_snapshots_loop(base, base_len, 0u64, cand, cand_len, 0u64, 0u64, 0u64, false),
         false -> MergeDiffSummary {
                 changed_count: 0u64,
@@ -536,6 +592,53 @@ public data HunkRange [copy] {
 public data CoalesceHunksResult [copy] {
     count: u64;
     capacity_exceeded: bool;
+}
+
+machine edits_valid_and_fit_loop(
+    edits: @[EditStep],
+    edit_len: u64,
+    idx: u64,
+    hunk_count: u64,
+    last_end: u64
+) -> bool
+    requires edit_len <= edits.length, edit_len <= MAX_EDITS, idx <= edit_len, hunk_count <= 16u64
+    terminates by edit_len - idx
+{
+    transition idx < edit_len {
+        false -> true,
+        true -> {
+            let e: EditStep = edits[idx];
+            match e.kind == EDIT_EQUAL {
+                true -> edits_valid_and_fit_loop(edits, edit_len, idx + 1u64, hunk_count, last_end),
+                false ->
+                    match e.kind == EDIT_REMOVE || e.kind == EDIT_ADD {
+                        false -> false,
+                        true -> {
+                            let start: u64 = match idx >= CONTEXT_LINES {
+                                true -> {
+                                    idx - CONTEXT_LINES
+                                },
+                                false -> 0u64
+                            };
+                            let raw_end: u64 = idx + CONTEXT_LINES + 1u64;
+                            let end: u64 = match raw_end < edit_len {
+                                true -> raw_end,
+                                false -> edit_len
+                            };
+                            transition hunk_count > 0u64 && start <= last_end {
+                                true -> edits_valid_and_fit_loop(edits, edit_len, idx + 1u64, hunk_count, end),
+                                false -> {
+                                    transition hunk_count < 16u64 {
+                                        true -> edits_valid_and_fit_loop(edits, edit_len, idx + 1u64, hunk_count + 1u64, end),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 machine coalesce_hunks_loop(
@@ -594,7 +697,10 @@ public machine coalesce_hunk_ranges(
 ) -> CoalesceHunksResult
     requires edit_len <= edits.length, edit_len <= MAX_EDITS
 {
-    coalesce_hunks_loop(edits, edit_len, 0u64, 0u64, hunks)
+    transition edits_valid_and_fit_loop(edits, edit_len, 0u64, 0u64, 0u64) {
+        false -> CoalesceHunksResult { count: 0u64, capacity_exceeded: true },
+        true -> coalesce_hunks_loop(edits, edit_len, 0u64, 0u64, hunks)
+    }
 }
 
 // =========================================================================
@@ -814,6 +920,25 @@ machine compact_sorted_entries_loop(
     }
 }
 
+machine snapshots_non_decreasing_loop(
+    entries: @[SnapshotEntrySummary],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= entries.length, idx <= len
+    terminates by len - idx
+{
+    transition len > 1u64 && idx < len - 1u64 {
+        false -> true,
+        true -> {
+            match entries[idx].path_id <= entries[idx + 1u64].path_id {
+                true -> snapshots_non_decreasing_loop(entries, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 // In-place O(N) compaction over path-sorted snapshot entries keeping the final entry
 // for any duplicate `path_id`, mirroring `snapshot.rs::finalize_snapshot_entries`.
 public machine compact_sorted_snapshot_entries_keep_last(
@@ -823,5 +948,8 @@ public machine compact_sorted_snapshot_entries_keep_last(
     requires entry_count <= entries.length
     ensures result <= entry_count
 {
-    compact_sorted_entries_loop(entries, entry_count, 0u64, 0u64)
+    transition snapshots_non_decreasing_loop(@entries[..], entry_count, 0u64) {
+        false -> 0u64,
+        true -> compact_sorted_entries_loop(entries, entry_count, 0u64, 0u64)
+    }
 }

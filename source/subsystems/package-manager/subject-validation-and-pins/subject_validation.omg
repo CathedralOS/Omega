@@ -90,7 +90,7 @@ public machine validate_dependency_selection_kind(
                     transition (spec.selected_lineage_kind == LINEAGE_BUNDLED) {
                         true -> {
                             let ok: bool = spec.requester_lineage_kind == LINEAGE_BUNDLED && spec.requester_lineage_id == spec.selected_lineage_id
-                                && spec.selected_nav == NAV_ROOT;
+                                && spec.selected_resolution_kind == RES_BUNDLED && spec.selected_nav == NAV_ROOT;
                             transition (ok) {
                                 true -> SEL_OK,
                                 false -> SEL_ERR_BUNDLED_PATH_ESCAPED
@@ -99,7 +99,7 @@ public machine validate_dependency_selection_kind(
                         false -> {
                             transition (spec.selected_lineage_kind == LINEAGE_WORKSPACE || spec.selected_lineage_kind == LINEAGE_EXTERNAL_LOCAL) {
                                 true -> {
-                                    transition (spec.selected_nav == NAV_ROOT) {
+                                    transition (spec.selected_resolution_kind == RES_LOCAL && spec.selected_nav == NAV_ROOT) {
                                         true -> SEL_OK,
                                         false -> SEL_ERR_LOCAL_PATH_NAV
                                     }
@@ -109,7 +109,8 @@ public machine validate_dependency_selection_kind(
                                         true -> SEL_ERR_INVALID_KIND,
                                         false -> {
                                             let ok: bool = spec.requester_lineage_kind == spec.selected_lineage_kind && spec.requester_lineage_id == spec.selected_lineage_id
-                                                && spec.requester_resolution_id == spec.selected_resolution_id && spec.selected_nav == NAV_MEMBER;
+                                                && spec.selected_resolution_kind == RES_GIT && spec.requester_resolution_id == spec.selected_resolution_id
+                                                && spec.selected_nav == NAV_MEMBER;
                                             transition (ok) {
                                                 true -> SEL_OK,
                                                 false -> SEL_ERR_GIT_MEMBER_ESCAPED
@@ -126,7 +127,7 @@ public machine validate_dependency_selection_kind(
                         true -> SEL_ERR_INVALID_KIND,
                         false -> {
                             let src_ok: bool = spec.selected_lineage_kind == LINEAGE_GIT && spec.selected_lineage_id == spec.request_target_id
-                                && spec.selected_resolution_kind == RES_GIT;
+                                && spec.selected_resolution_kind == RES_GIT && (spec.selected_nav == NAV_ROOT || spec.selected_nav == NAV_MEMBER);
                             transition (!src_ok) {
                                 true -> SEL_ERR_GIT_SOURCE_MISMATCH,
                                 false -> {

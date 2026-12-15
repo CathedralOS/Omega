@@ -18,6 +18,7 @@ public const MAX_DEPLOYMENTS: u64 = 8;
 public const GRANT_OK: u8 = 0;
 public const ERR_CAPACITY: u8 = 1;
 public const ERR_FINDINGS_CHANGED: u8 = 2;
+public const ERR_INVALID_ORDER: u8 = 3;
 
 // =========================================================================
 // 1. 32-byte key comparisons & sorted upsert (`transaction/restricted_build.rs`)
@@ -67,6 +68,27 @@ public machine cmp_key32(
     cmp_key32_loop(a, b, 0u64)
 }
 
+machine rows_strictly_ascending_loop(
+    rows: @[RequestRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length, idx <= len
+    terminates by len - idx
+{
+    transition len > 1u64 && idx < len - 1u64 {
+        false -> true,
+        true -> {
+            let a: [u8; 32] = rows[idx].key;
+            let b: [u8; 32] = rows[idx + 1u64].key;
+            match cmp_key32(@a, @b) < 0i8 {
+                true -> rows_strictly_ascending_loop(rows, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 machine find_key_pos_loop(
     rows: @[RequestRow],
     len: u64,
@@ -114,25 +136,101 @@ public machine upsert_request(
 ) -> UpsertResult
     requires len <= MAX_REQUEST_ROWS
 {
-    transition len > 0u64 {
+    transition rows_strictly_ascending_loop(@rows[..], len, 0u64) {
+        false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: len },
         true -> {
-            let last_key: [u8; 32] = rows[len - 1u64].key;
-            match cmp_key32(@last_key, @key) < 0i8 {
+            transition len > 0u64 {
                 true -> {
-                    transition len < MAX_REQUEST_ROWS {
+                    let last_key: [u8; 32] = rows[len - 1u64].key;
+                    match cmp_key32(@last_key, @key) < 0i8 {
                         true -> {
-                            rows[len] = RequestRow { key: key, text_hash: text_hash };
-                            UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                            transition len < MAX_REQUEST_ROWS {
+                                true -> {
+                                    rows[len] = RequestRow { key: key, text_hash: text_hash };
+                                    UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                                },
+                                false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+                            }
                         },
-                        false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+                        false -> upsert_general(rows, len, key, text_hash)
                     }
                 },
-                false -> upsert_general(rows, len, key, text_hash)
+                false -> {
+                    rows[0] = RequestRow { key: key, text_hash: text_hash };
+                    UpsertResult { err: GRANT_OK, new_len: 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine count_merged_requests_loop(
+    existing: @[RequestRow],
+    existing_count: u64,
+    existing_index: u64,
+    incoming: @[RequestRow],
+    incoming_count: u64,
+    incoming_index: u64,
+    merged_count: u64
+) -> bool
+    requires existing_count <= existing.length, existing_count <= MAX_REQUEST_ROWS
+    requires incoming_count <= incoming.length, incoming_count <= MAX_REQUEST_ROWS
+    requires existing_index <= existing_count
+    requires incoming_index <= incoming_count
+    requires merged_count <= MAX_REQUEST_ROWS
+    terminates by existing_count - existing_index + (incoming_count - incoming_index)
+{
+    transition existing_index < existing_count && incoming_index < incoming_count {
+        true -> {
+            transition merged_count < MAX_REQUEST_ROWS {
+                false -> false,
+                true -> {
+                    let left_key: [u8; 32] = existing[existing_index].key;
+                    let right_key: [u8; 32] = incoming[incoming_index].key;
+                    let order: i8 = cmp_key32(@left_key, @right_key);
+                    transition order < 0i8 {
+                        true ->
+                            count_merged_requests_loop(
+                                existing,
+                                existing_count,
+                                existing_index + 1u64,
+                                incoming,
+                                incoming_count,
+                                incoming_index,
+                                merged_count + 1u64
+                            ),
+                        false -> {
+                            transition order > 0i8 {
+                                true ->
+                                    count_merged_requests_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_index + 1u64,
+                                        merged_count + 1u64
+                                    ),
+                                false ->
+                                    count_merged_requests_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index + 1u64,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_index + 1u64,
+                                        merged_count + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
             }
         },
         false -> {
-            rows[0] = RequestRow { key: key, text_hash: text_hash };
-            UpsertResult { err: GRANT_OK, new_len: 1u64 }
+            let rem_existing: u64 = existing_count - existing_index;
+            let rem_incoming: u64 = incoming_count - incoming_index;
+            rem_existing <= MAX_REQUEST_ROWS - merged_count && rem_incoming <= MAX_REQUEST_ROWS - merged_count - rem_existing
         }
     }
 }
@@ -275,7 +373,15 @@ public machine merge_sorted_requests(
     requires existing_count <= MAX_REQUEST_ROWS
     requires incoming_count <= MAX_REQUEST_ROWS
 {
-    merge_sorted_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64)
+    transition rows_strictly_ascending_loop(existing, existing_count, 0u64) && rows_strictly_ascending_loop(incoming, incoming_count, 0u64) {
+        false -> UpsertResult { err: ERR_INVALID_ORDER, new_len: 0u64 },
+        true -> {
+            transition count_merged_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, 0u64) {
+                false -> UpsertResult { err: ERR_CAPACITY, new_len: 0u64 },
+                true -> merge_sorted_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64)
+            }
+        }
+    }
 }
 
 machine upsert_general(
@@ -410,13 +516,18 @@ public machine build_phase_admits_target(
 ) -> bool
     requires accepted_len <= accepted.length
 {
-    let pos: u64 = find_key_pos_loop(accepted, accepted_len, key, 0u64);
-    transition pos < accepted_len && pos < accepted.length {
+    transition rows_strictly_ascending_loop(accepted, accepted_len, 0u64) {
+        false -> false,
         true -> {
-            let k: [u8; 32] = accepted[pos].key;
-            cmp_key32(@k, key) == 0i8 && accepted[pos].text_hash == desc_hash
-        },
-        false -> false
+            let pos: u64 = find_key_pos_loop(accepted, accepted_len, key, 0u64);
+            transition pos < accepted_len && pos < accepted.length {
+                true -> {
+                    let k: [u8; 32] = accepted[pos].key;
+                    cmp_key32(@k, key) == 0i8 && accepted[pos].text_hash == desc_hash
+                },
+                false -> false
+            }
+        }
     }
 }
 
@@ -432,29 +543,43 @@ public data SelectGrantsResult [copy] {
     deployment_count: u64;
 }
 
-machine select_sections_loop(
+machine validate_sections_loop(
     sections: @[SectionOriginMatch],
     sec_len: u64,
     idx: u64,
     has_name: bool,
-    expected_name: u64,
-    out_masks: @mutable [u64; 8]
-) -> SelectGrantsResult
+    expected_name: u64
+) -> bool
     requires sec_len <= sections.length, sec_len <= MAX_DEPLOYMENTS, idx <= sec_len
     terminates by sec_len - idx
 {
     transition idx < sec_len {
-        false -> SelectGrantsResult { selected: sec_len > 0u64, deployment_count: sec_len },
+        false -> sec_len > 0u64,
         true -> {
             let s: SectionOriginMatch = sections[idx];
             let name_ok: bool = !has_name || s.package_name_id == expected_name;
             match s.match_count == 1u64 && name_ok && s.has_occurrence {
-                false -> SelectGrantsResult { selected: false, deployment_count: 0 },
-                true -> {
-                    out_masks[idx] = s.accepted_row_mask;
-                    select_sections_loop(sections, sec_len, idx + 1u64, true, s.package_name_id, out_masks)
-                }
+                false -> false,
+                true -> validate_sections_loop(sections, sec_len, idx + 1u64, true, s.package_name_id)
             }
+        }
+    }
+}
+
+machine write_section_masks_loop(
+    sections: @[SectionOriginMatch],
+    sec_len: u64,
+    idx: u64,
+    out_masks: @mutable [u64; 8]
+)
+    requires sec_len <= sections.length, sec_len <= MAX_DEPLOYMENTS, idx <= sec_len
+    terminates by sec_len - idx
+{
+    transition idx < sec_len {
+        false -> {},
+        true -> {
+            out_masks[idx] = sections[idx].accepted_row_mask;
+            write_section_masks_loop(sections, sec_len, idx + 1u64, out_masks)
         }
     }
 }
@@ -470,7 +595,15 @@ public machine select_occurrence_build_grants(
 {
     transition sec_len == 0u64 || sec_len > MAX_DEPLOYMENTS {
         true -> SelectGrantsResult { selected: false, deployment_count: 0 },
-        false -> select_sections_loop(sections, sec_len, 0u64, false, 0u64, out_masks)
+        false -> {
+            transition validate_sections_loop(sections, sec_len, 0u64, false, 0u64) {
+                false -> SelectGrantsResult { selected: false, deployment_count: 0 },
+                true -> {
+                    write_section_masks_loop(sections, sec_len, 0u64, out_masks);
+                    SelectGrantsResult { selected: true, deployment_count: sec_len }
+                }
+            }
+        }
     }
 }
 
