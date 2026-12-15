@@ -672,6 +672,29 @@ public machine value_range_union(
     ValueRange { min: i128_min2(a.min, b.min), max: i128_max2(a.max, b.max) }
 }
 
+// Mirrors `egraph.rs::refine_word_range` (`e3055ccf0`):
+// Two bounds on a 64-bit machine word can use different integer representatives
+// (e.g. `-1` and `u64::MAX`). Intersecting `[-1, 0]` with `[0, u64::MAX]` would
+// unsoundly discard `-1` (`u64::MAX`). Only intersect when the union span is at
+// most `u64::MAX`, within which each 64-bit word has a unique representative.
+public machine value_range_refine_word(
+    current: ValueRange,
+    bound: ValueRange
+) -> ValueRange {
+    let span: ValueRange = value_range_union(current, bound);
+    let max_u64: I128 = i128_from_u64(18446744073709551615u64);
+    match i128_gt(i128_saturating_sub(span.max, span.min), max_u64) {
+        true -> current,
+        false -> {
+            let inter: OptValueRange = value_range_intersect(current, bound);
+            match inter.some {
+                true -> inter.value,
+                false -> current
+            }
+        }
+    }
+}
+
 // Widening operator for loop-header fixpoint convergence within `carrier`.
 public machine value_range_widen(
     previous: ValueRange,
