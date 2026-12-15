@@ -766,12 +766,15 @@ machine capture_byte_field(
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS
 {
     let key: u64 = (ty as u64) -| 1;
+    let id: u64 = match key < |typed_table|::MAX_TYPES {
+        true -> workspace.storage_types.ids[key],
+        false -> 0
+    };
     let first: u64 = workspace.input.path_seg_count;
     transition {
-        key >= workspace.storage_types.ids.length || workspace.storage_types.ids[key] == 0 -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        id == 0 -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         path.count > 16 || !|projection|::append_path(path, @mutable workspace.input, path.count, false) -> block_state_error(CANONICAL_PUB_CAPACITY),
         _ -> {
-            let id: u64 = workspace.storage_types.ids[key];
             let place: u64 = |canonical_publish|::push_shared_view_copy(@mutable workspace.input, state.next_op_id, id, source, first, path.count);
             transition place != 0 {
                 false -> block_state_error(CANONICAL_PUB_CAPACITY),
