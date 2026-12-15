@@ -604,6 +604,69 @@ fn nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback() {
 }
 
 #[test]
+fn shadowed_binding_keeps_the_original_nested_match() {
+    let trees = crate::tests::parse_source(
+        "machine choose() { match packet { selected -> match other { selected -> selected, _ -> 0 } } }",
+    );
+    let table = &trees.expressions;
+    let mut matches = table
+        .iter_expressions()
+        .filter_map(|(handle, node)| match node {
+            ExpressionNode::Match(dispatch) => Some((handle, *dispatch)),
+            _ => None,
+        });
+    let (inner_handle, inner) = matches.next().expect("inner match");
+    let (_, outer) = matches.next().expect("outer match");
+    assert!(matches.next().is_none(), "unchanged match was copied");
+    let [outer_arm] = table.match_arms(outer.arms) else {
+        panic!("expected one outer arm");
+    };
+    assert_eq!(outer_arm.value, inner_handle);
+    let [selected, fallback] = table.match_arms(inner.arms) else {
+        panic!("expected both inner arms");
+    };
+    let ExpressionNode::SavedSubject(saved) = table.expression(selected.value) else {
+        panic!("expected the inner subject");
+    };
+    assert_eq!(table.match_captures(inner), &[saved.capture]);
+    assert_ne!(table.match_captures(outer), &[saved.capture]);
+    assert!(matches!(
+        table.expression(fallback.value),
+        ExpressionNode::Integer(_)
+    ));
+}
+
+#[test]
+fn nested_match_reuses_the_unaffected_tuple_subject() {
+    let trees = crate::tests::parse_source(
+        "machine choose() { match packet { selected -> match (other, selected) { (first, second) -> first + second } } }",
+    );
+    let table = &trees.expressions;
+    let mut tuples = table.iter_expressions().filter_map(|(_, node)| match node {
+        ExpressionNode::Match(dispatch) if dispatch.subjects.len() == 2 => Some(*dispatch),
+        _ => None,
+    });
+    let original = tuples.next().expect("authored tuple");
+    let rewritten = tuples.next().expect("tuple reading the outer binding");
+    let [first, second] = table.match_captures(rewritten) else {
+        panic!("expected both tuple subjects");
+    };
+    let original_captures = table.match_captures(original);
+    assert_eq!(*first, original_captures[0]);
+    assert_ne!(*second, original_captures[1]);
+    let arm = table.match_arms(rewritten.arms)[0];
+    let ExpressionNode::Binary(sum) = table.expression(arm.value) else {
+        panic!("expected the sum of both bindings");
+    };
+    for (operand, capture) in [(sum.left, first), (sum.right, second)] {
+        let ExpressionNode::SavedSubject(saved) = table.expression(operand) else {
+            panic!("expected a saved tuple subject");
+        };
+        assert_eq!(saved.capture, *capture);
+    }
+}
+
+#[test]
 fn nested_matches_keep_each_saved_subject_in_its_own_scope() {
     let source = "match read() {
         outer_value -> match (outer_value, match outer_value { inner_value -> inner_value }) {

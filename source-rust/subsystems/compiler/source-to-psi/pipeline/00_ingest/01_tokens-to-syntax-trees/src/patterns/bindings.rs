@@ -5,8 +5,8 @@ use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MatchSubjectCapture,
     StaticMachineArgument, TableAtomicExpression, TableBinaryExpression, TableBlockExpression,
     TableBorrowExpression, TableCastExpression, TableDestructurePattern, TableIndexedExpression,
-    TableMatchField, TableMemberExpression, TableMembershipExpression, TableRangeExpression,
-    TableSavedSubject, TableStructLiteral, TableUnaryExpression,
+    TableMatchExpression, TableMatchField, TableMemberExpression, TableMembershipExpression,
+    TableRangeExpression, TableSavedSubject, TableStructLiteral, TableUnaryExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -297,32 +297,12 @@ fn rewrite_expression(
     let rewritten = match plan {
         RewritePlan::Identity => return expression,
         RewritePlan::Match(dispatch) => {
-            use syntax_trees::expression::TableMatchExpression;
             let outer_captures = captures.len();
-            captures.reserve(dispatch.subjects.len());
-            for index in 0..dispatch.subjects.len() {
-                let capture = syntax_trees.expressions.match_captures(dispatch)[index];
-                let original = syntax_trees.expressions.match_subject(capture).subject;
-                let rewritten = rewrite_expression(syntax_trees, original, fields, captures);
-                // Sibling subjects still resolve against the enclosing scope.
-                // Publish this match's mappings only after its last subject.
-                captures.push(CaptureCopyEntry {
-                    source_capture: Handle::invalid(),
-                    copied_capture: syntax_trees.expressions.insert_match_subject(rewritten),
-                });
-            }
-            let copies = &mut captures[outer_captures..];
-            for (entry, &source) in copies
-                .iter_mut()
-                .zip(syntax_trees.expressions.match_captures(dispatch))
-            {
-                entry.source_capture = source;
-            }
-            let subjects = syntax_trees
-                .expressions
-                .insert_match_captures(copies.iter().map(|entry| entry.copied_capture));
-            let mut arms = syntax_trees.expressions.match_arms(dispatch.arms).to_vec();
-            for arm in &mut arms {
+            let subjects = rewrite_match_subjects(syntax_trees, dispatch, fields, captures);
+            let mut changed_arms = None;
+            for arm_index in 0..dispatch.arms.len() {
+                let original = syntax_trees.expressions.match_arms(dispatch.arms)[arm_index];
+                let mut arm = original;
                 let mut visible = Cow::Borrowed(fields);
                 let mut changed_patterns = None;
                 for index in 0..arm.patterns.len() {
@@ -353,9 +333,19 @@ fn rewrite_expression(
                     captures,
                 );
                 arm.value = rewrite_expression(syntax_trees, arm.value, visible.as_ref(), captures);
+                if arm != original {
+                    let arms = changed_arms.get_or_insert_with(|| {
+                        syntax_trees.expressions.match_arms(dispatch.arms).to_vec()
+                    });
+                    arms[arm_index] = arm;
+                }
             }
             captures.truncate(outer_captures);
-            let arms = syntax_trees.expressions.insert_match_arms(arms);
+            let arms = match changed_arms {
+                Some(arms) => syntax_trees.expressions.insert_match_arms(arms),
+                None if subjects == dispatch.subjects => return expression,
+                None => dispatch.arms,
+            };
             ExpressionNode::Match(TableMatchExpression { subjects, arms })
         }
         RewritePlan::Block(block) => {
@@ -539,6 +529,49 @@ fn rewrite_expression(
         .expressions
         .set_source_span(rewritten, source_span);
     rewritten
+}
+
+/// Keep the original capture span until a subject actually reads an outer
+/// binding. Siblings resolve in the enclosing scope, so pending copies have
+/// invalid source handles until the last subject has been rewritten.
+fn rewrite_match_subjects(
+    trees: &mut SyntaxTrees,
+    dispatch: TableMatchExpression,
+    fields: &[BoundField],
+    captures: &mut SubjectCopies,
+) -> HandleSpan<Handle<MatchSubjectCapture>> {
+    let base = captures.len();
+    for index in 0..dispatch.subjects.len() {
+        let capture = trees.expressions.match_captures(dispatch)[index];
+        let original = trees.expressions.match_subject(capture).subject;
+        let rewritten = rewrite_expression(trees, original, fields, captures);
+        if rewritten == original {
+            continue;
+        }
+        if captures.len() == base {
+            let subjects = trees.expressions.match_captures(dispatch);
+            captures.extend(subjects.iter().map(|&source| CaptureCopyEntry {
+                source_capture: Handle::invalid(),
+                copied_capture: source,
+            }));
+        }
+        captures[base + index].copied_capture = trees.expressions.insert_match_subject(rewritten);
+    }
+    let copies = &mut captures[base..];
+    if copies.is_empty() {
+        return dispatch.subjects;
+    }
+    for (entry, &source) in copies
+        .iter_mut()
+        .zip(trees.expressions.match_captures(dispatch))
+    {
+        if entry.copied_capture != source {
+            entry.source_capture = source;
+        }
+    }
+    trees
+        .expressions
+        .insert_match_captures(copies.iter().map(|entry| entry.copied_capture))
 }
 
 /// A pattern binding is visible throughout a block arm, so each statement and
