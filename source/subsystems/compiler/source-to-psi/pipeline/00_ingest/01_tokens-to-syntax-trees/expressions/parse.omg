@@ -4,6 +4,7 @@ use operators.omg;
 use membership.omg;
 use unary.omg;
 use match_arms.omg as arms;
+use struct_literals.omg as constructors;
 use record_heads.omg as records;
 use match_fields.omg as named_fields;
 use {source_parser_patterns}/positional.omg;
@@ -180,8 +181,6 @@ public data ExpressionStack {
     // A suffix chain starts at the operand, including a possible grouping
     // parenthesis. Member nodes carry only the member spelling.
     starts: [u64; 129];
-    pending_fields: [|values|::TableStructLiteralField; |values|::STRUCT_FIELD_CAPACITY];
-    field_lists: ExpressionLists;
     frames: [Frame; 128];
     // A nested list shares this stack with unfinished outer lists.
     pending: [|rel|::PageHandle; |values|::EXPRESSION_HANDLE_CAPACITY];
@@ -196,7 +195,7 @@ data Frame [copy] {
     case Match(state: |arms|::Frame);
     case FieldValue(state: |arms|::Frame, field: |named_fields|::TestField);
     case Arguments(purpose: ArgumentsPurpose, items: |generic|::StaticCallArguments, value_base: u64);
-    case StructLiteral(literal_frame: StructLiteralFrame);
+    case StructLiteral(literal_frame: |constructors|::StructLiteralFrame);
     case Group;
     case Prefix(prefix: |unary|::Prefix, location: |rel|::SyntaxSourceSpan);
     case ArrayLiteral(byte_start: u64, value_base: u64);
@@ -594,8 +593,7 @@ machine chain_operand(
                         Frame::StructLiteral { literal_frame } -> {
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
-                                !finish_struct_field(literal_frame, stack.field_lists, @mutable stack.pending_fields[..], right) ->
-                                    Step::Stop { result: ExpressionResult::Incomplete },
+                                !|constructors|::finish_field(literal_frame, table, right) -> Step::Stop { result: ExpressionResult::Incomplete },
                                 _ -> constructor_fields(source, stream, after_comma(stream, rest), generation, table, stack, depth - 1, literal_frame)
                             }
                         },
@@ -1457,110 +1455,6 @@ public machine finish_values(
     span
 }
 
-// One ExpressionLists cursor belongs to the field page, independent of
-// the cursor for call arguments and array elements.
-public data StructLiteralFrame [copy] {
-    constructor_name: |identifiers|::Identifier;
-    application_type: |rel|::PageHandle;
-    field_base: u64;
-}
-
-public data StructLiteralStep [copy] {
-    case Field;
-    case ExpectedField;
-    case InvalidOmission;
-    case AwaitingValue;
-    case PageFull;
-    case Closed(literal: |values|::TableStructLiteral, closing: u64);
-}
-
-// Reserve the name before descending into its initializer. Nested
-// constructors save the resulting pending_count as their own field_base.
-public machine begin_struct_field(
-    frame: StructLiteralFrame,
-    lists: @mutable ExpressionLists,
-    pending: @mutable [|values|::TableStructLiteralField],
-    qualifier: |identifiers|::Identifier,
-    name: |identifiers|::Identifier
-) -> bool {
-    let index: u64 = lists.pending_count;
-    transition frame.field_base <= index && index < pending.length && (index == frame.field_base || pending[index - 1u64].value.arena_index != 0u32) {
-        true -> {
-            pending[index] = |values|::TableStructLiteralField { qualifier: qualifier, name: name, .. };
-            lists.pending_count = index + 1u64;
-            true
-        },
-        false -> false
-    }
-}
-
-// A completed nested literal has restored the parent field to the top.
-public machine finish_struct_field(
-    frame: StructLiteralFrame,
-    lists: ExpressionLists,
-    pending: @mutable [|values|::TableStructLiteralField],
-    value: |rel|::PageHandle
-) -> bool {
-    let end: u64 = lists.pending_count;
-    transition end > frame.field_base && end <= pending.length && value.arena_index != 0u32 && pending[end - 1u64].value.arena_index == 0u32 {
-        true -> {
-            pending[end - 1u64].value = value;
-            true
-        },
-        false -> false
-    }
-}
-
-// The cursor starts at the next field, the final .. marker or the closer.
-// A nested literal drains only its completed fields. The closing token
-// supplies the end of the expression span, excluding any trailing trivia.
-public machine struct_literal_fields(
-    frame: StructLiteralFrame,
-    kinds: @[u8],
-    lists: @mutable ExpressionLists,
-    pending: @[|values|::TableStructLiteralField],
-    page: @mutable [|values|::TableStructLiteralField],
-    generation: u32
-) -> StructLiteralStep
-    requires frame.field_base <= lists.pending_count, lists.pending_count <= pending.length
-{
-    let first: u64 = |tokens|::next_semantic(kinds, 0u64);
-    let omitted: bool = |tokens|::code_at(kinds, first) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
-    let closing: u64 = match omitted {
-        false -> first,
-        true -> {
-            let after_marker: u64 = |tokens|::following(kinds, first);
-            match |tokens|::code_at(kinds, after_marker) == |delimiters|::COMMA {
-                true -> |tokens|::following(kinds, after_marker),
-                false -> after_marker
-            }
-        }
-    };
-    let end: u64 = lists.pending_count;
-    let count: u64 = end - frame.field_base;
-    let used: u64 = lists.page_used as u64;
-    let code: u8 = |tokens|::code_at(kinds, closing);
-    transition {
-        end > frame.field_base && pending[end - 1u64].value.arena_index == 0u32 -> StructLiteralStep::AwaitingValue,
-        omitted && code != |delimiters|::RIGHT_BRACE -> StructLiteralStep::InvalidOmission,
-        |tokens|::compact_is_identifier_for_parser(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> StructLiteralStep::Field,
-        code != |delimiters|::RIGHT_BRACE -> StructLiteralStep::ExpectedField,
-        used <= page.length && count <= page.length - used && count <= 4294967295u64 - used -> {
-            let fields: |rel|::PageHandleSpan = |values|::insert_struct_fields(page, lists.page_used, generation, @pending[frame.field_base..end]);
-            lists.page_used = (used + count) as u32;
-            lists.pending_count = frame.field_base;
-            let literal: |values|::TableStructLiteral = |values|::TableStructLiteral {
-                zero_omitted_fields: omitted,
-                application_type: frame.application_type,
-                constructor_name: frame.constructor_name,
-                fields: fields
-            };
-            StructLiteralStep::Closed { literal: literal, closing: closing }
-        },
-        _ -> StructLiteralStep::PageFull
-    }
-}
-
 // expressions/parse.rs::primary_identifier_head. A bare constructor owns its
 // name directly. Only a value needs a member in the identifier path page.
 machine primary_identifier_head(
@@ -1898,10 +1792,10 @@ machine begin_constructor(
     name: |identifiers|::Identifier,
     application_type: |rel|::PageHandle
 ) -> Step {
-    let frame: StructLiteralFrame = StructLiteralFrame {
+    let frame: |constructors|::StructLiteralFrame = |constructors|::StructLiteralFrame {
         constructor_name: name,
         application_type: application_type,
-        field_base: stack.field_lists.pending_count
+        field_base: table.pending_fields
     };
     constructor_fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, stack, depth, frame)
 }
@@ -1926,21 +1820,14 @@ machine constructor_fields(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
     depth: u64,
-    frame: StructLiteralFrame
+    frame: |constructors|::StructLiteralFrame
 ) -> Step {
-    transition cursor.pos <= cursor.end && cursor.end <= stream.kinds.length && frame.field_base <= stack.field_lists.pending_count && stack.field_lists.pending_count <= stack.pending_fields.length {
+    transition cursor.pos <= cursor.end && cursor.end <= stream.kinds.length && frame.field_base <= table.pending_fields && table.pending_fields <= table.fields.length {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            let step: StructLiteralStep = struct_literal_fields(
-                frame,
-                @stream.kinds[cursor.pos..cursor.end],
-                @mutable stack.field_lists,
-                @stack.pending_fields[..],
-                @mutable table.fields[..],
-                generation
-            );
+            let step: |constructors|::StructLiteralStep = |constructors|::fields(frame, @stream.kinds[cursor.pos..cursor.end], table, generation);
             transition step {
-                StructLiteralStep::Closed { literal, closing } -> {
+                |constructors|::StructLiteralStep::Closed { literal, closing } -> {
                     transition closing < cursor.end - cursor.pos {
                         false -> Step::Stop { result: ExpressionResult::Incomplete },
                         true -> {
@@ -1948,7 +1835,6 @@ machine constructor_fields(
                             end.pos = cursor.pos + closing;
                             mutable location: |rel|::SyntaxSourceSpan = frame.constructor_name.source_span;
                             location.span.end = |tokens|::stream_span(stream, end.pos).end as u64;
-                            table.field_count = stack.field_lists.page_used;
                             let node: |values|::ExpressionNode = |values|::ExpressionNode::StructLiteral { value: literal };
                             Step::Value {
                                 result: insert(table, generation, location, node, |input|::cursor_advance(stream, end)),
@@ -1957,11 +1843,13 @@ machine constructor_fields(
                         }
                     }
                 },
-                StructLiteralStep::InvalidOmission -> refuse(ExpressionError::InvalidOmission, after_comma(stream, |input|::cursor_advance(stream, cursor))),
-                StructLiteralStep::ExpectedField -> Step::Stop {
+                |constructors|::StructLiteralStep::InvalidOmission ->
+                    refuse(ExpressionError::InvalidOmission, after_comma(stream, |input|::cursor_advance(stream, cursor))),
+                |constructors|::StructLiteralStep::ExpectedField ->
+                    Step::Stop {
                         result: ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor }
                     },
-                StructLiteralStep::Field -> {
+                |constructors|::StructLiteralStep::Field -> {
                     transition |paths|::field_name(source, stream, cursor, generation, |paths|::FieldSite::Literal, table) {
                         |paths|::FieldName::ExpectedIdentifier { site } ->
                             Step::Stop {
@@ -1974,8 +1862,7 @@ machine constructor_fields(
                                 |input|::cursor_code(stream, rest) != colon -> Step::Stop {
                                         result: ExpressionResult::Expected { code: colon, site: rest }
                                     },
-                                !begin_struct_field(frame, @mutable stack.field_lists, @mutable stack.pending_fields[..], qualifier, name) ->
-                                    Step::Stop { result: ExpressionResult::Incomplete },
+                                !|constructors|::begin_field(frame, table, qualifier, name) -> Step::Stop { result: ExpressionResult::Incomplete },
                                 _ -> descend(stack, depth, Frame::StructLiteral { literal_frame: frame }, |input|::cursor_advance(stream, rest))
                             }
                         }
@@ -2487,7 +2374,6 @@ public machine resume_match(
             transition stack.frames[depth - 1] {
                 Frame::Match { state } -> {
                     stack.base = root;
-                    stack.field_lists.page_used = table.field_count;
                     match_value(source, stream, generation, table, stack, depth - 1, state, block, rest)
                 },
                 _ -> Step::Stop { result: ExpressionResult::Incomplete }

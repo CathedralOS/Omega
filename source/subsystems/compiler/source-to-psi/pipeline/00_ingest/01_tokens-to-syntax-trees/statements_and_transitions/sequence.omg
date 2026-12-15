@@ -82,7 +82,7 @@ public machine parse_statements(
     stack.pending.subject_count = 0;
     stack.published = first;
     stack.site = cursor;
-    |refs|::initialize(@mutable stack.parser, table.expressions.field_count);
+    |refs|::initialize(@mutable stack.parser);
     let parsed: Result = sequence(
         source,
         stream,

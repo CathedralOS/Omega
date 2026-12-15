@@ -1,6 +1,6 @@
 // expressions/parse.rs::MatchFrame. A nested match finishes before its
 // parent. Its pending arms occupy the free end of the syntax page.
-use arm_publication.omg;
+use row_publication.omg;
 use paths.omg;
 use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 use {source_parser_token_input}/token_input.omg as input;
@@ -351,10 +351,10 @@ machine publish_rows(
     requires offset <= rows.length
     terminates by rows.length - offset
 {
-    transition |arm_publication|::placement(rows.length, published, pending, base, offset) {
-        |arm_publication|::Placement::Invalid -> false,
-        |arm_publication|::Placement::Done -> true,
-        |arm_publication|::Placement::Move { first, last, swap } -> {
+    transition |row_publication|::placement(rows.length, published, pending, base, offset) {
+        |row_publication|::Placement::Invalid -> false,
+        |row_publication|::Placement::Done -> true,
+        |row_publication|::Placement::Move { first, last, swap } -> {
             transition offset < rows.length && first < last && last < rows.length {
                 false -> false,
                 true -> {

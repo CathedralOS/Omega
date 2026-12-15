@@ -173,7 +173,7 @@ machine trait_header(
                 code != PUNCT_COLON -> TraitHeader::Parsed { binders: binders, after_header: after_header, .. },
                 _ -> {
                     mutable stack: |refs|::Stack;
-                    |refs|::initialize(@mutable stack, tables.expressions.field_count);
+                    |refs|::initialize(@mutable stack);
                     let limit: u64 = stack.pending_arguments.arguments.length;
                     parse_trait_parents(source, stream, after_header, generation, tables, binders, @mutable stack, limit)
                 }
