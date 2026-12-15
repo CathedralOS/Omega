@@ -11,11 +11,26 @@ pub(super) struct Measurement {
     text: usize,
     file: usize,
     digest: String,
-    occupied: usize,
+    occupied: u64,
+}
+
+type Compilation = (FinishedNativeImage, RetainedStageInputs);
+
+// Callable bodies may run on different workers. Share only this pass's
+// counter across those workers and read it after compilation has joined.
+pub(super) fn measured(
+    clock: &super::observations::NativeTimings,
+    run: impl FnOnce(&super::observations::NativeTimings) -> ResearchResult<Compilation>,
+) -> ResearchResult<(Compilation, u64)> {
+    let total = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut trial = clock.clone();
+    trial.occupied = Some(total.clone());
+    let result = run(&trial)?;
+    Ok((result, total.load(std::sync::atomic::Ordering::Relaxed)))
 }
 
 impl Measurement {
-    fn read(mask: usize, image: &FinishedNativeImage) -> ResearchResult<Self> {
+    fn read(mask: usize, image: &FinishedNativeImage, occupied: u64) -> ResearchResult<Self> {
         let RequestedNativeArtifact::Direct(artifact) = image.parts().0 else {
             return Err(vec![Diagnostic::error(
                 "graph frontier requires a direct image",
@@ -26,14 +41,7 @@ impl Measurement {
             mask,
             text: output.final_text_bytes.len(),
             file: output.bytes.len(),
-            // The placed inventory excludes gaps between regions, even
-            // when alignment absorbs a change in body size.
-            occupied: output
-                .executable_regions
-                .regions
-                .iter()
-                .map(|region| region.byte_count)
-                .sum(),
+            occupied,
             digest: wire::crypto::blake3::hash(&output.bytes[..]).to_string(),
         })
     }
@@ -48,10 +56,11 @@ impl Measurement {
         &self,
         scope: Option<&GraphComparison>,
         image: &FinishedNativeImage,
+        occupied: u64,
     ) -> ResearchResult<()> {
         if scope.is_none() && self.mask != 0
             || scope.is_some_and(|comparison| !comparison.matches_plan())
-            || Self::read(self.mask, image)? != *self
+            || Self::read(self.mask, image, occupied)? != *self
         {
             return Err(vec![Diagnostic::error(
                 "graph frontier winner did not reproduce",
@@ -123,7 +132,7 @@ fn probe_masks(count: usize, singles: bool) -> impl Iterator<Item = usize> {
 
 pub(super) fn compare(
     keys: &str,
-    probe: impl Fn() -> ResearchResult<(FinishedNativeImage, RetainedStageInputs)>,
+    probe: impl Fn() -> ResearchResult<(Compilation, u64)>,
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
     let tie = keys.strip_prefix("tie:");
     let singles = matches!(keys, "singles" | "occupied") || tie.is_some();
@@ -136,11 +145,11 @@ pub(super) fn compare(
                 "graph screen requires an available worker pool",
             )]
         })?;
-        let (image, _) = probe()?;
+        let ((image, _), occupied) = probe()?;
         discovered = screen
             .finish()
             .ok_or_else(|| vec![Diagnostic::error("graph screen observation unavailable")])?;
-        let ordinary = Measurement::read(0, &image)?;
+        let ordinary = Measurement::read(0, &image, occupied)?;
         if singles {
             eprintln!("frontier measured {ordinary:?}");
             if discovered.is_empty() {
@@ -182,13 +191,13 @@ pub(super) fn compare(
     eprintln!("frontier sites {sites:?}");
     for mask in probe_masks(sites.len(), singles) {
         let scope = begin(mask)?;
-        let (image, _) = probe()?;
+        let ((image, _), occupied) = probe()?;
         if !scope.matches_plan() {
             return Err(vec![Diagnostic::error(format!(
                 "graph frontier mask {mask} requires each named rewrite exactly once"
             ))]);
         }
-        let row = Measurement::read(mask, &image)?;
+        let row = Measurement::read(mask, &image, occupied)?;
         if mask == 0 && reference.as_ref().is_some_and(|baseline| baseline != &row) {
             return Err(vec![Diagnostic::error(
                 "graph screen did not reproduce the ordinary image",
@@ -258,7 +267,7 @@ mod tests {
             text,
             file,
             digest: String::new(),
-            occupied: text,
+            occupied: text as u64,
         }
     }
 

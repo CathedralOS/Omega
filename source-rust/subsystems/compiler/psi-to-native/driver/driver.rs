@@ -169,13 +169,15 @@ pub(crate) fn compile(
                 "graph frontier requires an isolated comparison",
             )]);
         }
-        let (scope, winner) =
-            frontier::compare(&keys.to_string_lossy(), || probe(&Default::default()).0)?;
+        let (scope, winner) = frontier::compare(&keys.to_string_lossy(), || {
+            frontier::measured(&Default::default(), |trial| probe(trial).0)
+        })?;
         if let Some(scope) = &scope {
             scope.publish();
         }
-        let result = compile_once(retained, request, clock)?;
-        winner.verify(scope.as_ref(), &result.0)?;
+        let (result, occupied) =
+            frontier::measured(clock, |trial| compile_once(retained, request, trial))?;
+        winner.verify(scope.as_ref(), &result.0, occupied)?;
         return Ok(result);
     }
     #[cfg(feature = "graph-probes")]

@@ -15,33 +15,42 @@ use target::TargetProfile;
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, StageMeta};
 
 #[derive(Clone, Default)]
-pub(crate) struct NativeTimings(Option<std::sync::Arc<std::sync::Mutex<CompileTimings>>>);
+pub(crate) struct NativeTimings {
+    rows: Option<std::sync::Arc<std::sync::Mutex<CompileTimings>>>,
+    #[cfg(feature = "graph-probes")]
+    pub(super) occupied: Option<std::sync::Arc<AtomicU64>>,
+}
 
 impl NativeTimings {
     pub(crate) fn child(&self) -> Self {
-        Self(
-            self.0
+        Self {
+            rows: self
+                .rows
                 .as_ref()
                 .map(|_| std::sync::Arc::new(std::sync::Mutex::new(CompileTimings::enabled()))),
-        )
+            #[cfg(feature = "graph-probes")]
+            occupied: None,
+        }
     }
 
     pub(crate) fn include(&self, child: Self) {
-        if let Some(rows) = &self.0 {
+        if let Some(rows) = &self.rows {
             child.report(&mut rows.lock().expect("native stage timings"));
         }
     }
 
     pub(crate) fn for_request(timings: &CompileTimings) -> Self {
-        Self(
-            timings
+        Self {
+            rows: timings
                 .is_enabled()
                 .then(|| std::sync::Arc::new(std::sync::Mutex::new(CompileTimings::enabled()))),
-        )
+            #[cfg(feature = "graph-probes")]
+            occupied: None,
+        }
     }
 
     pub(crate) fn is_enabled(&self) -> bool {
-        self.0.is_some()
+        self.rows.is_some()
     }
 
     pub(crate) fn measure_counted<T>(
@@ -50,7 +59,7 @@ impl NativeTimings {
         run: impl FnOnce() -> T,
         counts: impl FnOnce(&T) -> BoundaryCounts,
     ) -> T {
-        let Some(rows) = &self.0 else { return run() };
+        let Some(rows) = &self.rows else { return run() };
         let started = std::time::Instant::now();
         let result = run();
         let elapsed = started.elapsed().as_micros();
@@ -62,7 +71,7 @@ impl NativeTimings {
     }
 
     pub(crate) fn report(&self, timings: &mut CompileTimings) {
-        if let Some(rows) = &self.0 {
+        if let Some(rows) = &self.rows {
             timings.extend(&rows.lock().expect("native stage timings"));
         }
     }

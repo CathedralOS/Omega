@@ -176,9 +176,9 @@ Keep input sets, executable hashes and target details with the results.
 
 `OMEGA_GRAPH_FRONTIER=occupied` uses the same probes and size winner as
 `singles`. Among rows matching that winner's text and file lengths, switch
-only for a strictly smaller sum of placed executable region lengths.
-This includes all classified regions in the executable section, including
-thunks and any embedded read-only data. It excludes the gaps between them.
+only for a strictly smaller sum of framed function lengths before trailing
+alignment. The layout stage reports the lengths of emitted function
+fragments. Each probe sums them across its compiled bodies.
 Prefer the lowest mask among equal improvements. Recheck this sum along
 with the image digest, lengths and site outcomes during publication.
 
