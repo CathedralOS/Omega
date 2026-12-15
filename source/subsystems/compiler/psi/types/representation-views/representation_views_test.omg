@@ -227,7 +227,8 @@ public machine signed_input_uses_its_own_value(
     require_true(as_word.present && as_word.u_bits == 18446744073709551615u64);
     let one: |sc|::ScalarViewValue = |sc|::ScalarViewValue { present: true, kind: |sc|::SCALAR_INTEGER, i_val: 1i64, .. };
     let landing: |sc|::ViewPairResult = |sc|::view_pair_classify(mk_int(true, 8u16), mk_bool());
-    require_true(|sc|::view_pair_apply(landing, one).bool_val);
+    let landed: |sc|::ScalarViewValue = |sc|::view_pair_apply(landing, one);
+    require_true(landed.present && landed.bool_val);
     require_true(!|sc|::view_pair_apply(landing, negative).present);
     bufs.decls[0u64].id = 4u32;
 }
