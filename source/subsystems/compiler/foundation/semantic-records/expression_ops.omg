@@ -832,36 +832,11 @@ public machine scalar_term_cmp(
         let ty_ord: u8 = cmp_integer_type(left_arena.nodes[left_idx].primary_int_type, right_arena.nodes[right_idx].primary_int_type);
         match ty_ord != EXPR_CMP_EQ {
             true -> ty_ord,
-            false -> {
-                let left_neg: bool = left_arena.nodes[left_idx].wide_is_negative;
-                let right_neg: bool = right_arena.nodes[right_idx].wide_is_negative;
-                match left_neg != right_neg {
-                    true ->
-                        match left_neg {
-                            true -> EXPR_CMP_LT,
-                            false -> EXPR_CMP_GT
-                        },
-                    false -> {
-                        let hi_ord: u8 = cmp_u64(left_arena.nodes[left_idx].wide_high_bits, right_arena.nodes[right_idx].wide_high_bits);
-                        let mag_ord: u8 = match hi_ord != EXPR_CMP_EQ {
-                            true -> hi_ord,
-                            false -> cmp_u64(left_arena.nodes[left_idx].wide_low_bits, right_arena.nodes[right_idx].wide_low_bits)
-                        };
-                        match left_neg {
-                            false -> mag_ord,
-                            true ->
-                                match mag_ord == EXPR_CMP_LT {
-                                    true -> EXPR_CMP_GT,
-                                    false ->
-                                        match mag_ord == EXPR_CMP_GT {
-                                            true -> EXPR_CMP_LT,
-                                            false -> EXPR_CMP_EQ
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
+            false ->
+                |integer_types|::compare_signed_magnitudes(
+                    |scalar_terms|::wide_magnitude(@left_arena.nodes[left_idx]),
+                    |scalar_terms|::wide_magnitude(@right_arena.nodes[right_idx])
+                )
         }
     }
 

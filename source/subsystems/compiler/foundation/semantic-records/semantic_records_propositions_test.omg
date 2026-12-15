@@ -345,6 +345,105 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     require_true(op_count == 2u64 && bufs.operand_buf[0u64] == s_min.node_index && bufs.operand_buf[1u64] == s_neg1.node_index);
 }
 
+public machine test_wide_integer_comparisons_keep_the_mathematical_order(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 128u16).value;
+    let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 128u16).value;
+    let first: u16 = push_wide(@mutable buffers.scalars_a, unsigned, false, 1u64, 0u64);
+    let same: u16 = push_wide(@mutable buffers.scalars_a, signed, false, 1u64, 0u64);
+    let larger: u16 = push_wide(@mutable buffers.scalars_a, unsigned, false, 1u64, 1u64);
+    let negative: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64, 0u64);
+    let smaller: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64, 1u64);
+    let compact: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(
+        @mutable buffers.scalars_a,
+        unsigned,
+        |integer_types|::int_val_u(0xffffffffffffffffu64)
+    );
+    require_true(compact.status == |scalar_terms|::SCALAR_OK);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, first, same, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, same, larger, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL, unsigned, first, compact.node_index, false);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, unsigned, compact.node_index, first, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, smaller, negative, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, negative, first, true);
+    let compact_as_signed: u16 = push_wide(@mutable buffers.scalars_a, signed, false, 0u64, 0xffffffffffffffffu64);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, compact_as_signed, compact.node_index, true);
+    require_true(|expression_ops|::scalar_term_cmp(@buffers.scalars_a, smaller, @buffers.scalars_a, negative, @mutable buffers.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 7u64);
+}
+
+public machine test_wide_comparisons_check_the_signed_endpoint_and_operand_types(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 65u16).value;
+    let minimum: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64, 0u64);
+    let zero: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable buffers.scalars_a, signed, |integer_types|::int_val_s(0i64));
+    require_true(zero.status == |scalar_terms|::SCALAR_OK);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, minimum, zero.node_index, true);
+    let index: u64 = require_index(minimum as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    // The previous comparison becomes unknown if the literal no longer
+    // fits its carrier, even if its stored admission flag remains set.
+    buffers.scalars_a.nodes[index].wide_low_bits = 1u64;
+    require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, index) == |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL);
+    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(!buffers.eval_table.booleans[2u64].some);
+    buffers.scalars_a.nodes[index].wide_low_bits = 0u64;
+    buffers.scalars_a.nodes[index].wide_is_negative = false;
+    require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, index) == |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL);
+    buffers.scalars_a.nodes[index].wide_is_negative = true;
+    buffers.scalars_a.nodes[1u64].primary_int_type = |integer_types|::int_type_address(64u16).value;
+    buffers.scalars_a.nodes[1u64].integer_value = |integer_types|::int_val_u(0u64);
+    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(!buffers.eval_table.booleans[2u64].some);
+}
+
+machine push_wide(
+    arena: @mutable |scalar_terms|::FullScalarArena,
+    carrier: |integer_types|::IntegerType,
+    negative: bool,
+    high: u64,
+    low: u64
+) -> u16
+    crashes? Trap
+{
+    mutable node: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
+    node.kind = |scalar_terms|::SCALAR_KIND_WIDE_INTEGER;
+    node.primary_int_type = carrier;
+    node.wide_admitted = true;
+    node.wide_is_negative = negative;
+    node.wide_high_bits = high;
+    node.wide_low_bits = low;
+    let literal: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_arena_push_checked(arena, node);
+    require_true(literal.status == |scalar_terms|::SCALAR_OK);
+    literal.node_index
+}
+
+machine check_order(
+    buffers: @mutable PropositionsTestBufs,
+    kind: u8,
+    carrier: |integer_types|::IntegerType,
+    left: u16,
+    right: u16,
+    expected: bool
+)
+    crashes? Trap
+{
+    let comparison: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, carrier, carrier, left, right);
+    require_true(comparison.status == |scalar_terms|::SCALAR_OK);
+    let index: u64 = require_index(comparison.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(buffers.eval_table.booleans[index].some && buffers.eval_table.booleans[index].value == expected);
+}
+
 public machine test_float_literal_width_is_checked_before_publication(
     buffers: @mutable PropositionsTestBufs
 )

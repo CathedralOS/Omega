@@ -950,6 +950,25 @@ machine validate_float_bits_operand(
     }
 }
 
+public machine wide_magnitude(
+    node: @FullScalarNode
+) -> |integer_types|::SignedMagnitude {
+    |integer_types|::SignedMagnitude {
+        negative: node.wide_is_negative,
+        high: node.wide_high_bits,
+        low: node.wide_low_bits
+    }
+}
+
+machine valid_wide_literal(
+    node: @FullScalarNode
+) -> bool {
+    node.kind == SCALAR_KIND_WIDE_INTEGER && node.wide_admitted && !node.wide_fits_compact && |integer_types|::int_type_admits_wide(
+        node.primary_int_type,
+        wide_magnitude(node)
+    )
+}
+
 public machine validate_full_scalar_node(
     arena: @FullScalarArena,
     node_index: u64
@@ -1416,7 +1435,7 @@ public machine validate_full_scalar_node(
     ) -> u8
         requires node_index < MAX_FULL_SCALAR_NODES
     {
-        match arena.nodes[node_index].wide_admitted && !arena.nodes[node_index].wide_fits_compact {
+        match valid_wide_literal(@arena.nodes[node_index]) {
             true -> SCALAR_OK,
             false -> SCALAR_ERR_INVALID_WIDE_LITERAL
         }
@@ -2182,21 +2201,55 @@ public machine eval_full_scalar_arena(
             true -> {
                 let lhs: ScalarOptTypedInt = output.integers[left_index];
                 let rhs: ScalarOptTypedInt = output.integers[right_index];
-                match lhs.some && rhs.some && |integer_types|::int_type_eq(lhs.integer_type, arena.nodes[node_index].primary_int_type) {
-                    false -> none_bool(),
-                    true -> {
-                        let cmp: u8 = |integer_types|::int_type_compare_with(lhs.integer_type, lhs.value, rhs.integer_type, rhs.value);
-                        match cmp == |integer_types|::INT_CMP_INVALID {
-                            true -> none_bool(),
-                            false ->
-                                match kind {
-                                    12u8 -> ScalarOptBool { some: true, value: cmp == |integer_types|::INT_CMP_EQ },
-                                    13u8 -> ScalarOptBool { some: true, value: cmp == |integer_types|::INT_CMP_LT },
-                                    _ -> ScalarOptBool { some: true, value: cmp != |integer_types|::INT_CMP_GT }
-                                }
-                        }
-                    }
+                let carrier: |integer_types|::IntegerType = arena.nodes[node_index].primary_int_type;
+                let order: u8 = match lhs.some && rhs.some {
+                    true ->
+                        match |integer_types|::int_type_eq(lhs.integer_type, carrier) {
+                            true -> |integer_types|::int_type_compare_with(lhs.integer_type, lhs.value, rhs.integer_type, rhs.value),
+                            false -> |integer_types|::INT_CMP_INVALID
+                        },
+                    false -> compare_wide_operands(carrier, @arena.nodes[left_index], lhs, @arena.nodes[right_index], rhs)
+                };
+                transition {
+                    order == |integer_types|::INT_CMP_INVALID -> none_bool(),
+                    kind == SCALAR_KIND_INTEGER_EQUAL -> ScalarOptBool { some: true, value: order == |integer_types|::INT_CMP_EQ },
+                    kind == SCALAR_KIND_INTEGER_LESS_THAN -> ScalarOptBool { some: true, value: order == |integer_types|::INT_CMP_LT },
+                    _ -> ScalarOptBool { some: true, value: order != |integer_types|::INT_CMP_GT }
                 }
+            }
+        }
+    }
+
+    machine compare_wide_operands(
+        carrier: |integer_types|::IntegerType,
+        left: @FullScalarNode,
+        left_value: ScalarOptTypedInt,
+        right: @FullScalarNode,
+        right_value: ScalarOptTypedInt
+    ) -> u8 {
+        transition {
+            !closed_operand(left, left_value) || !closed_operand(right, right_value) -> |integer_types|::INT_CMP_INVALID,
+            !integer_comparison_operands_match(carrier, full_scalar_node_type(left), full_scalar_node_type(right)) -> |integer_types|::INT_CMP_INVALID,
+            _ -> |integer_types|::compare_signed_magnitudes(operand_magnitude(left, left_value), operand_magnitude(right, right_value))
+        }
+
+        machine closed_operand(
+            node: @FullScalarNode,
+            compact: ScalarOptTypedInt
+        ) -> bool {
+            match compact.some {
+                true -> |integer_types|::int_type_admits_val(compact.integer_type, compact.value),
+                false -> valid_wide_literal(node)
+            }
+        }
+
+        machine operand_magnitude(
+            node: @FullScalarNode,
+            compact: ScalarOptTypedInt
+        ) -> |integer_types|::SignedMagnitude {
+            match compact.some {
+                true -> |integer_types|::compact_magnitude(compact.value),
+                false -> wide_magnitude(node)
             }
         }
     }
