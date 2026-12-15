@@ -1244,7 +1244,10 @@ machine arguments_match(
                         true -> |tside|::accepts_call_argument(@typed.pool, expected[offset], actual),
                         false -> |tside|::types_compatible(@typed.pool, expected[offset], actual)
                     };
-                    accepted && arguments_match(program, typed, base, expected, call, offset + 1)
+                    transition accepted {
+                        true -> arguments_match(program, typed, base, expected, call, offset + 1),
+                        false -> false
+                    }
                 }
             }
         }
