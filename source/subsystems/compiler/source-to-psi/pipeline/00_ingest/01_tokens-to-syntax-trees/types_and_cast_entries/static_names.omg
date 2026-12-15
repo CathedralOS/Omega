@@ -1,8 +1,7 @@
-// types/references.rs::parse_static_name and token_input/cursor.rs::take_path_head.
+// types/references.rs::parse_static_name and token_input/cursor.rs::take_optional_file_qualifier.
 // Keep the path components, excluding trivia, instead of copying joined text.
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
-use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/types.omg;
 
@@ -24,45 +23,56 @@ public machine parse_static_name(
         |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
             let start: u64 = table.used;
             transition start <= table.names.length {
-                true -> members(stream, rest, generation, allow_members, qualifier, offset, start, table),
+                true -> {
+                    transition members(stream, rest, generation, allow_members, start, table) {
+                        PathResult::Expected { site } -> NameResult::Expected { site: site, code: |tokens|::KIND_IDENTIFIER },
+                        PathResult::Full -> NameResult::Full,
+                        PathResult::Parsed { path, rest as after } ->
+                            NameResult::Parsed {
+                                name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path },
+                                rest: after
+                            }
+                    }
+                },
                 false -> NameResult::Full
             }
         }
     }
 }
 
-// Stage the path in unused slots. Only a complete name advances table.used.
+data PathResult [copy] {
+    case Parsed(path: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
+    case Expected(site: |input|::ParserCursor);
+    case Full;
+}
+
+// Keep the qualifier outside the member loop. Only a complete path advances table.used.
 machine members(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     allow_members: bool,
-    qualifier: |ids|::Identifier,
-    offset: u64,
     slot: u64,
     table: @mutable |types|::TypeReferenceTable
-) -> NameResult
+) -> PathResult
     requires table.used <= slot && slot <= table.names.length
     terminates by table.names.length - slot
 {
     transition |input|::take_identifier(stream, cursor, generation) {
-        |input|::IdentifierResult::Refused { refusal } -> NameResult::Expected { site: cursor, code: |tokens|::KIND_IDENTIFIER },
+        |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             transition slot < table.names.length {
-                false -> NameResult::Full,
+                false -> PathResult::Full,
                 true -> {
                     table.names[slot] = member;
                     transition allow_members && |input|::at_path_member(stream, rest) {
-                        true -> members(stream, |input|::cursor_advance(stream, rest), generation, allow_members, qualifier, offset, slot + 1, table),
+                        true -> members(stream, |input|::cursor_advance(stream, rest), generation, allow_members, slot + 1, table),
                         false -> {
                             let start: u64 = table.used;
                             let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
                             let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: (slot + 1 - start) as u32 };
                             table.used = slot + 1;
-                            NameResult::Parsed {
-                                name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path },
-                                rest: rest
-                            }
+                            PathResult::Parsed { path: path, rest: rest }
                         }
                     }
                 }

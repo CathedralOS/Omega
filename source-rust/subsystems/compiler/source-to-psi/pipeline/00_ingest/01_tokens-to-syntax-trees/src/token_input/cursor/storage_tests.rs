@@ -4,18 +4,19 @@ use std::sync::Arc;
 #[test]
 fn qualified_head_span_trims_only_the_outer_trivia() {
     let tokens =
-        crate::frontend_fixture::lex_retained(Arc::from(" |m|:: /*x*/ item /*y*/ ")).unwrap();
+        crate::frontend_fixture::lex_retained(Arc::from(" |wire|:: /* gap */ item /* tail */ "))
+            .unwrap();
     let source_id = SourceId(7);
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
     let input = Input::new(source_id, &tokens, &mut syntax);
     let (head, declaration, rest) = input.take_file_qualified_head().unwrap();
     assert!(rest.is_empty());
-    assert_eq!(head.as_str(&syntax), "|m|::item");
-    let head_span = SourceSpan::new(source_id, Span::new(1, 17));
+    assert_eq!(head.as_str(&syntax), "|wire|::item");
+    let head_span = SourceSpan::new(source_id, Span::new(1, 24));
     assert_eq!(head.source_span(), head_span);
     assert_eq!(
         declaration.source_span(),
-        SourceSpan::new(source_id, Span::new(13, 17))
+        SourceSpan::new(source_id, Span::new(20, 24))
     );
     let before_trivia = Input { start: 0, ..input };
     assert_eq!(before_trivia.source_span_until(rest), head_span);

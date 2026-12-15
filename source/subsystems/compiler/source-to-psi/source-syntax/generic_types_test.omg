@@ -25,29 +25,53 @@ machine check(
     }
 }
 
+public machine test_static_names_commit_the_qualifier_with_the_complete_path()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data Envelope = | wire | :: Packet /* gap */ ::; use wire.omg;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.type_references.used == 0 && file.roots.qualifiers.used == 0);
+    let source: @[u8] = "data Envelope = | wire | :: Packet /* gap */ :: Header :: Tag; use wire.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.imports[0].qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 16);
+    check(file.roots.tables.type_references.used == 3);
+    match file.roots.tables.type_references.nodes[0] {
+        |types|::TypeReferenceNode::Named { name } -> {
+            check(name.qualifier_offset == 16 && name.qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+            check(name.qualifier.source_span.span.start == 18 && name.qualifier.source_span.span.end == 22);
+            check(name.path.start.arena_index == 1 && name.path.count == 3);
+            check(file.roots.tables.type_references.names[0].source_span.span.start == 28);
+            check(file.roots.tables.type_references.names[1].source_span.span.start == 48);
+            check(file.roots.tables.type_references.names[2].source_span.span.end == 61);
+        },
+        _ -> check(false)
+    };
+}
+
 public machine test_static_name_capacity_and_reuse()
     satisfies GenericTypeTests::run
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("data A = Packet::;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data Envelope = Packet::;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.used == 0);
 
-    // Removing the last ::T must fill the name page exactly on retry.
-    mutable source: [u8; |types|::TYPE_PATH_MEMBER_CAPACITY * 3 + 11];
+    // Removing the last ::Key must fill the name page exactly on retry.
+    mutable source: [u8; |types|::TYPE_PATH_MEMBER_CAPACITY * 5 + 15];
     let last: u64 = source.length - 1;
     write_path(@mutable source[..last], 0);
     source[last] = 59u8;
     check(|syntax|::parse_text(@source[..], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.tables.type_references.used == 0);
-    source[last - 3] = 59u8;
-    check(|syntax|::parse_text(@source[..last - 2], @mutable file) in |syntax|::ParseResult::Complete);
+    source[last - 5] = 59u8;
+    check(|syntax|::parse_text(@source[..last - 4], @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.used == file.roots.tables.type_references.names.length);
     match file.roots.tables.type_references.nodes[0] {
         |types|::TypeReferenceNode::Named { name } -> {
             check(name.path.start.arena_index == 1 && name.path.start.generation == 1 && (name.path.count as u64) == |types|::TYPE_PATH_MEMBER_CAPACITY);
-            check(file.roots.tables.type_references.names[0].source_span.span.start == 9);
-            check(file.roots.tables.type_references.names[|types|::TYPE_PATH_MEMBER_CAPACITY - 1].source_span.span.end == last - 3);
+            check(file.roots.tables.type_references.names[0].source_span.span.start == 11);
+            check(file.roots.tables.type_references.names[|types|::TYPE_PATH_MEMBER_CAPACITY - 1].source_span.span.end == last - 5);
         },
         _ -> {
             crash Trap;
@@ -63,11 +87,11 @@ public machine test_static_name_capacity_and_reuse()
     {
         transition index < source.length {
             true -> {
-                let prefix: [u8; 10] = "data A = T";
-                let member: [u8; 3] = "::T";
-                source[index] = match index < 10 {
+                let prefix: [u8; 14] = "data Row = Key";
+                let member: [u8; 5] = "::Key";
+                source[index] = match index < 14 {
                     true -> prefix[index],
-                    false -> member[(index - 10) % 3]
+                    false -> member[(index - 14) % 5]
                 };
                 write_path(source, index + 1)
             },

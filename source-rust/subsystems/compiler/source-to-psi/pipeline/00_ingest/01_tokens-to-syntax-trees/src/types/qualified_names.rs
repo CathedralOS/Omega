@@ -65,14 +65,16 @@ fn static_names_retain_exact_paths_and_stop_before_expression_arguments() {
         ("Packet::Header", "Packet::Header"),
         ("|wire|::Packet::Header::Tag", "|wire|::Packet::Header::Tag"),
         (
-            "| wire | :: Packet /* gap */ :: Header",
-            "|wire|::Packet::Header",
+            "| wire | :: Packet /* gap */ :: Header :: Tag",
+            "|wire|::Packet::Header::Tag",
         ),
     ] {
         let source: Arc<str> = format!(" {authored} :: /* gap */ <u8>").into();
         let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
         let mut trees = SyntaxTrees::new(SourceId(17));
-        let input = Input::new(SourceId(17), &tokens, &mut trees);
+        let file = crate::FileContext::default();
+        let mut input = Input::new(SourceId(17), &tokens, &mut trees);
+        input.file = Some(&file);
         let (name, rest) = super::references::parse_static_name(input).unwrap();
         assert!(rest.at_expression_arguments());
         let location = name.source_span();
@@ -83,6 +85,46 @@ fn static_names_retain_exact_paths_and_stop_before_expression_arguments() {
         if authored == spelling {
             assert!(std::ptr::eq(name.as_str(&trees), original));
         }
+        file.qualifiers
+            .close_declaration(location.span, location.span, None);
+        let uses = file
+            .qualifiers
+            .take_occurrences(&trees, &Default::default());
+        if authored.starts_with('|') {
+            let [("wire", usage)] = uses.as_slice() else {
+                panic!("expected one file qualifier in {authored}");
+            };
+            assert_eq!(usage.offset, location.span.start);
+        } else {
+            assert!(uses.is_empty());
+        }
+    }
+}
+
+#[test]
+fn incomplete_static_names_leave_no_file_qualifier() {
+    use crate::token_input::cursor::Input;
+
+    for source in [
+        "|wire|::",
+        "| wire | :: Packet /* gap */ ::",
+        "|wire|::Packet::Header::;",
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let source_id = SourceId(17);
+        let mut trees = SyntaxTrees::new(source_id);
+        let file = crate::FileContext::default();
+        let mut input = Input::new(source_id, &tokens, &mut trees);
+        input.file = Some(&file);
+        assert!(super::references::parse_static_name(input).is_err());
+        let span = source_text::Span::new(0, source.len());
+        file.qualifiers.close_declaration(span, span, None);
+        assert!(
+            file.qualifiers
+                .take_occurrences(&trees, &Default::default())
+                .is_empty(),
+            "{source}"
+        );
     }
 }
 
