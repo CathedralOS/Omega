@@ -370,11 +370,11 @@ machine record_producer_state(
                 },
                 false -> {
                     transition ins.kind == |fs|::INST_MAT_BOOL && ins.op_count == 1u8 && ins.op0_access == |fs|::ACCESS_DEF && ins.reads_nzcv
-                            && ins.cond != |fs|::COND_NONE {
+                            && ins.cond <= |fs|::COND_IGT {
                         true -> set_u8_if(bool_producers, ins.op0, ins.cond),
                         false -> {
                             transition ins.kind == |fs|::INST_SELECT_I64 && ins.op_count == 3u8 && ins.op0_access == |fs|::ACCESS_USE && ins.op1_access == |fs|::ACCESS_USE
-                                    && ins.op2_access == |fs|::ACCESS_DEF && ins.reads_nzcv {
+                                    && ins.op2_access == |fs|::ACCESS_DEF && ins.reads_nzcv && ins.cond <= |fs|::COND_IGT {
                                 true -> {
                                     let t: u8 = get_u8_at(const_01, ins.op0, |fs|::CONST_NONE);
                                     let f: u8 = get_u8_at(const_01, ins.op1, |fs|::CONST_NONE);
@@ -593,18 +593,31 @@ machine is_dce_eligible_kind(
 machine sole_def_vreg(
     ins: |fs|::InstRec
 ) -> u64 {
-    let d0: bool = ins.op0_access == |fs|::ACCESS_DEF;
-    let d1: bool = ins.op1_access == |fs|::ACCESS_DEF;
-    let d2: bool = ins.op2_access == |fs|::ACCESS_DEF;
-    transition d0 && !d1 && !d2 {
-        true -> ins.op0,
+    transition ins.op_count == 0u8 || ins.op_count > 3u8 {
+        true -> |fs|::EMPTY_IDX,
         false -> {
-            transition !d0 && d1 && !d2 {
-                true -> ins.op1,
+            let ud0: bool = ins.op_count >= 1u8 && ins.op0_access == |fs|::ACCESS_USE_DEF;
+            let ud1: bool = ins.op_count >= 2u8 && ins.op1_access == |fs|::ACCESS_USE_DEF;
+            let ud2: bool = ins.op_count >= 3u8 && ins.op2_access == |fs|::ACCESS_USE_DEF;
+            transition ud0 || ud1 || ud2 {
+                true -> |fs|::EMPTY_IDX,
                 false -> {
-                    transition !d0 && !d1 && d2 {
-                        true -> ins.op2,
-                        false -> |fs|::EMPTY_IDX
+                    let d0: bool = ins.op_count >= 1u8 && ins.op0_access == |fs|::ACCESS_DEF;
+                    let d1: bool = ins.op_count >= 2u8 && ins.op1_access == |fs|::ACCESS_DEF;
+                    let d2: bool = ins.op_count >= 3u8 && ins.op2_access == |fs|::ACCESS_DEF;
+                    transition d0 && !d1 && !d2 {
+                        true -> ins.op0,
+                        false -> {
+                            transition !d0 && d1 && !d2 {
+                                true -> ins.op1,
+                                false -> {
+                                    transition !d0 && !d1 && d2 {
+                                        true -> ins.op2,
+                                        false -> |fs|::EMPTY_IDX
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -637,7 +650,7 @@ machine is_multi_def_at(
 ) -> bool {
     transition v < is_multi_def.length {
         true -> is_multi_def[v],
-        false -> false
+        false -> true
     }
 }
 
@@ -647,7 +660,7 @@ machine use_count_at(
 ) -> u64 {
     transition v < use_counts.length {
         true -> use_counts[v],
-        false -> 0u64
+        false -> 1u64
     }
 }
 
@@ -752,7 +765,7 @@ public machine fold_block_flag_reuse(
     targets: @mutable [SelectTarget],
     delete_flags: @mutable [bool]
 ) -> FoldResult {
-    transition inst_count < 2u64 {
+    transition inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> FoldResult { changed: false, kept_len: inst_count, term: term },
         false -> {
             _ = clear_u8_val(const_01, |fs|::CONST_NONE, 0u64);
