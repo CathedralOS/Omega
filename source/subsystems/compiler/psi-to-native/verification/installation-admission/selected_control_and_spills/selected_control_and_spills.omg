@@ -27,6 +27,8 @@ public const ERR_NO_SINGLE_WRITER: u64 = 7;
 public const ERR_PRIV_DOMAIN_MISMATCH: u64 = 8;
 public const ERR_PRIV_NON_TERMINATOR_STOP: u64 = 9;
 public const ERR_PRIV_TRAP_KIND_MISMATCH: u64 = 10;
+public const ERR_CAPACITY: u64 = 11;
+public const ERR_INVALID_INPUT: u64 = 12;
 
 // Spill Writer lattice tags.
 public const WRITER_UNREACHABLE: u64 = 0;
@@ -87,6 +89,7 @@ public data SpillWriter [copy] {
 }
 
 public data SpillFlowResult [copy] {
+    status: u64;
     entries: [SpillWriter; 16];
 }
 
@@ -106,6 +109,7 @@ public data CpuOriginInstr [copy] {
 }
 
 public data FunctionCpuOrigins [copy] {
+    status: u64;
     unmask_count: u64;
     unmask_ids: [u64; 16];
     unmask_kinds: [u64; 16];
@@ -114,18 +118,6 @@ public data FunctionCpuOrigins [copy] {
     msr_count: u64;
     msr_ids: [u64; 16];
     msr_access: [u64; 16];
-}
-
-machine clamp_u64(
-    v: u64,
-    lim: u64
-) -> u64
-    ensures result <= lim
-{
-    transition v > lim {
-        true -> lim,
-        _ -> v
-    }
 }
 
 machine bit_for_block(
@@ -172,14 +164,17 @@ machine validate_blocks_loop(
             let b: SelectedBlockInput = blocks[i];
             match b.block_id != i {
                 true -> ERR_NONCANONICAL_BLOCK_ID,
-                _ -> {
-                    let s_n: u64 = clamp_u64(b.succ_count, 4);
-                    let rc: u64 = validate_blocks_succs(@b.succs, s_n, block_count, 0);
-                    match rc != SCS_OK {
-                        true -> rc,
-                        _ -> validate_blocks_loop(blocks, block_count, i + 1)
+                _ ->
+                    match b.succ_count > 4 {
+                        true -> ERR_CAPACITY,
+                        _ -> {
+                            let rc: u64 = validate_blocks_succs(@b.succs, b.succ_count, block_count, 0);
+                            match rc != SCS_OK {
+                                true -> rc,
+                                _ -> validate_blocks_loop(blocks, block_count, i + 1)
+                            }
+                        }
                     }
-                }
             }
         },
         _ -> SCS_OK
@@ -366,8 +361,10 @@ machine reach_step_blocks(
             let next_mask: u64 = match (mask & bit_for_block(i)) != 0 {
                 true -> {
                     let b: SelectedBlockInput = blocks[i];
-                    let s_n: u64 = clamp_u64(b.succ_count, 4);
-                    add_block_succs_to_mask(@b.succs, s_n, block_count, 0, mask)
+                    match b.succ_count <= 4 {
+                        true -> add_block_succs_to_mask(@b.succs, b.succ_count, block_count, 0, mask),
+                        _ -> mask
+                    }
                 },
                 _ -> mask
             };
@@ -434,8 +431,7 @@ machine intersect_preds_for_block(
             let next_acc: u64 = match (reachable_mask & bit_for_block(p)) != 0 {
                 true -> {
                     let pb: SelectedBlockInput = blocks[p];
-                    let s_n: u64 = clamp_u64(pb.succ_count, 4);
-                    match block_has_succ(@pb.succs, s_n, target, 0) {
+                    match pb.succ_count <= 4 && block_has_succ(@pb.succs, pb.succ_count, target, 0) {
                         true -> acc & doms[p],
                         _ -> acc
                     }
@@ -533,48 +529,54 @@ public machine build_control_graph(
     pos_count: u64
 ) -> ControlGraph {
     mutable out: ControlGraph;
-    let b_n: u64 = clamp_u64(block_count, MAX_BLOCKS);
-    let p_n: u64 = clamp_u64(pos_count, MAX_INSTRS);
-    let brc: u64 = validate_blocks_loop(blocks, b_n, 0);
-    match brc != SCS_OK {
+    match block_count > MAX_BLOCKS || pos_count > MAX_INSTRS {
         true -> {
-            out.status = brc;
+            out.status = ERR_CAPACITY;
             out
         },
-        _ ->
-            match entry_block >= b_n {
+        _ -> {
+            let brc: u64 = validate_blocks_loop(blocks, block_count, 0);
+            match brc != SCS_OK {
                 true -> {
-                    out.status = ERR_NO_ENTRY_BLOCK;
+                    out.status = brc;
                     out
                 },
-                _ -> {
-                    copy_positions_loop(raw_positions, @mutable out.positions, p_n, 0);
-                    match p_n > 1 {
-                        true ->
-                            match !is_positions_sorted(@out.positions, p_n, 0) {
-                                true -> sort_positions_heapsort(@mutable out.positions, p_n),
-                                _ -> {}
-                            },
-                        _ -> {}
-                    };
-                    match p_n > 1 && has_dup_pos(@out.positions, p_n, 0) {
+                _ ->
+                    match entry_block >= block_count {
                         true -> {
-                            out.status = ERR_DUPLICATE_INSTR_ID;
+                            out.status = ERR_NO_ENTRY_BLOCK;
                             out
                         },
                         _ -> {
-                            let rmask: u64 = compute_reachable_mask(blocks, b_n, b_n, bit_for_block(entry_block));
-                            init_dominators_loop(@mutable out.dominators, b_n, entry_block, rmask, 0);
-                            compute_dominators_loop(blocks, b_n, entry_block, rmask, @mutable out.dominators, b_n);
-                            out.status = SCS_OK;
-                            out.block_count = b_n;
-                            out.pos_count = p_n;
-                            out.reachable_mask = rmask;
-                            out
+                            copy_positions_loop(raw_positions, @mutable out.positions, pos_count, 0);
+                            match pos_count > 1 {
+                                true ->
+                                    match !is_positions_sorted(@out.positions, pos_count, 0) {
+                                        true -> sort_positions_heapsort(@mutable out.positions, pos_count),
+                                        _ -> {}
+                                    },
+                                _ -> {}
+                            };
+                            match pos_count > 1 && has_dup_pos(@out.positions, pos_count, 0) {
+                                true -> {
+                                    out.status = ERR_DUPLICATE_INSTR_ID;
+                                    out
+                                },
+                                _ -> {
+                                    let rmask: u64 = compute_reachable_mask(blocks, block_count, block_count, bit_for_block(entry_block));
+                                    init_dominators_loop(@mutable out.dominators, block_count, entry_block, rmask, 0);
+                                    compute_dominators_loop(blocks, block_count, entry_block, rmask, @mutable out.dominators, block_count);
+                                    out.status = SCS_OK;
+                                    out.block_count = block_count;
+                                    out.pos_count = pos_count;
+                                    out.reachable_mask = rmask;
+                                    out
+                                }
+                            }
                         }
                     }
-                }
             }
+        }
     }
 }
 
@@ -615,38 +617,51 @@ public machine graph_precedes(
     first_id: u64,
     last_id: u64
 ) -> PrecedesResult {
-    let p_n: u64 = clamp_u64(graph.pos_count, MAX_INSTRS);
-    let b_n: u64 = clamp_u64(graph.block_count, MAX_BLOCKS);
-    let ai: u64 = binary_search_pos(@graph.positions, 0, p_n, first_id);
-    let bi: u64 = binary_search_pos(@graph.positions, 0, p_n, last_id);
-    match ai >= p_n || bi >= p_n {
-        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-        _ -> {
-            let a: InstrPos = graph.positions[ai];
-            let b: InstrPos = graph.positions[bi];
-            match a.block_idx >= b_n || b.block_idx >= b_n {
-                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-                _ -> {
-                    let both_reach: bool = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
-                    match !both_reach {
-                        true -> PrecedesResult { status: SCS_OK, value: 0 },
+    match graph.status != SCS_OK {
+        true -> PrecedesResult { status: graph.status, value: 0 },
+        _ ->
+            match graph.pos_count > MAX_INSTRS || graph.block_count > MAX_BLOCKS {
+                true -> PrecedesResult { status: ERR_CAPACITY, value: 0 },
+                _ ->
+                    match !is_positions_sorted(@graph.positions, graph.pos_count, 0) {
+                        true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0 },
                         _ -> {
-                            let prec: bool = match a.block_idx == b.block_idx {
-                                true -> a.pos_idx < b.pos_idx,
-                                _ -> (graph.dominators[b.block_idx] & bit_for_block(a.block_idx)) != 0
-                            };
-                            PrecedesResult {
-                                status: SCS_OK,
-                                value: match prec {
-                                    true -> 1,
-                                    _ -> 0
+                            let p_n: u64 = graph.pos_count;
+                            let b_n: u64 = graph.block_count;
+                            let ai: u64 = binary_search_pos(@graph.positions, 0, p_n, first_id);
+                            let bi: u64 = binary_search_pos(@graph.positions, 0, p_n, last_id);
+                            match ai >= p_n || bi >= p_n {
+                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                                _ -> {
+                                    let a: InstrPos = graph.positions[ai];
+                                    let b: InstrPos = graph.positions[bi];
+                                    match a.block_idx >= b_n || b.block_idx >= b_n {
+                                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                                        _ -> {
+                                            let both_reach: bool = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
+                                            match !both_reach {
+                                                true -> PrecedesResult { status: SCS_OK, value: 0 },
+                                                _ -> {
+                                                    let prec: bool = match a.block_idx == b.block_idx {
+                                                        true -> a.pos_idx < b.pos_idx,
+                                                        _ -> (graph.dominators[b.block_idx] & bit_for_block(a.block_idx)) != 0
+                                                    };
+                                                    PrecedesResult {
+                                                        status: SCS_OK,
+                                                        value: match prec {
+                                                            true -> 1,
+                                                            _ -> 0
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -655,27 +670,45 @@ public machine graph_block_dominates(
     block_id: u64,
     instr_id: u64
 ) -> PrecedesResult {
-    let p_n: u64 = clamp_u64(graph.pos_count, MAX_INSTRS);
-    let b_n: u64 = clamp_u64(graph.block_count, MAX_BLOCKS);
-    let idx: u64 = binary_search_pos(@graph.positions, 0, p_n, instr_id);
-    match idx >= p_n {
-        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
-        _ -> {
-            let dst: u64 = graph.positions[idx].block_idx;
-            match block_id >= b_n || dst >= b_n {
-                true -> PrecedesResult { status: SCS_OK, value: 0 },
-                _ -> {
-                    let ok: bool = (graph.reachable_mask & bit_for_block(block_id)) != 0 && (graph.reachable_mask & bit_for_block(dst)) != 0 && (graph.dominators[dst] & bit_for_block(block_id)) != 0;
-                    PrecedesResult {
-                        status: SCS_OK,
-                        value: match ok {
-                            true -> 1,
-                            _ -> 0
+    match graph.status != SCS_OK {
+        true -> PrecedesResult { status: graph.status, value: 0 },
+        _ ->
+            match graph.pos_count > MAX_INSTRS || graph.block_count > MAX_BLOCKS {
+                true -> PrecedesResult { status: ERR_CAPACITY, value: 0 },
+                _ ->
+                    match !is_positions_sorted(@graph.positions, graph.pos_count, 0) {
+                        true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0 },
+                        _ -> {
+                            let p_n: u64 = graph.pos_count;
+                            let b_n: u64 = graph.block_count;
+                            let idx: u64 = binary_search_pos(@graph.positions, 0, p_n, instr_id);
+                            match idx >= p_n {
+                                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                                _ -> {
+                                    let dst: u64 = graph.positions[idx].block_idx;
+                                    match dst >= b_n {
+                                        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                                        _ ->
+                                            match block_id >= b_n {
+                                                true -> PrecedesResult { status: SCS_OK, value: 0 },
+                                                _ -> {
+                                                    let ok: bool = (graph.reachable_mask & bit_for_block(block_id)) != 0 && (graph.reachable_mask & bit_for_block(dst)) != 0
+                                                        && (graph.dominators[dst] & bit_for_block(block_id)) != 0;
+                                                    PrecedesResult {
+                                                        status: SCS_OK,
+                                                        value: match ok {
+                                                            true -> 1,
+                                                            _ -> 0
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -687,12 +720,16 @@ public machine writer_merge(
     cur: SpillWriter,
     incoming: SpillWriter
 ) -> SpillWriter {
-    match incoming.tag == WRITER_UNREACHABLE || (cur.tag == incoming.tag && cur.store_id == incoming.store_id) {
-        true -> cur,
+    match cur.tag > WRITER_DIFFERENT || incoming.tag > WRITER_DIFFERENT {
+        true -> SpillWriter { tag: WRITER_DIFFERENT, store_id: 0 },
         _ ->
-            match cur.tag == WRITER_UNREACHABLE {
-                true -> incoming,
-                _ -> SpillWriter { tag: WRITER_DIFFERENT, store_id: 0 }
+            match incoming.tag == WRITER_UNREACHABLE || (cur.tag == incoming.tag && cur.store_id == incoming.store_id) {
+                true -> cur,
+                _ ->
+                    match cur.tag == WRITER_UNREACHABLE {
+                        true -> incoming,
+                        _ -> SpillWriter { tag: WRITER_DIFFERENT, store_id: 0 }
+                    }
             }
     }
 }
@@ -755,8 +792,10 @@ machine spill_flow_pass(
                         _ -> ent
                     };
                     let b: SelectedBlockInput = blocks[i];
-                    let s_n: u64 = clamp_u64(b.succ_count, 4);
-                    propagate_to_succs(@b.succs, s_n, block_count, outgoing, entries, 0, changed)
+                    match b.succ_count <= 4 {
+                        true -> propagate_to_succs(@b.succs, b.succ_count, block_count, outgoing, entries, 0, changed),
+                        _ -> changed
+                    }
                 }
             };
             spill_flow_pass(blocks, block_count, last_stores, entries, i + 1, next_changed)
@@ -792,14 +831,51 @@ public machine compute_spill_entries(
     last_stores: @[u64; 16]
 ) -> SpillFlowResult {
     mutable out: SpillFlowResult;
-    let b_n: u64 = clamp_u64(block_count, MAX_BLOCKS);
-    match entry < b_n {
+    match block_count > MAX_BLOCKS {
         true -> {
-            out.entries[entry] = SpillWriter { tag: WRITER_MISSING, store_id: 0 };
-            spill_flow_fixpoint(blocks, b_n, last_stores, @mutable out.entries, 48);
+            out.status = ERR_CAPACITY;
             out
         },
-        _ -> out
+        _ -> {
+            let brc: u64 = validate_blocks_loop(blocks, block_count, 0);
+            match brc != SCS_OK {
+                true -> {
+                    out.status = brc;
+                    out
+                },
+                _ ->
+                    match entry >= block_count {
+                        true -> {
+                            out.status = ERR_NO_ENTRY_BLOCK;
+                            out
+                        },
+                        _ -> {
+                            out.entries[entry] = SpillWriter { tag: WRITER_MISSING, store_id: 0 };
+                            spill_flow_fixpoint(blocks, block_count, last_stores, @mutable out.entries, 48);
+                            out.status = SCS_OK;
+                            out
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine stores_is_sorted(
+    stores: @[BlockStore; 16],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_STORES && i <= n
+    terminates by n - i
+{
+    transition i + 1 < n {
+        true ->
+            match stores[i].position <= stores[i + 1].position {
+                true -> stores_is_sorted(stores, n, i + 1),
+                _ -> false
+            },
+        _ -> true
     }
 }
 
@@ -830,32 +906,65 @@ public machine resolve_spill_writer(
     store_count: u64,
     load_pos: u64
 ) -> ResolvedWriter {
-    match block_idx >= MAX_BLOCKS {
-        true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0 },
-        _ -> {
-            let entry_writer: SpillWriter = flow.entries[block_idx];
-            match entry_writer.tag == WRITER_UNREACHABLE {
-                true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0 },
-                _ -> {
-                    let s_n: u64 = clamp_u64(store_count, MAX_STORES);
-                    let local_store: u64 = find_last_store_before(stores_in_block, s_n, load_pos, 0, 0);
-                    match local_store != 0 {
-                        true -> ResolvedWriter { status: SCS_OK, store_id: local_store },
+    match flow.status != SCS_OK {
+        true -> ResolvedWriter { status: flow.status, store_id: 0 },
+        _ ->
+            match store_count > MAX_STORES {
+                true -> ResolvedWriter { status: ERR_CAPACITY, store_id: 0 },
+                _ ->
+                    match !stores_is_sorted(stores_in_block, store_count, 0) {
+                        true -> ResolvedWriter { status: ERR_INVALID_INPUT, store_id: 0 },
                         _ ->
-                            match entry_writer.tag == WRITER_STORE {
-                                true -> ResolvedWriter { status: SCS_OK, store_id: entry_writer.store_id },
-                                _ -> ResolvedWriter { status: ERR_NO_SINGLE_WRITER, store_id: 0 }
+                            match block_idx >= MAX_BLOCKS {
+                                true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0 },
+                                _ -> {
+                                    let entry_writer: SpillWriter = flow.entries[block_idx];
+                                    match entry_writer.tag > WRITER_DIFFERENT {
+                                        true -> ResolvedWriter { status: ERR_INVALID_INPUT, store_id: 0 },
+                                        _ ->
+                                            match entry_writer.tag == WRITER_UNREACHABLE {
+                                                true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0 },
+                                                _ -> {
+                                                    let local_store: u64 = find_last_store_before(stores_in_block, store_count, load_pos, 0, 0);
+                                                    match local_store != 0 {
+                                                        true -> ResolvedWriter { status: SCS_OK, store_id: local_store },
+                                                        _ ->
+                                                            match entry_writer.tag == WRITER_STORE {
+                                                                true -> ResolvedWriter { status: SCS_OK, store_id: entry_writer.store_id },
+                                                                _ -> ResolvedWriter { status: ERR_NO_SINGLE_WRITER, store_id: 0 }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
                             }
                     }
-                }
             }
-        }
     }
 }
 
 // =========================================================================
 // cpu_origins.rs & selected.rs: capture & privileged termination check
 // =========================================================================
+
+machine validate_cpu_origin_instrs(
+    instrs: @[CpuOriginInstr; 16],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_BLOCKS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match instrs[i].kind > KIND_PRIVILEGED_CRASH {
+                true -> false,
+                _ -> validate_cpu_origin_instrs(instrs, n, i + 1)
+            },
+        _ -> true
+    }
+}
 
 machine capture_cpu_origins_loop(
     instrs: @[CpuOriginInstr; 16],
@@ -920,9 +1029,24 @@ public machine capture_function_cpu_origins(
     count: u64
 ) -> FunctionCpuOrigins {
     mutable out: FunctionCpuOrigins;
-    let n: u64 = clamp_u64(count, MAX_BLOCKS);
-    capture_cpu_origins_loop(instrs, n, 0, @mutable out, 0, 0, 0);
-    out
+    match count > MAX_BLOCKS {
+        true -> {
+            out.status = ERR_CAPACITY;
+            out
+        },
+        _ ->
+            match !validate_cpu_origin_instrs(instrs, count, 0) {
+                true -> {
+                    out.status = ERR_INVALID_INPUT;
+                    out
+                },
+                _ -> {
+                    capture_cpu_origins_loop(instrs, count, 0, @mutable out, 0, 0, 0);
+                    out.status = SCS_OK;
+                    out
+                }
+            }
+    }
 }
 
 machine verify_priv_term_blocks(
@@ -937,16 +1061,20 @@ machine verify_priv_term_blocks(
     transition idx < n {
         true -> {
             let b: SelectedBlockInput = blocks[idx];
-            match b.has_body_privileged_crash != 0 {
-                true -> ERR_PRIV_NON_TERMINATOR_STOP,
-                _ -> {
-                    let bad_trap: bool = (b.has_trap_terminator == 1 && b.terminator_kind != expected_trap_kind) || (b.has_trap_terminator == 0
-                        && b.terminator_kind == KIND_PRIVILEGED_CRASH);
-                    match bad_trap {
-                        true -> ERR_PRIV_TRAP_KIND_MISMATCH,
-                        _ -> verify_priv_term_blocks(blocks, n, expected_trap_kind, idx + 1)
+            match b.has_trap_terminator > 1 || b.has_body_privileged_crash > 1 || b.terminator_kind > KIND_PRIVILEGED_CRASH {
+                true -> ERR_INVALID_INPUT,
+                _ ->
+                    match b.has_body_privileged_crash != 0 {
+                        true -> ERR_PRIV_NON_TERMINATOR_STOP,
+                        _ -> {
+                            let bad_trap: bool = (b.has_trap_terminator == 1 && b.terminator_kind != expected_trap_kind) || (b.has_trap_terminator == 0
+                                && b.terminator_kind == KIND_PRIVILEGED_CRASH);
+                            match bad_trap {
+                                true -> ERR_PRIV_TRAP_KIND_MISMATCH,
+                                _ -> verify_priv_term_blocks(blocks, n, expected_trap_kind, idx + 1)
+                            }
+                        }
                     }
-                }
             }
         },
         _ -> SCS_OK
@@ -965,16 +1093,24 @@ public machine verify_privileged_termination(
     blocks: @[SelectedBlockInput; 16],
     block_count: u64
 ) -> u64 {
-    match has_execution == 1 && (exec_psi != selected_psi || exec_target != selected_target || exec_machine != selected_entry || has_bootstrap_assumption == 0) {
-        true -> ERR_PRIV_DOMAIN_MISMATCH,
-        _ -> {
-            let expected: u64 = match has_execution == 1 {
-                true -> KIND_PRIVILEGED_CRASH,
-                _ -> KIND_CRASH
-            };
-            let n: u64 = clamp_u64(block_count, MAX_BLOCKS);
-            verify_priv_term_blocks(blocks, n, expected, 0)
-        }
+    match block_count > MAX_BLOCKS {
+        true -> ERR_CAPACITY,
+        _ ->
+            match has_execution > 1 || has_bootstrap_assumption > 1 {
+                true -> ERR_INVALID_INPUT,
+                _ ->
+                    match has_execution == 1 && (exec_psi != selected_psi || exec_target != selected_target || exec_machine != selected_entry
+                            || has_bootstrap_assumption == 0) {
+                        true -> ERR_PRIV_DOMAIN_MISMATCH,
+                        _ -> {
+                            let expected: u64 = match has_execution == 1 {
+                                true -> KIND_PRIVILEGED_CRASH,
+                                _ -> KIND_CRASH
+                            };
+                            verify_priv_term_blocks(blocks, block_count, expected, 0)
+                        }
+                    }
+            }
     }
 }
 
@@ -1022,17 +1158,64 @@ public machine build_control_dominator_euler_from_idom(
 {
     zero_block_state(child_counts, dom_tin, dom_tout, 0u64);
     child_offsets[0u64] = 0u64;
-    transition entry_block < idom.length && idom[entry_block] != UNREACHABLE_CONTROL_BLOCK {
+    transition entry_block < idom.length && idom[entry_block] == entry_block && validate_idom(idom, 0u64) {
         false -> 0u64,
         true -> {
-            count_children(idom, entry_block, child_counts, 0u64);
-            prefix_sum(child_counts, child_offsets, 0u64);
-            copy_cursors(child_offsets, child_counts, 0u64);
-            scatter_children(idom, entry_block, child_counts, child_targets, 0u64);
-            walk_nodes[0u64] = entry_block;
-            walk_cursors[0u64] = 0u64;
-            let step_budget: u64 = idom.length * 2u64 + 1u64;
-            euler_dfs(@child_offsets[..], @child_targets[..], dom_tin, dom_tout, walk_nodes, walk_cursors, 1u64, 0u64, step_budget)
+            match count_children(idom, entry_block, child_counts, 0u64) {
+                false -> 0u64,
+                true ->
+                    match prefix_sum(child_counts, child_offsets, 0u64) {
+                        false -> 0u64,
+                        true -> {
+                            copy_cursors(child_offsets, child_counts, 0u64);
+                            match scatter_children(idom, entry_block, child_counts, child_targets, 0u64) {
+                                false -> 0u64,
+                                true -> {
+                                    walk_nodes[0u64] = entry_block;
+                                    walk_cursors[0u64] = 0u64;
+                                    let step_budget: u64 = idom.length * 2u64 + 1u64;
+                                    let res: u64 = euler_dfs(
+                                        @child_offsets[..],
+                                        @child_targets[..],
+                                        dom_tin,
+                                        dom_tout,
+                                        walk_nodes,
+                                        walk_cursors,
+                                        1u64,
+                                        0u64,
+                                        step_budget
+                                    );
+                                    match res == UNREACHABLE_CONTROL_BLOCK {
+                                        true -> {
+                                            zero_block_state(child_counts, dom_tin, dom_tout, 0u64);
+                                            0u64
+                                        },
+                                        false -> res
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine validate_idom(
+        idom_slice: @[u64],
+        block_index: u64
+    ) -> bool
+        requires block_index <= idom_slice.length
+        terminates by idom_slice.length - block_index
+    {
+        transition block_index < idom_slice.length {
+            false -> true,
+            true -> {
+                let p: u64 = idom_slice[block_index];
+                match p != UNREACHABLE_CONTROL_BLOCK && p >= idom_slice.length {
+                    true -> false,
+                    false -> validate_idom(idom_slice, block_index + 1u64)
+                }
+            }
         }
     }
 
@@ -1062,13 +1245,13 @@ public machine build_control_dominator_euler_from_idom(
         entry: u64,
         counts: @mutable [u64],
         block_index: u64
-    )
+    ) -> bool
         requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index
     {
         transition block_index < idom_slice.length {
-            false -> {},
+            false -> true,
             true -> {
                 let dom_parent: u64 = idom_slice[block_index];
                 transition block_index != entry && dom_parent < counts.length {
@@ -1079,7 +1262,7 @@ public machine build_control_dominator_euler_from_idom(
                                 counts[dom_parent] = existing_count + 1u64;
                                 count_children(idom_slice, entry, counts, block_index + 1u64)
                             },
-                            false -> count_children(idom_slice, entry, counts, block_index + 1u64)
+                            false -> false
                         }
                     },
                     false -> count_children(idom_slice, entry, counts, block_index + 1u64)
@@ -1092,13 +1275,13 @@ public machine build_control_dominator_euler_from_idom(
         counts: @[u64],
         offsets: @mutable [u64],
         block_index: u64
-    )
+    ) -> bool
         requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
         terminates by counts.length - block_index
     {
         transition block_index < counts.length {
-            false -> {},
+            false -> true,
             true -> {
                 let prev_offset: u64 = offsets[block_index];
                 let child_count: u64 = counts[block_index];
@@ -1107,10 +1290,7 @@ public machine build_control_dominator_euler_from_idom(
                         offsets[block_index + 1u64] = prev_offset + child_count;
                         prefix_sum(counts, offsets, block_index + 1u64)
                     },
-                    false -> {
-                        offsets[block_index + 1u64] = 1073741824u64;
-                        prefix_sum(counts, offsets, block_index + 1u64)
-                    }
+                    false -> false
                 }
             }
         }
@@ -1140,13 +1320,13 @@ public machine build_control_dominator_euler_from_idom(
         cursors: @mutable [u64],
         targets: @mutable [u64],
         block_index: u64
-    )
+    ) -> bool
         requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index
     {
         transition block_index < idom_slice.length {
-            false -> {},
+            false -> true,
             true -> {
                 let dom_parent: u64 = idom_slice[block_index];
                 transition block_index != entry && dom_parent < cursors.length {
@@ -1158,7 +1338,7 @@ public machine build_control_dominator_euler_from_idom(
                                 cursors[dom_parent] = write_pos + 1u64;
                                 scatter_children(idom_slice, entry, cursors, targets, block_index + 1u64)
                             },
-                            false -> scatter_children(idom_slice, entry, cursors, targets, block_index + 1u64)
+                            false -> false
                         }
                     },
                     false -> scatter_children(idom_slice, entry, cursors, targets, block_index + 1u64)
@@ -1183,62 +1363,88 @@ public machine build_control_dominator_euler_from_idom(
         requires timer <= 4294967295u64
         terminates by budget
     {
-        transition stack_len == 0u64 || budget == 0u64 {
+        transition stack_len == 0u64 {
             true -> timer,
-            false -> {
-                let top_index: u64 = stack_len - 1u64;
-                let node: u64 = stack_nodes[top_index];
-                let child_cursor: u64 = stack_cursors[top_index];
-                transition node < tin.length {
-                    false -> euler_dfs(offsets, targets, tin, tout, stack_nodes, stack_cursors, top_index, timer, budget - 1u64),
-                    true -> {
-                        let updated_timer: u64 = match child_cursor == 0u64 && timer < 4294967295u64 {
-                            true -> {
-                                let next_timer: u64 = timer + 1u64;
-                                tin[node] = next_timer;
-                                next_timer
-                            },
-                            false -> timer
-                        };
-                        let child_start: u64 = offsets[node];
-                        let child_end: u64 = offsets[node + 1u64];
-                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 1048576u64 {
-                            true -> {
-                                let child_slot: u64 = child_start + child_cursor;
-                                transition child_slot < targets.length {
-                                    true -> {
-                                        let child_block: u64 = targets[child_slot];
-                                        stack_cursors[top_index] = child_cursor + 1u64;
-                                        transition stack_len < stack_nodes.length {
+            false ->
+                match budget == 0u64 {
+                    true -> UNREACHABLE_CONTROL_BLOCK,
+                    false -> {
+                        let top_index: u64 = stack_len - 1u64;
+                        let node: u64 = stack_nodes[top_index];
+                        let child_cursor: u64 = stack_cursors[top_index];
+                        match node < tin.length {
+                            false -> UNREACHABLE_CONTROL_BLOCK,
+                            true ->
+                                match child_cursor == 0u64 && (tin[node] != 0u64 || timer >= 4294967295u64) {
+                                    true -> UNREACHABLE_CONTROL_BLOCK,
+                                    false -> {
+                                        let updated_timer: u64 = match child_cursor == 0u64 {
                                             true -> {
-                                                stack_nodes[stack_len] = child_block;
-                                                stack_cursors[stack_len] = 0u64;
-                                                euler_dfs(
-                                                    offsets,
-                                                    targets,
-                                                    tin,
-                                                    tout,
-                                                    stack_nodes,
-                                                    stack_cursors,
-                                                    stack_len + 1u64,
-                                                    updated_timer,
-                                                    budget - 1u64
-                                                )
+                                                let next_timer: u64 = timer + 1u64;
+                                                tin[node] = next_timer;
+                                                next_timer
                                             },
-                                            false -> updated_timer
+                                            false -> timer
+                                        };
+                                        let child_start: u64 = offsets[node];
+                                        let child_end: u64 = offsets[node + 1u64];
+                                        match child_start <= child_end && child_start <= 1073741824u64 && child_end <= targets.length {
+                                            false -> UNREACHABLE_CONTROL_BLOCK,
+                                            true ->
+                                                match child_cursor < child_end - child_start {
+                                                    true ->
+                                                        match child_cursor <= 1048576u64 {
+                                                            false -> UNREACHABLE_CONTROL_BLOCK,
+                                                            true -> {
+                                                                let child_slot: u64 = child_start + child_cursor;
+                                                                match child_slot < targets.length {
+                                                                    false -> UNREACHABLE_CONTROL_BLOCK,
+                                                                    true -> {
+                                                                        let child_block: u64 = targets[child_slot];
+                                                                        stack_cursors[top_index] = child_cursor + 1u64;
+                                                                        match stack_len < stack_nodes.length {
+                                                                            false -> UNREACHABLE_CONTROL_BLOCK,
+                                                                            true -> {
+                                                                                stack_nodes[stack_len] = child_block;
+                                                                                stack_cursors[stack_len] = 0u64;
+                                                                                euler_dfs(
+                                                                                    offsets,
+                                                                                    targets,
+                                                                                    tin,
+                                                                                    tout,
+                                                                                    stack_nodes,
+                                                                                    stack_cursors,
+                                                                                    stack_len + 1u64,
+                                                                                    updated_timer,
+                                                                                    budget - 1u64
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                    false -> {
+                                                        tout[node] = updated_timer;
+                                                        euler_dfs(
+                                                            offsets,
+                                                            targets,
+                                                            tin,
+                                                            tout,
+                                                            stack_nodes,
+                                                            stack_cursors,
+                                                            top_index,
+                                                            updated_timer,
+                                                            budget - 1u64
+                                                        )
+                                                    }
+                                                }
                                         }
-                                    },
-                                    false -> updated_timer
+                                    }
                                 }
-                            },
-                            false -> {
-                                tout[node] = updated_timer;
-                                euler_dfs(offsets, targets, tin, tout, stack_nodes, stack_cursors, top_index, updated_timer, budget - 1u64)
-                            }
                         }
                     }
                 }
-            }
         }
     }
 }
