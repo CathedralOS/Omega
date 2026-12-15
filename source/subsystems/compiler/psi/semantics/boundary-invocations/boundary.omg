@@ -55,7 +55,7 @@ public machine classify_boundary_write_effect(
     allow_checked_provider: bool,
     has_checked_provider: bool
 ) -> u8 {
-    transition !ref_outputs_empty || !arity_matches {
+    transition !ref_outputs_empty || !arity_matches || accessor_kind > ACCESSOR_WRITE_MUT {
         true -> EFFECT_OPAQUE,
         false -> {
             transition is_pure_run_custody && service_ceiling_empty && all_owned {
@@ -141,10 +141,15 @@ machine check_completion_args_step(
                                     }
                                 },
                                 false -> {
-                                    let mut_ok: bool = a.path_empty_borrowed_bytes || a.path_empty_plain_elem_view || a.is_plain_owned;
-                                    transition mut_ok {
-                                        true -> check_completion_args_step(args, idx + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
-                                        false -> false
+                                    transition a.actual_access == ACCESS_MUTABLE_BORROW {
+                                        false -> false,
+                                        true -> {
+                                            let mut_ok: bool = a.path_empty_borrowed_bytes || a.path_empty_plain_elem_view || a.is_plain_owned;
+                                            transition mut_ok {
+                                                true -> check_completion_args_step(args, idx + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
+                                                false -> false
+                                            }
+                                        }
                                     }
                                 }
                             }

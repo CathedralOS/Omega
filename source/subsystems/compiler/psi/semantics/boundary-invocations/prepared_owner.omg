@@ -13,6 +13,7 @@ public const SLOT_INVALID: u8 = 2u8;
 public const ACT_PREPARE: u8 = 0u8;
 public const ACT_STEP: u8 = 1u8;
 public const ACT_RESUME: u8 = 2u8;
+public const ACT_INVALID: u8 = 255u8;
 
 // Mirrors the `(transfer, source_position)` forwarding table in `prepared_owner::invocation`.
 public machine transfer_argument_forwarding(
@@ -72,7 +73,10 @@ public machine transfer_activation_access(
     transition transfer_kind {
         0u8 -> ACT_PREPARE,
         1u8 -> ACT_STEP,
-        _ -> ACT_RESUME
+        2u8 -> ACT_RESUME,
+        3u8 -> ACT_RESUME,
+        4u8 -> ACT_RESUME,
+        _ -> ACT_INVALID
     }
 }
 
@@ -118,12 +122,17 @@ machine park_expected_args(
     is_plain_park: bool,
     is_lease_park: bool
 ) -> u64 {
-    transition is_plain_park {
-        true -> 1u64,
+    transition is_plain_park && is_lease_park {
+        true -> 0u64,
         false -> {
-            transition is_lease_park {
-                true -> 2u64,
-                false -> 0u64
+            transition is_plain_park {
+                true -> 1u64,
+                false -> {
+                    transition is_lease_park {
+                        true -> 2u64,
+                        false -> 0u64
+                    }
+                }
             }
         }
     }

@@ -347,6 +347,47 @@ machine dfs_loop(
     }
 }
 
+machine has_duplicate_origin_inner(
+    rows: @[ScalarOriginRow],
+    target_id: u32,
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= rows.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition rows[idx].value_id == target_id {
+                true -> true,
+                false -> has_duplicate_origin_inner(rows, target_id, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine has_duplicate_origin_rows(
+    rows: @[ScalarOriginRow],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= rows.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition has_duplicate_origin_inner(rows, rows[idx].value_id, idx + 1u64, len) {
+                true -> true,
+                false -> has_duplicate_origin_rows(rows, idx + 1u64, len)
+            }
+        }
+    }
+}
+
 // Mirrors `unchanged_scalar_identity(value, origin)`.
 // Fast-paths direct `ORIGIN_NONE` / `ORIGIN_KNOWN` without touching DFS stacks.
 public machine unchanged_scalar_identity(
@@ -357,34 +398,39 @@ public machine unchanged_scalar_identity(
 ) -> UnchangedIdentityResult
     requires rows_len <= rows.length
 {
-    let opos: u64 = find_origin_step(rows, 0u64, rows_len, root_value_id);
-    transition opos < rows_len {
-        false -> UnchangedIdentityResult { found: false, identity: 0u64 },
-        true -> {
-            let root: ScalarOriginRow = rows[opos];
-            transition root.kind == ORIGIN_KNOWN {
-                true -> UnchangedIdentityResult { found: true, identity: root.identity },
-                false -> {
-                    let r_start: u64 = root.incoming_start;
-                    let r_len: u64 = root.incoming_len;
-                    transition root.kind == ORIGIN_INCOMING && r_len > 0u64 && r_start <= incoming_pool.length && r_len <= incoming_pool.length - r_start
-                            && r_len <= 16000u64 {
-                        false -> UnchangedIdentityResult { found: false, identity: 0u64 },
-                        true -> {
-                            mutable frames: [DfsFrame; 32];
-                            mutable done: [DoneEntry; 64];
-                            frames[0u64] = DfsFrame {
-                                value_id: root_value_id,
-                                next_idx: r_start,
-                                end_idx: r_start + r_len,
-                                has_first: false,
-                                first_id: 0u64
-                            };
-                            let cap: u64 = match rows_len <= 4096u64 {
-                                true -> rows_len,
-                                false -> 4096u64
-                            };
-                            dfs_loop(rows, rows_len, incoming_pool, @mutable frames[..], 1u64, @mutable done[..], 0u64, 0u64, false, 0u64, r_len, cap)
+    transition has_duplicate_origin_rows(rows, 0u64, rows_len) {
+        true -> UnchangedIdentityResult { found: false, identity: 0u64 },
+        false -> {
+            let opos: u64 = find_origin_step(rows, 0u64, rows_len, root_value_id);
+            transition opos < rows_len {
+                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                true -> {
+                    let root: ScalarOriginRow = rows[opos];
+                    transition root.kind == ORIGIN_KNOWN {
+                        true -> UnchangedIdentityResult { found: true, identity: root.identity },
+                        false -> {
+                            let r_start: u64 = root.incoming_start;
+                            let r_len: u64 = root.incoming_len;
+                            transition root.kind == ORIGIN_INCOMING && r_len > 0u64 && r_start <= incoming_pool.length && r_len <= incoming_pool.length - r_start
+                                    && r_len <= 16000u64 {
+                                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                                true -> {
+                                    mutable frames: [DfsFrame; 32];
+                                    mutable done: [DoneEntry; 64];
+                                    frames[0u64] = DfsFrame {
+                                        value_id: root_value_id,
+                                        next_idx: r_start,
+                                        end_idx: r_start + r_len,
+                                        has_first: false,
+                                        first_id: 0u64
+                                    };
+                                    let cap: u64 = match rows_len <= 4096u64 {
+                                        true -> rows_len,
+                                        false -> 4096u64
+                                    };
+                                    dfs_loop(rows, rows_len, incoming_pool, @mutable frames[..], 1u64, @mutable done[..], 0u64, 0u64, false, 0u64, r_len, cap)
+                                }
+                            }
                         }
                     }
                 }
