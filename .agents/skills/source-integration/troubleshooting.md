@@ -27,6 +27,49 @@ lowering started importing `stage05_typing_types` and checking imported
 `stage06_effects`. Both were already declared in the full manifests and
 absent from the previous scope.
 
+## Build input probe
+
+Use [the probe](assets/build-inputs/probe.omg) when the hosted CLI repeatedly
+fails before executing a Build. It supplies a minimal application plan with a
+known entry span. It runs the current command workspace twice, first with
+an assignment alone and then with a local binding. It measures selected
+files, imports, names, name bytes and symbols. It does not check command
+parsing, product execution, native publication or the effect of imports
+authored by the user.
+
+Use a fresh staged source tree as described above. Set `stage` to its root
+and `RUST_OMEGA` to an absolute compiler path. The manifest is relative to
+`source/probe`. Keep it separate from `source/application`, whose other
+files would pull unrelated CLI dependencies into this build. From the worker
+root, with an unused probe directory in the stage, run the following.
+
+```sh
+mkdir "$stage/source/probe" &&
+mkdir "$stage/source/probe/commands" &&
+cp .agents/skills/source-integration/assets/build-inputs/*.omg "$stage/source/probe/" &&
+cp source/application/commands/build_sources.omg "$stage/source/probe/commands/" &&
+cmp source/application/commands/build_sources.omg "$stage/source/probe/commands/build_sources.omg" &&
+(
+  cd "$stage" &&
+  output=$(mktemp -d) &&
+  timeout 570 "$RUST_OMEGA" build --no-opt --target linux_x86_64 --build-dir "$output" source/probe/build.omg </dev/null &&
+  timeout 35 "$output/omega-program" </dev/null
+)
+```
+
+Read both reports even when the process exits zero. Look up resolution
+codes in `resolved_syntax_side_table.omg` and typing codes in
+`typed_syntax_side_table.omg`. File IDs index the prepared file list.
+An offset is local to that file. An entry status only reports selection.
+Always rerun the original commands before claiming a project works.
+
+At `66648a06c73`, both cases selected 25 files and 34 imports. Both
+stopped at 512 symbols in memory/layout.omg with 432 names and spare name
+bytes. The scoped build took 152 seconds on Linux x86-64 using alpha.5.
+The full CLI attempt exhausted virtual memory. The scoped source-to-Psi
+package included parsing, resolution and typing, with later stages and
+unrelated tests omitted. See [the shared limits](https://github.com/CathedralOS/Omega/pull/17277).
+
 ## Concurrent changes
 
 Check the actual files. A claim can predate a draft PR or cover a parent

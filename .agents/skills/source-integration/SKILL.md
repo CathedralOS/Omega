@@ -27,7 +27,8 @@ git grep -nE '::(prepare_build_sources|parse_selected|run_project_build_driver|p
    only in tests leaves the project blocked. Keep the batch open until the
    command reaches the next real check or an external dependency blocks it.
 3. Run the smallest check that can reject an uncertain assumption. Combine
-   compatible checks, then build the hosted compiler once for the edited
+   compatible checks. For installed Build failures, use the [two-case probe](troubleshooting.md#build-input-probe)
+   before rebuilding the CLI. Then build the hosted compiler once for the edited
    inputs. Run both commands on the same project, its direct file and a
    broken twin. Run the emitted executable. Keep results for unchanged
    inputs and rerun affected checks after rebasing. Save the tested revision
