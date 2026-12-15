@@ -568,6 +568,7 @@ machine publish_product(
                 true -> failure("error: saved Psi verification failed"),
                 false -> failure("omega: could not publish the selected program entry to checked Psi")
             },
+        |executable|::Outcome::ImageBufferTooSmall -> failure("omega: native executable exceeds the output buffer capacity"),
         |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
         |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
         |executable|::Outcome::Portable { length, manifest } -> {
