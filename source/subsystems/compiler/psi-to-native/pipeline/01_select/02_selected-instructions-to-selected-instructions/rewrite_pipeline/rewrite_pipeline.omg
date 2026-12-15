@@ -1519,14 +1519,23 @@ machine try_fold_constant_or_self_cancel(
                 value: eval_mat_bool_condition(inst.auxiliary_kind, constants.const_cmp_lhs, constants.const_cmp_rhs),
                 copy_src: 0u64
             },
-        op == |selected_ir|::SEL_OP_CSEL && inst.source_left_vreg == inst.source_right_vreg ->
+        op == |selected_ir|::SEL_OP_CSEL && inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN && inst.source_left_vreg == inst.source_right_vreg ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         op == |selected_ir|::SEL_OP_CSEL && constants.has_const_flags && inst.auxiliary_kind >= 2u8 && inst.auxiliary_kind <= 11u8 -> {
-            let chosen_vreg: u64 = match eval_branch_condition(inst.auxiliary_kind as u64, constants.const_cmp_lhs, constants.const_cmp_rhs) {
-                true -> inst.source_left_vreg,
-                false -> inst.source_right_vreg
-            };
-            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: chosen_vreg }
+            match eval_branch_condition(inst.auxiliary_kind as u64, constants.const_cmp_lhs, constants.const_cmp_rhs) {
+                true -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+                false ->
+                    match {
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_right_vreg },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_INC && rhs_known ->
+                            ConstantFoldOutcome { kind: 1u8, value: rhs_val +% 1u64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_INV && rhs_known ->
+                            ConstantFoldOutcome { kind: 1u8, value: rhs_val ^ ALL_ONES_U64, copy_src: 0u64 },
+                        inst.shift_amount == |selected_ir|::SEL_CSEL_NEG && rhs_known ->
+                            ConstantFoldOutcome { kind: 1u8, value: 0u64 -% rhs_val, copy_src: 0u64 },
+                        _ -> ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 }
+                    }
+            }
         },
         // 1. Binary RR constant folding when both operands are known constants.
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
@@ -1877,9 +1886,13 @@ machine compute_result_clean_bits(
                 false -> rhs_cb
             },
         |selected_ir|::SEL_OP_CSEL ->
-            match lhs_cb > rhs_cb {
-                true -> lhs_cb,
-                false -> rhs_cb
+            match inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN {
+                true ->
+                    match lhs_cb > rhs_cb {
+                        true -> lhs_cb,
+                        false -> rhs_cb
+                    },
+                false -> 64u8
             },
         _ -> 64u8
     }
@@ -1921,9 +1934,13 @@ machine compute_result_signed_bits(
                 false -> rhs_sb
             },
         |selected_ir|::SEL_OP_CSEL ->
-            match lhs_sb > rhs_sb {
-                true -> lhs_sb,
-                false -> rhs_sb
+            match inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN {
+                true ->
+                    match lhs_sb > rhs_sb {
+                        true -> lhs_sb,
+                        false -> rhs_sb
+                    },
+                false -> from_cb
             },
         |selected_ir|::SEL_OP_XOR_RR ->
             match lhs_sb > rhs_sb {
@@ -1931,6 +1948,43 @@ machine compute_result_signed_bits(
                 false -> rhs_sb
             },
         _ -> from_cb
+    }
+}
+
+machine invert_csel_cond_kind(
+    cond: u8
+) -> u8 {
+    match cond {
+        2u8 -> 3u8, // NE -> EQ
+        3u8 -> 2u8, // EQ -> NE
+        4u8 -> 6u8, // ULT -> UGE
+        5u8 -> 7u8, // ILT -> IGE
+        6u8 -> 4u8, // UGE -> ULT
+        7u8 -> 5u8, // IGE -> ILT
+        8u8 -> 9u8, // ULE -> UGT
+        9u8 -> 8u8, // UGT -> ULE
+        10u8 -> 11u8, // ILE -> IGT
+        11u8 -> 10u8, // IGT -> ILE
+        _ -> cond
+    }
+}
+
+machine classify_csel_arm_variant(
+    arm_vreg: u64,
+    constants: @ConstantTrackTable
+) -> u8 {
+    match arm_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[arm_vreg] {
+        false -> |selected_ir|::SEL_CSEL_PLAIN,
+        true -> {
+            let def_opc: u8 = constants.imm_def_opcode[arm_vreg];
+            let def_imm: u64 = constants.imm_def_imm[arm_vreg];
+            match {
+                def_opc == |selected_ir|::SEL_OP_NEG -> |selected_ir|::SEL_CSEL_NEG,
+                def_opc == |selected_ir|::SEL_OP_XOR_RI && def_imm == ALL_ONES_U64 -> |selected_ir|::SEL_CSEL_INV,
+                def_opc == |selected_ir|::SEL_OP_ADD_RI && def_imm == 1u64 -> |selected_ir|::SEL_CSEL_INC,
+                _ -> |selected_ir|::SEL_CSEL_PLAIN
+            }
+        }
     }
 }
 
@@ -2473,8 +2527,8 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_CSEL && program.instructions[cursor].auxiliary_kind >= 2u8
-                            && program.instructions[cursor].auxiliary_kind <= 11u8 {
+                    match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_CSEL && program.instructions[cursor].shift_amount == |selected_ir|::SEL_CSEL_PLAIN
+                            && program.instructions[cursor].auxiliary_kind >= 2u8 && program.instructions[cursor].auxiliary_kind <= 11u8 {
                         true -> {
                             let csel_lhs: u64 = program.instructions[cursor].source_left_vreg;
                             let csel_rhs: u64 = program.instructions[cursor].source_right_vreg;
@@ -2492,7 +2546,32 @@ machine rewrite_block_instructions_loop(
                                     program.instructions[cursor].reads_flags = true;
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
-                                false -> {}
+                                false -> {
+                                    // On AArch64, fuse `CSEL(lhs, unary(r), cond)` (or symmetric left-arm with
+                                    // inverted condition) into single 4-byte `CSINC`/`CSINV`/`CSNEG`.
+                                    match addr_arch == |addr_mode|::ARCH_AARCH64 {
+                                        true -> {
+                                            let rhs_variant: u8 = classify_csel_arm_variant(csel_rhs, constants);
+                                            let lhs_variant: u8 = classify_csel_arm_variant(csel_lhs, constants);
+                                            match {
+                                                rhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_rhs < MAX_REWRITE_VREGS -> {
+                                                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[csel_rhs];
+                                                    program.instructions[cursor].shift_amount = rhs_variant;
+                                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                },
+                                                lhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_lhs < MAX_REWRITE_VREGS -> {
+                                                    program.instructions[cursor].source_left_vreg = csel_rhs;
+                                                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[csel_lhs];
+                                                    program.instructions[cursor].auxiliary_kind = invert_csel_cond_kind(program.instructions[cursor].auxiliary_kind);
+                                                    program.instructions[cursor].shift_amount = lhs_variant;
+                                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                },
+                                                _ -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                }
                             };
                         },
                         false -> {}
