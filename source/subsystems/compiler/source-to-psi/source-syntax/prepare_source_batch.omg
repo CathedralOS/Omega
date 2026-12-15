@@ -31,7 +31,8 @@ machine prepare_roots(
         false -> {},
         true -> {
             let declarations: bool = phase in Pass::Declarations;
-            match roots.items[index] {
+            let root: |parser|::Root = roots.items[index];
+            match root {
                 |parser|::Root::Machine { declaration } -> {
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
                     match declarations {
