@@ -6,6 +6,36 @@ description: Use only when the user explicitly requests source-integration. Conn
 
 # Source integration
 
+## Work backwards from native output
+
+For reverse integration start at the last requested stage. Trace the actual
+CLI writer to its producer for each image format. Feed the same checked Psi
+to each applicable target and pair a successful image with a one-byte-short
+output slice. Check the specific refusal, zero published length and untouched
+output before moving upstream. Compare each format separately. A passing ELF
+case cannot establish that PE or Mach-O forwards the same failure. Keep the
+last passing consumer in the next batch and replace its input with the real
+upstream producer. Record cross-target byte checks separately from execution.
+
+Derive each temporary manifest from its own root. For all retained packages,
+keep the original direct dependencies between them, even without a matching
+import. Accessing a field through another package can require its declaring
+package. For example, compiler_build reads BuildSourceSelection.source_id
+through the planner and needs inputs/anonymous-owner. Verify every retained
+path exists before compiling the group.
+Preserve provider selections, bindings and bundled grants in dependency
+manifests. For the CLI, keep application/host_cpu/build.omg intact. Its
+HostCpu::capture implementation needs Build::select_provider even when
+every imported file is present.
+
+If compilation grows before the first test, measure cache writes and resident
+memory independently. Trace the root test imports through package names and
+package-relative paths, including imports in nested files. Compare this set
+with dependencies pulled in by Build declarations. In a temporary snapshot
+keep the root tests, real implementations and provider grants unchanged.
+Omit unrelated test registrations and probes only after checking all callers.
+Check the compiler and bundled library match before starting a large run.
+
 ## Work one layer at a time
 
 Start with a real project on both commands. Use the [focused baseline](integration.md#focused-baseline)

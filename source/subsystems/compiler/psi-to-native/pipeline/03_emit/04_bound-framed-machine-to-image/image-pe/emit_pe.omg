@@ -30,6 +30,7 @@ public data PeContainerSpec [copy] {
 }
 
 public data PeEmitResult [copy] {
+    output_too_small: bool;
     ok: bool;
     bytes_written: u64;
     plan: |sec|::PeSectionsPlan;
@@ -97,13 +98,15 @@ machine copy_at(
 }
 
 machine fail_emit(
-    p: |sec|::PeSectionsPlan
+    p: |sec|::PeSectionsPlan,
+    output_too_small: bool
 ) -> PeEmitResult
     ensures result.bytes_written == 0u64
     reaches none
 {
     PeEmitResult {
         ok: false,
+        output_too_small: output_too_small,
         bytes_written: 0u64,
         plan: p,
         layout: |sec|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
@@ -126,19 +129,16 @@ public machine emit_pe_container(
 {
     let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(text_bytes.length, rdata_bytes.length, data_bytes.length, reloc_bytes.length, spec.bss_size);
     match !plan.ok {
-        true -> fail_emit(plan),
+        true -> fail_emit(plan, false),
         false -> {
             let valid_isa: bool = spec.isa == |hdr|::PE_ISA_X86_64 || spec.isa == |hdr|::PE_ISA_AARCH64;
             let valid_kind: bool = spec.kind == PE_KIND_EXECUTABLE || spec.kind == PE_KIND_DLL;
             let entry_off: u64 = spec.entry_text_offset;
-            match !valid_isa || !valid_kind || (spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length || entry_off > 4294963199u64))
-                    || plan.reloc_raw_size > out.length || plan.reloc_raw > out.length - plan.reloc_raw_size || plan.section_count > 65535u64
-                    || plan.text_virtual_size > 4294967295u64 || plan.rdata_virtual_size > 4294967295u64 || data_bytes.length > 4294967295u64
-                    || reloc_bytes.length > 4294967295u64 || spec.bss_size > 4294967295u64 || plan.text_raw_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64
-                    || plan.data_raw_size > 4294967295u64 || plan.reloc_raw_size > 4294967295u64 || plan.text_raw > 4294967295u64 || plan.rdata_raw > 4294967295u64
-                    || plan.data_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 || plan.headers_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 - plan.data_raw_size {
-                true -> fail_emit(plan),
-                false -> {
+            match {
+                !valid_isa || !valid_kind || (spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length || entry_off > 4294963199u64)) || plan.section_count > 65535u64 || plan.text_virtual_size > 4294967295u64 || plan.rdata_virtual_size > 4294967295u64 || data_bytes.length > 4294967295u64 || reloc_bytes.length > 4294967295u64 || spec.bss_size > 4294967295u64 || plan.text_raw_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 || plan.data_raw_size > 4294967295u64 || plan.reloc_raw_size > 4294967295u64 || plan.text_raw > 4294967295u64 || plan.rdata_raw > 4294967295u64 || plan.data_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 || plan.headers_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 - plan.data_raw_size ->
+                    fail_emit(plan, false),
+                plan.reloc_raw_size > out.length || plan.reloc_raw > out.length - plan.reloc_raw_size -> fail_emit(plan, true),
+                _ -> {
                     let file_size: u64 = plan.reloc_raw + plan.reloc_raw_size;
                     let entry_rva: u32 = match spec.kind == PE_KIND_EXECUTABLE && entry_off <= 4294963199u64 {
                         true -> ((|hdr|::TEXT_RVA as u64) + entry_off) as u32,
@@ -162,7 +162,7 @@ public machine emit_pe_container(
                     };
                     let r_dos: |cb|::WriteResult = |hdr|::write_dos_header(out, 0u64);
                     match !r_dos.ok {
-                        true -> fail_emit(plan),
+                        true -> fail_emit(plan, false),
                         false -> {
                             let hdr_in: |hdr|::PeHeaderInput = |hdr|::PeHeaderInput {
                                 isa: spec.isa,
@@ -189,7 +189,7 @@ public machine emit_pe_container(
                             };
                             let r_pe: |cb|::WriteResult = |hdr|::write_pe_headers(out, r_dos.next_pos, hdr_in);
                             match !r_pe.ok {
-                                true -> fail_emit(plan),
+                                true -> fail_emit(plan, false),
                                 false -> {
                                     let r_s0: |cb|::WriteResult = |hdr|::write_section_header(
                                         out,
@@ -265,7 +265,7 @@ public machine emit_pe_container(
                                             || plan.data_raw_size > out.length || plan.data_raw > out.length - plan.data_raw_size || reloc_bytes.length > out.length
                                             || plan.reloc_raw > out.length - reloc_bytes.length || reloc_bytes.length > plan.reloc_raw_size || plan.reloc_raw_size > out.length
                                             || plan.reloc_raw > out.length - plan.reloc_raw_size {
-                                        true -> fail_emit(plan),
+                                        true -> fail_emit(plan, false),
                                         false -> {
                                             zero_range(out, r_s4.next_pos, plan.text_raw);
                                             copy_at(text_bytes, out, plan.text_raw);
@@ -293,6 +293,7 @@ public machine emit_pe_container(
                                             };
                                             PeEmitResult {
                                                 ok: true,
+                                                output_too_small: false,
                                                 bytes_written: file_size,
                                                 plan: plan,
                                                 layout: |sec|::final_image_layout(plan),

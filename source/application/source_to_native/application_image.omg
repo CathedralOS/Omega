@@ -33,6 +33,7 @@ public data Outcome [copy] {
     case UnsupportedEntry;
     case PublicationFailed;
     case MissingEntryContract;
+    case ImageBufferTooSmall;
     case EmissionFailed;
     case IdentityMismatch;
     case ManifestMismatch;
@@ -171,6 +172,7 @@ machine emit_native(
         image
     );
     transition {
+        emitted.status == |backend|::COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL -> Outcome::ImageBufferTooSmall,
         emitted.status != |backend|::COMPILE_OK || emitted.image_byte_length == 0 || emitted.image_byte_length > image.length -> Outcome::EmissionFailed,
         emitted.target_profile != target || emitted.entry_machine_id != entry || !|closed|::digest32_eq(@emitted.program_fingerprint, @fingerprint) ->
             Outcome::IdentityMismatch,

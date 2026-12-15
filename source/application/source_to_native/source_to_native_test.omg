@@ -277,7 +277,15 @@ public machine test_checked_application_batch_and_entry_refusals(
         false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..1]
-    ) in |application|::Outcome::EmissionFailed);
+    ) in |application|::Outcome::ImageBufferTooSmall);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        windows,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..1]
+    ) in |application|::Outcome::ImageBufferTooSmall);
+    require_ok(buffers.image_output[0] == 77 && buffers.image_output[1] == 90);
 
     require_ok(|frontend|::parse_through_check_text("machine main() -> u64 { 1u64 }", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     require_ok(!|application|::check_default_application(@buffers.workspace.frontend, linux));
