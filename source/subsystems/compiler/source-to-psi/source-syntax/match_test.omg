@@ -220,6 +220,7 @@ public machine test_tuple_record_fields_bind_after_sibling_tests()
     match file.roots.tables.expressions.patterns[1] {
         |values|::MatchPattern::Destructure { pattern } -> {
             check(!pattern.has_rest && pattern.fields.start.arena_index == 3 && pattern.fields.count == 2);
+            check(pattern.condition.arena_index == 12 && pattern.condition.generation == 1);
         },
         _ -> check(false)
     };
@@ -236,10 +237,18 @@ public machine test_tuple_record_fields_bind_after_sibling_tests()
         |values|::ExpressionNode::SavedSubject { value } -> check(value.capture.arena_index == 3 && value.pattern_head.arena_index == 7),
         _ -> check(false)
     };
-    check(table.arms[0].guard.arena_index == 11 && table.arms[0].value.arena_index == 12);
-    projection(table.nodes[10], 10, 149);
-    projection(table.nodes[11], 9, 76);
-    check(table.arms[1].value.arena_index == 13 && saved_capture(table.nodes[12]) == 1);
+    projection(table.nodes[10], 10, 133);
+    match file.roots.tables.expressions.nodes[11] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Equal);
+            check(expression.left.arena_index == 11 && expression.right.arena_index == 8);
+        },
+        _ -> check(false)
+    };
+    check(table.arms[0].guard.arena_index == 13 && table.arms[0].value.arena_index == 14);
+    projection(table.nodes[12], 10, 149);
+    projection(table.nodes[13], 9, 76);
+    check(table.arms[1].value.arena_index == 15 && saved_capture(table.nodes[14]) == 1);
 }
 
 public machine test_positional_match_projections_keep_their_subject_and_position()
@@ -939,13 +948,21 @@ public machine test_match_field_values_precede_arm_bindings()
         },
         _ -> check(false)
     };
-    projection(file.roots.tables.expressions.nodes[6], 6, 28);
-    projection(file.roots.tables.expressions.nodes[7], 6, 28);
+    projection(file.roots.tables.expressions.nodes[6], 6, 31);
+    match file.roots.tables.expressions.nodes[7] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Equal);
+            check(expression.left.arena_index == 7 && expression.right.arena_index == 5);
+        },
+        _ -> check(false)
+    };
+    projection(file.roots.tables.expressions.nodes[8], 6, 28);
+    projection(file.roots.tables.expressions.nodes[9], 6, 28);
     check(|syntax|::parse_text("machine f() { match x { T { a, b: } -> a } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.count == 0);
     check(|syntax|::parse_text("machine f() { match x { T { key: 1 } -> key } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.match_field_count == 1);
-    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Name);
+    check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Name);
 }
 
 public machine test_nested_match_in_field_keeps_each_list_contiguous()

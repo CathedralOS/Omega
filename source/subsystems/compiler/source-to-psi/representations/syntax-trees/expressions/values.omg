@@ -369,6 +369,8 @@ public data TableDestructurePattern [copy] {
     head: |rel|::PageHandle;
     fields: |rel|::PageHandleSpan;
     has_rest: bool;
+    // Ordered field equalities over the saved subject, before the arm guard.
+    condition: |rel|::PageHandle;
     guard: |rel|::PageHandle;
     proof_selectors: |rel|::PageHandleSpan;
 }

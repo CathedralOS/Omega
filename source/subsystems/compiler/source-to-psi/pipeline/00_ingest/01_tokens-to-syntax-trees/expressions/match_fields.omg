@@ -1,5 +1,6 @@
 // expressions/parse.rs::destructure_fields. A rest marker is a flag,
 // not a field. A waiver retains its written member without introducing a name.
+use field_conditions.omg;
 use match_arms.omg as arms;
 use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 use {psi_tokens}/compact.omg as tokens;
@@ -183,6 +184,7 @@ public machine publish(
                 true -> |rel|::PageHandle { .. },
                 false -> |arms|::save_subject(table, frame.subjects.start, head)
             };
+            let span: |rel|::PageHandleSpan = |values|::appended_span(base, head.generation, end - first);
             transition (tuple || saved.arena_index != 0) && copy_fields(
                     source,
                     @mutable table.match_fields[used..],
@@ -191,7 +193,7 @@ public machine publish(
                     saved,
                     base,
                     @pending.items[first..end]
-                ) {
+                ) && (tuple || |field_conditions|::build(table, saved, span, @mutable frame.decomposition.condition)) {
                 false -> {
                     // Only the unused page suffix was written. Discard the
                     // saved subject and any names introduced by this suffix.
@@ -201,7 +203,7 @@ public machine publish(
                     false
                 },
                 true -> {
-                    frame.decomposition.fields = |values|::appended_span(base, head.generation, end - first);
+                    frame.decomposition.fields = span;
                     table.match_field_count = (used + (end - first)) as u32;
                     pending.used = first;
                     true
@@ -308,7 +310,15 @@ public machine bind_row(
                         arena_index: (subject + offset) as u32,
                         generation: frame.subjects.start.generation
                     };
-                    bind_component(source, table, pending, frame, pattern, capture)
+                    mutable updated: |values|::TableDestructurePattern = pattern;
+                    let success: bool = bind_component(source, table, pending, frame, @mutable updated, capture);
+                    match success && first + offset > 0 && first + offset - 1 < table.patterns.length {
+                        true -> {
+                            table.patterns[first + offset - 1] = |values|::MatchPattern::Destructure { pattern: updated };
+                            true
+                        },
+                        false -> false
+                    }
                 },
                 _ -> true
             };
@@ -325,7 +335,7 @@ public machine bind_component(
     table: @mutable |values|::ExpressionTable,
     pending: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
-    pattern: |values|::TableDestructurePattern,
+    pattern: @mutable |values|::TableDestructurePattern,
     capture: |rel|::PageHandle
 ) -> bool {
     let binding: u64 = pattern.subject_binding.arena_index as u64;
@@ -333,7 +343,15 @@ public machine bind_component(
     transition {
         saved.arena_index == 0 -> false,
         binding == 0 ->
-            bind_row_fields(source, pending, frame, saved, @table.match_fields[..], pattern.fields.start.arena_index as u64, pattern.fields.count as u64),
+            |field_conditions|::build(table, saved, pattern.fields, @mutable pattern.condition) && bind_row_fields(
+                source,
+                pending,
+                frame,
+                saved,
+                @table.match_fields[..],
+                pattern.fields.start.arena_index as u64,
+                pattern.fields.count as u64
+            ),
         binding <= table.spans.length -> {
             let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
             let field_end: u64 = pending.bound;

@@ -2644,12 +2644,12 @@ machine enqueue_struct_fields(
     }
 }
 
-machine enqueue_pattern_fields(
+machine bind_pattern_fields(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     fields_span: |rel|::PageHandleSpan,
     arm_scope: u32,
-    stack: @mutable WorkStack,
+    has_condition: bool,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     transition fields_span.count > 0u32 && fields_span.start.arena_index > 0u32 && is_ok(resolved) {
@@ -2657,7 +2657,7 @@ machine enqueue_pattern_fields(
             let start_slot: u64 = (fields_span.start.arena_index - 1u32) as u64;
             let count: u64 = fields_span.count as u64;
             transition start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot {
-                true -> walk_fields(source, tables, start_slot, 0u64, count, arm_scope, stack, resolved),
+                true -> walk_fields(source, tables, start_slot, 0u64, count, arm_scope, has_condition, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
@@ -2671,7 +2671,7 @@ machine enqueue_pattern_fields(
         offset: u64,
         count: u64,
         arm_scope: u32,
-        stack: @mutable WorkStack,
+        has_condition: bool,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         requires offset <= count && start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot
@@ -2693,11 +2693,15 @@ machine enqueue_pattern_fields(
                             resolved
                         );
                     },
-                    |exprs|::MatchFieldAction::Equal { value } -> {
-                        push_work(stack, WORK_EXPR, value, arm_scope, resolved);
+                    |exprs|::MatchFieldAction::Equal { .. } -> {
+                        // The comparison visits the written operand once in the enclosing scope.
+                        match !has_condition {
+                            true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                            false -> {}
+                        };
                     }
                 };
-                walk_fields(source, tables, start_slot, offset + 1u64, count, arm_scope, stack, resolved)
+                walk_fields(source, tables, start_slot, offset + 1u64, count, arm_scope, has_condition, resolved)
             },
             false -> {}
         }
@@ -2743,7 +2747,16 @@ machine enqueue_match_pattern(
         |exprs|::MatchPattern::Destructure { pattern } -> {
             bind_pattern_subject(source, @tables.expressions, pattern.subject_binding, arm_scope, resolved);
             push_work(stack, WORK_EXPR, pattern.guard, arm_scope, resolved);
-            enqueue_pattern_fields(source, tables, pattern.fields, arm_scope, stack, resolved);
+            let tested: bool = pattern.condition.arena_index != 0;
+            bind_pattern_fields(source, tables, pattern.fields, arm_scope, tested, resolved);
+            // Siblings cannot see bindings introduced by this row.
+            match tested && arm_scope > 0 && (arm_scope as u64) <= resolved.symbol_parent.length {
+                true -> {
+                    let enclosing: u32 = resolved.symbol_parent[(arm_scope - 1) as u64];
+                    push_work(stack, WORK_EXPR, pattern.condition, enclosing, resolved);
+                },
+                false -> {}
+            };
             push_work(stack, WORK_PATTERN_HEAD, pattern.head, arm_scope, resolved);
             push_work(stack, WORK_TYPE, pattern.application_type, arm_scope, resolved);
         }

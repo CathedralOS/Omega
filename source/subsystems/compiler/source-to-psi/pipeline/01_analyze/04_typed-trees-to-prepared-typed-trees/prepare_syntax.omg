@@ -1987,28 +1987,49 @@ machine push_match_children(
                             true -> push_work(stack, WORK_EXPR_EXPAND, arm.guard, false, prepared),
                             false -> {}
                         };
-                        match arm.patterns.count > 0u32 && arm.patterns.start.arena_index > 0u32 {
-                            true -> {
-                                let pslot: u64 = (arm.patterns.start.arena_index - 1u32) as u64;
-                                match pslot < tables.expressions.patterns.length {
-                                    true -> {
-                                        let pat: |exprs|::MatchPattern = tables.expressions.patterns[pslot];
-                                        match pat {
-                                            |exprs|::MatchPattern::Value { value } -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared),
-                                            _ -> {}
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            false -> {}
-                        };
+                        push_patterns(@tables.expressions, arm.patterns, arm.patterns.count, stack, prepared);
                     },
                     false -> {}
                 };
                 push_arms(tables, base, remaining - 1u64, stack, prepared)
             },
             false -> {}
+        }
+    }
+
+    machine push_patterns(
+        table: @|exprs|::ExpressionTable,
+        patterns: |rel|::PageHandleSpan,
+        remaining: u32,
+        stack: @mutable PrepWorkStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                let at: u64 = match patterns.start.arena_index > 0 {
+                    true -> ((patterns.start.arena_index - 1) as u64) + ((remaining - 1) as u64),
+                    false -> table.patterns.length
+                };
+                transition at < table.pattern_count as u64 && at < table.patterns.length {
+                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                    true -> {
+                        let component: |exprs|::MatchPattern = table.patterns[at];
+                        let test: |rel|::PageHandle = match component {
+                            |exprs|::MatchPattern::Value { value } -> value,
+                            |exprs|::MatchPattern::Destructure { pattern } -> pattern.condition,
+                            _ -> |rel|::PageHandle { .. }
+                        };
+                        match test.arena_index != 0 {
+                            true -> push_work(stack, WORK_EXPR_EXPAND, test, false, prepared),
+                            false -> {}
+                        };
+                        push_patterns(table, patterns, remaining - 1, stack, prepared)
+                    }
+                }
+            }
         }
     }
 }

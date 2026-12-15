@@ -570,7 +570,7 @@ machine positional_component(
     transition {
         !(parsed in |expressions|::ExpressionResult::Parsed) -> parsed,
         offset >= row.fields.length -> |expressions|::ExpressionResult::Incomplete,
-        !|named_fields|::bind_component(source, table, scope, @mutable frame, pattern, capture) -> |expressions|::ExpressionResult::Incomplete,
+        !|named_fields|::bind_component(source, table, scope, @mutable frame, @mutable pattern, capture) -> |expressions|::ExpressionResult::Incomplete,
         tuple && !defer_bindings(scope, frame.binding_base, row) -> |expressions|::ExpressionResult::Incomplete,
         _ -> {
             row.fields[offset] = |flow|::DispatchPattern {
