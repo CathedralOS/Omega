@@ -682,6 +682,26 @@ public machine test_component_types_and_nested_instance_types(
     let bad_outer_alias: [u8; 8] = [0x01u8, 0x42u8, 0x01u8, 0x02u8, 0x03u8, 0x02u8, 0x00u8, 0x00u8];
     let bad_outer_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_outer_alias[..], 8u64);
     require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_outer_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+
+    // Negative twin 5: invalid component alias sort 0x06 inside instance type (0x42).
+    let bad_inst_sort: [u8; 8] = [0x01u8, 0x42u8, 0x01u8, 0x02u8, 0x06u8, 0x02u8, 0x00u8, 0x00u8];
+    let bad_inst_sort_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_inst_sort[..], 8u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_inst_sort_end).status == |cv|::COMP_VAL_ERR_INVALID_EXTERN_KIND);
+
+    // Negative twin 6: invalid core alias sort 0x04 inside instance type (0x42).
+    let bad_inst_core_sort: [u8; 9] = [
+        0x01u8,
+        0x42u8,
+        0x01u8,
+        0x02u8,
+        0x00u8,
+        0x04u8,
+        0x02u8,
+        0x00u8,
+        0x00u8
+    ];
+    let bad_inst_core_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_inst_core_sort[..], 9u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_inst_core_end).status == |cv|::COMP_VAL_ERR_INVALID_EXTERN_KIND);
 }
 
 public machine test_canon_start_nested_component_and_exports(
@@ -936,4 +956,45 @@ public machine test_helper_core_module_detection(
     ];
     let ordinary_end: u64 = append_section(@mutable bufs.core_module_bytes[..], fixup_after_type, 2u8, @env_import_payload[..], 9u64);
     require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], ordinary_end));
+
+    // 5. Negative twins: helper core module with trailing section byte, unknown section ID 13, or invalid export kind 4 fails closed.
+    let shim_trailing: [u8; 13] = [
+        0x01u8,
+        0x08u8,
+        0x24u8,
+        0x69u8,
+        0x6Du8,
+        0x70u8,
+        0x6Fu8,
+        0x72u8,
+        0x74u8,
+        0x73u8,
+        0x01u8,
+        0x00u8,
+        0xFFu8
+    ];
+    let shim_trailing_end: u64 = append_section(@mutable bufs.core_module_bytes[..], min_len, 7u8, @shim_trailing[..], 13u64);
+    require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], shim_trailing_end));
+
+    let shim_bad_sec_start: u64 = append_section(@mutable bufs.core_module_bytes[..], min_len, 7u8, @shim_export_payload[..], 12u64);
+    let empty_pay: [u8; 0] = [];
+    let shim_bad_sec_end: u64 = append_section(@mutable bufs.core_module_bytes[..], shim_bad_sec_start, 13u8, @empty_pay[..], 0u64);
+    require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], shim_bad_sec_end));
+
+    let shim_bad_kind: [u8; 12] = [
+        0x01u8,
+        0x08u8,
+        0x24u8,
+        0x69u8,
+        0x6Du8,
+        0x70u8,
+        0x6Fu8,
+        0x72u8,
+        0x74u8,
+        0x73u8,
+        0x04u8,
+        0x00u8
+    ];
+    let shim_bad_kind_end: u64 = append_section(@mutable bufs.core_module_bytes[..], min_len, 7u8, @shim_bad_kind[..], 12u64);
+    require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], shim_bad_kind_end));
 }

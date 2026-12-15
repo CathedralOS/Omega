@@ -29,6 +29,7 @@ public const VALIDATE_ERR_STACK_OVERFLOW: u8 = 16u8;
 public const VALIDATE_ERR_MEMARG_ALIGN: u8 = 17u8;
 public const VALIDATE_ERR_MEMARG_OFFSET32: u8 = 18u8;
 public const VALIDATE_ERR_BAD_CUSTOM_NAME: u8 = 19u8;
+public const VALIDATE_ERR_INVALID_CONTROL_KIND: u8 = 20u8;
 
 public const STACK_VAL_UNKNOWN: u8 = 0x00u8;
 
@@ -549,32 +550,40 @@ public machine stack_push_frame(
     match state.status != VALIDATE_OK {
         true -> state,
         _ ->
-            match state.ctrl_depth < ctrl_stack.length {
-                false -> StackCheckerState {
-                        status: VALIDATE_ERR_STACK_OVERFLOW,
+            match kind > CTRL_KIND_ELSE {
+                true -> StackCheckerState {
+                        status: VALIDATE_ERR_INVALID_CONTROL_KIND,
                         val_depth: state.val_depth,
                         ctrl_depth: state.ctrl_depth
                     },
-                _ -> {
-                    ctrl_stack[state.ctrl_depth] = ControlFrame {
-                        kind: kind,
-                        has_start_val: has_start_val,
-                        start_val: start_val,
-                        has_end_val: has_end_val,
-                        end_val: end_val,
-                        height: state.val_depth,
-                        is_unreachable: false
-                    };
-                    let pushed_state: StackCheckerState = StackCheckerState {
-                        status: VALIDATE_OK,
-                        val_depth: state.val_depth,
-                        ctrl_depth: state.ctrl_depth + 1u64
-                    };
-                    match has_start_val {
-                        true -> stack_push_val(val_stack, pushed_state, start_val),
-                        _ -> pushed_state
+                _ ->
+                    match state.ctrl_depth < ctrl_stack.length {
+                        false -> StackCheckerState {
+                                status: VALIDATE_ERR_STACK_OVERFLOW,
+                                val_depth: state.val_depth,
+                                ctrl_depth: state.ctrl_depth
+                            },
+                        _ -> {
+                            ctrl_stack[state.ctrl_depth] = ControlFrame {
+                                kind: kind,
+                                has_start_val: has_start_val,
+                                start_val: start_val,
+                                has_end_val: has_end_val,
+                                end_val: end_val,
+                                height: state.val_depth,
+                                is_unreachable: false
+                            };
+                            let pushed_state: StackCheckerState = StackCheckerState {
+                                status: VALIDATE_OK,
+                                val_depth: state.val_depth,
+                                ctrl_depth: state.ctrl_depth + 1u64
+                            };
+                            match has_start_val {
+                                true -> stack_push_val(val_stack, pushed_state, start_val),
+                                _ -> pushed_state
+                            }
+                        }
                     }
-                }
             }
     }
 }
