@@ -27,6 +27,8 @@ public const CHECK_REFUSAL_INVALID_POLICY: u8 = 15u8;
 public const CHECK_REFUSAL_UNCOVERED_CRASH: u8 = 16;
 public const CHECK_REFUSAL_NORMAL_RETURN: u8 = 17;
 
+public const CHECK_REFUSAL_PRECONDITION: u8 = 18;
+
 public data CheckRefusal [copy] {
     kind: u8;
     machine_index: u32;

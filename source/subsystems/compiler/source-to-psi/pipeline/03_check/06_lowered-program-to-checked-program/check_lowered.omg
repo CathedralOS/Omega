@@ -251,7 +251,9 @@ machine init_local_states(
     local_start: u64,
     offset: u64,
     count: u64,
-    states: @mutable LocalStateTable
+    states: @mutable LocalStateTable,
+    machine_idx: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires offset <= count && local_start <= |lpir|::MAX_LOWERED_LOCALS && count <= |lpir|::MAX_LOWERED_LOCALS - local_start
     terminates by count - offset
@@ -268,10 +270,25 @@ machine init_local_states(
             states.has_bounds[slot] = false;
             states.min_val[slot] = 0u64;
             states.max_val[slot] = 0u64;
+            match program.locals[slot].entry_range {
+                |lpir|::EntryRange::Unrestricted -> {},
+                |lpir|::EntryRange::Unsigned { minimum, maximum } -> {
+                    let ty: u32 = program.locals[slot].type_id;
+                    match program.locals[slot].is_param && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && !int_type_is_signed(typed, ty)
+                            && width > 0 && width <= 64 && minimum <= maximum && maximum <= |s6_kb|::all_bits_u64(width) {
+                        true -> {
+                            states.has_bounds[slot] = true;
+                            states.min_val[slot] = minimum;
+                            states.max_val[slot] = maximum;
+                        },
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, 0, 0, program.locals[slot].sym_id)
+                    };
+                }
+            };
             states.kb_mask[slot] = 0u64;
             states.kb_value[slot] = 0u64;
             states.kb_width[slot] = effective_width;
-            init_local_states(program, typed, local_start, offset + 1u64, count, states)
+            init_local_states(program, typed, local_start, offset + 1u64, count, states, machine_idx, verdict)
         },
         false -> {}
     }
@@ -691,6 +708,70 @@ machine check_arg_list(
                 loop (program, base, offset + 1u64, count, current_inst_id, current_block_local, machine_idx, block_idx, inst_idx, workspace, verdict)
             },
             false -> {}
+        }
+    }
+}
+
+// Check the same normalized entry range that seeds the callee. SSA uses
+// must already have passed the ordinary argument list and dominance checks.
+machine check_preconditions(
+    program: @|lpir|::LoweredProgram,
+    callee_id: u32,
+    base: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_id: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let index: u64 = callee_id as u64;
+    transition {
+        !|cverdict|::is_ok(verdict) -> {},
+        index == 0 || index > program.machines.length || index > program.residual_requires.length || program.residual_requires[index - 1] ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
+        _ -> {
+            let target: |lpir|::LoweredMachine = program.machines[index - 1];
+            transition target.param_count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count) {
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
+                true -> prove(program, base, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, verdict)
+            }
+        }
+    }
+
+    machine prove(
+        program: @|lpir|::LoweredProgram,
+        base: u32,
+        first: u32,
+        count: u32,
+        offset: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires offset <= count
+        terminates by count - offset
+    {
+        let argument: u64 = (base as u64) + (offset as u64);
+        let parameter: u64 = (first as u64) + (offset as u64);
+        transition {
+            offset == count || !|cverdict|::is_ok(verdict) -> {},
+            argument >= program.args.length || argument >= (program.arg_count as u64) || parameter >= program.locals.length || parameter >= (program.local_count as u64) || !program.locals[parameter].is_param ->
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, offset),
+            _ -> {
+                let actual: u32 = program.args[argument];
+                let id: u64 = actual as u64;
+                match program.locals[parameter].entry_range {
+                    |lpir|::EntryRange::Unrestricted -> {},
+                    |lpir|::EntryRange::Unsigned { minimum, maximum } -> {
+                        match id > 0 && id <= |cverdict|::MAX_CHECKED_VALUES && verdict.value_has_bounds[id - 1] && minimum <= verdict.value_min[id - 1]
+                                && verdict.value_max[id - 1] <= maximum {
+                            true -> record_discharged_obligation(verdict),
+                            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, actual)
+                        };
+                    }
+                };
+                prove(program, base, first, count, offset + 1, machine_idx, block_idx, inst_id, verdict)
+            }
         }
     }
 }
@@ -1583,6 +1664,7 @@ machine check_instruction(
                                         workspace,
                                         verdict
                                     );
+                                    check_preconditions(program, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, verdict);
                                     let caller: CrashContract = contract_for(workspace, machine_idx);
                                     let called: CrashContract = contract_for(workspace, callee_id);
                                     match {
@@ -2296,7 +2378,7 @@ public machine check_lowered_program(
                     true -> {
                         let reachable_block: bool = match block_local_slot == entry_local_slot {
                             true -> {
-                                init_local_states(program, typed, local_start as u64, 0u64, local_count as u64, states);
+                                init_local_states(program, typed, local_start as u64, 0u64, local_count as u64, states, machine_idx, verdict);
                                 true
                             },
                             false -> merge_predecessor_local_states(local_start as u64, local_count as u64, block_local_slot, workspace, states)
