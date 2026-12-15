@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -654,9 +653,11 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     // Valid lowercase hex with exhausted budget returns ERR_ALLOC_LIMIT.
     assert_true(|ct|::decode_lower_hex_bytes(@valid_hex, 6u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_ALLOC_LIMIT);
 
-    // Invalid mid-buffer hex within budget is rejected in the single-pass decoder.
+    // Invalid mid-buffer hex within budget leaves out_bytes and budget untouched.
+    out_bytes[0] = 0x77u8;
     mutable ok_bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 64u64, remaining_elements: 16u64 };
     assert_true(|ct|::decode_lower_hex_bytes(@upper_hex, 2u64, @mutable out_bytes, @mutable ok_bud).status == |ct|::ERR_INVALID_FRAMING);
+    assert_true(out_bytes[0] == 0x77u8 && ok_bud.remaining_owned_bytes == 64u64);
 
     mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1024u64, remaining_elements: 16u64 };
     let b0: |ct|::SemanticBindingRow = empty_binding();
@@ -670,6 +671,54 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
         has_exec_profile: false,
         exec_profile_id: 0u64
     };
+
+    // Out-of-bounds permission slice (`perm_offset = 15, perm_count = 2` and `perm_offset = 20, perm_count = 1`)
+    // must fail closed with ERR_INVALID_FRAMING and restore budget.
+    mutable oob_bindings: [|ct|::SemanticBindingRow; 16] = [b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0];
+    oob_bindings[0] = |ct|::SemanticBindingRow {
+        role_tag: 0u64,
+        owner_hi: 1u64,
+        owner_lo: 1u64,
+        has_plan: false,
+        perm_offset: 15u64,
+        perm_count: 2u64
+    };
+    let oob_res1: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+        128u64,
+        9u64,
+        1u64,
+        coords,
+        coords,
+        @oob_bindings,
+        1u64,
+        @perms,
+        false,
+        @valid_hex,
+        0u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud
+    );
+    assert_true(oob_res1.status == |ct|::ERR_INVALID_FRAMING && bud.remaining_owned_bytes == 1024u64 && bud.remaining_elements == 16u64);
+    oob_bindings[0].perm_offset = 20u64;
+    oob_bindings[0].perm_count = 1u64;
+    let oob_res2: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+        128u64,
+        9u64,
+        1u64,
+        coords,
+        coords,
+        @oob_bindings,
+        1u64,
+        @perms,
+        false,
+        @valid_hex,
+        0u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud
+    );
+    assert_true(oob_res2.status == |ct|::ERR_INVALID_FRAMING && bud.remaining_owned_bytes == 1024u64 && bud.remaining_elements == 16u64);
 
     // Valid native_bindings_v1 decodes exact bytes.
     let r_nat: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
@@ -691,7 +740,10 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     assert_true(r_nat.status == |ct|::COMP_OK && r_nat.native_byte_count == 3u64);
     assert_true(out_bytes[0] == 0x0au8 && out_bytes[1] == 0x1bu8 && out_bytes[2] == 0xffu8);
 
-    // Present native_bindings_v1 that decodes to empty list rejected!
+    // Present native_bindings_v1 that decodes to empty list rejected without mutating out_bytes or budget!
+    let bud_before_fail_owned: u64 = bud.remaining_owned_bytes;
+    let bud_before_fail_elems: u64 = bud.remaining_elements;
+    out_bytes[0] = 0x55u8;
     assert_true(|ct|::validate_compilation_record(
         128u64,
         9u64,
@@ -708,6 +760,7 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
         @mutable out_bytes,
         @mutable bud
     ).status == |ct|::ERR_INVALID_FRAMING);
+    assert_true(out_bytes[0] == 0x55u8 && bud.remaining_owned_bytes == bud_before_fail_owned && bud.remaining_elements == bud_before_fail_elems);
 
     // Zero temporary hex allocations during write.
     let ws: |ct|::CompWriteSummary = |ct|::measure_compilation_write(2u64, 3u64, 4u64, true);

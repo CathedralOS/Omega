@@ -152,24 +152,28 @@ machine scan_target_occurrences_loop(
                             },
                         false -> {
                             let reused_identity: bool = has_previous_package && previous_package_index == occurrence.package_index;
-                            let next_hash_count: u64 = match reused_identity {
-                                true -> hash_count,
-                                false ->
-                                    match hash_count < MAX_SAFE_ACCUMULATED {
-                                        true -> hash_count + 1u64,
-                                        false -> hash_count
-                                    }
-                            };
-                            scan_target_occurrences_loop(
-                                occurrences,
-                                occurrence_start,
-                                occurrence_offset + 1u64,
-                                occurrence_count,
-                                package_count,
-                                true,
-                                occurrence.package_index,
-                                next_hash_count
-                            )
+                            match !reused_identity && hash_count >= MAX_SAFE_ACCUMULATED {
+                                true -> OccurrenceScanResult {
+                                        verdict: LockReaderVerdict::CountLimitExceeded,
+                                        identity_hash_count: hash_count
+                                    },
+                                false -> {
+                                    let next_hash_count: u64 = match reused_identity {
+                                        true -> hash_count,
+                                        false -> hash_count + 1u64
+                                    };
+                                    scan_target_occurrences_loop(
+                                        occurrences,
+                                        occurrence_start,
+                                        occurrence_offset + 1u64,
+                                        occurrence_count,
+                                        package_count,
+                                        true,
+                                        occurrence.package_index,
+                                        next_hash_count
+                                    )
+                                }
+                            }
                         }
                     }
             }
