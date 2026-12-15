@@ -42,6 +42,14 @@ unchanged value with unsuffixed `126`. Check the Rust outcomes together.
 Inspect `supported_integer_operation`, `supported_comparison` and the
 lowered proof of exact bounds independently before changing publication.
 
+Pair exact `126i8 + 1i8` with `127i8 + 1i8` using a mutable input, and
+compare both with saturation and wrapping. A bounds flag alone does not
+prove signed safety. Check that the producer uses the signed maximum
+(127 for i8), handles the lower bound and invalidates stale bounds on
+assignment. Keep exact signed publication closed until those checks pass.
+For unsuffixed comparisons include a literal outside the carrier range.
+The same value with a wider explicit suffix tests mixed order instead.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with

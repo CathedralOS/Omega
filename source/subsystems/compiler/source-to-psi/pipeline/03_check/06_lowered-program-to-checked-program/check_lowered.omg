@@ -1137,10 +1137,20 @@ machine check_instruction(
         false -> bit_width
     };
     let is_signed: bool = int_type_is_signed(typed, inst.type_id);
+    // Bounds are nonnegative u64 intervals. Exclude the sign bit and leave
+    // negative words without an interval until signed endpoints are available.
+    let word_mask: u64 = |s6_kb|::all_bits_u64(effective_width);
+    let carrier_max: u64 = match is_signed {
+        true -> word_mask / 2u64,
+        false -> word_mask
+    };
 
     match {
-        op == |lpir|::OP_CONST_UINT -> {
-            |cverdict|::set_value_bounds(verdict, inst_id, inst.imm_u64, inst.imm_u64);
+        op == |lpir|::OP_CONST_UINT || (op == |lpir|::OP_CONST_INT && is_signed) -> {
+            match inst.imm_u64 <= carrier_max {
+                true -> |cverdict|::set_value_bounds(verdict, inst_id, inst.imm_u64, inst.imm_u64),
+                false -> {}
+            };
             let const_kb: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, inst.imm_u64);
             store_value_kb(workspace, verdict, inst_id, const_kb, false);
         },
@@ -1285,9 +1295,9 @@ machine check_instruction(
                         true -> {
                             let lhs_slot: u64 = (inst.arg_a - 1u32) as u64;
                             let rhs_slot: u64 = (inst.arg_b - 1u32) as u64;
-                            match verdict.value_has_bounds[lhs_slot] && verdict.value_has_bounds[rhs_slot] {
+                            match verdict.value_has_bounds[lhs_slot] && verdict.value_has_bounds[rhs_slot] && verdict.value_max[lhs_slot] <= carrier_max
+                                    && verdict.value_max[rhs_slot] <= carrier_max {
                                 true -> {
-                                    let carrier_max: u64 = |s6_kb|::all_bits_u64(effective_width);
                                     match {
                                         op == |lpir|::OP_ADD -> {
                                             match verdict.value_max[lhs_slot] <= carrier_max && verdict.value_max[rhs_slot] <= carrier_max - verdict.value_max[lhs_slot]

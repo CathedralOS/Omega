@@ -731,9 +731,7 @@ machine supported_local_store(
             let type_id: u32 = workspace.typed.expr_types[slot];
             transition names_local(@workspace.resolved.symbol_kind, symbol) {
                 false -> false,
-                true ->
-                    roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && (type_id == |tside|::TYPE_BOOL || unsigned_scalar(type_id)
-                        || signed_scalar(type_id))
+                true -> roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && (type_id == |tside|::TYPE_BOOL || integer_scalar(type_id))
             }
         }
     }
@@ -816,6 +814,12 @@ machine signed_scalar(
     type_id == |tside|::TYPE_I8 || type_id == |tside|::TYPE_I16 || type_id == |tside|::TYPE_I32 || type_id == |tside|::TYPE_I64
 }
 
+machine integer_scalar(
+    type_id: u32
+) -> bool {
+    signed_scalar(type_id) || unsigned_scalar(type_id)
+}
+
 machine unsigned_scalar(
     type_id: u32
 ) -> bool {
@@ -850,7 +854,7 @@ machine scalar_index_parameters(
                             let ty: u32 = workspace.typed.type_ref_types[reference - 1];
                             // Signed indices are folded constants. The carrier and every
                             // operation in the predicate still have their own checks.
-                            transition ty == |tside|::TYPE_BOOL || unsigned_scalar(ty) || signed_scalar(ty) {
+                            transition ty == |tside|::TYPE_BOOL || integer_scalar(ty) {
                                 true -> scalar_index_parameters(workspace, first, remaining - 1),
                                 false -> false
                             }
@@ -977,10 +981,10 @@ machine supported_comparison(
             let rhs: u32 = typed.expr_types[right - 1];
             match {
                 lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality,
-                lhs == |tside|::TYPE_UNTYPED_INT -> unsigned_scalar(rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
-                rhs == |tside|::TYPE_UNTYPED_INT -> unsigned_scalar(lhs),
+                lhs == |tside|::TYPE_UNTYPED_INT -> integer_scalar(rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
+                rhs == |tside|::TYPE_UNTYPED_INT -> integer_scalar(lhs),
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
-                _ -> (signed_scalar(lhs) || unsigned_scalar(lhs)) && (signed_scalar(rhs) || unsigned_scalar(rhs))
+                _ -> integer_scalar(lhs) && integer_scalar(rhs)
             }
         }
     }
@@ -992,12 +996,11 @@ machine supported_integer_operation(
 ) -> bool {
     transition {
         expression.negation -> false,
-        !signed_scalar(type_id) && !unsigned_scalar(type_id) -> false,
+        !integer_scalar(type_id) -> false,
         expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply ->
-            expression.policy == |numeric|::ARITH_WRAPPING || (unsigned_scalar(type_id) && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_SATURATING)),
-        !unsigned_scalar(type_id) -> false,
+            expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_EXACT,
         expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
-            expression.policy == |numeric|::ARITH_WRAPPING,
+            unsigned_scalar(type_id) && expression.policy == |numeric|::ARITH_WRAPPING,
         expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor ->
             expression.policy == |numeric|::ARITH_EXACT,
         _ -> false
@@ -1025,7 +1028,7 @@ machine supported_expressions(
                         || supported_integer_operation(typed.expr_types[index], expression)),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
-                        || (unsigned_scalar(typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
+                        || (integer_scalar(typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
                 |values|::ExpressionNode::Block { value } -> crash_arm(@roots.tables.statements, value),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,

@@ -306,6 +306,63 @@ public machine test_checked_application_batch_and_entry_refusals(
     ) in |application|::Outcome::UnsupportedEntry);
 }
 
+machine require_signed_publication(
+    source: @[u8],
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+}
+
+public machine test_checked_signed_integer_operations(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value *| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value & 3i8; transition value == 2i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value ^ 1i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 1i8; value = value | 2i8; transition value == 3i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 0i8; value = ~value; transition value < 0 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value; transition value == 126 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value + 1i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+}
+
 public machine test_checked_mixed_order_reaches_both_native_architectures(
     buffers: @mutable SourceToNativeTestBuffers
 )
