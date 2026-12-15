@@ -329,6 +329,34 @@ public machine test_dynamic_layout_envelopes_and_fragments(
         |dt|::FileFragment { start: 199u64, end: 250u64 }
     ];
     require_ok(!|dt|::require_disjoint_fragments(@bad_frags[..]));
+
+    // Scratch-backed disjointness check lifts the 32-fragment cap for unsorted fragments and fails closed on short scratch.
+    mutable many_frags: [|dt|::FileFragment; 36];
+    init_rev_frags_loop(@mutable many_frags[..], 0u64);
+    mutable many_sorted: [|dt|::FileFragment; 36];
+    require_ok(|dt|::require_disjoint_fragments_with_scratch(@many_frags[..], @mutable many_sorted[..]));
+    mutable short_sorted: [|dt|::FileFragment; 35];
+    require_ok(!|dt|::require_disjoint_fragments_with_scratch(@many_frags[..], @mutable short_sorted[..]));
+    many_frags[10u64] = |dt|::FileFragment { start: many_frags[11u64].start, end: many_frags[11u64].end };
+    require_ok(!|dt|::require_disjoint_fragments_with_scratch(@many_frags[..], @mutable many_sorted[..]));
+}
+
+machine init_rev_frags_loop(
+    out: @mutable [|dt|::FileFragment],
+    i: u64
+)
+    requires out.length <= 1024u64 && i <= out.length
+    terminates by out.length - i
+{
+    match i < out.length {
+        false -> {},
+        true -> {
+            let rev: u64 = (out.length - 1u64) - i;
+            let base: u64 = rev * 16u64;
+            out[i] = |dt|::FileFragment { start: base, end: base + 8u64 };
+            init_rev_frags_loop(out, i + 1u64)
+        }
+    }
 }
 
 public machine test_dynamic_elf_layout_and_emission_end_to_end(
@@ -645,7 +673,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
         @rela_dyn[..],
         @bufs.table_buf[0..304],
         @mutable bufs.file_buf[..],
-        @mutable bufs.dyn_frags
+        @mutable bufs.dyn_frags[..]
     );
     require_ok(emitted.status == |de|::DYN_EMIT_OK && emitted.total_bytes == bufs.dyn_plan.total_file_size && emitted.fragment_count == 16u64);
     // Verify ELF64 header: e_phnum=5, e_shnum=14, e_shstrndx=13, e_shoff=shdr_file_offset.
@@ -672,7 +700,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
         @rela_dyn[..],
         @bufs.table_buf[0..304],
         @mutable bufs.file_buf[..],
-        @mutable bufs.dyn_frags
+        @mutable bufs.dyn_frags[..]
     );
     require_ok(drifted.status == |de|::DYN_EMIT_ERR_SIZE_DRIFT);
 
