@@ -1,0 +1,457 @@
+// Canonical lockfile upgrade comparison, review-diff assembly, BLAKE3 comparison
+// fingerprinting, lock-target proposal gating, and source patch auditing.
+// Composes:
+//   - `{package_manager_review_compare}/{limits,merge,fingerprints,replacements,assembly}.omg`
+//   - `{package_manager_review_inspect}/package_change.omg`
+//   - `{package_manager_review_audit}/audit.omg`
+//   - `{pm_source_patch_audit}/source_patch_audit.omg`
+//   - `{wire}/digest_encoder.omg`
+
+use {package_manager_review_audit}/audit.omg as source_audit;
+use {package_manager_review_compare}/assembly.omg as compare_assembly;
+use {package_manager_review_compare}/fingerprints.omg as compare_fingerprints;
+use {package_manager_review_compare}/limits.omg as compare_limits;
+use {package_manager_review_compare}/merge.omg as compare_merge;
+use {package_manager_review_compare}/replacements.omg as compare_replacements;
+use {package_manager_review_inspect}/package_change.omg as package_change_gate;
+use {pm_source_patch_audit}/source_patch_audit.omg as patch_audit;
+use {wire}/digest_encoder.omg;
+
+public const COMPARISON_STATUS_OK: u8 = 0u8;
+public const COMPARISON_STATUS_BASELINE_INVALID: u8 = 1u8;
+public const COMPARISON_STATUS_CANDIDATE_INVALID: u8 = 2u8;
+public const COMPARISON_STATUS_TARGET_MISMATCH: u8 = 3u8;
+public const COMPARISON_STATUS_BUDGET_EXCEEDED: u8 = 4u8;
+public const COMPARISON_STATUS_CAPACITY_EXCEEDED: u8 = 5u8;
+public const COMPARISON_STATUS_INVALID_INPUT: u8 = 6u8;
+
+public const PROPOSAL_GATE_OK: u8 = 0u8;
+public const PROPOSAL_GATE_COMPILER_CHANGED: u8 = 1u8;
+public const PROPOSAL_GATE_RESOLUTION_MISMATCH: u8 = 2u8;
+public const PROPOSAL_GATE_REJECTED_CHANGES: u8 = 3u8;
+public const PROPOSAL_GATE_CUSTODY_FAILED: u8 = 4u8;
+
+public data LockfileUpgradeComparison [copy] {
+    status: u8;
+    equivalent: bool;
+    targets_added_mask: u64;
+    targets_removed_mask: u64;
+    baseline_package_count: u64;
+    candidate_package_count: u64;
+    baseline_decision_count: u64;
+    candidate_decision_count: u64;
+    baseline_acceptance_rows: u64;
+    candidate_acceptance_rows: u64;
+    comparison_fingerprint: [u8; 32];
+}
+
+public data UpgradeReviewDiffSummary [copy] {
+    status: u8;
+    union_package_count: u64;
+    added_package_count: u64;
+    removed_package_count: u64;
+    shared_package_count: u64;
+    replacement_count: u64;
+    changed_row_count: u64;
+    root_changed: bool;
+    broken_root_role_contract: u8;
+    requires_decision: bool;
+    audit_recommended: bool;
+    comparison_fingerprint: [u8; 32];
+    package_change_fingerprint: [u8; 32];
+}
+
+public data SourcePatchAuditSummary [copy] {
+    baseline_is_model_text: bool;
+    candidate_is_model_text: bool;
+    baseline_line_count: u64;
+    candidate_line_count: u64;
+    changed_entry_count: u64;
+    standalone_audit_count: u64;
+    capacity_exceeded: bool;
+    candidate_path_depth: u64;
+    baseline_commitment: [u8; 32];
+    candidate_commitment: [u8; 32];
+}
+
+machine zero_digest32(
+) -> [u8; 32] {
+    mutable empty_digest: [u8; 32];
+    empty_digest
+}
+
+public machine compute_comparison_context_fingerprint(
+    policy_row_version: u16,
+    has_baseline: bool,
+    baseline_bytes: @[u8],
+    candidate_bytes: @[u8]
+) -> [u8; 32] {
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+    |compare_fingerprints|::init_comparison_context(@mutable encoder, policy_row_version, has_baseline, baseline_bytes, candidate_bytes);
+    |digest_encoder|::dde_finish(@encoder)
+}
+
+public machine compare_lockfile_summaries(
+    baseline_valid: bool,
+    candidate_valid: bool,
+    baseline_target_mask: u64,
+    candidate_target_mask: u64,
+    baseline_packages: u64,
+    candidate_packages: u64,
+    baseline_decisions: u64,
+    candidate_decisions: u64,
+    baseline_acceptance_rows: u64,
+    candidate_acceptance_rows: u64,
+    baseline_text: @[u8],
+    candidate_text: @[u8]
+) -> LockfileUpgradeComparison {
+    transition !baseline_valid {
+        true ->
+            LockfileUpgradeComparison {
+                status: COMPARISON_STATUS_BASELINE_INVALID,
+                equivalent: false,
+                targets_added_mask: 0u64,
+                targets_removed_mask: 0u64,
+                baseline_package_count: 0u64,
+                candidate_package_count: 0u64,
+                baseline_decision_count: 0u64,
+                candidate_decision_count: 0u64,
+                baseline_acceptance_rows: 0u64,
+                candidate_acceptance_rows: 0u64,
+                comparison_fingerprint: zero_digest32()
+            },
+        false -> {
+            transition !candidate_valid {
+                true ->
+                    LockfileUpgradeComparison {
+                        status: COMPARISON_STATUS_CANDIDATE_INVALID,
+                        equivalent: false,
+                        targets_added_mask: 0u64,
+                        targets_removed_mask: 0u64,
+                        baseline_package_count: baseline_packages,
+                        candidate_package_count: 0u64,
+                        baseline_decision_count: baseline_decisions,
+                        candidate_decision_count: 0u64,
+                        baseline_acceptance_rows: baseline_acceptance_rows,
+                        candidate_acceptance_rows: 0u64,
+                        comparison_fingerprint: zero_digest32()
+                    },
+                false -> {
+                    let all_bits: u64 = 18446744073709551615u64;
+                    let targets_added_mask: u64 = candidate_target_mask & (baseline_target_mask ^ all_bits);
+                    let targets_removed_mask: u64 = baseline_target_mask & (candidate_target_mask ^ all_bits);
+                    let context_fingerprint: [u8; 32] = compute_comparison_context_fingerprint(
+                        |compare_fingerprints|::ROW_CHANGE_VERSION,
+                        true,
+                        baseline_text,
+                        candidate_text
+                    );
+                    let texts_identical: bool = |source_audit|::bytes_equal(baseline_text, candidate_text);
+                    let equivalent: bool = texts_identical && targets_added_mask == 0u64 && targets_removed_mask == 0u64 && baseline_packages == candidate_packages
+                        && baseline_decisions == candidate_decisions && baseline_acceptance_rows == candidate_acceptance_rows;
+                    LockfileUpgradeComparison {
+                        status: COMPARISON_STATUS_OK,
+                        equivalent: equivalent,
+                        targets_added_mask: targets_added_mask,
+                        targets_removed_mask: targets_removed_mask,
+                        baseline_package_count: baseline_packages,
+                        candidate_package_count: candidate_packages,
+                        baseline_decision_count: baseline_decisions,
+                        candidate_decision_count: candidate_decisions,
+                        baseline_acceptance_rows: baseline_acceptance_rows,
+                        candidate_acceptance_rows: candidate_acceptance_rows,
+                        comparison_fingerprint: context_fingerprint
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AlignmentCounts [copy] {
+    added_count: u64;
+    removed_count: u64;
+    shared_count: u64;
+}
+
+machine tally_aligned_packages_loop(
+    aligned_pairs: @[|compare_assembly|::AlignedPackagePair],
+    pair_count: u64,
+    pair_index: u64,
+    added_count: u64,
+    removed_count: u64,
+    shared_count: u64
+) -> AlignmentCounts
+    requires pair_count <= aligned_pairs.length
+    requires pair_index <= pair_count
+    requires added_count <= pair_index && removed_count <= pair_index && shared_count <= pair_index
+    terminates by pair_count - pair_index
+{
+    transition pair_index >= pair_count {
+        true -> AlignmentCounts {
+                added_count: added_count,
+                removed_count: removed_count,
+                shared_count: shared_count
+            },
+        false -> {
+            let pair: |compare_assembly|::AlignedPackagePair = aligned_pairs[pair_index];
+            let has_old: bool = pair.old_package_index != |compare_assembly|::PACKAGE_INDEX_ABSENT;
+            let has_new: bool = pair.new_package_index != |compare_assembly|::PACKAGE_INDEX_ABSENT;
+            transition has_old && has_new {
+                true -> tally_aligned_packages_loop(aligned_pairs, pair_count, pair_index + 1u64, added_count, removed_count, shared_count + 1u64),
+                false -> {
+                    transition has_new {
+                        true -> tally_aligned_packages_loop(aligned_pairs, pair_count, pair_index + 1u64, added_count + 1u64, removed_count, shared_count),
+                        false -> tally_aligned_packages_loop(aligned_pairs, pair_count, pair_index + 1u64, added_count, removed_count + 1u64, shared_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine map_compare_error_status(
+    compare_code: u8
+) -> u8 {
+    match compare_code {
+        |compare_limits|::CMP_OK -> COMPARISON_STATUS_OK,
+        |compare_limits|::CMP_ERR_CAPACITY -> COMPARISON_STATUS_CAPACITY_EXCEEDED,
+        |compare_limits|::CMP_ERR_INVALID_INPUT -> COMPARISON_STATUS_INVALID_INPUT,
+        _ -> COMPARISON_STATUS_BUDGET_EXCEEDED
+    }
+}
+
+machine failed_upgrade_review_summary(
+    status: u8
+) -> UpgradeReviewDiffSummary {
+    UpgradeReviewDiffSummary {
+        status: status,
+        union_package_count: 0u64,
+        added_package_count: 0u64,
+        removed_package_count: 0u64,
+        shared_package_count: 0u64,
+        replacement_count: 0u64,
+        changed_row_count: 0u64,
+        root_changed: false,
+        broken_root_role_contract: |compare_assembly|::BROKEN_CONTRACT_NONE,
+        requires_decision: false,
+        audit_recommended: false,
+        comparison_fingerprint: zero_digest32(),
+        package_change_fingerprint: zero_digest32()
+    }
+}
+
+// Evaluates a canonical upgrade review comparison across baseline and candidate
+// package sets, dependency selections, and acceptance rows using bounded
+// comparison budgets and domain-separated BLAKE3 fingerprints.
+public machine evaluate_upgrade_review_diff(
+    has_baseline: bool,
+    accepted_target_tag: u8,
+    requested_target_tag: u8,
+    baseline_root_digest: [u8; 32],
+    candidate_root_digest: [u8; 32],
+    baseline_root_role: u8,
+    candidate_root_role: u8,
+    baseline_package_digests: @[[u8; 32]],
+    candidate_package_digests: @[[u8; 32]],
+    baseline_dependencies: @[|compare_replacements|::DependencySelectionRecord],
+    candidate_dependencies: @[|compare_replacements|::DependencySelectionRecord],
+    baseline_rows: @[|compare_merge|::AcceptanceRowRecord],
+    candidate_rows: @[|compare_merge|::AcceptanceRowRecord],
+    baseline_context: |compare_merge|::CheckedContextSummary,
+    candidate_context: |compare_merge|::CheckedContextSummary,
+    limits: |compare_limits|::PackagePolicyChangeLimits,
+    baseline_source_bytes: @[u8],
+    candidate_source_bytes: @[u8]
+) -> UpgradeReviewDiffSummary {
+    let target_check: u8 = |package_change_gate|::check_review_target_match(has_baseline, accepted_target_tag, requested_target_tag);
+    match target_check != |package_change_gate|::CHANGE_OK {
+        true -> failed_upgrade_review_summary(COMPARISON_STATUS_TARGET_MISMATCH),
+        false -> {
+            mutable budget: |compare_limits|::Budget = |compare_limits|::budget_new(limits);
+            let union_count: u64 = |compare_assembly|::count_sorted_package_union(baseline_package_digests, candidate_package_digests);
+            let slot_status: u8 = |compare_limits|::budget_charge_package_slots(@mutable budget, union_count);
+            match slot_status != |compare_limits|::CMP_OK {
+                true -> failed_upgrade_review_summary(map_compare_error_status(slot_status)),
+                false -> {
+                    transition union_count > 32u64 {
+                        true -> failed_upgrade_review_summary(COMPARISON_STATUS_CAPACITY_EXCEEDED),
+                        false -> {
+                            mutable aligned_pairs: [|compare_assembly|::AlignedPackagePair; 32];
+                            let aligned_written: u64 = |compare_assembly|::align_sorted_package_union(
+                                baseline_package_digests,
+                                candidate_package_digests,
+                                @mutable aligned_pairs[..]
+                            );
+                            transition aligned_written > aligned_pairs.length {
+                                true -> failed_upgrade_review_summary(COMPARISON_STATUS_CAPACITY_EXCEEDED),
+                                false -> {
+                                    let counts: AlignmentCounts = tally_aligned_packages_loop(@aligned_pairs[..], aligned_written, 0u64, 0u64, 0u64, 0u64);
+                                    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+                                    |compare_fingerprints|::init_comparison_context(
+                                        @mutable encoder,
+                                        |compare_fingerprints|::ROW_CHANGE_VERSION,
+                                        has_baseline,
+                                        baseline_source_bytes,
+                                        candidate_source_bytes
+                                    );
+                                    let comparison_fingerprint: [u8; 32] = |digest_encoder|::dde_finish(@encoder);
+                                    mutable replacement_records: [|compare_replacements|::SourceReplacementRecord; 16];
+                                    let replacements_outcome: |compare_replacements|::ReplacementsResult = |compare_replacements|::compare_replacements(
+                                        has_baseline,
+                                        baseline_root_digest,
+                                        candidate_root_digest,
+                                        baseline_dependencies,
+                                        candidate_dependencies,
+                                        @comparison_fingerprint,
+                                        @mutable budget,
+                                        @mutable encoder,
+                                        @mutable replacement_records[..]
+                                    );
+                                    match replacements_outcome.status != |compare_limits|::CMP_OK {
+                                        true -> failed_upgrade_review_summary(map_compare_error_status(replacements_outcome.status)),
+                                        false -> {
+                                            mutable row_changes: [|compare_merge|::PolicyRowChangeRecord; 32];
+                                            let merge_outcome: |compare_merge|::MergeRowsResult = |compare_merge|::append_rows(
+                                                baseline_rows,
+                                                candidate_rows,
+                                                has_baseline,
+                                                baseline_context,
+                                                candidate_context,
+                                                @mutable budget,
+                                                @mutable row_changes[..],
+                                                0u64
+                                            );
+                                            match merge_outcome.status != |compare_limits|::CMP_OK {
+                                                true -> failed_upgrade_review_summary(map_compare_error_status(merge_outcome.status)),
+                                                false -> {
+                                                    let context_changed: bool = !|compare_merge|::checked_context_eq(@baseline_context, @candidate_context);
+                                                    let source_changed: bool = !|source_audit|::bytes_equal(baseline_source_bytes, candidate_source_bytes);
+                                                    let package_summary: |compare_assembly|::PackageChangeSummary = |compare_assembly|::classify_package_change(
+                                                        has_baseline,
+                                                        source_changed,
+                                                        replacements_outcome.count > 0u64,
+                                                        context_changed,
+                                                        false,
+                                                        candidate_rows,
+                                                        @row_changes[0u64..merge_outcome.written]
+                                                    );
+                                                    let package_fingerprint: [u8; 32] = |compare_fingerprints|::package_change_fingerprint(
+                                                        @mutable encoder,
+                                                        @comparison_fingerprint,
+                                                        @candidate_root_digest,
+                                                        package_summary.source_changed,
+                                                        package_summary.source_association_changed,
+                                                        package_summary.audit_recommended
+                                                    );
+                                                    |compare_fingerprints|::stamp_row_change_fingerprints(
+                                                        @mutable encoder,
+                                                        @package_fingerprint,
+                                                        @mutable row_changes[..],
+                                                        merge_outcome.written
+                                                    );
+                                                    let package_summaries: [|compare_assembly|::PackageChangeSummary; 1] = [package_summary];
+                                                    let change_set: |compare_assembly|::ChangeSetSummary = |compare_assembly|::summarize_change_set(
+                                                        has_baseline,
+                                                        @baseline_root_digest,
+                                                        @candidate_root_digest,
+                                                        baseline_root_role,
+                                                        candidate_root_role,
+                                                        source_changed,
+                                                        replacements_outcome.count,
+                                                        @package_summaries[..]
+                                                    );
+                                                    UpgradeReviewDiffSummary {
+                                                        status: COMPARISON_STATUS_OK,
+                                                        union_package_count: union_count,
+                                                        added_package_count: counts.added_count,
+                                                        removed_package_count: counts.removed_count,
+                                                        shared_package_count: counts.shared_count,
+                                                        replacement_count: replacements_outcome.count,
+                                                        changed_row_count: merge_outcome.written,
+                                                        root_changed: change_set.root_changed,
+                                                        broken_root_role_contract: change_set.broken_root_role_contract,
+                                                        requires_decision: change_set.requires_decision,
+                                                        audit_recommended: change_set.audit_recommended,
+                                                        comparison_fingerprint: comparison_fingerprint,
+                                                        package_change_fingerprint: package_fingerprint
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine gate_lock_target_proposal(
+    expected_compiler: [u8; 32],
+    current_compiler: [u8; 32],
+    resolution_comparison: [u8; 32],
+    changes_fingerprint: [u8; 32],
+    all_required_accepted: bool,
+    custody_verified: bool
+) -> u8 {
+    match |package_change_gate|::validate_propose_lock_target(
+            expected_compiler,
+            current_compiler,
+            resolution_comparison,
+            changes_fingerprint,
+            all_required_accepted,
+            custody_verified
+        ) {
+        |package_change_gate|::CHANGE_OK -> PROPOSAL_GATE_OK,
+        |package_change_gate|::CHANGE_ERR_COMPILER_IDENTITY_CHANGED -> PROPOSAL_GATE_COMPILER_CHANGED,
+        |package_change_gate|::CHANGE_ERR_RESOLUTION_MISMATCH -> PROPOSAL_GATE_RESOLUTION_MISMATCH,
+        |package_change_gate|::CHANGE_ERR_REJECTED_CHANGES -> PROPOSAL_GATE_REJECTED_CHANGES,
+        _ -> PROPOSAL_GATE_CUSTODY_FAILED
+    }
+}
+
+public machine hash_source_file_commitment(
+    file_bytes: @[u8]
+) -> [u8; 32] {
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+    |patch_audit|::file_content_commitment(@mutable encoder, file_bytes)
+}
+
+public machine audit_source_patch_snapshots(
+    baseline_text: @[u8],
+    candidate_text: @[u8],
+    candidate_relative_path: @[u8],
+    baseline_entries: @[|patch_audit|::SnapshotEntrySummary],
+    candidate_entries: @[|patch_audit|::SnapshotEntrySummary]
+) -> SourcePatchAuditSummary {
+    let baseline_is_text: bool = |source_audit|::is_model_text(baseline_text);
+    let candidate_is_text: bool = |source_audit|::is_model_text(candidate_text);
+    let baseline_lines: u64 = |source_audit|::source_line_count(baseline_text);
+    let candidate_lines: u64 = |source_audit|::source_line_count(candidate_text);
+    let merged: |patch_audit|::MergeDiffSummary = |patch_audit|::merge_changed_entries(
+        baseline_entries,
+        baseline_entries.length,
+        candidate_entries,
+        candidate_entries.length
+    );
+    let depth_scan: |patch_audit|::PathDepthScanResult = |patch_audit|::scan_relative_path_depth(candidate_relative_path, false);
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+    let baseline_commitment: [u8; 32] = |patch_audit|::file_content_commitment(@mutable encoder, baseline_text);
+    let candidate_commitment: [u8; 32] = |patch_audit|::file_content_commitment(@mutable encoder, candidate_text);
+    SourcePatchAuditSummary {
+        baseline_is_model_text: baseline_is_text,
+        candidate_is_model_text: candidate_is_text,
+        baseline_line_count: baseline_lines,
+        candidate_line_count: candidate_lines,
+        changed_entry_count: merged.changed_count,
+        standalone_audit_count: merged.incomplete_count,
+        capacity_exceeded: merged.capacity_exceeded,
+        candidate_path_depth: depth_scan.directory_depth,
+        baseline_commitment: baseline_commitment,
+        candidate_commitment: candidate_commitment
+    }
+}
