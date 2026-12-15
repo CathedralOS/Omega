@@ -113,7 +113,8 @@ public machine admit_borrowed_window_root(
     place: StoragePlaceDescriptor,
     required_access: u8
 ) -> u8 {
-    match place.has_unique_declaration {
+    let valid_tags: bool = required_access <= ACCESS_WRITE_ONLY_BORROW && place.access <= ACCESS_WRITE_ONLY_BORROW && place.multiplicity <= MULTIPLICITY_LINEAR;
+    match place.has_unique_declaration && valid_tags {
         false -> WINDOW_ROOT_REJECTED,
         _ -> {
             match place.place_kind == PLACE_KIND_ENTRY_PARAMETER {
@@ -162,10 +163,11 @@ public machine admit_window_store_loan(
     has_referent_crossing: bool,
     has_child_field_or_index: bool
 ) -> bool {
+    let valid_root: bool = window_root_kind == WINDOW_ROOT_PARAMETER || window_root_kind == WINDOW_ROOT_OWNED_BLOCK_PARAMETER || window_root_kind == WINDOW_ROOT_OWNED_RESULT;
     let is_parameter_root: bool = window_root_kind == WINDOW_ROOT_PARAMETER;
     let has_loan: bool = has_child_field_or_index || has_referent_crossing || (path_segment_count == 0u64 && is_parameter_root);
-    let is_whole_owned_store: bool = path_segment_count == 0u64 && !has_child_field_or_index && !is_parameter_root && window_root_kind != WINDOW_ROOT_REJECTED;
-    window_root_kind != WINDOW_ROOT_REJECTED && (has_loan || is_whole_owned_store)
+    let is_whole_owned_store: bool = path_segment_count == 0u64 && !has_child_field_or_index && !is_parameter_root && valid_root;
+    valid_root && (has_loan || is_whole_owned_store)
 }
 
 // Mirrors single-lookup `structural_scalar_fields.rs::store_destination`.
@@ -236,17 +238,19 @@ public machine admit_readable_source_access(
     field_is_atomic: bool,
     backing_access: u8
 ) -> bool {
+    let valid_tags: bool = place.has_unique_declaration && place.access <= ACCESS_WRITE_ONLY_BORROW && place.multiplicity <= MULTIPLICITY_LINEAR
+        && backing_access <= ACCESS_WRITE_ONLY_BORROW;
     let is_parameter_place: bool = place.place_kind == PLACE_KIND_ENTRY_PARAMETER || place.place_kind == PLACE_KIND_BLOCK_PARAMETER;
     let is_owned_composite: bool = place.access == ACCESS_OWNED && place.is_composite_shape;
     let has_any_entry_claim: bool = place.has_entry_claim || place.has_content_entry_claim;
     let source_readable: bool = match is_parameter_place {
         true -> place.access != ACCESS_WRITE_ONLY_BORROW && (is_owned_composite || (place.multiplicity != MULTIPLICITY_LINEAR && !has_any_entry_claim)),
         _ ->
-            place.place_kind == PLACE_KIND_OPERATION_RESULT && (is_owned_composite || (place.multiplicity != MULTIPLICITY_LINEAR && !result_has_claims
-                && !has_any_entry_claim))
+            place.place_kind == PLACE_KIND_OPERATION_RESULT && place.access == ACCESS_OWNED && (is_owned_composite || (place.multiplicity != MULTIPLICITY_LINEAR
+                && !result_has_claims && !has_any_entry_claim))
     };
     let atomic_access_allowed: bool = !field_is_atomic || backing_access == ACCESS_OWNED || backing_access == ACCESS_MUTABLE_BORROW;
-    source_readable && atomic_access_allowed
+    valid_tags && source_readable && atomic_access_allowed
 }
 
 // Mirrors `primitive_projection.rs::runtime_selector`.
@@ -276,7 +280,8 @@ public machine admit_structural_leaf_copy(
     match fresh_copyable {
         false -> LEAF_COPY_NOT_FRESH_COPYABLE,
         _ -> {
-            match check.source_access == ACCESS_WRITE_ONLY_BORROW {
+            let readable_source: bool = check.source_access == ACCESS_OWNED || check.source_access == ACCESS_SHARED_BORROW || check.source_access == ACCESS_MUTABLE_BORROW;
+            match !readable_source {
                 true -> LEAF_COPY_WRITE_ONLY_SOURCE,
                 _ -> {
                     match check.requires_byte_carrier_copy {
@@ -313,9 +318,9 @@ public data ControlFlowEdge [copy] {
 public const NO_PREDECESSOR_BLOCK: u32 = 4294967295u32;
 
 // 1:1 port of `PredecessorGraph::build` in `atomic_events.rs`:
-// builds deduplicated flat CSR predecessor lists (edges grouped in ascending
-// `predecessor_block` order, deduplicating repeated edges from the same
-// predecessor to the same successor in O(1) via `last_seen_predecessor`).
+// builds deduplicated flat CSR predecessor lists (O(E) via `last_seen_predecessor`
+// when edges are grouped in nondecreasing `predecessor_block` order, with exact
+// earlier-edge fallback when ungrouped) and drops out-of-range block indices.
 public machine build_dedup_predecessor_csr(
     block_count: u64,
     edges: @[ControlFlowEdge],
@@ -331,12 +336,56 @@ public machine build_dedup_predecessor_csr(
         && edges.length <= predecessors_out.length
         && edges.length <= 1048576u64
 {
+    let grouped: bool = match edges.length <= 1u64 {
+        true -> true,
+        false -> edges_grouped_by_pred(edges, 1u64)
+    };
     reset_block_scratch(block_count, last_seen_predecessor, counts_and_cursors, 0u64);
-    let edge_total: u64 = count_unique_predecessors(block_count, edges, last_seen_predecessor, counts_and_cursors, 0u64, 0u64);
+    let edge_total: u64 = count_unique_predecessors(block_count, edges, grouped, last_seen_predecessor, counts_and_cursors, 0u64, 0u64);
     prefix_sum_predecessor_offsets(block_count, counts_and_cursors, offsets_out, 0u64, 0u64);
     reset_last_seen_only(block_count, last_seen_predecessor, 0u64);
-    scatter_unique_predecessors(block_count, edges, last_seen_predecessor, counts_and_cursors, predecessors_out, 0u64);
+    scatter_unique_predecessors(block_count, edges, grouped, last_seen_predecessor, counts_and_cursors, predecessors_out, 0u64);
     edge_total
+
+    machine edges_grouped_by_pred(
+        edges: @[ControlFlowEdge],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> true,
+            true -> {
+                match edges[idx - 1u64].predecessor_block > edges[idx].predecessor_block {
+                    true -> false,
+                    false -> edges_grouped_by_pred(edges, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine edge_seen_earlier(
+        edges: @[ControlFlowEdge],
+        scan_index: u64,
+        limit_index: u64,
+        pred: u32,
+        succ: u32
+    ) -> bool
+        requires scan_index <= limit_index && limit_index <= edges.length
+        terminates by limit_index - scan_index
+    {
+        transition scan_index < limit_index {
+            false -> false,
+            true -> {
+                let prior: ControlFlowEdge = edges[scan_index];
+                match prior.predecessor_block == pred && prior.successor_block == succ {
+                    true -> true,
+                    false -> edge_seen_earlier(edges, scan_index + 1u64, limit_index, pred, succ)
+                }
+            }
+        }
+    }
 
     machine reset_block_scratch(
         block_count: u64,
@@ -348,8 +397,7 @@ public machine build_dedup_predecessor_csr(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 last_seen[block_index] = NO_PREDECESSOR_BLOCK;
                 counts[block_index] = 0u64;
@@ -367,8 +415,7 @@ public machine build_dedup_predecessor_csr(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 last_seen[block_index] = NO_PREDECESSOR_BLOCK;
                 reset_last_seen_only(block_count, last_seen, block_index + 1u64)
@@ -379,6 +426,7 @@ public machine build_dedup_predecessor_csr(
     machine count_unique_predecessors(
         block_count: u64,
         edges: @[ControlFlowEdge],
+        grouped: bool,
         last_seen: @mutable [u32],
         counts: @mutable [u64],
         edge_index: u64,
@@ -395,19 +443,28 @@ public machine build_dedup_predecessor_csr(
             false -> unique_count,
             true -> {
                 let edge: ControlFlowEdge = edges[edge_index];
+                let pred_index: u64 = edge.predecessor_block as u64;
                 let succ_index: u64 = edge.successor_block as u64;
-                match succ_index < block_count && last_seen[succ_index] != edge.predecessor_block {
-                    false -> count_unique_predecessors(block_count, edges, last_seen, counts, edge_index + 1u64, unique_count),
+                match pred_index < block_count && succ_index < block_count {
+                    false -> count_unique_predecessors(block_count, edges, grouped, last_seen, counts, edge_index + 1u64, unique_count),
                     true -> {
-                        last_seen[succ_index] = edge.predecessor_block;
-                        match counts[succ_index] < 1048576u64 {
-                            true -> {
-                                counts[succ_index] = counts[succ_index] + 1u64;
-                            },
-                            false -> {
-                            }
+                        let is_fresh: bool = match grouped {
+                            true -> last_seen[succ_index] != edge.predecessor_block,
+                            false -> !edge_seen_earlier(edges, 0u64, edge_index, edge.predecessor_block, edge.successor_block)
                         };
-                        count_unique_predecessors(block_count, edges, last_seen, counts, edge_index + 1u64, unique_count + 1u64)
+                        match is_fresh {
+                            false -> count_unique_predecessors(block_count, edges, grouped, last_seen, counts, edge_index + 1u64, unique_count),
+                            true -> {
+                                last_seen[succ_index] = edge.predecessor_block;
+                                match counts[succ_index] < 1048576u64 {
+                                    true -> {
+                                        counts[succ_index] = counts[succ_index] + 1u64;
+                                    },
+                                    false -> {}
+                                };
+                                count_unique_predecessors(block_count, edges, grouped, last_seen, counts, edge_index + 1u64, unique_count + 1u64)
+                            }
+                        }
                     }
                 }
             }
@@ -444,6 +501,7 @@ public machine build_dedup_predecessor_csr(
     machine scatter_unique_predecessors(
         block_count: u64,
         edges: @[ControlFlowEdge],
+        grouped: bool,
         last_seen: @mutable [u32],
         cursors: @mutable [u64],
         predecessors_out: @mutable [u32],
@@ -453,28 +511,35 @@ public machine build_dedup_predecessor_csr(
         terminates by edges.length - edge_index
     {
         transition edge_index < edges.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let edge: ControlFlowEdge = edges[edge_index];
+                let pred_index: u64 = edge.predecessor_block as u64;
                 let succ_index: u64 = edge.successor_block as u64;
-                match succ_index < block_count && last_seen[succ_index] != edge.predecessor_block {
-                    false -> {
-                    },
+                match pred_index < block_count && succ_index < block_count {
+                    false -> {},
                     true -> {
-                        last_seen[succ_index] = edge.predecessor_block;
-                        let write_slot: u64 = cursors[succ_index];
-                        match write_slot < predecessors_out.length {
+                        let is_fresh: bool = match grouped {
+                            true -> last_seen[succ_index] != edge.predecessor_block,
+                            false -> !edge_seen_earlier(edges, 0u64, edge_index, edge.predecessor_block, edge.successor_block)
+                        };
+                        match is_fresh {
+                            false -> {},
                             true -> {
-                                predecessors_out[write_slot] = edge.predecessor_block;
-                                cursors[succ_index] = write_slot + 1u64;
-                            },
-                            false -> {
+                                last_seen[succ_index] = edge.predecessor_block;
+                                let write_slot: u64 = cursors[succ_index];
+                                match write_slot < predecessors_out.length {
+                                    true -> {
+                                        predecessors_out[write_slot] = edge.predecessor_block;
+                                        cursors[succ_index] = write_slot + 1u64;
+                                    },
+                                    false -> {}
+                                };
                             }
                         };
                     }
                 };
-                scatter_unique_predecessors(block_count, edges, last_seen, cursors, predecessors_out, edge_index + 1u64)
+                scatter_unique_predecessors(block_count, edges, grouped, last_seen, cursors, predecessors_out, edge_index + 1u64)
             }
         }
     }
