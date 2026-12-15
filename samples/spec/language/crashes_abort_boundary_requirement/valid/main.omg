@@ -1,0 +1,51 @@
+// Expected exit: 0
+// Fact: A boundary requirement declaring crashes? Abort admits an aborting provider and propagates the Abort ceiling to callers.
+machine halt(
+) -> u32
+    crashes Abort
+{
+    crash Abort;
+}
+
+boundary trait AbortGate {
+    machine verify(
+        ready: bool
+    ) -> u32
+        reaches none
+        crashes? Abort;
+}
+
+StrictGate satisfies AbortGate {
+    machine verify(
+        ready: bool
+    ) -> u32
+        crashes? Abort
+    {
+        transition ready {
+            true -> pass(),
+            false -> halt()
+        }
+        machine pass(
+        ) -> u32 {
+            42
+        }
+    }
+}
+
+machine main()
+    crashes? Abort
+    crashes? Trap
+{
+    let answer: u32 = AbortGate::verify(true);
+    transition answer == 42 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

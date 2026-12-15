@@ -1,0 +1,55 @@
+// Expected rejection: specializing apply to an aborting const Callback inside a caller omitting crashes? Abort must be refused.
+machine halt(
+) -> u32
+    crashes Abort
+{
+    crash Abort;
+}
+
+data StepCallback = machine(ready: bool) -> u32 reaches none crashes? Abort;
+
+machine apply<const Callback: StepCallback>(
+    ready: bool
+) -> u32
+    crashes? Abort
+{
+    Callback(ready)
+}
+
+machine aborting_step(
+    ready: bool
+) -> u32
+    crashes? Abort
+{
+    transition ready {
+        true -> pass(),
+        false -> halt()
+    }
+    machine pass(
+    ) -> u32 {
+        42
+    }
+}
+
+machine run_unchecked(
+) -> u32 {
+    apply::<aborting_step>(true)
+}
+
+machine main()
+    crashes? Abort
+    crashes? Trap
+{
+    let answer: u32 = run_unchecked();
+    transition answer == 42 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

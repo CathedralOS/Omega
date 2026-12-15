@@ -1,0 +1,13 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "cannot prove the runtime callable permits `Abort` on this crash route",
+    "in machine `checked_step`"
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 11,
+    "column": 9
+  }
+}

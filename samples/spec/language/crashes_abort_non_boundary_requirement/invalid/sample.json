@@ -1,0 +1,12 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "call from `AbortingCheck::verify` to `halt` has an uncovered Abort crash route"
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 23,
+    "column": 22
+  }
+}
