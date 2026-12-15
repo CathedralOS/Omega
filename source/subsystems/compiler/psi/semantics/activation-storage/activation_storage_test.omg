@@ -310,3 +310,51 @@ machine activation_flow_suspension_malformed_csr_fail_closed_test()
     let total_oob: u64 = |fl|::propagate_suspending_machines(@mutable is_susp_oob[..], 3u64, @ok_offsets[..], @oob_slots[..], @mutable worklist[..]);
     assert_true(total_oob == 3u64 && is_susp_oob[0u64] && is_susp_oob[1u64] && is_susp_oob[2u64]);
 }
+
+machine activation_flow_cycle_claim_lifetime_test()
+    satisfies PsiSemanticsActivationStorageTests::run
+    crashes? Trap
+{
+    // CFG: entry 0 -> header 1 -> body 2 -> release 3 -> header 1; release 3 -> exit 4.
+    // Cycle = [1, 2, 3]; cycle entry header = 1 (from external block 0).
+    let cfg: [|fl|::BlockSuccessorEdge; 5] = [
+        |fl|::BlockSuccessorEdge { source_block_id: 0u64, target_block_id: 1u64 },
+        |fl|::BlockSuccessorEdge { source_block_id: 1u64, target_block_id: 2u64 },
+        |fl|::BlockSuccessorEdge { source_block_id: 2u64, target_block_id: 3u64 },
+        |fl|::BlockSuccessorEdge { source_block_id: 3u64, target_block_id: 1u64 },
+        |fl|::BlockSuccessorEdge { source_block_id: 3u64, target_block_id: 4u64 }
+    ];
+    let cycle: [u64; 3] = [1u64, 2u64, 3u64];
+    let established: [u64; 3] = [10u64, 20u64, 30u64];
+
+    // Site 10 established in block 2, stays live across block 3, released before header 1 or exit 4 -> Iteration.
+    // Site 20 established in block 2, stays live into exit 4 (outside cycle) -> Activation.
+    // Site 30 established in block 2, stays live re-entering cycle entry header 1 -> Activation.
+    let live_entries: [|fl|::LiveBlockEntrySite; 5] = [
+        |fl|::LiveBlockEntrySite { site_id: 10u64, block_id: 3u64 },
+        |fl|::LiveBlockEntrySite { site_id: 20u64, block_id: 3u64 },
+        |fl|::LiveBlockEntrySite { site_id: 20u64, block_id: 4u64 },
+        |fl|::LiveBlockEntrySite { site_id: 30u64, block_id: 1u64 },
+        |fl|::LiveBlockEntrySite { site_id: 30u64, block_id: 3u64 }
+    ];
+
+    assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @live_entries[..], 0u64, @cfg[..], 10u64, 2u64, @cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ITERATION);
+    assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @live_entries[..], 0u64, @cfg[..], 20u64, 2u64, @cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ACTIVATION);
+    assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @live_entries[..], 0u64, @cfg[..], 30u64, 2u64, @cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ACTIVATION);
+
+    // Returning to establishing origin_block (block 3) while live -> Activation.
+    assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @live_entries[..], 0u64, @cfg[..], 10u64, 3u64, @cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ACTIVATION);
+
+    // Unreachable site (not in established_sites) fails closed to Activation.
+    assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @live_entries[..], 0u64, @cfg[..], 99u64, 2u64, @cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ACTIVATION);
+
+    // Unsorted cycle & unsorted live entries still produce exact same verdicts.
+    let unsorted_cycle: [u64; 3] = [3u64, 1u64, 2u64];
+    let unsorted_live: [|fl|::LiveBlockEntrySite; 3] = [
+        |fl|::LiveBlockEntrySite { site_id: 20u64, block_id: 4u64 },
+        |fl|::LiveBlockEntrySite { site_id: 10u64, block_id: 3u64 },
+        |fl|::LiveBlockEntrySite { site_id: 20u64, block_id: 3u64 }
+    ];
+    assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @unsorted_live[..], 0u64, @cfg[..], 10u64, 2u64, @unsorted_cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ITERATION);
+    assert_true(|fl|::classify_cycle_claim_lifetime(@established[..], @unsorted_live[..], 0u64, @cfg[..], 20u64, 2u64, @unsorted_cycle[..]) == |fl|::CYCLE_CLAIM_LIFETIME_ACTIVATION);
+}

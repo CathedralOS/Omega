@@ -787,3 +787,337 @@ public machine propagate_suspending_machines(
         true -> count_suspending_loop(@is_suspending[..], machine_count, 0u64, 0u64)
     }
 }
+
+// Mirrors `CycleClaimLifetime` in `terminal-semantics/src/storage/activation_storage/flow.rs` (b0066ccf9 #16084).
+public const CYCLE_CLAIM_LIFETIME_ITERATION: u8 = 0u8;
+public const CYCLE_CLAIM_LIFETIME_ACTIVATION: u8 = 1u8;
+
+public data LiveBlockEntrySite [copy] {
+    site_id: u64;
+    block_id: u64;
+}
+
+public data BlockSuccessorEdge [copy] {
+    source_block_id: u64;
+    target_block_id: u64;
+}
+
+machine u64_slice_is_sorted_loop(
+    values: @[u64],
+    index: u64
+) -> bool
+    requires index >= 1u64
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index >= values.length {
+        true -> true,
+        false -> {
+            transition values[index - 1u64] <= values[index] {
+                false -> false,
+                true -> u64_slice_is_sorted_loop(values, index + 1u64)
+            }
+        }
+    }
+}
+
+machine u64_slice_is_sorted(
+    values: @[u64]
+) -> bool {
+    transition values.length <= 1u64 {
+        true -> true,
+        false -> u64_slice_is_sorted_loop(values, 1u64)
+    }
+}
+
+machine u64_slice_bsearch_loop(
+    values: @[u64],
+    low: u64,
+    span: u64,
+    target: u64
+) -> bool
+    requires low <= values.length
+    requires span <= values.length - low
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= rem && half < values.length - low {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    let value: u64 = values[mid];
+                    transition value == target {
+                        true -> true,
+                        false -> {
+                            transition value < target {
+                                true -> u64_slice_bsearch_loop(values, mid + 1u64, rem - half, target),
+                                false -> u64_slice_bsearch_loop(values, low, half, target)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u64_slice_linear_contains_loop(
+    values: @[u64],
+    index: u64,
+    target: u64
+) -> bool
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index >= values.length {
+        true -> false,
+        false -> {
+            transition values[index] == target {
+                true -> true,
+                false -> u64_slice_linear_contains_loop(values, index + 1u64, target)
+            }
+        }
+    }
+}
+
+machine u64_slice_contains(
+    values: @[u64],
+    is_sorted: bool,
+    target: u64
+) -> bool {
+    transition is_sorted {
+        true -> u64_slice_bsearch_loop(values, 0u64, values.length, target),
+        false -> u64_slice_linear_contains_loop(values, 0u64, target)
+    }
+}
+
+machine live_entries_is_sorted_loop(
+    entries: @[LiveBlockEntrySite],
+    index: u64
+) -> bool
+    requires index >= 1u64
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    transition index >= entries.length {
+        true -> true,
+        false -> {
+            transition entries[index - 1u64].site_id <= entries[index].site_id {
+                false -> false,
+                true -> live_entries_is_sorted_loop(entries, index + 1u64)
+            }
+        }
+    }
+}
+
+machine live_entries_is_sorted(
+    entries: @[LiveBlockEntrySite]
+) -> bool {
+    transition entries.length <= 1u64 {
+        true -> true,
+        false -> live_entries_is_sorted_loop(entries, 1u64)
+    }
+}
+
+machine live_entries_partition_point_loop(
+    entries: @[LiveBlockEntrySite],
+    len: u64,
+    low: u64,
+    span: u64,
+    site_id: u64
+) -> u64
+    requires len <= entries.length
+    requires low <= len
+    requires span <= len - low
+    ensures result <= len
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> low,
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= rem && half < len - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    transition entries[mid].site_id < site_id {
+                        true -> live_entries_partition_point_loop(entries, len, mid + 1u64, rem - half, site_id),
+                        false -> live_entries_partition_point_loop(entries, len, low, half, site_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cfg_has_external_entry_to_block_loop(
+    cfg_edges: @[BlockSuccessorEdge],
+    cycle: @[u64],
+    cycle_sorted: bool,
+    target_block: u64,
+    edge_index: u64
+) -> bool
+    requires edge_index <= cfg_edges.length
+    terminates by cfg_edges.length - edge_index
+{
+    transition edge_index >= cfg_edges.length {
+        true -> false,
+        false -> {
+            let edge: BlockSuccessorEdge = cfg_edges[edge_index];
+            transition edge.target_block_id == target_block && !u64_slice_contains(cycle, cycle_sorted, edge.source_block_id) {
+                true -> true,
+                false -> cfg_has_external_entry_to_block_loop(cfg_edges, cycle, cycle_sorted, target_block, edge_index + 1u64)
+            }
+        }
+    }
+}
+
+machine is_cycle_entry_block(
+    machine_entry_block: u64,
+    cfg_edges: @[BlockSuccessorEdge],
+    cycle: @[u64],
+    cycle_sorted: bool,
+    block_id: u64
+) -> bool {
+    transition block_id == machine_entry_block {
+        true -> true,
+        false -> cfg_has_external_entry_to_block_loop(cfg_edges, cycle, cycle_sorted, block_id, 0u64)
+    }
+}
+
+machine check_live_entries_sorted_loop(
+    live_entries: @[LiveBlockEntrySite],
+    index: u64,
+    site_id: u64,
+    origin_block: u64,
+    machine_entry_block: u64,
+    cfg_edges: @[BlockSuccessorEdge],
+    cycle: @[u64],
+    cycle_sorted: bool
+) -> u8
+    requires index <= live_entries.length
+    terminates by live_entries.length - index
+{
+    transition index >= live_entries.length {
+        true -> CYCLE_CLAIM_LIFETIME_ITERATION,
+        false -> {
+            let row: LiveBlockEntrySite = live_entries[index];
+            transition row.site_id != site_id {
+                true -> CYCLE_CLAIM_LIFETIME_ITERATION,
+                false -> {
+                    let escapes: bool = !u64_slice_contains(cycle, cycle_sorted, row.block_id) || row.block_id == origin_block || is_cycle_entry_block(
+                        machine_entry_block,
+                        cfg_edges,
+                        cycle,
+                        cycle_sorted,
+                        row.block_id
+                    );
+                    transition escapes {
+                        true -> CYCLE_CLAIM_LIFETIME_ACTIVATION,
+                        false ->
+                            check_live_entries_sorted_loop(
+                                live_entries,
+                                index + 1u64,
+                                site_id,
+                                origin_block,
+                                machine_entry_block,
+                                cfg_edges,
+                                cycle,
+                                cycle_sorted
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_live_entries_unsorted_loop(
+    live_entries: @[LiveBlockEntrySite],
+    index: u64,
+    site_id: u64,
+    origin_block: u64,
+    machine_entry_block: u64,
+    cfg_edges: @[BlockSuccessorEdge],
+    cycle: @[u64],
+    cycle_sorted: bool
+) -> u8
+    requires index <= live_entries.length
+    terminates by live_entries.length - index
+{
+    transition index >= live_entries.length {
+        true -> CYCLE_CLAIM_LIFETIME_ITERATION,
+        false -> {
+            let row: LiveBlockEntrySite = live_entries[index];
+            transition row.site_id == site_id {
+                false ->
+                    check_live_entries_unsorted_loop(live_entries, index + 1u64, site_id, origin_block, machine_entry_block, cfg_edges, cycle, cycle_sorted),
+                true -> {
+                    let escapes: bool = !u64_slice_contains(cycle, cycle_sorted, row.block_id) || row.block_id == origin_block || is_cycle_entry_block(
+                        machine_entry_block,
+                        cfg_edges,
+                        cycle,
+                        cycle_sorted,
+                        row.block_id
+                    );
+                    transition escapes {
+                        true -> CYCLE_CLAIM_LIFETIME_ACTIVATION,
+                        false ->
+                            check_live_entries_unsorted_loop(
+                                live_entries,
+                                index + 1u64,
+                                site_id,
+                                origin_block,
+                                machine_entry_block,
+                                cfg_edges,
+                                cycle,
+                                cycle_sorted
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `MachineActivationFlow::cycle_claim_lifetime` (`b0066ccf9` #16084):
+// returns `CYCLE_CLAIM_LIFETIME_ITERATION` only when `site_id` is reachable in
+// `established_sites` and no block entry where `site_id` remains live leaves `cycle`,
+// returns to `origin_block`, or re-enters a cycle entry header. Otherwise fails closed
+// to `CYCLE_CLAIM_LIFETIME_ACTIVATION`.
+public machine classify_cycle_claim_lifetime(
+    established_sites: @[u64],
+    live_at_block_entries: @[LiveBlockEntrySite],
+    machine_entry_block: u64,
+    cfg_edges: @[BlockSuccessorEdge],
+    site_id: u64,
+    origin_block: u64,
+    cycle: @[u64]
+) -> u8 {
+    let sites_sorted: bool = u64_slice_is_sorted(established_sites);
+    transition !u64_slice_contains(established_sites, sites_sorted, site_id) {
+        true -> CYCLE_CLAIM_LIFETIME_ACTIVATION,
+        false -> {
+            let cycle_sorted: bool = u64_slice_is_sorted(cycle);
+            transition live_entries_is_sorted(live_at_block_entries) {
+                true -> {
+                    let start: u64 = live_entries_partition_point_loop(
+                        live_at_block_entries,
+                        live_at_block_entries.length,
+                        0u64,
+                        live_at_block_entries.length,
+                        site_id
+                    );
+                    check_live_entries_sorted_loop(live_at_block_entries, start, site_id, origin_block, machine_entry_block, cfg_edges, cycle, cycle_sorted)
+                },
+                false ->
+                    check_live_entries_unsorted_loop(live_at_block_entries, 0u64, site_id, origin_block, machine_entry_block, cfg_edges, cycle, cycle_sorted)
+            }
+        }
+    }
+}
