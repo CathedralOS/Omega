@@ -264,3 +264,15 @@ without intervening writes and with the operands reversed. Pass each start
 to one checked append operation. Check the start and remaining space there,
 then form the slice and return its end. Confirm an unguarded twin still fails
 and test refused capacity with the original selection unchanged.
+
+When trimming a temporary parser manifest, retain whole dependency
+statements. A nested `Build::dependency(builder, ...from_source(...))`
+needs both closing parentheses. A standalone `from_source(...)` needs one.
+Matching only the path line lost a delimiter in the prelude probe, and a
+global suffix edit broke the bundled system declaration. Require a successful
+`omega source format` before starting the probe.
+
+Batch independent Omega comparisons alongside Rust work. Serialize Clippy
+and Rust tests sharing a target directory so a blocked process does not spend
+its test timeout waiting for the build lock. Check the lock message and
+compiler progress separately before treating a timeout as a test failure.
