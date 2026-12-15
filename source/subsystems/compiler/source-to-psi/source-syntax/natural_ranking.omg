@@ -93,13 +93,10 @@ machine valid_header(
             slot >= (roots.parameters.used as u64) || slot >= roots.parameters.items.length -> false,
             _ -> {
                 let param: |machines|::StateParameterNode = roots.parameters.items[slot];
-                !param.is_const && !param.is_mutable && named_u64(source, @roots.tables.type_references, param.type_reference, generation) && parameters(
-                    source,
-                    roots,
-                    generation,
-                    slot + 1,
-                    remaining - 1
-                )
+                transition {
+                    param.is_const || param.is_mutable || !named_u64(source, @roots.tables.type_references, param.type_reference, generation) -> false,
+                    _ -> parameters(source, roots, generation, slot + 1, remaining - 1)
+                }
             }
         }
     }
