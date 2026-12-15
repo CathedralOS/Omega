@@ -9,6 +9,7 @@ use super::{Expansion, Identifier, SyntaxTrees, TypeReferenceHandle, TypeReferen
 use crate::declarations::generic_data::{
     collect_expression_handles, collect_statement_expression_handles, visit_expression_type_inputs,
 };
+use arena::{Arena, HandleSpan};
 use diagnostics::Diagnostic;
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, MatchPattern, StaticMachineArgument,
@@ -89,7 +90,7 @@ impl Expansion<'_, '_> {
         if expressions.is_empty() {
             return Ok(());
         }
-        let proof_scopes = proof_bindings(syntax, &expressions);
+        let proof_scopes = proof_bindings(syntax, &expressions, bound);
         // An applied case path may also be written as a value. Preserve the path
         // when the enclosing call will describe its declaration and application.
         let declaration_operands = expressions
@@ -123,19 +124,8 @@ impl Expansion<'_, '_> {
             });
         }
         let mut references = Vec::new();
-        let mut scoped_bound = Vec::new();
         for expression in expressions {
-            let bound = if !proof_scopes.is_empty()
-                && let Some(proofs) = proof_scopes.get(&expression)
-            {
-                scoped_bound.clear();
-                scoped_bound.reserve(bound.len() + proofs.len());
-                scoped_bound.extend_from_slice(bound);
-                scoped_bound.extend(proofs.iter().cloned());
-                scoped_bound.as_slice()
-            } else {
-                bound
-            };
+            let bound = proof_scopes.get(expression);
             if declaration_operands.is_empty() || !declaration_operands.contains(&expression) {
                 self.applied_case_value(syntax, expression, bound)?;
             }
@@ -672,43 +662,74 @@ fn borrowed_path_name<'a>(
     Ok(std::borrow::Cow::Owned(Identifier::from_path(syntax, path)))
 }
 
-/*
-    Proof selectors own only their guard and result expression subtrees. Both
-    alias selection and alias-formal substitution must respect that lexical scope.
-*/
-pub(super) fn proof_bindings(
+// All expressions in an arm with the same enclosing bindings share a name span.
+// Expressions outside proof scopes borrow the caller's bindings directly.
+pub(super) struct ProofBindings<'scope> {
+    outer: &'scope [String],
+    names: Arena<String>,
+    by_expression: crate::tables::HandleMap<ExpressionNode, HandleSpan<String>>,
+}
+
+impl ProofBindings<'_> {
+    pub(super) fn get(&self, expression: ExpressionHandle) -> &[String] {
+        match self.by_expression.get(&expression) {
+            Some(span) => self.names.span_or_empty(*span),
+            None => self.outer,
+        }
+    }
+}
+
+pub(super) fn proof_bindings<'scope>(
     syntax: &SyntaxTrees,
     expressions: &crate::tables::HandleSet<ExpressionNode>,
-) -> crate::tables::HandleMap<ExpressionNode, Vec<String>> {
-    let mut proof_scopes: crate::tables::HandleMap<ExpressionNode, Vec<String>> =
-        crate::tables::HandleMap::new();
+    outer: &'scope [String],
+) -> ProofBindings<'scope> {
+    let mut bindings = ProofBindings {
+        outer,
+        names: Arena::new(),
+        by_expression: crate::tables::HandleMap::new(),
+    };
+    let mut scoped = crate::tables::HandleSet::new();
     for &expression in expressions {
-        if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) {
-            for arm in syntax.expressions.match_arms(dispatch.arms) {
-                for component in syntax.expressions.match_patterns(arm.patterns) {
-                    let syntax_trees::expression::MatchPattern::Destructure(pattern) = component
-                    else {
-                        continue;
-                    };
-                    let selectors = syntax
-                        .statements
-                        .outcome_proof_selectors(pattern.proof_selectors);
-                    if selectors.is_empty() {
-                        continue;
-                    }
-                    let mut scoped = crate::tables::HandleSet::new();
+        let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) else {
+            continue;
+        };
+        for arm in syntax.expressions.match_arms(dispatch.arms) {
+            scoped.clear();
+            for component in syntax.expressions.match_patterns(arm.patterns) {
+                let MatchPattern::Destructure(pattern) = component else {
+                    continue;
+                };
+                if pattern.proof_selectors.is_empty() {
+                    continue;
+                }
+                if scoped.is_empty() {
                     collect_expression_handles(syntax, arm.value, &mut scoped);
                     collect_expression_handles(syntax, arm.guard, &mut scoped);
-                    for expression in scoped {
-                        proof_scopes.entry_or_default(expression).extend(
-                            selectors
-                                .iter()
-                                .map(|selector| selector.binding.as_str(syntax).to_owned()),
-                        );
+                }
+                let selectors = syntax
+                    .statements
+                    .outcome_proof_selectors(pattern.proof_selectors);
+                let mut previous = HandleSpan::empty();
+                let mut shared = HandleSpan::empty();
+                for &child in &scoped {
+                    let inherited = bindings.by_expression.entry_or_default(child);
+                    if shared.is_empty() || previous != *inherited {
+                        previous = *inherited;
+                        shared = if previous.is_empty() {
+                            bindings.names.insert_many(outer.iter().cloned())
+                        } else {
+                            previous
+                        };
+                        for selector in selectors {
+                            let name = selector.binding.as_str(syntax).to_owned();
+                            bindings.names.append_to_span(&mut shared, name);
+                        }
                     }
+                    *inherited = shared;
                 }
             }
         }
     }
-    proof_scopes
+    bindings
 }

@@ -11,7 +11,7 @@ use {stage02_constants_normalization}/closed_application_arguments.omg as s2_09;
 use {stage02_constants_uses_and_selections}/constant_carriers_and_selections.omg as s2_10;
 use {stage02_declaration_lowering}/auxiliary_declarations.omg as s2_11;
 use {stage02_declaration_targets_and_domains}/call_and_transition_targets.omg as s2_12;
-use {stage02_declared_types}/declared_types.omg as s2_13;
+use {stage02_declared_types}/declared_types.omg;
 use {stage02_deferred_bodies}/demand_closure_and_partition.omg as s2_14;
 use {stage02_domain_and_token_selections}/carrier_binder_domain_heads.omg as s2_15;
 use {stage02_generic_data_substitution}/constructor_and_pattern_uses.omg as s2_16;
@@ -63,7 +63,8 @@ public machine validate_stage02_resolve_envelope(
             _ = |s2_10|::retain_scalar_numeric_landing(0u32, 0u32, 0u32);
             _ = |s2_11|::validate_proposition_binder_kind(0u8);
             _ = |s2_12|::route_receiver_call_dispatch(0u32, false, false, false);
-            _ = |s2_13|::classify_alias_expression_use(false, false, false, false, false, false, false);
+            let proof_bindings: [u32; 0] = [];
+            _ = |declared_types|::classify_alias_expression_use(false, false, false, @proof_bindings[..], 0u32, false, false, false);
             _ = |s2_14|::new_closure_cursor_state();
             let e_15_0: [bool; 0] = [];
             _ = |s2_15|::data_needs_carrier_binder_scan(@e_15_0[..]);

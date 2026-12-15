@@ -151,6 +151,67 @@ fn a_domain_declared_on_an_alias_retains_its_qualified_carrier_and_index_binders
 }
 
 #[test]
+fn proof_bindings_share_arm_names_and_preserve_nested_scopes() {
+    use syntax_trees::expression::ExpressionNode;
+
+    let (syntax, _) = parsed(
+        "machine inspect(input: Outcome) -> u64 {
+             match input {
+                 Outcome::Success { ; selected: outer_proof } if ready() -> match input {
+                     Outcome::Success { ; selected: inner_proof } if allowed() -> accept(),
+                     _ -> retry()
+                 },
+                 _ -> fallback()
+             }
+         }",
+    );
+    let table = &syntax.expressions;
+    let matched = |handle| {
+        let ExpressionNode::Match(dispatch) = table.expression(handle) else {
+            panic!("expected a match expression");
+        };
+        table.match_arms(dispatch.arms)
+    };
+    let root = table
+        .iter_expressions()
+        .filter_map(|(handle, node)| matches!(node, ExpressionNode::Match(_)).then_some(handle))
+        .find(|&handle| {
+            matches!(
+                table.expression(matched(handle)[0].value),
+                ExpressionNode::Match(_)
+            )
+        })
+        .expect("outer match");
+    let [outer, fallback] = matched(root) else {
+        panic!("two outer arms")
+    };
+    let [inner, retry] = matched(outer.value) else {
+        panic!("two inner arms")
+    };
+    let mut expressions = crate::tables::HandleSet::new();
+    crate::declarations::generic_data::collect_expression_handles(&syntax, root, &mut expressions);
+    let enclosing = [String::from("input")];
+    let bindings = static_operands::proof_bindings(&syntax, &expressions, &enclosing);
+    assert_eq!(bindings.get(outer.guard), ["input", "outer_proof"]);
+    assert!(std::ptr::eq(
+        bindings.get(outer.guard),
+        bindings.get(retry.value)
+    ));
+    assert_eq!(
+        bindings.get(inner.value),
+        ["input", "outer_proof", "inner_proof"]
+    );
+    assert!(std::ptr::eq(
+        bindings.get(inner.guard),
+        bindings.get(inner.value)
+    ));
+    assert!(std::ptr::eq(
+        bindings.get(fallback.value),
+        enclosing.as_slice()
+    ));
+}
+
+#[test]
 fn static_call_rewrites_preserve_type_inputs_and_literal_operands() {
     use syntax_trees::expression::ExpressionNode;
 

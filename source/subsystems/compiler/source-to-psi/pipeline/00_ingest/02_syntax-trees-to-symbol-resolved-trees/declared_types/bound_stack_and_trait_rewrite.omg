@@ -35,76 +35,62 @@ public data TraitRewriteSummary [copy] {
 machine scan_bound_contains(
     stack: @[u32],
     cursor: u64,
-    len: u64,
+    active_count: u64,
     name_id: u32
 ) -> bool
-    requires stack.length <= 4096u64
-    requires len <= stack.length
-    requires cursor <= len
-    terminates by len - cursor
+    requires active_count <= stack.length
+    requires cursor <= active_count
+    terminates by active_count - cursor
 {
-    transition cursor == len {
-        true -> false,
-        false -> {
-            transition stack[cursor] == name_id {
-                true -> true,
-                false -> scan_bound_contains(stack, cursor + 1u64, len, name_id)
-            }
-        }
+    transition {
+        cursor == active_count -> false,
+        stack[cursor] == name_id -> true,
+        _ -> scan_bound_contains(stack, cursor + 1, active_count, name_id)
     }
 }
 
 public machine bound_stack_contains(
     stack: @[u32],
-    active_len: u64,
+    active_count: u64,
     name_id: u32
 ) -> bool
-    requires stack.length <= 4096u64
-    requires active_len <= stack.length
+    requires active_count <= stack.length
 {
-    scan_bound_contains(stack, 0u64, active_len, name_id)
+    scan_bound_contains(stack, 0, active_count, name_id)
 }
 
-machine push_names_loop(
+machine append_names(
     stack: @mutable [u32],
-    len: u64,
+    start: u64,
     names: @[u32],
     cursor: u64
-) -> u64
-    requires stack.length <= 4096u64
-    requires names.length <= 4096u64
+)
+    requires start <= stack.length
+    requires names.length <= stack.length - start
     requires cursor <= names.length
-    requires len <= stack.length
     terminates by names.length - cursor
-    ensures result <= stack.length
 {
-    transition cursor == names.length {
-        true -> len,
-        false -> {
-            transition len < stack.length {
-                true -> {
-                    stack[len] = names[cursor];
-                    push_names_loop(stack, len + 1u64, names, cursor + 1u64)
-                },
-                false -> len
-            }
-        }
+    transition cursor < names.length {
+        true -> {
+            stack[start + cursor] = names[cursor];
+            append_names(stack, start, names, cursor + 1)
+        },
+        false -> {}
     }
 }
 
-// Mirrors the hoisted `bound: &mut Vec<String>` push operation in `Expansion`:
-// appends scope-local names in place without allocating a cloned `Vec`.
+// A scope must retain all its names. A shorter prefix belongs to its parent.
 public machine push_bound_scope(
     stack: @mutable [u32],
-    active_len: u64,
+    active_count: u64,
     added_names: @[u32]
 ) -> u64
-    requires stack.length <= 4096u64
-    requires added_names.length <= 4096u64
-    requires active_len <= stack.length
-    ensures result <= stack.length
+    requires active_count <= stack.length
+    requires added_names.length <= stack.length - active_count
+    ensures result == active_count + added_names.length
 {
-    push_names_loop(stack, active_len, added_names, 0u64)
+    append_names(stack, active_count, added_names, 0);
+    active_count + added_names.length
 }
 
 machine scan_domain_args_loop(

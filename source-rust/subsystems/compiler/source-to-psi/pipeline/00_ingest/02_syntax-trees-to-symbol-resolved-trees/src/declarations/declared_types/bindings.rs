@@ -184,7 +184,7 @@ impl<'a> Bindings<'a> {
         if expressions.is_empty() {
             return Vec::new();
         }
-        let proofs = super::static_operands::proof_bindings(templates, &expressions);
+        let proofs = super::static_operands::proof_bindings(templates, &expressions, &[]);
         let mut expressions = expressions.into_iter().collect::<Vec<_>>();
         if expressions.len() > 1
             && !expressions.is_sorted_by_key(|handle| (handle.arena_index(), handle.generation()))
@@ -195,14 +195,7 @@ impl<'a> Bindings<'a> {
         let mut children = Vec::new();
         for expression in expressions {
             let node = templates.expressions.expression(expression);
-            let proof_bindings = if proofs.is_empty() {
-                &[]
-            } else {
-                proofs
-                    .get(&expression)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default()
-            };
+            let proof_bindings = proofs.get(expression);
             if let ExpressionNode::Call(call) = node {
                 for argument in &call.machine_arguments {
                     self.static_operand(
