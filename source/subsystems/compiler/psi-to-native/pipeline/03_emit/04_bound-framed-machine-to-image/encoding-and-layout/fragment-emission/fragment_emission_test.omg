@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -251,4 +250,392 @@ public machine test_emit_and_validate_fragment_roundtrip()
     out_bytes[17u64] = 0x92u8;
     let v_bad: u8 = |fe|::validate_resolved_function_fragment(@origins[..], @rows[..], @raw_bytes[..], @out_spans[..], @out_bytes[..]);
     assert_true(v_bad == |fe|::FE_ERR_ARTIFACT_MISMATCH);
+}
+
+public machine test_fragment_emission_fail_closed()
+    satisfies FragmentEmissionTests::run
+    crashes? Trap
+{
+    let no_int: |fe|::InternalFixupRow = |fe|::InternalFixupRow {
+        present: false,
+        kind: 0u8,
+        state: 0u8,
+        callee: 0u64,
+        opcode_row_offset: 0u16,
+        patch_row_offset: 0u16,
+        reference_row_offset: 0u16,
+        patch_byte_width: 0u8,
+        addend: 0i64
+    };
+    let no_for: |fe|::ForeignFixupRow = |fe|::ForeignFixupRow {
+        present: false,
+        kind: 0u8,
+        state: 0u8,
+        boundary_id: 0u64,
+        ordinal: 0u32,
+        opcode_row_offset: 0u16,
+        patch_row_offset: 0u16,
+        reference_row_offset: 0u16,
+        patch_byte_width: 0u8,
+        addend: 0i64,
+        callback_count: 0u64
+    };
+    let no_img: |fe|::ImageFixupRow = |fe|::ImageFixupRow {
+        fields_kind: |fe|::IMG_FIELDS_NONE,
+        reference_id: 0u64,
+        patch_row_offset: 0u16,
+        page_offset_patch_row_offset: 0u16
+    };
+    let no_int_p: |fe|::InternalFixupPlaced = |fe|::InternalFixupPlaced {
+        present: false,
+        kind: 0u8,
+        state: 0u8,
+        callee: 0u64,
+        opcode_function_offset: 0u64,
+        patch_function_offset: 0u64,
+        reference_function_offset: 0u64,
+        patch_byte_width: 0u8,
+        addend: 0i64
+    };
+    let no_for_p: |fe|::ForeignFixupPlaced = |fe|::ForeignFixupPlaced {
+        present: false,
+        kind: 0u8,
+        state: 0u8,
+        boundary_id: 0u64,
+        ordinal: 0u32,
+        opcode_function_offset: 0u64,
+        patch_function_offset: 0u64,
+        reference_function_offset: 0u64,
+        patch_byte_width: 0u8,
+        addend: 0i64,
+        callback_count: 0u64
+    };
+    let no_img_p: |fe|::ImageFixupPlaced = |fe|::ImageFixupPlaced {
+        fields_kind: |fe|::IMG_FIELDS_NONE,
+        reference_id: 0u64,
+        patch_function_offset: 0u64,
+        page_offset_patch_function_offset: 0u64
+    };
+
+    // 1. Unknown foreign call state is rejected by both translate_foreign_fixup and validate_foreign_call_fixup.
+    let for_orig: |fe|::InstructionOriginRow = |fe|::InstructionOriginRow {
+        instruction_id: 1u32,
+        control_tag: 0u8,
+        provenance_tag: 1u64,
+        import_free: false,
+        has_callee: false,
+        callee: 0u64,
+        has_foreign: true,
+        foreign_boundary: 7u64,
+        foreign_ordinal: 2u32,
+        has_image_ref: false,
+        image_ref_id: 0u64
+    };
+    let ok_for_row: |fe|::ResolvedFormRow = |fe|::ResolvedFormRow {
+        instruction_id: 1u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 5u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        internal_fixup: no_int,
+        foreign_fixup: |fe|::ForeignFixupRow {
+            present: true,
+            kind: 1u8,
+            state: |fe|::CALL_STATE_FIXED_ACTIVATION,
+            boundary_id: 7u64,
+            ordinal: 2u32,
+            opcode_row_offset: 0u16,
+            patch_row_offset: 1u16,
+            reference_row_offset: 5u16,
+            patch_byte_width: 4u8,
+            addend: 0i64,
+            callback_count: 0u64
+        },
+        image_fixup: no_img
+    };
+    let bad_state_row: |fe|::ResolvedFormRow = |fe|::ResolvedFormRow {
+        instruction_id: 1u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 5u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        internal_fixup: no_int,
+        foreign_fixup: |fe|::ForeignFixupRow {
+            present: true,
+            kind: 1u8,
+            state: 99u8,
+            boundary_id: 7u64,
+            ordinal: 2u32,
+            opcode_row_offset: 0u16,
+            patch_row_offset: 1u16,
+            reference_row_offset: 5u16,
+            patch_byte_width: 4u8,
+            addend: 0i64,
+            callback_count: 0u64
+        },
+        image_fixup: no_img
+    };
+    let ok_for_tr: |fe|::ForeignFixupResult = |fe|::translate_foreign_fixup(ok_for_row, for_orig, 0u64);
+    assert_true(ok_for_tr.error == |fe|::FE_OK && ok_for_tr.placed.state == |fe|::CALL_STATE_FIXED_ACTIVATION);
+    assert_true(|fe|::translate_foreign_fixup(bad_state_row, for_orig, 0u64).error == |fe|::FE_ERR_ROOT_MISMATCH);
+    let for_span: |fe|::EmittedSpanRow = |fe|::EmittedSpanRow {
+        instruction_id: 1u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 5u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        control_tag: 0u8,
+        provenance_tag: 1u64,
+        internal_fixup: no_int_p,
+        foreign_fixup: ok_for_tr.placed,
+        image_fixup: no_img_p
+    };
+    assert_true(|fe|::validate_foreign_call_fixup(for_orig, ok_for_row, for_span) == |fe|::FE_OK);
+    assert_true(|fe|::validate_foreign_call_fixup(for_orig, bad_state_row, for_span) == |fe|::FE_ERR_ARTIFACT_MISMATCH);
+
+    // 2. Callback translation checks encoding kind before AArch64-only page_offset overflow.
+    let bad_cb: |fe|::CallbackRow = |fe|::CallbackRow {
+        destination_id: 1u64,
+        code_row_offset: 1u16,
+        code_byte_count: 4u16,
+        encoding_kind: 99u8,
+        patch_row_offset: 1u16,
+        page_offset_patch_row_offset: 1u16
+    };
+    assert_true(|fe|::translate_callback_materialization(bad_cb, |fe|::MAX_U64).error == |fe|::FE_ERR_ROOT_MISMATCH);
+    let x86_hi_cb: |fe|::CallbackRow = |fe|::CallbackRow {
+        destination_id: 1u64,
+        code_row_offset: 0u16,
+        code_byte_count: 5u16,
+        encoding_kind: |fe|::CB_ENC_X86_REL32,
+        patch_row_offset: 1u16,
+        page_offset_patch_row_offset: 100u16
+    };
+    assert_true(|fe|::translate_callback_materialization(x86_hi_cb, |fe|::MAX_U64 - 2u64).error == |fe|::FE_OK);
+
+    // 3. validate_instruction_span rejects unknown image fields_kind, branch+image conflict, X86 nonzero page offset, and bytes_start mismatch.
+    let raw4: [u8; 4] = [0x90u8, 0x90u8, 0x90u8, 0x90u8];
+    let img_orig: |fe|::InstructionOriginRow = |fe|::InstructionOriginRow {
+        instruction_id: 2u32,
+        control_tag: 0u8,
+        provenance_tag: 3u64,
+        import_free: false,
+        has_callee: false,
+        callee: 0u64,
+        has_foreign: false,
+        foreign_boundary: 0u64,
+        foreign_ordinal: 0u32,
+        has_image_ref: true,
+        image_ref_id: 55u64
+    };
+    let ok_x86_row: |fe|::ResolvedFormRow = |fe|::ResolvedFormRow {
+        instruction_id: 2u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 4u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        internal_fixup: no_int,
+        foreign_fixup: no_for,
+        image_fixup: |fe|::ImageFixupRow {
+            fields_kind: |fe|::IMG_FIELDS_X86_REL32,
+            reference_id: 55u64,
+            patch_row_offset: 1u16,
+            page_offset_patch_row_offset: 0u16
+        }
+    };
+    let ok_x86_span: |fe|::EmittedSpanRow = |fe|::EmittedSpanRow {
+        instruction_id: 2u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 4u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        control_tag: 0u8,
+        provenance_tag: 3u64,
+        internal_fixup: no_int_p,
+        foreign_fixup: no_for_p,
+        image_fixup: |fe|::ImageFixupPlaced {
+            fields_kind: |fe|::IMG_FIELDS_X86_REL32,
+            reference_id: 55u64,
+            patch_function_offset: 1u64,
+            page_offset_patch_function_offset: 0u64
+        }
+    };
+    assert_true(|fe|::validate_instruction_span(img_orig, ok_x86_row, @raw4[..], ok_x86_span, @raw4[..]) == |fe|::FE_OK);
+
+    let bad_bstart_span: |fe|::EmittedSpanRow = |fe|::EmittedSpanRow {
+        instruction_id: 2u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 4u64,
+        bytes_len: 4u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        control_tag: 0u8,
+        provenance_tag: 3u64,
+        internal_fixup: no_int_p,
+        foreign_fixup: no_for_p,
+        image_fixup: ok_x86_span.image_fixup
+    };
+    assert_true(|fe|::validate_instruction_span(img_orig, ok_x86_row, @raw4[..], bad_bstart_span, @raw4[..]) == |fe|::FE_ERR_ARTIFACT_MISMATCH);
+
+    let bad_x86_pageoff_span: |fe|::EmittedSpanRow = |fe|::EmittedSpanRow {
+        instruction_id: 2u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 4u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        control_tag: 0u8,
+        provenance_tag: 3u64,
+        internal_fixup: no_int_p,
+        foreign_fixup: no_for_p,
+        image_fixup: |fe|::ImageFixupPlaced {
+            fields_kind: |fe|::IMG_FIELDS_X86_REL32,
+            reference_id: 55u64,
+            patch_function_offset: 1u64,
+            page_offset_patch_function_offset: 4u64
+        }
+    };
+    assert_true(|fe|::validate_instruction_span(img_orig, ok_x86_row, @raw4[..], bad_x86_pageoff_span, @raw4[..]) == |fe|::FE_ERR_ARTIFACT_MISMATCH);
+
+    let bad_kind_row: |fe|::ResolvedFormRow = |fe|::ResolvedFormRow {
+        instruction_id: 2u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 4u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        internal_fixup: no_int,
+        foreign_fixup: no_for,
+        image_fixup: |fe|::ImageFixupRow {
+            fields_kind: 99u8,
+            reference_id: 55u64,
+            patch_row_offset: 1u16,
+            page_offset_patch_row_offset: 0u16
+        }
+    };
+    let bad_kind_span: |fe|::EmittedSpanRow = |fe|::EmittedSpanRow {
+        instruction_id: 2u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 4u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        control_tag: 0u8,
+        provenance_tag: 3u64,
+        internal_fixup: no_int_p,
+        foreign_fixup: no_for_p,
+        image_fixup: |fe|::ImageFixupPlaced {
+            fields_kind: 99u8,
+            reference_id: 55u64,
+            patch_function_offset: 1u64,
+            page_offset_patch_function_offset: 0u64
+        }
+    };
+    assert_true(|fe|::validate_instruction_span(img_orig, bad_kind_row, @raw4[..], bad_kind_span, @raw4[..]) == |fe|::FE_ERR_ARTIFACT_MISMATCH);
+
+    let branch_img_row: |fe|::ResolvedFormRow = |fe|::ResolvedFormRow {
+        instruction_id: 2u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 4u64,
+        has_branch: true,
+        branch_tag: 1u64,
+        internal_fixup: no_int,
+        foreign_fixup: no_for,
+        image_fixup: ok_x86_row.image_fixup
+    };
+    let branch_img_span: |fe|::EmittedSpanRow = |fe|::EmittedSpanRow {
+        instruction_id: 2u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 4u64,
+        has_branch: true,
+        branch_tag: 1u64,
+        control_tag: 0u8,
+        provenance_tag: 3u64,
+        internal_fixup: no_int_p,
+        foreign_fixup: no_for_p,
+        image_fixup: ok_x86_span.image_fixup
+    };
+    assert_true(|fe|::validate_instruction_span(img_orig, branch_img_row, @raw4[..], branch_img_span, @raw4[..]) == |fe|::FE_ERR_ARTIFACT_MISMATCH);
+
+    // 4. emit_function_fragment rejects length mismatch, non-contiguous inst_start, and unemitted trailing rows.
+    let plain_orig: |fe|::InstructionOriginRow = |fe|::InstructionOriginRow {
+        instruction_id: 0u32,
+        control_tag: 0u8,
+        provenance_tag: 0u64,
+        import_free: false,
+        has_callee: false,
+        callee: 0u64,
+        has_foreign: false,
+        foreign_boundary: 0u64,
+        foreign_ordinal: 0u32,
+        has_image_ref: false,
+        image_ref_id: 0u64
+    };
+    let plain_row0: |fe|::ResolvedFormRow = |fe|::ResolvedFormRow {
+        instruction_id: 0u32,
+        alternative: 0u32,
+        offset: 0u64,
+        bytes_start: 0u64,
+        bytes_len: 2u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        internal_fixup: no_int,
+        foreign_fixup: no_for,
+        image_fixup: no_img
+    };
+    let plain_row1: |fe|::ResolvedFormRow = |fe|::ResolvedFormRow {
+        instruction_id: 0u32,
+        alternative: 0u32,
+        offset: 2u64,
+        bytes_start: 2u64,
+        bytes_len: 2u64,
+        has_branch: false,
+        branch_tag: 0u64,
+        internal_fixup: no_int,
+        foreign_fixup: no_for,
+        image_fixup: no_img
+    };
+    let two_origs: [|fe|::InstructionOriginRow; 2] = [plain_orig, plain_orig];
+    let one_orig: [|fe|::InstructionOriginRow; 1] = [plain_orig];
+    let two_rows: [|fe|::ResolvedFormRow; 2] = [plain_row0, plain_row1];
+    let partial_blk: [|fe|::BlockLayoutRow; 1] = [|fe|::BlockLayoutRow { block_id: 0u32, offset: 0u64, byte_count: 2u64, inst_start: 0u64, inst_count: 1u64 }];
+    let rewind_blks: [|fe|::BlockLayoutRow; 2] = [
+        |fe|::BlockLayoutRow {
+            block_id: 0u32,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_count: 1u64
+        },
+        |fe|::BlockLayoutRow {
+            block_id: 1u32,
+            offset: 2u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_count: 1u64
+        }
+    ];
+    mutable out_b: [u8; 4];
+    mutable out_s: [|fe|::EmittedSpanRow; 2];
+    assert_true(|fe|::emit_function_fragment(@partial_blk[..], @one_orig[..], @two_rows[..], @raw4[..], 2u64, @mutable out_b[..], @mutable out_s[..]).error == |fe|::FE_ERR_ROOT_MISMATCH);
+    assert_true(|fe|::emit_function_fragment(@partial_blk[..], @two_origs[..], @two_rows[..], @raw4[..], 2u64, @mutable out_b[..], @mutable out_s[..]).error == |fe|::FE_ERR_ROOT_MISMATCH);
+    assert_true(|fe|::emit_function_fragment(@rewind_blks[..], @two_origs[..], @two_rows[..], @raw4[..], 4u64, @mutable out_b[..], @mutable out_s[..]).error == |fe|::FE_ERR_MISSING_BLOCK);
 }
