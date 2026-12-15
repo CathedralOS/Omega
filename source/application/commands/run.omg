@@ -489,7 +489,13 @@ machine compile_and_run(
                 scratch.plan.stage_selection.has_build_root -> {
                     transition |build_sources|::retain(source, @mutable scratch.build_inputs) {
                         false -> source_failure("build source exceeds hosted storage"),
-                        true -> source_failure(|project|::build_input_error(@scratch.plan, logical_path, @mutable scratch.build_inputs))
+                        true ->
+                            source_failure(|project|::build_input_error(
+                                @scratch.plan,
+                                logical_path,
+                                @mutable scratch.build_inputs,
+                                @mutable scratch.frontend_workspace
+                            ))
                     }
                 },
                 !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->

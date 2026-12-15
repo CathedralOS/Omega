@@ -1,3 +1,6 @@
+use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 // The command owns the original parse (source 0, generation 1). Only the
 // additional selected files need fresh syntax pages. Keep the full selection
 // intact for name resolution and checking.
@@ -17,6 +20,8 @@ public data Workspace {
     files: [|custody|::SourceFile; FILE_CAPACITY];
     selection: |sources|::SourceSelection;
     prepared: |prelude|::PreparedSources;
+    entry_binding: |resolver|::ResolvedPage;
+    declaration_binding: [|resolver|::ResolvedPage; 1];
     additional: [|batch|::ParsedSource; |prelude|::PRELUDE_UNIT_COUNT];
 }
 
@@ -124,5 +129,37 @@ public machine prepare(
                 }
             }
         }
+    }
+}
+
+// Only the declaration page shares the entry module. Each named namespace
+// has its own roots and must never leak free machines into this scope.
+public machine resolve_entry(
+    roots: @|parser|::ParsedRootItems,
+    inputs: @mutable Workspace,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> |resolver|::ModuleResult {
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let units: |prelude|::PreludeSources = inputs.prepared.units;
+    let declarations: u64 = match units.count == 0 {
+        true -> 0,
+        false -> 1
+    };
+    transition {
+        inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
+        units.has_alias || (units.count > 0 && units.source_ids[0] != 1) || declarations > inputs.additional.length ->
+            |resolver|::ModuleResult::InvalidPage { index: 1 },
+        _ ->
+            |resolver|::resolve_with_entry(
+                @inputs.pool[..length],
+                0,
+                roots,
+                @inputs.pool[..used],
+                @inputs.additional[..declarations],
+                @mutable inputs.entry_binding,
+                @mutable inputs.declaration_binding[..],
+                resolved
+            )
     }
 }
