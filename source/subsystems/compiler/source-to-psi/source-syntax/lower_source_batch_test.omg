@@ -1642,6 +1642,83 @@ public machine test_applied_record_projections_require_the_exact_application()
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
+public machine test_named_scalar_aliases_establish_the_declared_zero()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let size: @[u8] = "data Size = u64; machine main() crashes? Trap { mutable x: Size; transition x == 0 { true -> {}, false -> { crash Trap; } } }";
+    check(|envelope|::parse_through_check_text(size, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check_zero(@work.lowered, |ir|::OP_CONST_UINT, |types|::TYPE_U64);
+    let delta: @[u8] = "data Delta = i32; machine read() -> i32 { let x: Delta; x }";
+    check(|envelope|::parse_through_check_text(delta, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check_zero(@work.lowered, |ir|::OP_CONST_INT, |types|::TYPE_I32);
+    let flag: @[u8] = "data Flag = bool; machine read() -> bool { mutable x: Flag; x }";
+    check(|envelope|::parse_through_check_text(flag, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check_zero(@work.lowered, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL);
+
+    machine check_zero(
+        program: @|ir|::LoweredProgram,
+        op: u8,
+        carrier: u32
+    )
+        crashes? Trap
+    {
+        check(program.inst_count >= 2 && program.insts[0].op == op && program.insts[0].imm_u64 == 0 && program.insts[0].type_id == carrier);
+        check(program.insts[1].op == |ir|::OP_STORE_LOCAL && program.insts[1].type_id == carrier && program.insts[1].arg_a == 1 && program.insts[1].arg_b == 1);
+    }
+}
+
+public machine test_alias_defaults_require_a_plain_builtin_target()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let cycle: @[u8] = "data Size = Size; machine read() -> u64 { let x: Size; x }";
+    check(!(|envelope|::parse_through_check_text(cycle, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let missing: @[u8] = "data Size = Unknown; machine read() -> u64 { let x: Size; x }";
+    check(!(|envelope|::parse_through_check_text(missing, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let reference: @[u8] = "data View = @u64; machine read() -> @u64 { let x: View; x }";
+    check(!(|envelope|::parse_through_check_text(reference, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let different: @[u8] = "data Wrong = i32; machine main() { let x: Wrong; let y: bool = x; }";
+    check(!(|envelope|::parse_through_check_text(different, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+
+    // Rust accepts the next two shapes. They require a longer expansion
+    // or an application, so the single-hop path must leave them unestablished.
+    let nested: @[u8] = "data Size = u64; data Count = Size; machine read() -> u64 { let x: Count; x }";
+    check(!(|envelope|::parse_through_check_text(nested, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let generic: @[u8] = "data Size<T> = u64; machine read() -> u64 { let x: Size<bool>; x }";
+    check(!(|envelope|::parse_through_check_text(generic, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
+public machine test_scalar_alias_default_is_bound_to_the_declaring_page()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Size = u64; data Wrong = i32; machine read() -> u64 { let x: Size; x }";
+    let split: u64 = 34;
+    check(split <= bytes.length);
+    mutable pair: PreparedPair;
+    prepare_pair(bytes, split, false, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.inst_count >= 2 && program.insts[0].op == |ir|::OP_CONST_UINT && program.insts[1].op == |ir|::OP_STORE_LOCAL);
+    let size: u64 = pair.bindings[0].root_syms[0] as u64;
+    let wrong: u64 = pair.bindings[0].root_syms[1] as u64;
+    check(size > 0 && wrong > 0);
+    let size_slot: u64 = size - 1;
+    let wrong_slot: u64 = wrong - 1;
+    check(size_slot < pair.typed.scalar_alias_targets.length && wrong_slot < pair.typed.scalar_alias_targets.length);
+    let target: u32 = pair.typed.scalar_alias_targets[wrong_slot];
+    check(target != 0 && target != pair.typed.scalar_alias_targets[size_slot]);
+    pair.typed.scalar_alias_targets[size_slot] = target;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.inst_count > 0 && program.insts[0].op == |ir|::OP_LOAD_LOCAL);
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    check(!|checking|::is_admitted(@checked));
+}
+
 public machine test_collection_lengths_are_not_field_projections()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

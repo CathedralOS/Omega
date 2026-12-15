@@ -8,6 +8,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars.omg;
 use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/mathematics.omg as math;
@@ -1056,13 +1057,54 @@ public machine type_type_alias(
                                 false -> {}
                             };
                             match |tside|::is_ok(typed) {
-                                true -> set_sym_type(typed, alias_sym, target_ty),
+                                true -> {
+                                    set_sym_type(typed, alias_sym, target_ty);
+                                    match alias_sym > 0 && (alias_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS {
+                                        true -> {
+                                            let target: u32 = scalar_alias_target(tables, resolved, definition, target_ty, typed);
+                                            typed.scalar_alias_targets[(alias_sym - 1) as u64] = target;
+                                        },
+                                        false -> {}
+                                    };
+                                },
                                 false -> {}
                             };
                         }
                     };
                 }
             };
+        }
+    }
+}
+
+// Retain the selected symbol on the declaring page, before type-reference
+// slots are reused for the caller. Never follow an alias through another one.
+machine scalar_alias_target(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    definition: |decl|::TypeAliasDefinition,
+    ty: u32,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> u32 {
+    let id: u64 = definition.expansion.arena_index as u64;
+    transition {
+        definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> 0,
+        definition.authored_expansion.arena_index != definition.expansion.arena_index || definition.authored_expansion.generation != definition.expansion.generation ->
+            0,
+        ty != |tside|::TYPE_BOOL && |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> 0,
+        id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length -> 0,
+        _ -> {
+            let target: u32 = resolved.type_syms[id - 1];
+            let node: |types|::TypeReferenceNode = tables.type_references.nodes[id - 1];
+            match node {
+                |types|::TypeReferenceNode::Named { name } ->
+                    match name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && target > 0 && target <= resolved.symbol_count
+                            && lookup_symbol_kind(resolved, target) == |rside|::KIND_BUILTIN_TYPE {
+                        true -> target,
+                        false -> 0
+                    },
+                _ -> 0
+            }
         }
     }
 }
