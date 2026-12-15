@@ -257,7 +257,7 @@
           if (selCell.sample) {
             const isSample = selCell.sample.startsWith("samples/");
             const linkKind = isSample ? "tree" : "blob";
-            links.push(`<a href="${REPO_URL}/${linkKind}/${esc(data.commit)}/${esc(selCell.sample)}" target="_blank" rel="noopener">${isSample ? "Sample" : "Code"} ↗</a>`);
+            links.push(`<a href="${REPO_URL}/${linkKind}/main/${esc(selCell.sample)}" target="_blank" rel="noopener">${isSample ? "Sample" : "Code"} ↗</a>`);
           }
 
           containerEl.innerHTML = `
@@ -339,10 +339,10 @@
               const cls = orthoCls(item.status);
               const sampleLink = item.sample
                 ? item.sample.startsWith("samples/")
-                  ? `<a href="${REPO_URL}/tree/${esc(data.commit)}/${esc(item.sample)}" target="_blank" rel="noopener">Sample ↗</a>`
-                  : `<a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(item.sample)}" target="_blank" rel="noopener">Test ↗</a>`
+                  ? `<a href="${REPO_URL}/tree/main/${esc(item.sample)}" target="_blank" rel="noopener">Sample ↗</a>`
+                  : `<a href="${REPO_URL}/blob/main/${esc(item.sample)}" target="_blank" rel="noopener">Test ↗</a>`
                 : `<span class="subcopy">Rust tests</span>`;
-              const specLink = `<a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(item.spec)}" target="_blank" rel="noopener">Spec ↗</a>`;
+              const specLink = `<a href="${REPO_URL}/blob/main/${esc(item.spec)}" target="_blank" rel="noopener">Spec ↗</a>`;
               return `<tr>
                 <td class="num mono">${item.id}</td>
                 <td><strong><code>${esc(item.name)}</code></strong></td>
