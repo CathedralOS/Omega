@@ -488,3 +488,107 @@ public machine test_binder_depends_and_service_envelopes_csr_worklists()
     expect_true(env_rows[1u64].service_reach_mask == 4u64 && env_rows[1u64].ops_mask == 2u8 && env_rows[1u64].known_mask == 2u8);
     expect_true(env_rows[0u64].service_reach_mask == 4u64 && env_rows[0u64].ops_mask == 2u8 && env_rows[0u64].known_mask == 3u8);
 }
+
+public machine test_envelopes_worklists_fail_closed_on_bad_csr_and_oob_targets()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    let allowed: [|env|::BinderAxisMasks; 2] = [
+        |env|::BinderAxisMasks {
+            suspend_mask: 1u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 1u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        }
+    ];
+    let good_b_edges: [|env|::ForwardedBinderEdge; 1] = [|env|::ForwardedBinderEdge { caller_index: 0u32, callee_binder_pos: 0u8, caller_binder_pos: 0u8 }];
+    let bad_b_edges: [|env|::ForwardedBinderEdge; 1] = [|env|::ForwardedBinderEdge { caller_index: 9u32, callee_binder_pos: 0u8, caller_binder_pos: 0u8 }];
+    let bad_offsets: [u32; 3] = [0u32, 0u32, 9u32];
+    let good_offsets: [u32; 3] = [0u32, 0u32, 1u32];
+    mutable depends: [|env|::BinderAxisMasks; 2] = [
+        |env|::BinderAxisMasks {
+            suspend_mask: 0u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 1u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        }
+    ];
+    mutable in_wl: [bool; 2] = [false, false];
+    mutable wl: [u32; 2] = [0u32, 0u32];
+
+    // Malformed CSR range in propagate_binder_depends_worklist must return non-zero.
+    expect_true(|env|::propagate_binder_depends_worklist(
+        2u64,
+        @bad_offsets[..],
+        @good_b_edges[..],
+        @allowed[..],
+        @mutable depends[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    ) != 0u64);
+    // Out-of-bounds caller index in propagate_binder_depends_worklist must return non-zero.
+    expect_true(|env|::propagate_binder_depends_worklist(
+        2u64,
+        @good_offsets[..],
+        @bad_b_edges[..],
+        @allowed[..],
+        @mutable depends[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    ) != 0u64);
+
+    let policies: [|env|::EnvelopePolicyRow; 2] = [
+        |env|::EnvelopePolicyRow {
+            has_reach_ceiling: false,
+            reach_ceiling_mask: 0u64,
+            ops_fixed_mask: 0u8,
+            ops_fixed_value_mask: 0u8,
+            is_abstract_requirement: false
+        },
+        |env|::EnvelopePolicyRow {
+            has_reach_ceiling: false,
+            reach_ceiling_mask: 0u64,
+            ops_fixed_mask: 0u8,
+            ops_fixed_value_mask: 0u8,
+            is_abstract_requirement: false
+        }
+    ];
+    mutable rows: [|env|::ServiceEnvelopeRow; 2] = [
+        |env|::ServiceEnvelopeRow { service_reach_mask: 0u64, ops_mask: 0u8, known_mask: 3u8 },
+        |env|::ServiceEnvelopeRow { service_reach_mask: 1u64, ops_mask: 0u8, known_mask: 3u8 }
+    ];
+    let good_callers: [u32; 1] = [0u32];
+    let bad_callers: [u32; 1] = [9u32];
+
+    // Malformed CSR range and out-of-bounds caller in propagate_service_envelopes_worklist must return non-zero.
+    expect_true(|env|::propagate_service_envelopes_worklist(
+        2u64,
+        @bad_offsets[..],
+        @good_callers[..],
+        @policies[..],
+        @mutable rows[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    ) != 0u64);
+    expect_true(|env|::propagate_service_envelopes_worklist(
+        2u64,
+        @good_offsets[..],
+        @bad_callers[..],
+        @policies[..],
+        @mutable rows[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    ) != 0u64);
+}

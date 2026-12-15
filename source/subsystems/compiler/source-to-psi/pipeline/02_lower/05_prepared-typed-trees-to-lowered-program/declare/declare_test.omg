@@ -767,3 +767,87 @@ public machine test_template_commitments_inline_and_open_spill()
     require_true(hit_thirty_five.found && hit_thirty_five.digest_tag == 350u64);
     require_true(!|spec|::template_commitment_contains(table, @entries[..], @slots[..], |spec|::TemplateCommitmentKey { arena_index: 999u32, generation: 1u32 }));
 }
+
+public machine test_specializations_worklist_fails_closed_on_bad_csr_and_oob_caller()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    let good_specs: [|spec|::StagedOwnerSpec; 2] = [
+        |spec|::StagedOwnerSpec {
+            fixed_reach_mask: 0u64,
+            forwarded_start: 0u32,
+            forwarded_end: 0u32,
+            ..
+        },
+        |spec|::StagedOwnerSpec {
+            fixed_reach_mask: 1u64,
+            forwarded_start: 0u32,
+            forwarded_end: 0u32,
+            ..
+        }
+    ];
+    let bad_fwd_specs: [|spec|::StagedOwnerSpec; 2] = [
+        |spec|::StagedOwnerSpec {
+            fixed_reach_mask: 0u64,
+            forwarded_start: 0u32,
+            forwarded_end: 5u32,
+            ..
+        },
+        |spec|::StagedOwnerSpec {
+            fixed_reach_mask: 1u64,
+            forwarded_start: 0u32,
+            forwarded_end: 0u32,
+            ..
+        }
+    ];
+    let forwarded: [|spec|::ForwardedCallSpec; 1] = [|spec|::ForwardedCallSpec { callee_index: 1u32,.. }];
+    let good_offsets: [u32; 3] = [0u32, 0u32, 1u32];
+    let bad_offsets: [u32; 3] = [0u32, 0u32, 9u32];
+    let good_callers: [u32; 1] = [0u32];
+    let bad_callers: [u32; 1] = [9u32];
+    let empty_row: |spec|::StagedDependencyRow = |spec|::StagedDependencyRow { .. };
+    mutable in_wl: [bool; 2] = [false, false];
+    mutable wl: [u32; 2] = [0u32, 0u32];
+
+    // Malformed forwarded_calls span must return non-zero.
+    mutable rows1: [|spec|::StagedDependencyRow; 2] = [empty_row, empty_row];
+    require_true(|spec|::propagate_closed_specializations_worklist(
+        2u64,
+        false,
+        @bad_fwd_specs[..],
+        @forwarded[..],
+        @good_offsets[..],
+        @good_callers[..],
+        @mutable rows1[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    ) != 0u64);
+
+    // Malformed reverse_offsets CSR range must return non-zero.
+    mutable rows2: [|spec|::StagedDependencyRow; 2] = [empty_row, empty_row];
+    require_true(|spec|::propagate_closed_specializations_worklist(
+        2u64,
+        false,
+        @good_specs[..],
+        @forwarded[..],
+        @bad_offsets[..],
+        @good_callers[..],
+        @mutable rows2[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    ) != 0u64);
+
+    // Out-of-bounds reverse caller index must return non-zero.
+    mutable rows3: [|spec|::StagedDependencyRow; 2] = [empty_row, empty_row];
+    require_true(|spec|::propagate_closed_specializations_worklist(
+        2u64,
+        false,
+        @good_specs[..],
+        @forwarded[..],
+        @good_offsets[..],
+        @bad_callers[..],
+        @mutable rows3[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    ) != 0u64);
+}
