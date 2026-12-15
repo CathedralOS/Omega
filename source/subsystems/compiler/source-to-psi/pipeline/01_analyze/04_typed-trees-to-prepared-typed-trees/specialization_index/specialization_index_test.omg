@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 use specialization_index.omg as spec_index;
 
 public data Trap {}
@@ -88,10 +89,17 @@ public machine test_symbol_flags_generations_and_dirty_closed_refresh()
 
     mutable closed_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let first_active: [|spec_index|::SymbolIdentity; 1] = [sym_gen1];
-    let count_clean: u64 = |spec_index|::refresh_closed_requirements(@mutable symbol_flags[..], @mutable closed_slots[..], 0u64, @first_active[..], 1u64, false);
-    assert_true(count_clean == 0u64);
+    let count_clean: |output|::OutputCounts = |spec_index|::refresh_closed_requirements(
+        @mutable symbol_flags[..],
+        @mutable closed_slots[..],
+        0u64,
+        @first_active[..],
+        1u64,
+        false
+    );
+    assert_true(count_clean.written_count == 0u64);
 
-    let count_after_first: u64 = |spec_index|::refresh_closed_requirements(
+    let count_after_first: |output|::OutputCounts = |spec_index|::refresh_closed_requirements(
         @mutable symbol_flags[..],
         @mutable closed_slots[..],
         0u64,
@@ -99,20 +107,20 @@ public machine test_symbol_flags_generations_and_dirty_closed_refresh()
         1u64,
         true
     );
-    assert_true(count_after_first == 1u64);
+    assert_true(count_after_first.written_count == 1u64);
     assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_CLOSED_REQUIREMENT));
 
     // Refresh with a different closed symbol: old closed bit clears while unrelated flags stay intact.
     let second_active: [|spec_index|::SymbolIdentity; 1] = [sym_other];
-    let count_after_second: u64 = |spec_index|::refresh_closed_requirements(
+    let count_after_second: |output|::OutputCounts = |spec_index|::refresh_closed_requirements(
         @mutable symbol_flags[..],
         @mutable closed_slots[..],
-        count_after_first,
+        count_after_first.written_count,
         @second_active[..],
         1u64,
         true
     );
-    assert_true(count_after_second == 1u64);
+    assert_true(count_after_second.written_count == 1u64);
     assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_CLOSED_REQUIREMENT));
     assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
     assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_other, |spec_index|::FLAG_CLOSED_REQUIREMENT));
@@ -513,6 +521,23 @@ public machine test_revision_gated_closed_requirement_refresh()
         6u64
     );
     assert_true(!skipped_after_scan.rescanned);
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_a, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_b, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+
+    // Insufficient tracking storage must leave the previous revision retryable.
+    let both: [|spec_index|::SymbolIdentity; 2] = [sym_b, sym_a];
+    let refused: |spec_index|::ClosedRequirementRefreshResult = |spec_index|::refresh_closed_requirements_if_revision_changed(
+        @mutable symbol_flags[..],
+        @mutable closed_slots[..1],
+        1u64,
+        @both[..],
+        2u64,
+        true,
+        6u64,
+        7u64
+    );
+    assert_true(!refused.rescanned && refused.required_count == 2u64 && refused.slot_count == 1u64 && refused.revision == 6u64);
+    assert_true(closed_slots[0] == 1u64);
     assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_a, |spec_index|::FLAG_CLOSED_REQUIREMENT));
     assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_b, |spec_index|::FLAG_CLOSED_REQUIREMENT));
 

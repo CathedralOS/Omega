@@ -1,0 +1,39 @@
+// A bounded writer retains an ordered prefix. Keep counting eligible rows after
+// storage fills so an exact fit, a short slice and a sizing query are distinct.
+public data OutputCounts [copy] {
+    written_count: u64;
+    required_count: u64;
+    count_overflow: bool;
+}
+
+public machine include_row(
+    counts: OutputCounts,
+    capacity: u64
+) -> OutputCounts
+    requires counts.written_count <= capacity
+    ensures result.written_count <= capacity
+{
+    let written: u64 = match counts.written_count < capacity {
+        true -> counts.written_count + 1u64,
+        false -> counts.written_count
+    };
+    match counts.required_count == 18446744073709551615u64 {
+        true -> OutputCounts {
+                written_count: written,
+                required_count: counts.required_count,
+                count_overflow: true
+            },
+        false -> OutputCounts {
+                written_count: written,
+                required_count: counts.required_count + 1u64,
+                count_overflow: counts.count_overflow
+            }
+    }
+}
+
+// A caller may consume the whole result only when all eligible rows fit.
+public machine complete(
+    counts: OutputCounts
+) -> bool {
+    !counts.count_overflow && counts.written_count == counts.required_count
+}

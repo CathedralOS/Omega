@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 use quotients_and_integer_families.omg as qif;
 
 public data Trap {}
@@ -106,15 +107,19 @@ public machine test_collect_integer_family_sites_from_filters_cheap_cases_first(
             width_argument_index: 0u64
         }
     ];
-    let collected: u64 = |qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 1u64, @mutable sites[0u64..4u64]);
-    assert_true(collected == 1u64);
+    let collected_0: |output|::OutputCounts = |qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 1u64, @mutable sites[0u64..0u64]);
+    assert_true(collected_0.written_count == 0u64 && collected_0.required_count == 1u64 && !collected_0.count_overflow);
+    let collected_1: |output|::OutputCounts = |qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 1u64, @mutable sites[0u64..1u64]);
+    assert_true(collected_1.written_count == 1u64 && collected_1.required_count == 1u64 && !collected_1.count_overflow);
+    let collected_2: |output|::OutputCounts = |qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 1u64, @mutable sites[0u64..2u64]);
+    assert_true(collected_2.written_count == 1u64 && collected_2.required_count == 1u64 && !collected_2.count_overflow);
     assert_true(sites[0u64].site_index == 5u64);
     assert_true(sites[0u64].family_symbol == 6u64);
     assert_true(sites[0u64].sign == |qif|::INTEGER_SIGN_SIGNED);
     assert_true(sites[0u64].width_argument_index == 15u64);
 
     // Out-of-bounds start_index fast-paths to 0.
-    assert_true(|qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 6u64, @mutable sites[0u64..4u64]) == 0u64);
+    assert_true(|qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 6u64, @mutable sites[0u64..4u64]).written_count == 0u64);
 }
 
 public machine test_quotient_candidate_filter_and_conformance_validation()
@@ -164,8 +169,12 @@ public machine test_quotient_candidate_filter_and_conformance_validation()
         }
     ];
     mutable kept: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let kept_count: u64 = |qif|::collect_quotient_candidates(@candidates[0u64..5u64], @mutable kept[0u64..5u64]);
-    assert_true(kept_count == 2u64);
+    let kept_count_1: |output|::OutputCounts = |qif|::collect_quotient_candidates(@candidates[0u64..5u64], @mutable kept[0u64..1u64]);
+    assert_true(kept_count_1.written_count == 1u64 && kept_count_1.required_count == 2u64 && !kept_count_1.count_overflow);
+    let kept_count_2: |output|::OutputCounts = |qif|::collect_quotient_candidates(@candidates[0u64..5u64], @mutable kept[0u64..2u64]);
+    assert_true(kept_count_2.written_count == 2u64 && kept_count_2.required_count == 2u64 && !kept_count_2.count_overflow);
+    let kept_count_3: |output|::OutputCounts = |qif|::collect_quotient_candidates(@candidates[0u64..5u64], @mutable kept[0u64..3u64]);
+    assert_true(kept_count_3.written_count == 2u64 && kept_count_3.required_count == 2u64 && !kept_count_3.count_overflow);
     assert_true(kept[0u64] == 3u64);
     assert_true(kept[1u64] == 4u64);
 

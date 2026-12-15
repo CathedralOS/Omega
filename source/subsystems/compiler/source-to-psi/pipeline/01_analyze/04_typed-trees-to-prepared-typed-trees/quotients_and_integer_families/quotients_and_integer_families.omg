@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 // Stage 04 builtin integer-family site selection and generic quotient closure
 // validation mirroring `passes/integer_families.rs` and
 // `passes/specialization/quotients.rs`.
@@ -65,26 +66,31 @@ machine collect_integer_family_sites_loop(
     rows: @[TypeReferenceRow],
     row_index: u64,
     output_sites: @mutable [IntegerFamilySite],
-    written_count: u64
-) -> u64
-    requires row_index <= rows.length, written_count <= output_sites.length
-    ensures result <= output_sites.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires row_index <= rows.length, counts.written_count <= output_sites.length
+    ensures result.written_count <= output_sites.length
     terminates by rows.length - row_index
 {
     transition row_index < rows.length {
-        false -> written_count,
+        false -> counts,
         true -> {
             let row: TypeReferenceRow = rows[row_index];
-            let next_written: u64 = match is_integer_family_site(row) && written_count < output_sites.length {
-                false -> written_count,
+            let next_written: |output|::OutputCounts = match is_integer_family_site(row) {
+                false -> counts,
                 true -> {
-                    output_sites[written_count] = IntegerFamilySite {
-                        site_index: row_index,
-                        family_symbol: row.base_symbol,
-                        sign: row.integer_family_sign,
-                        width_argument_index: row.first_argument_index
+                    match counts.written_count < output_sites.length {
+                        true -> {
+                            output_sites[counts.written_count] = IntegerFamilySite {
+                                site_index: row_index,
+                                family_symbol: row.base_symbol,
+                                sign: row.integer_family_sign,
+                                width_argument_index: row.first_argument_index
+                            };
+                        },
+                        false -> {}
                     };
-                    written_count + 1u64
+                    |output|::include_row(counts, output_sites.length)
                 }
             };
             collect_integer_family_sites_loop(rows, row_index + 1u64, output_sites, next_written)
@@ -96,12 +102,12 @@ public machine collect_integer_family_sites_from(
     rows: @[TypeReferenceRow],
     start_index: u64,
     output_sites: @mutable [IntegerFamilySite]
-) -> u64
-    ensures result <= output_sites.length
+) -> |output|::OutputCounts
+    ensures result.written_count <= output_sites.length
 {
     match start_index >= rows.length {
-        true -> 0u64,
-        false -> collect_integer_family_sites_loop(rows, start_index, output_sites, 0u64)
+        true -> |output|::OutputCounts { .. },
+        false -> collect_integer_family_sites_loop(rows, start_index, output_sites, |output|::OutputCounts { .. })
     }
 }
 
@@ -123,20 +129,25 @@ machine collect_quotient_candidates_loop(
     rows: @[QuotientCandidateRow],
     row_index: u64,
     output_indices: @mutable [u64],
-    written_count: u64
-) -> u64
-    requires row_index <= rows.length, written_count <= output_indices.length
-    ensures result <= output_indices.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires row_index <= rows.length, counts.written_count <= output_indices.length
+    ensures result.written_count <= output_indices.length
     terminates by rows.length - row_index
 {
     transition row_index < rows.length {
-        false -> written_count,
+        false -> counts,
         true -> {
-            let next_written: u64 = match needs_quotient_closure(rows[row_index]) && written_count < output_indices.length {
-                false -> written_count,
+            let next_written: |output|::OutputCounts = match needs_quotient_closure(rows[row_index]) {
+                false -> counts,
                 true -> {
-                    output_indices[written_count] = row_index;
-                    written_count + 1u64
+                    match counts.written_count < output_indices.length {
+                        true -> {
+                            output_indices[counts.written_count] = row_index;
+                        },
+                        false -> {}
+                    };
+                    |output|::include_row(counts, output_indices.length)
                 }
             };
             collect_quotient_candidates_loop(rows, row_index + 1u64, output_indices, next_written)
@@ -147,10 +158,10 @@ machine collect_quotient_candidates_loop(
 public machine collect_quotient_candidates(
     rows: @[QuotientCandidateRow],
     output_indices: @mutable [u64]
-) -> u64
-    ensures result <= output_indices.length
+) -> |output|::OutputCounts
+    ensures result.written_count <= output_indices.length
 {
-    collect_quotient_candidates_loop(rows, 0u64, output_indices, 0u64)
+    collect_quotient_candidates_loop(rows, 0u64, output_indices, |output|::OutputCounts { .. })
 }
 
 machine validate_quotient_conformance_pairs_loop(

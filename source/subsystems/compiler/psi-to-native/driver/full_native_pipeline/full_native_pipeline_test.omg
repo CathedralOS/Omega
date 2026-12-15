@@ -306,8 +306,7 @@ machine publish_arithmetic_and_bitwise_psiart_v4(
 }
 
 // Publishes a real two-machine PSIART v4 module where `main` calls `helper(12, 30)`
-// and keeps a value live across the call, exercising Stage 03 call-plan target
-// verification and callee-saved register preservation.
+// and returns an XOR of two results unavailable to the constant-only bridge.
 machine publish_multi_machine_call_psiart_v4(
     test_state: @mutable FullNativeTestWorkspace
 ) -> |canonical_publish|::CanonicalPublishResult {
@@ -545,7 +544,8 @@ machine seed_direct_admitted_program(
         operations_start: 0u64,
         operations_len: 8u64,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 8u64,
+        // Return the known v2 while retaining the parameter-dependent arithmetic and call.
+        terminator_value_id: 2u64,
         terminator_return_kind: 1u8,
         true_target_block: 0u64,
         false_target_block: 0u64,
@@ -738,7 +738,7 @@ public machine test_saved_psi_five_stage_all_targets_and_determinism(
     require_true(read_u32_le(@test_state.output_image[..], 4u64) == MACHO_CPU_TYPE_ARM64);
     require_true(read_u32_le(@test_state.output_image[..], 12u64) == MACHO_FILETYPE_EXECUTE);
 
-    // 5. Multi-machine call PSIART v4 module -> callee-saved preservation + call-plan frame allocation!
+    // 5. A runtime result must be refused even after a successful constant compilation.
     let call_published: |canonical_publish|::CanonicalPublishResult = publish_multi_machine_call_psiart_v4(test_state);
     require_true(call_published.ok && call_published.written > 0u64 && call_published.written <= 16384u64);
     let call_x64: |full_pipeline|::FullNativeCompileResult = |full_pipeline|::compile_saved_psi_through_five_stages(
@@ -749,10 +749,10 @@ public machine test_saved_psi_five_stage_all_targets_and_determinism(
         @mutable test_state.pipeline,
         @mutable test_state.output_image[..]
     );
-    require_true(call_x64.ok && call_x64.allocation.saved_slot_count >= 1u64);
-    // Microsoft x64 with a call + saved callee register requires >= 32B shadow space + 8B save -> aligned 40B or 56B frame!
-    require_true(call_x64.allocation.outgoing_shadow_bytes == 32u32 && call_x64.allocation.frame_size_bytes >= 40u64);
-    require_true(call_x64.emission.prologue_byte_count > 0u64 && call_x64.emission.epilogue_byte_count > 0u64);
+    // The XOR depends on two runtime calls. A successful zero-returning image would be wrong.
+    require_true(!call_x64.ok && call_x64.failed_stage == |full_pipeline|::PIPELINE_STAGE_BRIDGE_PREPARE);
+    require_true(call_x64.status_code == |full_pipeline|::FULL_ERR_BRIDGE_UNKNOWN_RETURN);
+    require_true(!call_x64.evaluated_return_known && call_x64.emission.image_byte_count == 0u64);
 }
 
 // Positive Twin 2: Direct `AdmittedNativeInputProgram` compilation verifying that Stage 02
@@ -775,6 +775,7 @@ public machine test_admitted_input_stage02_rewrites_flow_to_stage03_and_stage04(
         @mutable test_state.pipeline,
         @mutable test_state.output_image[..]
     );
+    require_true(x64_elf.evaluated_return_known && x64_elf.evaluated_return_value == 8u64);
     require_true(x64_elf.ok && x64_elf.front_half.strength_reductions >= 2u64);
     require_true(x64_elf.front_half.immediate_folds >= 1u64 && x64_elf.front_half.redundant_copies_removed >= 1u64);
     require_true(x64_elf.allocation.saved_slot_count >= 1u64 && x64_elf.allocation.frame_size_bytes >= 8u64);
@@ -792,6 +793,35 @@ public machine test_admitted_input_stage02_rewrites_flow_to_stage03_and_stage04(
     require_true(x64_pe.ok && x64_pe.allocation.outgoing_shadow_bytes == 32u32);
     require_true(x64_pe.allocation.frame_size_bytes > x64_elf.allocation.frame_size_bytes);
     require_true(read_u16_le(@test_state.output_image[..], 132u64) == |pe_headers|::IMAGE_FILE_MACHINE_AMD64);
+
+    require_true(x64_pe.allocation.saved_slot_count >= 1u64 && x64_pe.allocation.frame_size_bytes >= 40u64);
+    require_true(x64_pe.emission.prologue_byte_count > 0u64 && x64_pe.emission.epilogue_byte_count > 0u64);
+
+    // A proven zero is a valid result. Reusing this workspace for an unknown
+    // return must neither inherit the zero nor write an image header.
+    test_state.direct_input.operation_count = 1u64;
+    test_state.direct_input.blocks[0u64].operations_len = 1u64;
+    test_state.direct_input.operations[0u64].immediate_magnitude = 0u64;
+    let zero: |full_pipeline|::FullNativeCompileResult = |full_pipeline|::compile_admitted_input_through_five_stages(
+        @test_state.direct_input,
+        |target_profile|::PROFILE_LINUX_X64,
+        options,
+        @mutable test_state.pipeline,
+        @mutable test_state.output_image[..]
+    );
+    require_true(zero.ok && zero.evaluated_return_known && zero.evaluated_return_value == 0u64 && zero.emission.image_byte_count > 0u64);
+    test_state.output_image[0u64] = 99u8;
+    seed_direct_admitted_program(@mutable test_state.direct_input, |abstract_ir|::TARGET_ARCH_X86_64);
+    test_state.direct_input.blocks[0u64].terminator_value_id = 8u64;
+    let unknown: |full_pipeline|::FullNativeCompileResult = |full_pipeline|::compile_admitted_input_through_five_stages(
+        @test_state.direct_input,
+        |target_profile|::PROFILE_LINUX_X64,
+        options,
+        @mutable test_state.pipeline,
+        @mutable test_state.output_image[..]
+    );
+    require_true(!unknown.ok && unknown.status_code == |full_pipeline|::FULL_ERR_BRIDGE_UNKNOWN_RETURN);
+    require_true(unknown.emission.image_byte_count == 0u64 && test_state.output_image[0u64] == 99u8);
 
     // AArch64 ELF64 (Linux) & Mach-O (macOS)
     seed_direct_admitted_program(@mutable test_state.direct_input, |abstract_ir|::TARGET_ARCH_AARCH64);

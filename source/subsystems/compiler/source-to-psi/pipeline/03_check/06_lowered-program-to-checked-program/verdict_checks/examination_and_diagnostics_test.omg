@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 // Verification suite for Stage 06 verdict examination, affine checking,
 // accepted-closure advisories & proof-callable acceptance, compilation verdict
 // orchestration, and structured diagnostic/refusal rendering & classification.
@@ -830,28 +831,53 @@ public machine test_impossible_authored_arms_and_advisories()
     mutable emitted_out: [|ed|::EmittedImpossibleArm; 4];
 
     // If either lowered copy is reachable, emit 0 warnings.
-    assert_true(|ed|::filter_impossible_authored_arms(@branches[..], @first_only[..], @mutable excluded_scratch[..], @mutable emitted_out[..]) == 0u64);
-    assert_true(|ed|::filter_impossible_authored_arms(@branches[..], @second_only[..], @mutable excluded_scratch[..], @mutable emitted_out[..]) == 0u64);
+    assert_true(|ed|::filter_impossible_authored_arms(@branches[..], @first_only[..], @mutable excluded_scratch[..], @mutable emitted_out[..]).written_count == 0u64);
+    assert_true(|ed|::filter_impossible_authored_arms(@branches[..], @second_only[..], @mutable excluded_scratch[..], @mutable emitted_out[..]).written_count == 0u64);
 
     // Only when both copies are refuted, emit exactly 1 warning.
-    let both_count: u64 = |ed|::filter_impossible_authored_arms(@branches[..], @both_impossible[..], @mutable excluded_scratch[..], @mutable emitted_out[..]);
-    assert_true(both_count == 1u64 && emitted_out[0u64].branch_index == 0u64);
+    let both_count: |output|::OutputCounts = |ed|::filter_impossible_authored_arms(
+        @branches[..],
+        @both_impossible[..],
+        @mutable excluded_scratch[..],
+        @mutable emitted_out[..]
+    );
+    assert_true(both_count.written_count == 1u64 && both_count.required_count == 1u64 && emitted_out[0u64].branch_index == 0u64);
 
     let unreachable_stmts: [|ed|::UnreachableStmtRow; 1] = [|ed|::UnreachableStmtRow { machine: 1u64, statement_origin: make_authored_origin(1u64, 20u64, 30u64), call_origin: make_authored_origin(1u64, 10u64, 18u64) }];
     let dead_wildcards: [|ed|::DeadWildcardRow; 1] = [|ed|::DeadWildcardRow { machine: 1u64, arm_origin: make_authored_origin(1u64, 40u64, 45u64) }];
     let shadowed_patterns: [|ed|::ShadowedPatternRow; 1] = [|ed|::ShadowedPatternRow { machine: 1u64, arm_span: make_span(1u64, 60u64, 65u64), earlier_span: make_span(1u64, 50u64, 55u64) }];
     mutable advisories_out: [|ed|::AdvisoryRecord; 8];
-    let total_advisories: u64 = |ed|::collect_accepted_advisories(
+    // Two unreachable diagnostics, one impossible arm, one wildcard and a shadowing pair.
+    let advisories_5: |output|::OutputCounts = |ed|::collect_accepted_advisories(
         @unreachable_stmts[..],
         1u64,
         @emitted_out[..],
-        both_count,
+        both_count.written_count,
         @dead_wildcards[..],
         @shadowed_patterns[..],
-        @mutable advisories_out[..]
+        @mutable advisories_out[..5]
     );
-    // 2 (unreachable stmt) + 1 (impossible arm) + 1 (dead wildcard) + 2 (shadowed pattern) = 6.
-    assert_true(total_advisories == 6u64);
+    assert_true(advisories_5.written_count == 5u64 && advisories_5.required_count == 6u64);
+    let advisories_6: |output|::OutputCounts = |ed|::collect_accepted_advisories(
+        @unreachable_stmts[..],
+        1u64,
+        @emitted_out[..],
+        both_count.written_count,
+        @dead_wildcards[..],
+        @shadowed_patterns[..],
+        @mutable advisories_out[..6]
+    );
+    assert_true(advisories_6.written_count == 6u64 && advisories_6.required_count == 6u64);
+    let advisories_7: |output|::OutputCounts = |ed|::collect_accepted_advisories(
+        @unreachable_stmts[..],
+        1u64,
+        @emitted_out[..],
+        both_count.written_count,
+        @dead_wildcards[..],
+        @shadowed_patterns[..],
+        @mutable advisories_out[..7]
+    );
+    assert_true(advisories_7.written_count == 6u64 && advisories_7.required_count == 6u64);
     assert_true(advisories_out[0u64].kind == |ed|::ADVISORY_UNREACHABLE_STMT_WARNING);
     assert_true(advisories_out[1u64].kind == |ed|::ADVISORY_UNREACHABLE_STMT_NOTE);
     assert_true(advisories_out[2u64].kind == |ed|::ADVISORY_IMPOSSIBLE_ARM_WARNING);

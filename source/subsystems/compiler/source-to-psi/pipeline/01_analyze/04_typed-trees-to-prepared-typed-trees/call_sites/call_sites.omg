@@ -7,6 +7,8 @@ and runtime-argument call entry rewriting.
 `source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/applications/sites.rs`.
 */
 
+use {compiler_checked_output}/counts.omg as output;
+
 public const SITE_KIND_EXPRESSION: u8 = 0u8;
 public const SITE_KIND_STATEMENT: u8 = 1u8;
 public const SITE_KIND_MACHINE_VALUE: u8 = 2u8;
@@ -199,10 +201,10 @@ public machine append_body_expression_sites(
     expression_count: u64,
     type_nodes: @[TypeReferenceEntry],
     sites_out: @mutable [SiteDescriptor],
-    site_count: u64
-) -> u64
-    requires expression_count <= expressions.length, site_count <= sites_out.length
-    ensures result <= sites_out.length
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires expression_count <= expressions.length, site_count.written_count <= sites_out.length
+    ensures result.written_count <= sites_out.length
 {
     append_body_expression_sites_loop(expressions, expression_count, 0u64, type_nodes, sites_out, site_count)
 }
@@ -213,22 +215,27 @@ machine append_body_expression_sites_loop(
     expression_index: u64,
     type_nodes: @[TypeReferenceEntry],
     sites_out: @mutable [SiteDescriptor],
-    site_count: u64
-) -> u64
-    requires expression_index <= expression_count, expression_count <= expressions.length, site_count <= sites_out.length
-    ensures result <= sites_out.length
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires expression_index <= expression_count, expression_count <= expressions.length, site_count.written_count <= sites_out.length
+    ensures result.written_count <= sites_out.length
     terminates by expression_count - expression_index
 {
     transition expression_index < expression_count {
         false -> site_count,
         true -> {
             let row: ExpressionScanRow = expressions[expression_index];
-            let next_count: u64 = match {
-                row.kind == EXPR_KIND_CALL && site_count < sites_out.length -> {
-                    sites_out[site_count] = SiteDescriptor { kind: SITE_KIND_EXPRESSION, handle: row.handle };
-                    site_count + 1u64
+            let next_count: |output|::OutputCounts = match {
+                row.kind == EXPR_KIND_CALL -> {
+                    match site_count.written_count < sites_out.length {
+                        true -> {
+                            sites_out[site_count.written_count] = SiteDescriptor { kind: SITE_KIND_EXPRESSION, handle: row.handle };
+                        },
+                        false -> {}
+                    };
+                    |output|::include_row(site_count, sites_out.length)
                 },
-                row.kind == EXPR_KIND_MACHINE_VALUE && site_count < sites_out.length -> {
+                row.kind == EXPR_KIND_MACHINE_VALUE -> {
                     let include_value: bool = row.has_application_arguments || is_finite_family_machine_value(
                         type_nodes,
                         row.carrier_type_index,
@@ -236,8 +243,13 @@ machine append_body_expression_sites_loop(
                     );
                     match include_value {
                         true -> {
-                            sites_out[site_count] = SiteDescriptor { kind: SITE_KIND_MACHINE_VALUE, handle: row.handle };
-                            site_count + 1u64
+                            match site_count.written_count < sites_out.length {
+                                true -> {
+                                    sites_out[site_count.written_count] = SiteDescriptor { kind: SITE_KIND_MACHINE_VALUE, handle: row.handle };
+                                },
+                                false -> {}
+                            };
+                            |output|::include_row(site_count, sites_out.length)
                         },
                         false -> site_count
                     }
@@ -302,10 +314,10 @@ public machine append_clause_sites(
     machine_count: u64,
     parameter_kinds: @[u8],
     sites_out: @mutable [SiteDescriptor],
-    site_count: u64
-) -> u64
-    requires expression_count <= expressions.length, machine_count <= machines.length, site_count <= sites_out.length
-    ensures result <= sites_out.length
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires expression_count <= expressions.length, machine_count <= machines.length, site_count.written_count <= sites_out.length
+    ensures result.written_count <= sites_out.length
 {
     append_clause_sites_loop(expressions, expression_count, 0u64, symbols, machines, machine_count, parameter_kinds, sites_out, site_count)
 }
@@ -319,17 +331,17 @@ machine append_clause_sites_loop(
     machine_count: u64,
     parameter_kinds: @[u8],
     sites_out: @mutable [SiteDescriptor],
-    site_count: u64
-) -> u64
-    requires expression_index <= expression_count, expression_count <= expressions.length, machine_count <= machines.length, site_count <= sites_out.length
-    ensures result <= sites_out.length
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires expression_index <= expression_count, expression_count <= expressions.length, machine_count <= machines.length, site_count.written_count <= sites_out.length
+    ensures result.written_count <= sites_out.length
     terminates by expression_count - expression_index
 {
     transition expression_index < expression_count {
         false -> site_count,
         true -> {
             let row: ExpressionScanRow = expressions[expression_index];
-            let next_count: u64 = match row.kind == EXPR_KIND_CALL && site_count < sites_out.length {
+            let next_count: |output|::OutputCounts = match row.kind == EXPR_KIND_CALL {
                 false -> site_count,
                 true -> {
                     let entered: EnteredMachineResult = entered_machine(symbols, row.target_symbol, true);
@@ -345,8 +357,13 @@ machine append_clause_sites_loop(
                                         && all_clause_params_computational_loop(parameter_kinds, range.parameter_offset, range.parameter_count, 0u64);
                                     match eligible {
                                         true -> {
-                                            sites_out[site_count] = SiteDescriptor { kind: SITE_KIND_EXPRESSION, handle: row.handle };
-                                            site_count + 1u64
+                                            match site_count.written_count < sites_out.length {
+                                                true -> {
+                                                    sites_out[site_count.written_count] = SiteDescriptor { kind: SITE_KIND_EXPRESSION, handle: row.handle };
+                                                },
+                                                false -> {}
+                                            };
+                                            |output|::include_row(site_count, sites_out.length)
                                         },
                                         false -> site_count
                                     }

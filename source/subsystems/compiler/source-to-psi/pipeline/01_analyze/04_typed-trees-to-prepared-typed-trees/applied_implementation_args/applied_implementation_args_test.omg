@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 use applied_implementation_args.omg as impl_args;
 
 public data Trap {}
@@ -145,14 +146,30 @@ public machine test_collect_applied_implementation_targets_filters_cheap_cases_f
             argument_ref_index: 0u64
         }
     ];
-    let found_count: u64 = |impl_args|::collect_all_applied_implementation_targets(
+    let found_count_1: |output|::OutputCounts = |impl_args|::collect_all_applied_implementation_targets(
         @headers[0u64..2u64],
         @parameters[0u64..5u64],
         @argument_handles[0u64..7u64],
         @type_refs[0u64..6u64],
-        @mutable targets[0u64..4u64]
+        @mutable targets[0u64..1u64]
     );
-    assert_true(found_count == 2u64);
+    assert_true(found_count_1.written_count == 1u64 && found_count_1.required_count == 2u64 && !found_count_1.count_overflow);
+    let found_count_2: |output|::OutputCounts = |impl_args|::collect_all_applied_implementation_targets(
+        @headers[0u64..2u64],
+        @parameters[0u64..5u64],
+        @argument_handles[0u64..7u64],
+        @type_refs[0u64..6u64],
+        @mutable targets[0u64..2u64]
+    );
+    assert_true(found_count_2.written_count == 2u64 && found_count_2.required_count == 2u64 && !found_count_2.count_overflow);
+    let found_count_3: |output|::OutputCounts = |impl_args|::collect_all_applied_implementation_targets(
+        @headers[0u64..2u64],
+        @parameters[0u64..5u64],
+        @argument_handles[0u64..7u64],
+        @type_refs[0u64..6u64],
+        @mutable targets[0u64..3u64]
+    );
+    assert_true(found_count_3.written_count == 2u64 && found_count_3.required_count == 2u64 && !found_count_3.count_overflow);
     assert_true(targets[0u64].owner_symbol == 100u64);
     assert_true(targets[0u64].declaration_symbol == 20u64);
     assert_true(targets[0u64].argument_ref_index == 1u64);
@@ -226,8 +243,10 @@ public machine test_capture_matching_and_missing_owned_row_dedup()
         }
     ];
     mutable missing: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let unique_count: u64 = |impl_args|::collect_unique_missing_owned_rows(@rows[0u64..6u64], @mutable missing[0u64..6u64]);
-    assert_true(unique_count == 3u64);
+    let short: |impl_args|::UniqueRows = |impl_args|::collect_unique_missing_owned_rows(@rows[..], @mutable missing[..3]);
+    assert_true(short.unique_count == 0u64 && short.scratch.required_count == 4u64 && short.scratch.written_count == 3u64);
+    let unique_count: |impl_args|::UniqueRows = |impl_args|::collect_unique_missing_owned_rows(@rows[0u64..6u64], @mutable missing[0u64..6u64]);
+    assert_true(unique_count.unique_count == 3u64 && unique_count.scratch.required_count == 4u64 && unique_count.scratch.written_count == 4u64);
     assert_true(missing[0u64] == 10u64);
     assert_true(missing[1u64] == 20u64);
     assert_true(missing[2u64] == 30u64);
@@ -245,8 +264,8 @@ public machine test_capture_matching_and_missing_owned_row_dedup()
             realization_symbol: 9u64
         }
     ];
-    let sorted_count: u64 = |impl_args|::collect_unique_missing_owned_rows(@sorted_rows[0u64..2u64], @mutable missing[0u64..6u64]);
-    assert_true(sorted_count == 2u64);
+    let sorted_count: |impl_args|::UniqueRows = |impl_args|::collect_unique_missing_owned_rows(@sorted_rows[0u64..2u64], @mutable missing[0u64..6u64]);
+    assert_true(sorted_count.unique_count == 2u64 && sorted_count.scratch.required_count == 2u64 && sorted_count.scratch.written_count == 2u64);
     assert_true(missing[0u64] == 7u64);
     assert_true(missing[1u64] == 9u64);
 }
@@ -283,7 +302,7 @@ public machine test_generic_conformance_gate_and_header_row_skip()
         }
     ];
 
-    let skipped_count: u64 = |impl_args|::collect_all_applied_implementation_targets_gated(
+    let skipped_count: |output|::OutputCounts = |impl_args|::collect_all_applied_implementation_targets_gated(
         @non_generic_or_lifetime[..],
         @headers[..],
         @parameters[..],
@@ -291,9 +310,9 @@ public machine test_generic_conformance_gate_and_header_row_skip()
         @type_refs[..],
         @mutable targets[..]
     );
-    assert_true(skipped_count == 0u64);
+    assert_true(skipped_count.written_count == 0u64 && skipped_count.required_count == 0u64 && !skipped_count.count_overflow);
 
-    let active_count: u64 = |impl_args|::collect_all_applied_implementation_targets_gated(
+    let active_count: |output|::OutputCounts = |impl_args|::collect_all_applied_implementation_targets_gated(
         @has_eligible[..],
         @headers[..],
         @parameters[..],
@@ -301,7 +320,7 @@ public machine test_generic_conformance_gate_and_header_row_skip()
         @type_refs[..],
         @mutable targets[..]
     );
-    assert_true(active_count == 1u64);
+    assert_true(active_count.written_count == 1u64 && active_count.required_count == 1u64 && !active_count.count_overflow);
     assert_true(targets[0u64].declaration_symbol == 20u64);
 
     // Conformance header row skip fast paths.

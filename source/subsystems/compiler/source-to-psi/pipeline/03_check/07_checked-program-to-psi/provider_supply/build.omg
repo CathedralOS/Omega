@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use provider_supply_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage07_provider_supply" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/checked-output" }));
     _ = builder.tests.group::<|test|::Stage07ProviderSupplyTests::run>();
 }

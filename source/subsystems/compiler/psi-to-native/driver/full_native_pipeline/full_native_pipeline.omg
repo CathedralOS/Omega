@@ -66,6 +66,8 @@ public const FULL_ERR_BRIDGE_MISSING_ENTRY: u32 = 1010u32;
 public const FULL_ERR_BRIDGE_CAPACITY: u32 = 1011u32;
 public const FULL_ERR_BRIDGE_EMPTY_BODY: u32 = 1012u32;
 
+public const FULL_ERR_BRIDGE_UNKNOWN_RETURN: u32 = 1013u32;
+
 const MAX_BRIDGE_DOMAINS: u64 = 32u64;
 const MAX_BRIDGE_INTERFERENCES: u64 = 128u64;
 const MAX_BRIDGE_INSTRUCTIONS: u64 = 64u64;
@@ -1080,6 +1082,14 @@ machine prepare_back_half_from_selected_program(
                     false -> UNASSIGNED_POS
                 };
                 let ensured_ret: DomainEnsureResult = ensure_domain(workspace, 0u64, return_vreg, 0u64);
+                // A unit exit has no scalar result. Only an explicit unit return can use synthetic zero.
+                match !return_lookup.found && blocks_end == blocks_start + 1u64 && blocks_start < |selected_ir|::MAX_SELECTED_BLOCKS && workspace.selected_program.terminators[blocks_start].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT {
+                    true -> {
+                        workspace.domain_known_const[0u64] = true;
+                        workspace.domain_const_value[0u64] = 0u64;
+                    },
+                    false -> {}
+                };
                 workspace.domain_first_def[0u64] = UNASSIGNED_POS;
                 workspace.domain_last_use[0u64] = 0u64;
                 mutable scan_state: BridgeScanState = BridgeScanState {
@@ -1219,7 +1229,10 @@ machine prepare_back_half_from_selected_program(
                                                     true ->
                                                         BridgePreparedPlan {
                                                             ok: false,
-                                                            status_code: FULL_ERR_BRIDGE_CAPACITY,
+                                                            status_code: match workspace.domain_known_const[0u64] {
+                                                                true -> FULL_ERR_BRIDGE_CAPACITY,
+                                                                false -> FULL_ERR_BRIDGE_UNKNOWN_RETURN
+                                                            },
                                                             detail_code: 6u32,
                                                             entry_machine_id: entry_fn.machine_id,
                                                             entry_block_count: blocks_end - blocks_start,
@@ -1686,18 +1699,18 @@ machine prepare_back_half_from_selected_program(
         requires domain_count > 0u64 && domain_count <= MAX_BRIDGE_DOMAINS
         ensures result.count <= MAX_BRIDGE_TEMPLATES
     {
-        let scratch: TemplateBuildResult = append_scratch_constants_loop(workspace, domain_count, 1u64, 0u64);
+        // This bridge can materialize only constant results. Refuse before writing any templates.
+        let scratch: TemplateBuildResult = match workspace.domain_known_const[0u64] {
+            false -> TemplateBuildResult { ok: false, count: 0u64 },
+            true -> append_scratch_constants_loop(workspace, domain_count, 1u64, 0u64)
+        };
         match scratch.ok {
             false -> scratch,
             true -> {
-                let return_value: u64 = match workspace.domain_known_const[0u64] {
-                    true -> workspace.domain_const_value[0u64],
-                    false -> 0u64
-                };
                 workspace.body_templates[scratch.count] = |back_half|::SelectedBodyTemplateInstruction {
                     opcode: |stage04_emit|::BODY_OP_LOAD_CONST_U64,
                     destination_virtual_register: 0u32,
-                    immediate_value: return_value
+                    immediate_value: workspace.domain_const_value[0u64]
                 };
                 workspace.body_templates[scratch.count + 1u64] = |back_half|::SelectedBodyTemplateInstruction {
                     opcode: |stage04_emit|::BODY_OP_RETURN,

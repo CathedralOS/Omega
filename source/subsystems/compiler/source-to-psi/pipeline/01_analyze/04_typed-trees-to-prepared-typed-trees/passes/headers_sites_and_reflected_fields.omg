@@ -7,6 +7,7 @@
 // - `passes/specialization/reflected_fields/reflected_fields.rs`
 
 use {typed_trees_selection_and_scoped_occurrences}/declaration_selection.omg as selection;
+use {compiler_checked_output}/counts.omg as output;
 use integer_families.omg as ifam;
 use quotients_and_propositions.omg as contracts;
 
@@ -526,13 +527,13 @@ machine record_expression_site(
     finite_contract_words: @[u64],
     handle: u32,
     sites: @mutable [DiscoveredSite],
-    site_count: u64
-) -> u64
-    requires site_count <= sites.length
-    ensures result <= sites.length
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires site_count.written_count <= sites.length
+    ensures result.written_count <= sites.length
 {
     let position: u64 = handle as u64;
-    match position < expressions.length && site_count < sites.length {
+    match position < expressions.length {
         false -> site_count,
         true -> {
             let expression: ExprNodeRow = expressions[position];
@@ -542,18 +543,23 @@ machine record_expression_site(
             match is_call || is_machine_value {
                 false -> site_count,
                 true -> {
-                    sites[site_count] = DiscoveredSite {
-                        kind: match is_call {
-                            true -> SITE_KIND_EXPRESSION,
-                            false -> SITE_KIND_MACHINE_VALUE
+                    match site_count.written_count < sites.length {
+                        true -> {
+                            sites[site_count.written_count] = DiscoveredSite {
+                                kind: match is_call {
+                                    true -> SITE_KIND_EXPRESSION,
+                                    false -> SITE_KIND_MACHINE_VALUE
+                                },
+                                handle: handle,
+                                target_symbol: expression.target_symbol,
+                                application: expression.application,
+                                has_application: expression.has_application,
+                                selected_otherwise: is_call && expression.dispatch_elsewhere
+                            };
                         },
-                        handle: handle,
-                        target_symbol: expression.target_symbol,
-                        application: expression.application,
-                        has_application: expression.has_application,
-                        selected_otherwise: is_call && expression.dispatch_elsewhere
+                        false -> {}
                     };
-                    site_count + 1u64
+                    |output|::include_row(site_count, sites.length)
                 }
             }
         }
@@ -567,36 +573,41 @@ machine scan_statement_sites(
     finite_contract_words: @[u64],
     position: u64,
     sites: @mutable [DiscoveredSite],
-    site_count: u64
-) -> u64
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
     requires statements.length <= 4294967295u64
-    requires position <= statements.length, site_count <= sites.length
-    ensures result <= sites.length
+    requires position <= statements.length, site_count.written_count <= sites.length
+    ensures result.written_count <= sites.length
     terminates by statements.length - position
 {
-    transition position < statements.length && site_count < sites.length {
+    transition position < statements.length {
         false -> site_count,
         true -> {
             let statement: StmtNodeRow = statements[position];
-            let after_statement: u64 = match statement.kind == STMT_KIND_CALL {
+            let after_statement: |output|::OutputCounts = match statement.kind == STMT_KIND_CALL {
                 true -> {
-                    sites[site_count] = DiscoveredSite {
-                        kind: SITE_KIND_STATEMENT,
-                        handle: position as u32,
-                        target_symbol: statement.target_symbol,
-                        application: statement.application,
-                        has_application: statement.has_application,
-                        selected_otherwise: statement.dispatch_elsewhere
+                    match site_count.written_count < sites.length {
+                        true -> {
+                            sites[site_count.written_count] = DiscoveredSite {
+                                kind: SITE_KIND_STATEMENT,
+                                handle: position as u32,
+                                target_symbol: statement.target_symbol,
+                                application: statement.application,
+                                has_application: statement.has_application,
+                                selected_otherwise: statement.dispatch_elsewhere
+                            };
+                        },
+                        false -> {}
                     };
-                    site_count + 1u64
+                    |output|::include_row(site_count, sites.length)
                 },
                 false -> site_count
             };
-            let after_root: u64 = match statement.has_root_expr {
+            let after_root: |output|::OutputCounts = match statement.has_root_expr {
                 true -> record_expression_site(expressions, type_references, finite_contract_words, statement.root_expr, sites, after_statement),
                 false -> after_statement
             };
-            let after_pattern: u64 = match statement.kind == STMT_KIND_TRANSITION && statement.has_pattern_cond {
+            let after_pattern: |output|::OutputCounts = match statement.kind == STMT_KIND_TRANSITION && statement.has_pattern_cond {
                 true -> record_expression_site(expressions, type_references, finite_contract_words, statement.pattern_cond_expr, sites, after_root),
                 false -> after_root
             };
@@ -611,10 +622,10 @@ machine scan_clause_sites_pass(
     machine_summaries: @[MachineParamSummary],
     clauses: @[ClauseExprRow],
     out: @mutable [DiscoveredSite],
-    out_len: u64
-) -> u64
-    requires out_len <= out.length
-    ensures result <= out.length
+    out_len: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires out_len.written_count <= out.length
+    ensures result.written_count <= out.length
 {
     walk(exprs, symbols, machine_summaries, clauses, 0u64, out, out_len)
 
@@ -625,17 +636,17 @@ machine scan_clause_sites_pass(
         clauses: @[ClauseExprRow],
         ci: u64,
         out: @mutable [DiscoveredSite],
-        out_len: u64
-    ) -> u64
-        requires ci <= clauses.length && out_len <= out.length
-        ensures result <= out.length
+        out_len: |output|::OutputCounts
+    ) -> |output|::OutputCounts
+        requires ci <= clauses.length && out_len.written_count <= out.length
+        ensures result.written_count <= out.length
         terminates by clauses.length - ci
     {
         transition ci < clauses.length {
             true -> {
                 let cl: ClauseExprRow = clauses[ci];
                 let eidx: u64 = cl.expr_handle as u64;
-                let next_len: u64 = match eidx < exprs.length && out_len < out.length {
+                let next_len: |output|::OutputCounts = match eidx < exprs.length {
                     true -> {
                         let e: ExprNodeRow = exprs[eidx];
                         match e.kind == EXPR_KIND_CALL {
@@ -647,15 +658,20 @@ machine scan_clause_sites_pass(
                                         let summ: MachineParamSummary = machine_summaries[midx];
                                         match summ.param_len > 0u32 && summ.all_type_or_scalar_const {
                                             true -> {
-                                                out[out_len] = DiscoveredSite {
-                                                    kind: SITE_KIND_EXPRESSION,
-                                                    handle: cl.expr_handle,
-                                                    target_symbol: e.target_symbol,
-                                                    application: e.application,
-                                                    has_application: e.has_application,
-                                                    selected_otherwise: e.dispatch_elsewhere
+                                                match out_len.written_count < out.length {
+                                                    true -> {
+                                                        out[out_len.written_count] = DiscoveredSite {
+                                                            kind: SITE_KIND_EXPRESSION,
+                                                            handle: cl.expr_handle,
+                                                            target_symbol: e.target_symbol,
+                                                            application: e.application,
+                                                            has_application: e.has_application,
+                                                            selected_otherwise: e.dispatch_elsewhere
+                                                        };
+                                                    },
+                                                    false -> {}
                                                 };
-                                                out_len + 1u64
+                                                |output|::include_row(out_len, out.length)
                                             },
                                             _ -> out_len
                                         }
@@ -686,15 +702,20 @@ public machine collect_machine_call_sites(
     clauses: @[ClauseExprRow],
     finite_contract_words: @[u64],
     sites: @mutable [DiscoveredSite]
-) -> u64
+) -> |output|::OutputCounts
     requires statements.length <= 4294967295u64
-    ensures result <= sites.length
+    ensures result.written_count <= sites.length
 {
-    let after_statements: u64 = scan_statement_sites(statements, expressions, type_references, finite_contract_words, 0u64, sites, 0u64);
-    match after_statements == sites.length {
-        true -> after_statements,
-        false -> scan_clause_sites_pass(expressions, symbols, machine_summaries, clauses, sites, after_statements)
-    }
+    let after_statements: |output|::OutputCounts = scan_statement_sites(
+        statements,
+        expressions,
+        type_references,
+        finite_contract_words,
+        0u64,
+        sites,
+        |output|::OutputCounts { .. }
+    );
+    scan_clause_sites_pass(expressions, symbols, machine_summaries, clauses, sites, after_statements)
 }
 
 public data RuntimeArgPlan [copy] {

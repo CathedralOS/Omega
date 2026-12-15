@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 // Parameter range gating at machine entry conventions.
 // Mirrors `source-rust/.../02_selected-instructions-to-selected-instructions/src/aegraph/entry_ranges.rs` 1:1:
 // A parameter proof describes a value. Use it on a machine word only where
@@ -194,15 +195,26 @@ public machine collect_normalized_entry_ranges(
     entry_instructions: @[EntryInstructionSummary],
     instruction_count: u64,
     out_bindings: @mutable [NormalizedEntryRangeBinding]
-) -> u64
+) -> |output|::OutputCounts
     requires param_count <= checked_params.length
     requires vreg_count <= vregs.length
     requires instruction_count <= entry_instructions.length
-    ensures result <= out_bindings.length
+    ensures result.written_count <= out_bindings.length
 {
     match !normalize || param_count == 0u64 {
-        true -> 0u64,
-        _ -> walk_instructions(checked_params, param_count, vregs, vreg_count, entry_instructions, instruction_count, out_bindings, 0u64, 0u64)
+        true -> |output|::OutputCounts { .. },
+        _ ->
+            walk_instructions(
+                checked_params,
+                param_count,
+                vregs,
+                vreg_count,
+                entry_instructions,
+                instruction_count,
+                out_bindings,
+                0u64,
+                |output|::OutputCounts { .. }
+            )
     }
 
     machine walk_instructions(
@@ -214,26 +226,27 @@ public machine collect_normalized_entry_ranges(
         instruction_count: u64,
         out_bindings: @mutable [NormalizedEntryRangeBinding],
         instruction_index: u64,
-        written_count: u64
-    ) -> u64
+        counts: |output|::OutputCounts
+    ) -> |output|::OutputCounts
         requires param_count <= checked_params.length
         requires vreg_count <= vregs.length
         requires instruction_count <= entry_instructions.length
         requires instruction_index <= instruction_count
-        requires written_count <= out_bindings.length
-        ensures result <= out_bindings.length
+        requires counts.written_count <= out_bindings.length
+        ensures result.written_count <= out_bindings.length
         terminates by instruction_count - instruction_index
     {
         transition instruction_index < instruction_count {
             true -> {
                 let inst: EntryInstructionSummary = entry_instructions[instruction_index];
-                let next_written: u64 = match inst.operand_count == 2u8 && inst.read_reads && !inst.read_writes && inst.write_writes && !inst.write_reads {
-                    false -> written_count,
+                let next_written: |output|::OutputCounts = match inst.operand_count == 2u8 && inst.read_reads && !inst.read_writes && inst.write_writes
+                        && !inst.write_reads {
+                    false -> counts,
                     true -> {
                         let src_lk: VregLookup = find_vreg_summary(vregs, vreg_count, inst.read_vreg_id);
                         let dst_lk: VregLookup = find_vreg_summary(vregs, vreg_count, inst.write_vreg_id);
                         match src_lk.found && dst_lk.found {
-                            false -> written_count,
+                            false -> counts,
                             true -> {
                                 let src: VirtualRegisterSummary = vregs[src_lk.position];
                                 let dst: VirtualRegisterSummary = vregs[dst_lk.position];
@@ -246,19 +259,24 @@ public machine collect_normalized_entry_ranges(
                                     inst
                                 );
                                 match origins_and_types_match {
-                                    false -> written_count,
+                                    false -> counts,
                                     true -> {
                                         let found_range: |eg|::ValueRange = lookup_parameter_range(checked_params, param_count, src.source_value_id);
-                                        match found_range.has && written_count < out_bindings.length {
+                                        match found_range.has {
                                             true -> {
-                                                out_bindings[written_count] = NormalizedEntryRangeBinding {
-                                                    source_vreg_id: src.vreg_id,
-                                                    destination_vreg_id: dst.vreg_id,
-                                                    range: found_range
+                                                match counts.written_count < out_bindings.length {
+                                                    true -> {
+                                                        out_bindings[counts.written_count] = NormalizedEntryRangeBinding {
+                                                            source_vreg_id: src.vreg_id,
+                                                            destination_vreg_id: dst.vreg_id,
+                                                            range: found_range
+                                                        };
+                                                    },
+                                                    false -> {}
                                                 };
-                                                written_count + 1u64
+                                                |output|::include_row(counts, out_bindings.length)
                                             },
-                                            _ -> written_count
+                                            _ -> counts
                                         }
                                     }
                                 }
@@ -278,7 +296,7 @@ public machine collect_normalized_entry_ranges(
                     next_written
                 )
             },
-            _ -> written_count
+            _ -> counts
         }
     }
 }
@@ -369,15 +387,27 @@ public machine remap_selected_parameter_ranges(
     selected_ranges: @[SelectedRegisterRange],
     selected_count: u64,
     out_remapped: @mutable [SelectedRegisterRange]
-) -> u64
+) -> |output|::OutputCounts
     requires before_count <= before_vregs.length
     requires after_count <= after_vregs.length
     requires selected_count <= selected_ranges.length
-    ensures result <= out_remapped.length
+    ensures result.written_count <= out_remapped.length
 {
     match before_machine != after_machine || selected_count == 0u64 {
-        true -> 0u64,
-        _ -> walk_parameters(before_vregs, before_count, 0u64, after_vregs, after_count, 0u64, selected_ranges, selected_count, out_remapped, 0u64)
+        true -> |output|::OutputCounts { .. },
+        _ ->
+            walk_parameters(
+                before_vregs,
+                before_count,
+                0u64,
+                after_vregs,
+                after_count,
+                0u64,
+                selected_ranges,
+                selected_count,
+                out_remapped,
+                |output|::OutputCounts { .. }
+            )
     }
 
     machine walk_parameters(
@@ -390,13 +420,13 @@ public machine remap_selected_parameter_ranges(
         selected_ranges: @[SelectedRegisterRange],
         selected_count: u64,
         out_remapped: @mutable [SelectedRegisterRange],
-        written_count: u64
-    ) -> u64
+        counts: |output|::OutputCounts
+    ) -> |output|::OutputCounts
         requires before_count <= before_vregs.length && before_index <= before_count
         requires after_count <= after_vregs.length && after_index <= after_count
         requires selected_count <= selected_ranges.length
-        requires written_count <= out_remapped.length
-        ensures result <= out_remapped.length
+        requires counts.written_count <= out_remapped.length
+        ensures result.written_count <= out_remapped.length
         terminates by before_count - before_index
     {
         let next_before: u64 = before_index;
@@ -415,21 +445,26 @@ public machine remap_selected_parameter_ranges(
                             selected_ranges,
                             selected_count,
                             out_remapped,
-                            written_count
+                            counts
                         ),
                     true -> {
                         let next_after: u64 = next_entry_parameter_index(after_vregs, after_count, after_index);
                         transition next_after < after_count {
-                            false -> written_count,
+                            false -> counts,
                             true -> {
                                 let current: VirtualRegisterSummary = after_vregs[next_after];
                                 let found_range: |eg|::ValueRange = lookup_selected_register_range(selected_ranges, selected_count, original.vreg_id);
-                                let next_written: u64 = match found_range.has && virtual_register_matches_except_id(original, current) && written_count < out_remapped.length {
+                                let next_written: |output|::OutputCounts = match found_range.has && virtual_register_matches_except_id(original, current) {
                                     true -> {
-                                        out_remapped[written_count] = SelectedRegisterRange { vreg_id: current.vreg_id, range: found_range };
-                                        written_count + 1u64
+                                        match counts.written_count < out_remapped.length {
+                                            true -> {
+                                                out_remapped[counts.written_count] = SelectedRegisterRange { vreg_id: current.vreg_id, range: found_range };
+                                            },
+                                            false -> {}
+                                        };
+                                        |output|::include_row(counts, out_remapped.length)
                                     },
-                                    _ -> written_count
+                                    _ -> counts
                                 };
                                 walk_parameters(
                                     before_vregs,
@@ -448,7 +483,7 @@ public machine remap_selected_parameter_ranges(
                     }
                 }
             },
-            _ -> written_count
+            _ -> counts
         }
     }
 }

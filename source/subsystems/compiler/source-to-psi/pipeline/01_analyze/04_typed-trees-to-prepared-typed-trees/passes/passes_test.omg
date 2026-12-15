@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 use {typed_trees_native_locators_and_expression_spans}/expression_span_storage.omg as spans;
 use {typed_trees_selection_and_scoped_occurrences}/declaration_selection.omg as selection;
 use integer_families.omg as ifam;
@@ -1283,7 +1284,7 @@ public machine test_call_sites_application_classification_and_reflected_fields()
         zero_site,
         zero_site
     ];
-    let site_count: u64 = |hsrf|::collect_machine_call_sites(
+    let site_count: |output|::OutputCounts = |hsrf|::collect_machine_call_sites(
         @statements[..],
         @expressions[..],
         @type_references[..],
@@ -1294,14 +1295,25 @@ public machine test_call_sites_application_classification_and_reflected_fields()
         @mutable found_sites[..]
     );
     // Expect: stmt 0 call, expr 1 finite machine value, expr 0 transition pattern cond, expr 2 clause call.
-    require_true(site_count == 4u64);
+    require_true(site_count.written_count == 4u64 && site_count.required_count == 4u64 && !site_count.count_overflow);
     require_true(found_sites[0].kind == |hsrf|::SITE_KIND_STATEMENT && found_sites[0].handle == 0u32);
     require_true(found_sites[1].kind == |hsrf|::SITE_KIND_MACHINE_VALUE && found_sites[1].handle == 1u32);
     require_true(found_sites[2].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[2].handle == 0u32);
     require_true(found_sites[3].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[3].handle == 2u32);
-    // Without the third word, omit only the machine value. Stop at the output boundary.
+    // Without the third word, omit only the machine value. Count the clause even when only the statement and pattern fit.
     found_sites[2].handle = 99u32;
-    let limited_count: u64 = |hsrf|::collect_machine_call_sites(
+    let sizing: |output|::OutputCounts = |hsrf|::collect_machine_call_sites(
+        @statements[..],
+        @expressions[..],
+        @type_references[..],
+        @symbols[..],
+        @machine_summaries[..],
+        @clauses[..],
+        @finite_contract_words[..2],
+        @mutable found_sites[..0]
+    );
+    require_true(sizing.written_count == 0u64 && sizing.required_count == 3u64 && !sizing.count_overflow);
+    let short_sites: |output|::OutputCounts = |hsrf|::collect_machine_call_sites(
         @statements[..],
         @expressions[..],
         @type_references[..],
@@ -1311,9 +1323,35 @@ public machine test_call_sites_application_classification_and_reflected_fields()
         @finite_contract_words[..2],
         @mutable found_sites[..2]
     );
-    require_true(limited_count == 2u64 && found_sites[0].kind == |hsrf|::SITE_KIND_STATEMENT);
+    require_true(short_sites.written_count == 2u64 && short_sites.required_count == 3u64 && !short_sites.count_overflow);
+    require_true(found_sites[0].kind == |hsrf|::SITE_KIND_STATEMENT);
     require_true(found_sites[1].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[1].handle == 0u32);
     require_true(found_sites[2].handle == 99u32);
+    let exact_sites: |output|::OutputCounts = |hsrf|::collect_machine_call_sites(
+        @statements[..],
+        @expressions[..],
+        @type_references[..],
+        @symbols[..],
+        @machine_summaries[..],
+        @clauses[..],
+        @finite_contract_words[..2],
+        @mutable found_sites[..3]
+    );
+    require_true(exact_sites.written_count == 3u64 && exact_sites.required_count == 3u64 && !exact_sites.count_overflow);
+    let spare_sites: |output|::OutputCounts = |hsrf|::collect_machine_call_sites(
+        @statements[..],
+        @expressions[..],
+        @type_references[..],
+        @symbols[..],
+        @machine_summaries[..],
+        @clauses[..],
+        @finite_contract_words[..2],
+        @mutable found_sites[..4]
+    );
+    require_true(spare_sites.written_count == 3u64 && spare_sites.required_count == 3u64 && !spare_sites.count_overflow);
+    require_true(found_sites[0].kind == |hsrf|::SITE_KIND_STATEMENT);
+    require_true(found_sites[1].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[1].handle == 0u32);
+    require_true(found_sites[2].handle == 2u32);
 
     let static_kinds: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
     let static_expressions: [u32; 2] = [10u32, 20u32];
