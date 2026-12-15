@@ -1,0 +1,25 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/math/natural_projection.omg as projection;
+
+public data Enclosure {
+    lower: u128;
+    upper: u128;
+    denominator: u128;
+}
+
+public machine enclose(factor: u64, divisor: u64) -> Enclosure
+    requires factor <= divisor, divisor > 0, divisor <= 4294967295
+    ensures result.denominator > 0
+{
+    let numerator: u128 = factor as u128;
+    let base: u128 = divisor as u128;
+    let square: u128 = numerator * numerator;
+    let scale: u128 = base * base * base * 4;
+    let lower: u128 = scale + numerator * base * base * 4 + square * base * 2;
+    let upper: u128 = lower + square * numerator;
+    transition {
+        _ -> Enclosure { lower: lower, upper: upper, denominator: scale }
+    }
+}
+
