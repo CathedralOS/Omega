@@ -4,6 +4,7 @@ use identifiers.omg as ids;
 use relocation.omg as rel;
 
 public data AuthoredAssembly [copy] {
+    is_machine_body: bool;
     source_span: |rel|::SyntaxSourceSpan;
     contract: Contract;
     blocks: |rel|::PageHandleSpan;

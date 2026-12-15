@@ -25,6 +25,7 @@ public machine parse(
     head: |input|::ParserCursor,
     visible: bool,
     boundary: bool,
+    assembly_body: bool,
     trait_name: |ids|::Identifier,
     generation: u32,
     members: @mutable [|ids|::Identifier],
@@ -36,12 +37,30 @@ public machine parse(
 ) -> Result
     crashes? Trap
 {
-    let root: Result = parse_prefix(source, stream, head, visible, boundary, trait_name, generation, members, used, clauses, parameters, tables, pending);
+    let root: Result = parse_prefix(
+        source,
+        stream,
+        head,
+        visible,
+        boundary,
+        assembly_body,
+        trait_name,
+        generation,
+        members,
+        used,
+        clauses,
+        parameters,
+        tables,
+        pending
+    );
     transition root {
         Result::Parsed { declaration, rest, next_member } -> {
-            transition declaration.bodyless {
-                true -> root,
-                false -> {
+            // The assembly reader closes the entire graph, including its local
+            // blocks. Only an Omega body can still have child declarations.
+            transition {
+                assembly_body && declaration.service_reach_is_installation_bound -> invalid_bound(stream, rest, declaration.boundary),
+                assembly_body || declaration.bodyless -> root,
+                _ -> {
                     mutable stack: Stack;
                     stack.frames[0] = Frame { item: declaration, parent: 0, site: head };
                     parse_children(
@@ -75,6 +94,7 @@ machine parse_prefix(
     head: |input|::ParserCursor,
     visible: bool,
     boundary: bool,
+    assembly_body: bool,
     trait_name: |ids|::Identifier,
     generation: u32,
     members: @mutable [|ids|::Identifier],
@@ -87,7 +107,21 @@ machine parse_prefix(
     crashes? Trap
 {
     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
-    transition |machines|::parse_machine_prefix(source, clauses, parameters, tables, stream, head, visible, boundary, trait_name, generation, members, used) {
+    transition |machines|::parse_machine_prefix(
+            source,
+            clauses,
+            parameters,
+            tables,
+            stream,
+            head,
+            visible,
+            boundary,
+            assembly_body,
+            trait_name,
+            generation,
+            members,
+            used
+        ) {
         |machines|::MachineResult::Parsed { declaration, body_span, rest } -> {
             let n: u32 = declaration.path.count;
             transition n > 0 && n <= 4294967295u32 - used && (used as u64) < members.length && ((used + n - 1u32) as u64) < members.length && rest.pos > head.pos {
@@ -243,6 +277,7 @@ machine parse_children(
                         head,
                         visible,
                         boundary,
+                        false,
                         |ids|::ident_missing(),
                         generation,
                         members,

@@ -28,6 +28,7 @@ public data Issue [copy] {
     case EmptyClobbers;
     case Registers;
     case Clause;
+    case MachineClause;
 }
 
 public data Result [copy] {
@@ -68,6 +69,7 @@ machine rows(
 }
 
 public machine parse_statement(
+    is_machine_body: bool,
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -83,13 +85,24 @@ public machine parse_statement(
         false -> Result::Incomplete,
         true -> {
             mutable contract: |ir|::Contract;
-            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let start: |input|::ParserCursor = match is_machine_body {
+                true -> cursor,
+                false -> |input|::cursor_advance(stream, cursor)
+            };
             let header: Result = read_contract(source, stream, start, generation, table, @mutable contract, false, |tokens|::COMPACT_MAX_TOKENS);
             let result: Result = match header {
                 Result::Parsed { rest } ->
                     match contract.ranking.arena_index == 0 {
-                        true -> read_blocks(source, stream, rest, generation, table, |spans|::PageHandle { .. }, |tokens|::COMPACT_MAX_TOKENS),
+                        true -> read_blocks(is_machine_body, source, stream, rest, generation, table, |spans|::PageHandle { .. }, |tokens|::COMPACT_MAX_TOKENS),
                         false -> Result::Invalid { issue: Issue::RootRank, site: cursor }
+                    },
+                // Entry register bindings need their own syntax rows. Do not
+                // reinterpret them as clobbers or ordinary machine facts.
+                Result::Invalid { issue, site } ->
+                    match {
+                        is_machine_body && (issue in Issue::Registers) -> Result::Incomplete,
+                        is_machine_body && (issue in Issue::Clause) -> Result::Invalid { issue: Issue::MachineClause, site: site },
+                        _ -> header
                     },
                 _ -> header
             };
@@ -97,6 +110,7 @@ public machine parse_statement(
                 Result::Parsed { rest } -> {
                     let blocks: |spans|::PageHandleSpan = rows(first.blocks, table.statements.assembly.used.blocks, generation);
                     table.statements.assembly.graphs[index] = |ir|::AuthoredAssembly {
+                        is_machine_body: is_machine_body,
                         source_span: location(stream, cursor, rest),
                         contract: contract,
                         blocks: blocks
@@ -245,6 +259,7 @@ machine
 // file-local handle. Closing a child restores the parent before a sibling
 // opens, so the flat instruction and block pages stay in lexical order.
 machine read_blocks(
+    is_machine_body: bool,
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -267,7 +282,7 @@ machine read_blocks(
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition parent.arena_index == 0 {
                 true -> Result::Parsed { rest: rest },
-                false -> read_blocks(source, stream, rest, generation, table, parent, remaining - 1)
+                false -> read_blocks(is_machine_body, source, stream, rest, generation, table, parent, remaining - 1)
             }
         },
         index == table.statements.assembly.blocks.length -> Result::Incomplete,
@@ -278,26 +293,32 @@ machine read_blocks(
                 false -> |spans|::PageHandle { .. }
             };
             transition {
-                active > 0 && !child && table.statements.assembly.blocks[active - 1].parent.arena_index != 0 ->
+                active > 0 && !child && (is_machine_body || table.statements.assembly.blocks[active - 1].parent.arena_index != 0) ->
                     Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: cursor },
                 _ -> {
                     mutable block: |ir|::Block = |ir|::Block { parent: parent, .. };
                     let first: u32 = table.statements.assembly.used.instructions;
-                    let header: Result = block_header(source, stream, cursor, generation, table, @mutable block);
+                    // A whole machine has one anonymous entry block, even if
+                    // empty. Only inline assembly admits a root label.
+                    let header: Result = match is_machine_body && !child {
+                        true -> Result::Parsed { rest: cursor },
+                        false -> block_header(source, stream, cursor, generation, table, @mutable block)
+                    };
                     let body: Result = match header {
-                        Result::Parsed { rest } -> instructions(source, stream, rest, generation, table, @mutable block, |tokens|::COMPACT_MAX_TOKENS),
+                        Result::Parsed { rest } ->
+                            instructions(is_machine_body || child, source, stream, rest, generation, table, @mutable block, |tokens|::COMPACT_MAX_TOKENS),
                         _ -> header
                     };
                     transition body {
                         Result::Parsed { rest } -> {
                             block.instructions = rows(first, table.statements.assembly.used.instructions, generation);
-                            transition !child && block.instructions.count == 0 && block.adjacent.kind == |ids|::IDENT_KIND_MISSING {
+                            transition !is_machine_body && !child && block.instructions.count == 0 && block.adjacent.kind == |ids|::IDENT_KIND_MISSING {
                                 true -> Result::Invalid { issue: Issue::Empty, site: rest },
                                 false -> {
                                     let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: (index + 1) as u32, generation: generation };
                                     table.statements.assembly.blocks[index] = block;
                                     table.statements.assembly.used.blocks = handle.arena_index;
-                                    read_blocks(source, stream, rest, generation, table, handle, remaining - 1)
+                                    read_blocks(is_machine_body, source, stream, rest, generation, table, handle, remaining - 1)
                                 }
                             }
                         },
@@ -391,6 +412,7 @@ machine instruction_end(
 }
 
 machine instructions(
+    machine_block: bool,
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -410,10 +432,10 @@ machine instructions(
             Result::Parsed { rest: cursor },
         (block.parent.arena_index != 0 || block.label.kind == |ids|::IDENT_KIND_MISSING) && |keywords|::lexeme_equals(word, "transition") ->
             adjacency(stream, cursor, generation, block),
-        block.parent.arena_index != 0 && |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE ->
+        machine_block && |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE ->
             Result::Invalid { issue: Issue::LocalMachine, site: cursor },
         starts_label(source, stream, cursor) -> {
-            transition block.parent.arena_index == 0 {
+            transition !machine_block {
                 true -> Result::Parsed { rest: cursor },
                 false -> Result::Invalid { issue: Issue::LocalLabel, site: cursor }
             }
@@ -447,7 +469,7 @@ machine instructions(
                             item.operands = rows(first, table.statements.assembly.used.operands, generation);
                             table.statements.assembly.instructions[slot] = item;
                             table.statements.assembly.used.instructions = (slot + 1) as u32;
-                            instructions(source, stream, skip_semicolon(stream, rest), generation, table, block, remaining - 1)
+                            instructions(machine_block, source, stream, skip_semicolon(stream, rest), generation, table, block, remaining - 1)
                         }
                     }
                 },

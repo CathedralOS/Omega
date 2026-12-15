@@ -84,7 +84,7 @@ public machine row_span(
 data FactOwner [copy] {
     case Domain;
     case DefaultDomain;
-    case Machine;
+    case Machine(assembly: bool);
     case Refinement;
     case Capability;
 }
@@ -114,6 +114,17 @@ machine domain_boundary(
     }
 }
 
+// contracts/clauses.rs ends both the machine clauses and their fact
+// lists where the authored assembly graph begins.
+public machine assembly_clause(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    |keywords|::lexeme_equals(word, "clobbers") || |keywords|::lexeme_equals(word, "registers")
+}
+
 machine boundary_at(
     owner: FactOwner,
     source: @[u8],
@@ -130,7 +141,13 @@ machine boundary_at(
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
             cursor.end <= stream.kinds.length && |rules|::capability_contract_terminator(@stream.kinds[cursor.pos..cursor.end], word)
         },
-        _ -> item_keyword(code) || clause_boundary(source, stream, cursor, false)
+        _ -> {
+            let assembly: bool = match owner {
+                FactOwner::Machine { assembly as allowed } -> allowed,
+                _ -> false
+            };
+            item_keyword(code) || clause_boundary(source, stream, cursor, false) || (assembly && assembly_clause(source, stream, cursor))
+        }
     }
 }
 
@@ -239,12 +256,14 @@ public machine parse_machine_facts(
     kind: |syntax|::ClauseKind,
     generation: u32,
     refinement: bool,
+    assembly: bool,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
 {
     let cursor: |input|::ParserCursor = label.rest;
+    let owner: FactOwner = FactOwner::Machine { assembly: assembly };
     let capacity: u64 = page.facts.length;
     let required: bool = (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures);
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -253,9 +272,9 @@ public machine parse_machine_facts(
         (kind in |syntax|::ClauseKind::Requires) && |ids|::ident_is_source_backed(label.binding) -> Result::NamedRequires,
         required && cursor.pos >= cursor.end -> Result::MissingTerminator,
         required && code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Incomplete,
-        !required && boundary_at(FactOwner::Machine, source, stream, cursor) -> Result::Parsed { rest: cursor },
+        !required && boundary_at(owner, source, stream, cursor) -> Result::Parsed { rest: cursor },
         refinement -> parse_fact_list(FactOwner::Refinement, source, stream, cursor, generation, page, table, capacity),
-        _ -> parse_fact_list(FactOwner::Machine, source, stream, cursor, generation, page, table, capacity)
+        _ -> parse_fact_list(owner, source, stream, cursor, generation, page, table, capacity)
     }
 }
 
