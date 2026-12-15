@@ -117,7 +117,7 @@ machine prepare_roots(
 public machine prepare_typed_file(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     |stage04_prepare|::init_prepared_side_table(prepared);
@@ -127,7 +127,7 @@ public machine prepare_typed_file(
         true -> {
             prepare_roots(roots, resolved, typed, @single[..], Pass::Declarations, 0, prepared);
             prepare_roots(roots, resolved, typed, @single[..], Pass::Bodies, 0, prepared);
-            |stage04_prepare|::close_applications(resolved, prepared);
+            |stage04_prepare|::close_applications(resolved, typed, prepared);
         }
     }
 }
@@ -244,7 +244,7 @@ public machine prepare_with_entry(
             transition result in ModuleResult::Complete {
                 false -> result,
                 true -> {
-                    |stage04_prepare|::close_applications(resolved, prepared);
+                    |stage04_prepare|::close_applications(resolved, typed, prepared);
                     match |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
                         false -> ModuleResult::Refused {

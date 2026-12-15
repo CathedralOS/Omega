@@ -155,7 +155,8 @@ public machine test_boundary_requirement_retains_its_argument_and_result()
     let count: u64 = workspace.lowered.inst_count as u64;
     check(requirement != 0 && count > 0 && count <= workspace.lowered.insts.length);
     let call: |lowered|::LoweredInst = workspace.lowered.insts[count - 1];
-    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == requirement && call.imm_u64 == 1 && call.type_id == |types|::TYPE_U64);
+    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == 1 && workspace.typed.boundary_count == 1 && workspace.typed.boundary_applications[0].symbol == requirement
+        && call.imm_u64 == 1 && call.type_id == |types|::TYPE_U64);
     check(workspace.lowered.machine_count == 1);
 }
 
@@ -170,4 +171,89 @@ public machine test_boundary_argument_lends_shared_access_only()
         "boundary trait Writer { machine write(x: @mutable u64) -> u64 reaches none; } machine store(x: @u64) -> u64 reaches Writer invokes Writer { Writer::write(x) }",
         |types|::TYPE_REFUSAL_TYPE_MISMATCH
     );
+}
+
+public machine test_boundary_arguments_use_the_applied_signature()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine number(x: u64) -> u64 { Reader::<u64>::read(x) } machine flag(x: bool) -> bool { Reader::<bool>::read(x) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    check(workspace.typed.boundary_count == 2 && workspace.lowered.machine_count == 2);
+    let count: u64 = workspace.lowered.inst_count as u64;
+    check(count > 0 && count <= workspace.lowered.insts.length);
+    let call: |lowered|::LoweredInst = workspace.lowered.insts[count - 1];
+    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == 2 && call.type_id == |types|::TYPE_BOOL);
+    refused(
+        "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine flag(x: u64) -> bool { Reader::<bool>::read(x) }",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH
+    );
+}
+
+public machine test_boundary_receiver_in_a_closed_caller()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    // No direct application can seed the concrete receiver in the type pool.
+    let source: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: u64) -> u64 { relay::<u64>(x) }";
+    let boxed: @[u8] = "data Box<T> { value: T; } boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: Box<u64>) -> Box<u64> { relay::<Box<u64>>(x) }";
+    let direct: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: @u64) -> @u64 { Reader::<@u64>::read(x) }";
+    let borrowed: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: @u64) -> @u64 { relay::<@u64>(x) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    verify(source, |types|::TY_KIND_INT, @mutable workspace);
+    verify(boxed, |types|::TY_KIND_GENERIC_INSTANCE, @mutable workspace);
+    check(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT);
+    check(|envelope|::parse_through_check_text(direct, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    machine verify(
+        source: @[u8],
+        kind: u8,
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        check(workspace.typed.boundary_count == 2 && workspace.lowered.machine_count == 2);
+        check(workspace.prepared.closed_count == 1);
+        let target: |prepared|::CallTarget = workspace.prepared.closed_calls[0].target;
+        match target {
+            |prepared|::CallTarget::Boundary { application } -> {
+                let id: u64 = application as u64;
+                let receiver: u32 = match id > 0 && id <= |types|::MAX_TYPES {
+                    true -> workspace.typed.boundary_applications[id - 1].receiver,
+                    false -> {
+                        crash Trap;
+                    }
+                };
+                let argument: u32 = argument_of(@workspace.typed.pool, receiver);
+                check(|types|::type_kind(@workspace.typed.pool, argument) == kind);
+                let scalar: u32 = match kind == |types|::TY_KIND_GENERIC_INSTANCE {
+                    true -> argument_of(@workspace.typed.pool, argument),
+                    false -> argument
+                };
+                check(scalar == |types|::TYPE_U64);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+
+    machine argument_of(
+        pool: @|types|::TypePool,
+        receiver: u32
+    ) -> u32
+        crashes? Trap
+    {
+        let first: u64 = |types|::type_data_b(pool, receiver) as u64;
+        transition |types|::type_data_c(pool, receiver) == 1 && first < |types|::MAX_TYPE_ARGS && first < (pool.args_count as u64) {
+            true -> pool.args[first],
+            false -> {
+                crash Trap;
+            }
+        }
+    }
 }

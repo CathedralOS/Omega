@@ -90,12 +90,33 @@ public data SpecializationTable {
     type_args_count: u32;
 }
 
+// Both preparation and lowering read the same concrete argument. A named
+// argument refers to its declaration, a structured one to its interned type.
+public machine argument_type(
+    specs: @SpecializationTable,
+    index: u64,
+    symbol_types: @[u32]
+) -> u32 {
+    transition {
+        index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> 0,
+        _ -> {
+            let symbol: u64 = specs.type_args[index] as u64;
+            let structure: u32 = specs.structured_types[index];
+            transition {
+                symbol == 0 -> structure,
+                structure != 0 || symbol > symbol_types.length -> 0,
+                _ -> symbol_types[symbol - 1]
+            }
+        }
+    }
+}
+
 // A specialization identifies a body in this module. A boundary requirement
 // has a declared signature and no such body. Keep their ID spaces distinct.
 public data CallTarget [copy] {
     case Missing;
     case Machine(spec: u32);
-    case Boundary(symbol: u32);
+    case Boundary(application: u32);
 }
 
 public data PreparedCall [copy] {
@@ -114,18 +135,21 @@ public machine machine_spec(
 
 // During preparation each open source call belongs to a single template.
 // Each generated copy can in turn select a different callee for that slot.
+public data OpenTarget [copy] {
+    case Machine(symbol: u32, first: u32, count: u32);
+    case Boundary(application: u32);
+}
+
 public data OpenCall [copy] {
     caller: u32;
     site: u32;
-    target: u32;
-    first: u32;
-    count: u32;
+    target: OpenTarget;
 }
 
 public data ClosedCall [copy] {
     caller_spec: u32;
     site: u32;
-    target_spec: u32;
+    target: CallTarget;
 }
 
 public data PreparedSyntaxSideTable {
@@ -779,14 +803,14 @@ public machine get_sym_field_offset(
 
 // Source slots restart per page. The generated caller identifies the
 // owning declaration even when two pages use the same expression slot.
-public machine closed_call_spec(
+public machine closed_call_target(
     prepared: @PreparedSyntaxSideTable,
     owner_spec: u32,
     expr_slot: u64
-) -> u32 {
+) -> CallTarget {
     transition {
-        expr_slot >= MAX_PREPARED_EXPRS -> SPEC_NONE,
-        owner_spec == SPEC_NONE || owner_spec > prepared.specs.count -> SPEC_NONE,
+        expr_slot >= MAX_PREPARED_EXPRS -> CallTarget::Missing,
+        owner_spec == SPEC_NONE || owner_spec > prepared.specs.count -> CallTarget::Missing,
         _ -> find(prepared, owner_spec, expr_slot, 0)
     }
 
@@ -795,16 +819,16 @@ public machine closed_call_spec(
         caller: u32,
         site: u64,
         cursor: u64
-    ) -> u32
+    ) -> CallTarget
         requires cursor <= MAX_PREPARED_EXPRS
         terminates by MAX_PREPARED_EXPRS - cursor
     {
         transition cursor < (prepared.closed_count as u64) && cursor < MAX_PREPARED_EXPRS {
-            false -> SPEC_NONE,
+            false -> CallTarget::Missing,
             true -> {
                 let row: ClosedCall = prepared.closed_calls[cursor];
                 transition row.caller_spec == caller && (row.site as u64) == site {
-                    true -> row.target_spec,
+                    true -> row.target,
                     false -> find(prepared, caller, site, cursor + 1)
                 }
             }

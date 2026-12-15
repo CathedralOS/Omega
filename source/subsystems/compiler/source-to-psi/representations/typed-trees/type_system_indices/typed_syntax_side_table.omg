@@ -200,9 +200,19 @@ public data ProjectionSymbols [copy] {
     embed: u32;
 }
 
+// Two applications may share both the member and its function type while
+// selecting different providers. Keep the applied trait identity as well.
+public data BoundaryApplication [copy] {
+    symbol: u32;
+    receiver: u32;
+    signature: u32;
+}
+
 public data TypedSyntaxSideTable {
     projection: ProjectionSymbols;
     policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
+    boundary_applications: [BoundaryApplication; MAX_TYPES];
+    boundary_count: u64;
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
     numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
@@ -467,6 +477,74 @@ public machine boundary_signature(
     }
 }
 
+public machine find_boundary_application(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32,
+    receiver: u32
+) -> u32 {
+    scan(typed, symbol, receiver, 0)
+
+    machine scan(
+        typed: @TypedSyntaxSideTable,
+        symbol: u32,
+        receiver: u32,
+        index: u64
+    ) -> u32
+        requires index <= MAX_TYPES
+        terminates by MAX_TYPES - index
+    {
+        transition {
+            index >= typed.boundary_count || index >= typed.boundary_applications.length -> 0,
+            typed.boundary_applications[index].symbol == symbol && typed.boundary_applications[index].receiver == receiver -> (index + 1) as u32,
+            _ -> scan(typed, symbol, receiver, index + 1)
+        }
+    }
+}
+
+public machine retain_boundary_application(
+    typed: @mutable TypedSyntaxSideTable,
+    symbol: u32,
+    receiver: u32,
+    signature: u32,
+    start: u64,
+    end: u64
+) {
+    let index: u64 = typed.boundary_count;
+    transition {
+        !is_ok(typed) || boundary_signature(typed, symbol) == TYPE_NONE -> {},
+        find_boundary_application(typed, symbol, receiver) != 0 -> {},
+        index >= typed.boundary_applications.length -> record_refusal(typed, TYPE_REFUSAL_CAPACITY, start, end, symbol, 0),
+        _ -> {
+            typed.boundary_applications[index] = BoundaryApplication { symbol: symbol, receiver: receiver, signature: signature };
+            typed.boundary_count = index + 1;
+        }
+    }
+}
+
+public machine applied_boundary_signature(
+    typed: @TypedSyntaxSideTable,
+    application: u32
+) -> u32 {
+    let id: u64 = application as u64;
+    transition {
+        id == 0 || id > typed.boundary_count || id > typed.boundary_applications.length -> TYPE_NONE,
+        _ -> {
+            let row: BoundaryApplication = typed.boundary_applications[id - 1];
+            let member: u64 = row.symbol as u64;
+            let declared: u32 = boundary_signature(typed, row.symbol);
+            transition {
+                member == 0 || member > typed.boundary_owner.length || declared == TYPE_NONE -> TYPE_NONE,
+                row.receiver == TYPE_NONE && row.signature == declared -> declared,
+                type_kind(@typed.pool, row.receiver) != TY_KIND_GENERIC_INSTANCE || type_data_a(@typed.pool, row.receiver) != typed.boundary_owner[member - 1] ->
+                    TYPE_NONE,
+                type_kind(@typed.pool, row.signature) != TY_KIND_MACHINE || type_data_c(@typed.pool, row.signature) == TYPE_NEVER || type_data_c(@typed.pool, row.signature) == TYPE_NONE ->
+                    TYPE_NONE,
+                _ -> row.signature
+            }
+        }
+    }
+}
+
 public machine accepts_call_argument(
     pool: @TypePool,
     formal: u32,
@@ -623,6 +701,26 @@ public machine structured_argument(
     pool: @TypePool,
     ty: u32
 ) -> u32 {
+    closed_argument(resolved, pool, ty, false)
+}
+
+// A requirement needs a portable declaring application. The reference
+// rows here retain access and referee, but have no portable region identity.
+// This constraint is on the receiver arguments, not on the call signature.
+public machine portable_boundary_receiver(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    receiver: u32
+) -> bool {
+    type_kind(pool, receiver) == TY_KIND_GENERIC_INSTANCE && closed_argument(resolved, pool, receiver, true) == receiver
+}
+
+machine closed_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    ty: u32,
+    boundary: bool
+) -> u32 {
     let kind: u8 = type_kind(pool, ty);
     let limit: u64 = ty as u64;
     transition {
@@ -630,7 +728,7 @@ public machine structured_argument(
             TYPE_NONE,
         _ -> {
             mutable closed: [bool; MAX_TYPES];
-            scan(resolved, pool, @mutable closed, 0, limit)
+            scan(resolved, pool, @mutable closed, 0, limit, boundary)
         }
     }
 
@@ -639,7 +737,8 @@ public machine structured_argument(
         pool: @TypePool,
         closed: @mutable [bool; MAX_TYPES],
         slot: u64,
-        limit: u64
+        limit: u64,
+        boundary: bool
     ) -> u32
         requires slot < limit && limit <= MAX_TYPES
         terminates by limit - slot
@@ -649,13 +748,17 @@ public machine structured_argument(
         let b: u32 = pool.data_b[slot];
         let count: u32 = pool.data_c[slot];
         let child: bool = a > 0 && a <= slot && closed[a - 1];
+        let owner: u8 = match boundary && slot + 1 == limit {
+            true -> |symbols|::KIND_TRAIT,
+            false -> |symbols|::KIND_DATA
+        };
         let valid: bool = match {
-            kind == TY_KIND_REFERENCE -> child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
+            kind == TY_KIND_REFERENCE -> !boundary && child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
             kind == TY_KIND_SLICE -> child,
             kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
             kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
-                a > 0 && a <= |symbols|::MAX_SYMBOLS && a <= (resolved.symbol_count as u64) && resolved.symbol_kind[a - 1] == |symbols|::KIND_DATA
-                    && resolved.type_parameters[a - 1].count == count && arguments(pool, @closed[..slot], b as u64, count as u64),
+                a > 0 && a <= |symbols|::MAX_SYMBOLS && a <= (resolved.symbol_count as u64) && resolved.symbol_kind[a - 1] == owner && resolved.type_parameters[a - 1].count == count
+                    && arguments(pool, @closed[..slot], b as u64, count as u64),
             _ -> kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER
         };
         closed[slot] = valid;
@@ -663,7 +766,7 @@ public machine structured_argument(
         transition {
             valid && same_type(pool, slot, pool.kind[target], pool.data_a[target], pool.data_b[target], pool.data_c[target]) -> (slot + 1) as u32,
             slot + 1 >= limit -> TYPE_NONE,
-            _ -> scan(resolved, pool, closed, slot + 1, limit)
+            _ -> scan(resolved, pool, closed, slot + 1, limit, boundary)
         }
     }
 
@@ -847,6 +950,7 @@ public machine init_typed_side_table(
     // Each page uses zero for absent IDs, unset flags and empty predicates.
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.boundary_count = 0;
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();

@@ -165,28 +165,10 @@ machine argument(
             transition first > 0 && index >= first - 1 && index - (first - 1) < count && start <= |pside|::MAX_SPEC_ARGS && count <= |pside|::MAX_SPEC_ARGS - start {
                 true -> {
                     let position: u64 = start + (index - (first - 1));
-                    transition position < specs.type_args.length {
-                        true ->
-                            match specs.type_args[position] == |rside|::SYMBOL_NONE {
-                                true -> specs.structured_types[position],
-                                false -> selected(typed, specs.type_args[position])
-                            },
-                        false -> |tside|::TYPE_NONE
-                    }
+                    |pside|::argument_type(specs, position, @typed.sym_types[..])
                 },
                 false -> |tside|::TYPE_NONE
             }
         }
-    }
-}
-
-machine selected(
-    typed: @|tside|::TypedSyntaxSideTable,
-    symbol: u32
-) -> u32 {
-    let id: u64 = symbol as u64;
-    transition id > 0 && id <= typed.sym_types.length {
-        true -> typed.sym_types[id - 1],
-        false -> |tside|::TYPE_NONE
     }
 }

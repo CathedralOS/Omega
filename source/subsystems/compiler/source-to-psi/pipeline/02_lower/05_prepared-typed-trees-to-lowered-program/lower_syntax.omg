@@ -1043,11 +1043,15 @@ machine finish_lower_expr(
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
                                 },
                                 |exprs|::ExpressionNode::Call { value } -> {
-                                    let target: |pside|::CallTarget = prepared.calls[slot].target;
+                                    let selected: |pside|::CallTarget = prepared.calls[slot].target;
+                                    let target: |pside|::CallTarget = match selected {
+                                        |pside|::CallTarget::Missing -> |pside|::closed_call_target(prepared, val_map.owner_spec, slot),
+                                        _ -> selected
+                                    };
                                     let id: u32 = match target {
                                         |pside|::CallTarget::Machine { spec } -> spec,
-                                        |pside|::CallTarget::Boundary { symbol } -> symbol,
-                                        |pside|::CallTarget::Missing -> |pside|::closed_call_spec(prepared, val_map.owner_spec, slot)
+                                        |pside|::CallTarget::Boundary { application } -> application,
+                                        |pside|::CallTarget::Missing -> 0
                                     };
                                     match id == 0 {
                                         true -> {
@@ -1059,9 +1063,10 @@ machine finish_lower_expr(
                                                 true -> |lpir|::OP_BOUNDARY_CALL,
                                                 false -> |lpir|::OP_CALL
                                             };
-                                            let signature: u32 = match value.callee.arena_index != 0 {
-                                                true -> get_expr_type(typed, value.callee),
-                                                false -> get_sym_type(typed, resolved.expr_syms[slot])
+                                            let signature: u32 = match {
+                                                opcode == |lpir|::OP_BOUNDARY_CALL -> |tside|::applied_boundary_signature(typed, id),
+                                                value.callee.arena_index != 0 -> get_expr_type(typed, value.callee),
+                                                _ -> get_sym_type(typed, resolved.expr_syms[slot])
                                             };
                                             let args_start: u32 = append_call_args_from_span(
                                                 tables,
