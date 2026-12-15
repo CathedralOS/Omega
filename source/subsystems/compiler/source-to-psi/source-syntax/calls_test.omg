@@ -966,3 +966,66 @@ public machine test_call_rewinds_an_inner_array_when_the_outer_list_is_full()
         _ -> check(false)
     }
 }
+
+public machine test_static_call_values_share_the_type_and_expression_pages()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine m() { select::<Base + 4, Box<(8u64 + 9u64)>, 2>() }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 4 && file.roots.tables.type_references.count == 2);
+    check(file.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::ConstExpression);
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::ConstExpression);
+    match file.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::TypeReference { type_reference } -> check(type_reference.arena_index == 2),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.static_arguments[1] {
+        |values|::StaticMachineArgument::TypeReference { type_reference } -> check(type_reference.arena_index == 1),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.static_arguments[2] {
+        |values|::StaticMachineArgument::Name { application,.. } -> check(application.arguments.start.arena_index == 1 && application.arguments.count == 1),
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.static_arguments[3] in |values|::StaticMachineArgument::ConstLiteral);
+}
+
+public machine test_static_expression_suspends_parent_list_and_rewinds_refusals()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine m() { select::<X, (g::<T>() + 1), U>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 4);
+    check(file.roots.tables.expressions.static_arguments[1] in |values|::StaticMachineArgument::Name);
+    check(file.roots.tables.expressions.static_arguments[2] in |values|::StaticMachineArgument::TypeReference);
+    check(file.roots.tables.expressions.static_arguments[3] in |values|::StaticMachineArgument::Name);
+    check(|syntax|::parse_text("machine m() { select::<X, Box<Base + 1>, 4 + >() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.type_references.count == 0);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.path_count == 0);
+    check(|syntax|::parse_text("machine m() { f::<[T; 4], 1 + 2, 3>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 3);
+}
+
+public machine test_static_integer_values_rewind_the_expression_probe()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine m() { f::<(42), -7, (1 + 2)>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.count == 1 && file.roots.tables.expressions.count == 5);
+    match file.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::ConstLiteral { value,.. } -> check(value.magnitude == 42 && !value.negative),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.static_arguments[1] {
+        |values|::StaticMachineArgument::ConstLiteral { value,.. } -> check(value.magnitude == 7 && value.negative),
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.static_arguments[2] in |values|::StaticMachineArgument::TypeReference);
+    check(|syntax|::parse_text("machine m() { f::<a[0]>() }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine m() { f::<A, g::<T>(), U>() }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 4 && file.roots.tables.type_references.count == 1);
+}
