@@ -898,6 +898,7 @@ public machine compile_psiart_v4_via_canonical_native_pipeline(
                     @mutable workspace.operations[..],
                     @mutable workspace.arguments[..]
                 ) {
+                |scalar_inspection|::Inspection::MissingEntry { fingerprint as _ } -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile),
                 |scalar_inspection|::Inspection::Program { summary } ->
                     match summary.entry {
                         |semantic_prefix|::CallableEntry::Machine { id } -> {

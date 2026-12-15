@@ -367,6 +367,47 @@ mod instance_containment_tests {
         assert_unreviewed_module(module);
     }
 
+    #[test]
+    fn certified_raw_runner_owns_the_same_frame_across_quanta() {
+        struct NoEffects;
+        impl crate::TerminalEffectHandler for NoEffects {
+            fn handle_effect(
+                &mut self,
+                _: &crate::TerminalEffect,
+            ) -> Result<(), crate::TerminalEffectRejection> {
+                panic!("closed program requested a host effect")
+            }
+        }
+
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        ))
+        .unwrap();
+        let received = std::sync::Arc::new(
+            terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap(),
+        );
+        let host = psi_authorization::HostProducerTrust::accept("containment test host");
+        let authorized =
+            psi_authorization::authorize_terminal_artifact(received, Some(&host)).unwrap();
+
+        let mut runner: crate::CertifiedPsi<'static> =
+            crate::TerminalExecution::start_artifact(&authorized, &[], Default::default()).unwrap();
+        drop(authorized);
+        assert!(matches!(
+            runner.resume(
+                &mut terminal_work::WorkMeter::with_budget(1),
+                &mut NoEffects
+            ),
+            Ok(TerminalExecutionStatus::SponsorExhausted(_))
+        ));
+        assert!(matches!(
+            runner.resume(&mut terminal_work::WorkMeter::unbounded(), &mut NoEffects),
+            Ok(TerminalExecutionStatus::Complete(_))
+        ));
+        assert!(runner.effects().is_empty());
+    }
+
     // A work-budget pause keeps the activation and its custody: the
     // instance cannot be closed out from under it, and resuming
     // continues it rather than starting over. Once it settles, closing

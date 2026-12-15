@@ -60,7 +60,9 @@ machine abi_for_profile(
     }
 }
 
-public machine run_canonical_native_pipeline(
+// Only the package's checked Psi bridge may supply lowered input.
+// A caller-constructed IR value does not prove artifact admission.
+machine run_canonical_native_pipeline(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     selected_profile: u8,
     workspace: @mutable CanonicalNativeWorkspace,

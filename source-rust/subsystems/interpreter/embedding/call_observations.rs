@@ -1,9 +1,10 @@
 //! Compiler evaluations can request the value passed to one argument of a
 //! particular direct call. Runtime and component execution install no observer.
 
+use crate::TerminalBoundaryStorageValue;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::scalar_contents;
-use crate::{TerminalBoundaryStorageValue, TerminalExecution};
+use crate::engine::execution::TerminalExecution;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, InvocationSite, MachineId, OperationId, ScalarType,

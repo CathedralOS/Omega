@@ -5,6 +5,10 @@ pub(crate) use component_binding::ComponentBindings;
 pub use component_binding::TerminalComponentBinding;
 pub(crate) use component_return::ComponentOwnedReturn;
 
+mod certified;
+pub use certified::CertifiedPsi;
+pub(crate) use certified::CertifiedStep;
+
 mod errors;
 pub use errors::{TerminalBindingRejection, TerminalInstanceCloseError, TerminalInstanceError};
 pub(crate) mod discard;
@@ -95,7 +99,7 @@ pub struct TerminalInstance<'host, 'artifact> {
     bindings: BoundarySlots<TerminalImportBinding<'host>>,
     storage_resolver: Option<std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>>,
     components: ComponentBindings<'host, 'artifact>,
-    checked_progress: Option<psi_provider_selections::ProgressScope>,
+    checked_progress: Option<certified::CheckedProgress>,
     invoked: bool,
     closed: bool,
     discard: Option<discard::DiscardCustody>,
@@ -354,6 +358,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         if self.invoked || self.closed || self.storage_resolver.is_some() {
             return Err("provider storage resolver is already frozen or instance is closed".into());
         }
+        self.checked_progress = None;
         self.storage_resolver = Some(resolver);
         Ok(())
     }
@@ -432,6 +437,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         if !adapter.serves_contained_execution() && self.program.is_contained() {
             return Err(TerminalBindingRejection::UncontainedAdapter { boundary: slot });
         }
+        self.checked_progress = None;
         self.bindings.insert(
             slot,
             TerminalImportBinding {
@@ -518,6 +524,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         if execution.external_bindings.contains_key(&boundary) {
             return Err(TerminalBindingRejection::DuplicateBinding { boundary });
         }
+        self.checked_progress = None;
         execution.external_bindings.insert(boundary, admission);
         Ok(())
     }
@@ -649,79 +656,6 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         }
     }
 
-    fn invoke_in_scope(
-        &mut self,
-        meter: &mut dyn ExecutionMeter,
-        scope: psi_provider_selections::ProgressScope,
-    ) -> Result<TerminalExecutionStatus, TerminalInstanceError> {
-        if self.closed {
-            return Err(TerminalInstanceError::Closed);
-        }
-        if self.discard.is_some() {
-            return Err(TerminalInstanceError::Discarded);
-        }
-        let missing = self
-            .unbound_imports()
-            .filter(|boundary| {
-                self.execution
-                    .as_ref()
-                    .and_then(|execution| execution.boundary_supplies.get(boundary))
-                    != Some(&crate::boundary::effects::AdmittedBoundarySupply::DeferredComponent)
-            })
-            .collect::<Vec<_>>();
-        if !missing.is_empty() {
-            return Err(TerminalInstanceError::UnboundImports { missing });
-        }
-        let missing = self.unbound_external_completions().collect::<Vec<_>>();
-        if !missing.is_empty() {
-            return Err(TerminalInstanceError::UnboundExternalCompletions { missing });
-        }
-        let execution = self
-            .execution
-            .as_mut()
-            .ok_or(TerminalInstanceError::Closed)?;
-        if self.checked_progress != Some(scope) {
-            if let Some(failure) = self
-                .program
-                .invocation_progress_failure(
-                    execution,
-                    self.entry,
-                    scope,
-                    self.components
-                        .values()
-                        .map(TerminalComponentBinding::selected),
-                )
-                .map_err(TerminalInstanceError::Execution)?
-            {
-                return Err(TerminalInstanceError::Synchronization(failure));
-            }
-            self.checked_progress = Some(scope);
-        }
-        self.invoked = true;
-        let status = execution
-            .resume_with_components(
-                meter,
-                &mut ImportDispatch {
-                    bindings: &mut self.bindings,
-                    storage_resolver: self.storage_resolver.as_deref(),
-                },
-                &mut self.components,
-            )
-            .map_err(TerminalInstanceError::Execution);
-        if let Some(observations) = execution.call_observations.as_mut() {
-            match &status {
-                Ok(TerminalExecutionStatus::Complete(_)) => {
-                    observations
-                        .finish(execution.account.as_ref())
-                        .map_err(TerminalInstanceError::Execution)?;
-                }
-                Ok(TerminalExecutionStatus::SponsorExhausted(_)) => {}
-                _ => execution.call_observations = None,
-            }
-        }
-        status
-    }
-
     pub fn observe_private_entry_ram(&self) -> Result<Vec<(u32, Vec<u8>)>, TerminalInstanceError> {
         self.execution
             .as_ref()
@@ -735,7 +669,11 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         input: crate::TerminalProviderStorageInput,
     ) -> Result<(), crate::TerminalProviderStorageRejection> {
         match self.execution.as_mut() {
-            Some(execution) => execution.bind_provider_storage(input),
+            Some(execution) => {
+                execution.bind_provider_storage(input)?;
+                self.checked_progress = None;
+                Ok(())
+            }
             None => Err(crate::TerminalProviderStorageRejection {
                 input,
                 reason: "provider storage cannot bind a closed instance".into(),

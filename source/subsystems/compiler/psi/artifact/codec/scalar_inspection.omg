@@ -10,6 +10,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
 use inspection_records.omg as records;
 use module_inspection.omg as mod_insp;
+use module_psi_report.omg as report;
 use closed_module.omg as closed;
 use {psi_artifact_wire}/observation_profile.omg as profile;
 
@@ -32,6 +33,7 @@ public data Inspection {
     case Program(summary: ScalarProgram);
     case RecordRefusal(reason: |records|::InspectionRecords);
     case UnsupportedShape;
+    case MissingEntry(fingerprint: [u8; 32]);
 }
 
 public machine read(
@@ -148,11 +150,31 @@ machine close_scalar(
             Inspection::UnsupportedShape,
         graph.count > summary.machines.length -> Inspection::UnsupportedShape,
         _ -> {
+            // Scan the same decoded catalog as the interpreter, including
+            // non-entry bodies. A scalar program can feed any output driver,
+            // so refuse here before exposing the decoded operations.
+            let decoded: |mod_insp|::ModuleSummary = |mod_insp|::ModuleSummary {
+                identity: layout.semantic_identity,
+                optimization_identity: layout.optimization_identity,
+                sections: layout.sections,
+                entry: layout.entry,
+                identity_count: layout.identity_count,
+                identity_start: layout.identity_start,
+                next_semantic_table: layout.next_semantic_table,
+                seal_count: layout.seal_count,
+                matched_seal_count: sites.matched,
+                counts: module.counts,
+                work: sites.work
+            };
             summary.identity = layout.semantic_identity;
             summary.entry = layout.entry;
             summary.count = graph.count;
             mutable reach: Reachability = Reachability { .. };
             transition {
+                // A missing root is itself a non-neutral row. Preserve the
+                // precise refusal without handing out a program to a driver.
+                layout.entry in |prefix|::CallableEntry::None -> Inspection::MissingEntry { fingerprint: layout.semantic_identity.program_fingerprint },
+                !|report|::synchronization_free(bytes, @decoded, @tables) -> Inspection::UnsupportedShape,
                 !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
                 !call_rows(@graph, @summary, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters, operations, arguments, 0) ->
@@ -763,10 +785,10 @@ machine within_work(
                 true -> max_in_payload,
                 _ -> max_capacity
             };
-            // Half the remaining work covers four scans. At most twice 'side'
-            // rows can participate in four pairwise lookups apiece.
+            // Reserve half for five scans, including synchronization admission.
+            // At most twice 'side' rows participate in four pairwise lookups each.
             transition {
-                bytes > remaining / 8 -> false,
+                bytes > remaining / 10 -> false,
                 side == 0 -> true,
                 _ -> (side <= (remaining / 32) / side)
             }

@@ -10,6 +10,15 @@ installed instance before its first instruction. The visitor resolves
 providers and completion slots from that instance and uses the selected
 entry for shared test images.
 
+[CertifiedPsi](embedding/instance/certified.rs) owns an admitted raw
+frame. The old `TerminalExecution` name resolves to that same type.
+Every production dispatch consumes a private `CertifiedStep` borrowing
+the frame, handler and component table together. An embedded instance
+issues a fresh borrow after checking its entry, progress scope and
+bindings. Replacing a deferred provider invalidates progress before
+another borrow can be issued. A sponsor pause returns control to the
+same owner. The raw instruction fixture helper exists only in unit tests.
+
 Every low-level start and instance invocation checks the full module's
 typed synchronization rows, including dormant bodies. A raw
 `TerminalExecution::start_artifact` refuses imports and external completions

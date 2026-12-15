@@ -95,8 +95,21 @@ macro_rules! dispatch_operations {
     };
 }
 
+impl<H: TerminalEffectHandler> crate::embedding::instance::CertifiedStep<'_, '_, '_, H> {
+    pub(crate) fn dispatch(
+        self,
+        meter: &mut dyn ExecutionMeter,
+    ) -> Result<TerminalExecutionStatus, TerminalInterpretError> {
+        let (execution, handler, components) = self.into_parts();
+        execution.resume_with_components(meter, handler, components)
+    }
+}
+
 impl<'artifact> TerminalExecution<'artifact> {
-    pub fn resume(
+    // Instruction fixtures exercise individual operations on synthetic
+    // frames. No production or integration-test build exports this entry.
+    #[cfg(test)]
+    pub(crate) fn resume(
         &mut self,
         meter: &mut dyn ExecutionMeter,
         handler: &mut impl TerminalEffectHandler,
@@ -104,7 +117,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         self.resume_with_components(meter, handler, &mut ComponentBindings::new())
     }
 
-    pub(crate) fn resume_with_components(
+    fn resume_with_components(
         &mut self,
         meter: &mut dyn ExecutionMeter,
         handler: &mut impl TerminalEffectHandler,
