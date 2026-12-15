@@ -306,6 +306,81 @@ public machine test_type_data_fields_and_const_mismatch()
     require_ok(typed.refusal.found_type == |tside|::TYPE_BOOL);
 }
 
+public machine test_constants_infer_from_typed_operands_and_earlier_constants()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "const total = 2u8 + 3; const copy = total;";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let total_name: u32 = |rside|::intern_name(@mutable resolved.names, "total");
+    let copy_name: u32 = |rside|::intern_name(@mutable resolved.names, "copy");
+    let total: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, total_name, true, 0, 6, 11);
+    let copy: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, copy_name, true, 1, 29, 33);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let landing: |numbers|::IntegerLanding = |numbers|::IntegerLanding {
+        landed_type: |numbers|::landed_from_name("u8"),
+        domain: |numeric|::ARITH_EXACT
+    };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
+        value: |numbers|::int_lit_with_landing(|numbers|::int_lit_from_value(2), landing),
+        ..
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(1),
+            operator: |exprs|::BinaryOperator::Add,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { name: make_ident(36, 41), .. };
+    tables.expressions.count = 4;
+    resolved.expr_syms[3] = total;
+    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { name: make_ident(6, 11), initializer: make_handle(2), .. };
+    let alias: |decl|::ConstSyntax = |decl|::ConstSyntax { name: make_ident(29, 33), initializer: make_handle(3), .. };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(|type_declarations|::type_const_signature(@tables, @resolved, declaration, total, @mutable typed) == |tside|::TYPE_NONE);
+    |typer|::type_const_declaration(source, @tables, @resolved, declaration, total, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && |type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_U8);
+    |typer|::type_const_declaration(source, @tables, @resolved, alias, copy, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && |type_declarations|::get_sym_type(@typed, copy) == |tside|::TYPE_U8);
+
+    let anonymous: |decl|::ConstSyntax = |decl|::ConstSyntax { name: make_ident(6, 11), initializer: make_handle(1), .. };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("const total = 3;", @tables, @resolved, anonymous, total, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_MISSING_ANNOTATION);
+    require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_NONE);
+
+    // Array inference must land earlier elements before publishing the array.
+    tables.expressions.expression_handles[0] = make_handle(1);
+    tables.expressions.expression_handles[1] = make_handle(0);
+    tables.expressions.handle_count = 2;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("const total = [3, 2u8];", @tables, @resolved, declaration, total, @mutable typed);
+    let array_type: u32 = |type_declarations|::get_sym_type(@typed, total);
+    require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, array_type) == |tside|::TY_KIND_ARRAY);
+    require_ok(|tside|::type_data_a(@typed.pool, array_type) == |tside|::TYPE_U8 && typed.expr_types[1] == |tside|::TYPE_U8);
+
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(256), .. };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("const total = [256, 2u8];", @tables, @resolved, declaration, total, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_NONE);
+
+    // Without a suffixed operand the array cannot supply its own element type.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(2), .. };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("const total = [256, 2];", @tables, @resolved, declaration, total, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_MISSING_ANNOTATION);
+    require_ok(|type_declarations|::get_sym_type(@typed, total) == |tside|::TYPE_NONE);
+}
+
 public machine test_fixed_array_literals_use_their_declared_extent()
     satisfies TypeSyntaxTests::run
     crashes? Trap

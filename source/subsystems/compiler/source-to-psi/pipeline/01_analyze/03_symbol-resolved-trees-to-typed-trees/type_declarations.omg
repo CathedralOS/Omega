@@ -2054,10 +2054,16 @@ public machine type_const_signature(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     declaration: |decl|::ConstSyntax,
-    const_sym: u32,
+    constant_symbol: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let declared_ty: u32 = lower_type_reference(tables, resolved, declaration.type_reference, typed);
-    set_sym_type(typed, const_sym, declared_ty);
-    declared_ty
+    // An omitted constant type stays open until its initializer has a type.
+    transition declaration.type_reference.arena_index == 0 {
+        true -> get_sym_type(typed, constant_symbol),
+        false -> {
+            let declared_type: u32 = lower_type_reference(tables, resolved, declaration.type_reference, typed);
+            set_sym_type(typed, constant_symbol, declared_type);
+            declared_type
+        }
+    }
 }

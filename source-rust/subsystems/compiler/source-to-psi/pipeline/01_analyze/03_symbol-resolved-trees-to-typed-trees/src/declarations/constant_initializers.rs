@@ -131,94 +131,34 @@ pub(crate) fn infer_unannotated_types_in_cohort(
     require_complete: bool,
     owners: Option<&mut crate::expressions::operand_owners::CohortOperandOwners>,
 ) -> Result<(), Diagnostic> {
-    let pending = program
-        .roots
-        .const_declarations
-        .handles()
-        .skip(cohort.const_declarations)
-        .filter(|handle| {
-            let constant = program.tables.const_declarations.get(*handle);
-            !program
-                .type_reference_table
-                .contains_type_reference(constant.declared_type)
-        })
-        .collect::<Vec<_>>();
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let mut visiting = Vec::new();
-    for &handle in &pending {
-        let constant = program.tables.const_declarations.get(handle);
-        if program
-            .type_reference_table
-            .contains_type_reference(constant.declared_type)
-        {
-            continue;
-        }
-        let symbol = constant.symbol;
-        let span = constant.initializer_source_span;
-        visiting.clear();
-        if let Some(inferred) = infer_constant_handle(program, handle, &mut visiting)? {
-            commit_inferred_type(program, handle, inferred);
-        } else if require_complete {
+    let mut inference = ConstantInference {
+        visiting: Vec::new(),
+        owners,
+    };
+    let declarations = program.roots.const_declarations;
+    for handle in declarations.handles().skip(cohort.const_declarations) {
+        if infer_constant_handle(program, handle, &mut inference)?.is_none() && require_complete {
+            let constant = program.tables.const_declarations.get(handle);
             return Err(Diagnostic::error(format!(
                 "constant `{}` has no type annotation and its initializer has no determined type: annotate the constant's type",
-                program.symbols.display_path(symbol, "::"),
+                program.symbols.display_path(constant.symbol, "::"),
             ))
             .with_refusal_kind(TypingRefusalKind::ConstantTypeUndetermined)
-            .with_source_span(span));
-        }
-    }
-    if let Some(owners) = owners {
-        for handle in pending {
-            let constant = program.tables.const_declarations.get(handle);
-            let inferred = constant.declared_type;
-            if !program
-                .type_reference_table
-                .contains_type_reference(inferred)
-            {
-                continue;
-            }
-            owners.propagate_type_under(program, constant.symbol, inferred);
-            if program.tables.machines.is_valid(constant.evaluation_entry) {
-                let entry_symbol = program
-                    .tables
-                    .machines
-                    .get(constant.evaluation_entry)
-                    .symbol;
-                owners.propagate_type_under(program, entry_symbol, inferred);
-            }
+            .with_source_span(constant.initializer_source_span));
         }
     }
     Ok(())
 }
 
-fn commit_inferred_type(
-    program: &mut TypedTrees,
-    handle: Handle<ConstDeclaration>,
-    inferred: TypeReferenceHandle,
-) {
-    let entry = {
-        let mut constant = program.tables.const_declarations.get_mut(handle);
-        constant.declared_type = inferred;
-        constant.evaluation_entry
-    };
-    if program.tables.machines.is_valid(entry) {
-        let states = program.tables.machines.get(entry).states;
-        if let Some(state_handle) = states.handles().next() {
-            program
-                .tables
-                .machine_states
-                .get_mut(state_handle)
-                .return_type = inferred;
-        }
-    }
+struct ConstantInference<'owners> {
+    visiting: Vec<symbols::SymbolHandle>,
+    owners: Option<&'owners mut crate::expressions::operand_owners::CohortOperandOwners>,
 }
 
 fn infer_constant_handle(
     program: &mut TypedTrees,
     handle: Handle<ConstDeclaration>,
-    visiting: &mut Vec<symbols::SymbolHandle>,
+    inference: &mut ConstantInference<'_>,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
     let (
         constant_symbol,
@@ -242,7 +182,7 @@ fn infer_constant_handle(
             constant.evaluation_entry,
         )
     };
-    if visiting.contains(&constant_symbol) {
+    if inference.visiting.contains(&constant_symbol) {
         return Err(Diagnostic::error(format!(
             "constant `{}` has a cyclic initializer dependency and no type annotation",
             program.symbols.display_path(constant_symbol, "::"),
@@ -263,17 +203,38 @@ fn infer_constant_handle(
     } else {
         return Ok(None);
     };
-    let owner = if program.tables.machines.is_valid(evaluation_entry) {
-        program.tables.machines.get(evaluation_entry).symbol
+    let (owner, result_state) = if program.tables.machines.is_valid(evaluation_entry) {
+        let entry = program.tables.machines.get(evaluation_entry);
+        (
+            entry.symbol,
+            entry.states.handles().next().unwrap_or_default(),
+        )
     } else {
-        constant_symbol
+        (constant_symbol, Handle::invalid())
     };
-    visiting.push(constant_symbol);
-    let result = infer_expression_type(program, owner, initializer, visiting);
-    visiting.pop();
+    inference.visiting.push(constant_symbol);
+    let result = infer_expression_type(program, owner, initializer, inference);
+    inference.visiting.pop();
     let inferred = result?;
     if let Some(inferred) = inferred {
-        commit_inferred_type(program, handle, inferred);
+        program
+            .tables
+            .const_declarations
+            .get_mut(handle)
+            .declared_type = inferred;
+        if result_state.is_valid() {
+            program
+                .tables
+                .machine_states
+                .get_mut(result_state)
+                .return_type = inferred;
+        }
+        if let Some(owners) = &mut inference.owners {
+            owners.propagate_type_under(program, constant_symbol, inferred);
+            if owner != constant_symbol {
+                owners.propagate_type_under(program, owner, inferred);
+            }
+        }
     }
     Ok(inferred)
 }
@@ -350,7 +311,7 @@ fn infer_expression_type(
     program: &mut TypedTrees,
     owner: symbols::SymbolHandle,
     expression: crate::source_state::expression::ExpressionHandle,
-    visiting: &mut Vec<symbols::SymbolHandle>,
+    inference: &mut ConstantInference<'_>,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
     use crate::source_state::expression::{BinaryOperator, ExpressionNode, UnaryOperator};
     use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
@@ -446,7 +407,7 @@ fn infer_expression_type(
                                 || (path_head_symbol.is_valid() && decl.symbol == path_head_symbol)
                         })
                     {
-                        return infer_constant_handle(program, target_handle, visiting);
+                        return infer_constant_handle(program, target_handle, inference);
                     }
                 }
                 (None, None) => {}
@@ -517,7 +478,7 @@ fn infer_expression_type(
         ExpressionNode::Unary(unary) => {
             let operator = unary.operator;
             let unary_operand = unary.operand;
-            let Some(operand) = infer_expression_type(program, owner, unary_operand, visiting)?
+            let Some(operand) = infer_expression_type(program, owner, unary_operand, inference)?
             else {
                 return Ok(None);
             };
@@ -553,7 +514,7 @@ fn infer_expression_type(
             ) {
                 None
             } else {
-                infer_expression_type(program, owner, left_expression, visiting)?
+                infer_expression_type(program, owner, left_expression, inference)?
             };
             let right = if crate::source_state::closed_numeric::has_anonymous_numeric_results(
                 program,
@@ -561,7 +522,7 @@ fn infer_expression_type(
             ) {
                 None
             } else {
-                infer_expression_type(program, owner, right_expression, visiting)?
+                infer_expression_type(program, owner, right_expression, inference)?
             };
             if operator.is_arithmetic() {
                 if left.is_none() && right.is_none() {
@@ -688,7 +649,7 @@ fn infer_expression_type(
                 ) {
                     continue;
                 }
-                if let Some(candidate) = infer_expression_type(program, owner, element, visiting)?
+                if let Some(candidate) = infer_expression_type(program, owner, element, inference)?
                     && !element_types.accept(program, candidate)
                 {
                     return Ok(None);
@@ -709,7 +670,7 @@ fn infer_expression_type(
             let receiver_expression = member.receiver;
             let selection = member.selection;
             let Some(receiver) =
-                infer_expression_type(program, owner, receiver_expression, visiting)?
+                infer_expression_type(program, owner, receiver_expression, inference)?
             else {
                 return Ok(None);
             };
@@ -727,7 +688,7 @@ fn infer_expression_type(
                 return Ok(None);
             }
             let Some(collection) =
-                infer_expression_type(program, owner, collection_expression, visiting)?
+                infer_expression_type(program, owner, collection_expression, inference)?
             else {
                 return Ok(None);
             };
@@ -739,7 +700,7 @@ fn infer_expression_type(
             let mut arm_types = ConstantTypeJoin::default();
             for arm_index in 0..arm_count {
                 let value = program.expression_table.match_arms(arms)[arm_index].value;
-                let Some(candidate) = infer_expression_type(program, owner, value, visiting)?
+                let Some(candidate) = infer_expression_type(program, owner, value, inference)?
                 else {
                     return Ok(None);
                 };
@@ -784,6 +745,7 @@ mod tests {
             const first = second;
             const second = flag();
             const mask = 2u8 + 3;
+            const copied_mask = mask;
             const flipped = 3 + 2u8;
             const ordered = 2u8 < 3;
             machine main() -> u8 {
@@ -801,6 +763,7 @@ mod tests {
             ("first", PrimitiveType::Bool),
             ("second", PrimitiveType::Bool),
             ("mask", PrimitiveType::U8),
+            ("copied_mask", PrimitiveType::U8),
             ("flipped", PrimitiveType::U8),
             ("ordered", PrimitiveType::Bool),
         ] {
@@ -832,8 +795,8 @@ mod tests {
         let source = "
             domain u32::Metres requires self > 0;
             data Pair [copy] { left: u8; right: u8; }
-            const span = 5u32 as +Metres;
             const copy_span = span;
+            const span = 5u32 as +Metres;
             const pair = Pair { left: 1, right: 2 };
             const bytes = [1, 2u8, 3];
             machine main() -> u8 { pair.left + bytes[0] }
