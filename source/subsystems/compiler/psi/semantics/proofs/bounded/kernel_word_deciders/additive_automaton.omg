@@ -368,10 +368,12 @@ machine run_bit_positions(
     terms: @[AddTerm],
     comparisons: @[AddComparison],
     literals: @[u64],
-    width: u8,
+    literal_count: u64,
+    width: u16,
     is_signed: bool,
     total_rows: u64,
-    pos: u8,
+    pos: u16,
+    budget: u64,
     values: @mutable [bool],
     seen: @mutable [u64],
     cur_states: @mutable [u16],
@@ -379,7 +381,10 @@ machine run_bit_positions(
     next_states: @mutable [u16]
 ) -> StepResult
     requires pos <= width
-        && width <= 64u8
+        && literal_count <= 64u64
+        && total_rows <= 64u64
+        && terms.length <= 128u64
+        && comparisons.length <= 10u64
         && terms.length <= values.length
         && cur_len <= cur_states.length
         && cur_states.length == next_states.length
@@ -387,11 +392,22 @@ machine run_bit_positions(
     ensures result.len <= cur_states.length
     terminates by width - pos
 {
-    match pos == width {
-        true -> StepResult { ok: true, len: cur_len },
-        false -> {
-            let sign_bit: bool = is_signed && (pos + 1u8 == width);
-            let literal_bits: u64 = compute_literal_bits(literals, pos, 0u64, 0u64);
+    let first: u64 = ((pos as u64) / 64u64) * literal_count;
+    let end: u64 = first + literal_count;
+    let cost: u64 = match cur_len <= 1024u64 {
+        true -> cur_len * total_rows * (terms.length + comparisons.length),
+        false -> MAX_WORK + 1u64
+    };
+    transition {
+        pos == width -> StepResult { ok: true, len: cur_len },
+        first > end || end > literals.length -> StepResult { ok: false, len: 0u64 },
+        // The Rust decision charges one full truth table per live state.
+        // Check the entire layer before evaluating any of its rows.
+        cost == 0u64 || cost > budget -> StepResult { ok: false, len: 0u64 },
+        _ -> {
+            let remaining: u64 = budget - cost;
+            let sign_bit: bool = is_signed && (pos + 1u16 == width);
+            let literal_bits: u64 = compute_literal_bits(@literals[first..end], (pos % 64u16) as u8, 0u64, 0u64);
             let step: StepResult = step_states(
                 terms,
                 comparisons,
@@ -410,7 +426,22 @@ machine run_bit_positions(
                 false -> step,
                 true -> {
                     clear_seen_and_copy(seen, cur_states, next_states, step.len, 0u64);
-                    run_bit_positions(terms, comparisons, literals, width, is_signed, total_rows, pos + 1u8, values, seen, cur_states, step.len, next_states)
+                    run_bit_positions(
+                        terms,
+                        comparisons,
+                        literals,
+                        literal_count,
+                        width,
+                        is_signed,
+                        total_rows,
+                        pos + 1u16,
+                        remaining,
+                        values,
+                        seen,
+                        cur_states,
+                        step.len,
+                        next_states
+                    )
                 }
             }
         }
@@ -439,12 +470,18 @@ machine check_final_states(
     }
 }
 
+// Keep the transition budget aligned with kernel/additive_comparison.
+const MAX_WORK: u64 = 262144u64;
+
+// The literal table has ceil(width / 64) rows, low words first. Each
+// row holds one word per literal slot, so the current bit reads a single
+// contiguous row. Widths through 64 retain the original one-row format.
 public machine decide_additive_implication(
     terms: @[AddTerm],
     comparisons: @[AddComparison],
     literals: @[u64],
     atom_count: u8,
-    width: u8,
+    width: u16,
     is_signed: bool,
     initial: u16,
     required: u16,
@@ -454,12 +491,15 @@ public machine decide_additive_implication(
     cur_states: @mutable [u16],
     next_states: @mutable [u16]
 ) -> AdditiveResult {
-    match width == 0u8 || width > 64u8 || atom_count > 6u8 || literals.length > 64u64 || terms.length > values.length || seen.length != 16u64
-            || cur_states.length == 0u64 || cur_states.length != next_states.length || initial >= 1024u16 || required >= 1024u16 || goal >= 1024u16 {
+    let words: u64 = ((width as u64) + 63u64) / 64u64;
+    match width == 0u16 || width > 4096u16 || words == 0u64 || literals.length % words != 0u64 || literals.length / words > 64u64 || atom_count > 6u8
+            || terms.length > 128u64 || comparisons.length > 10u64 || terms.length > values.length || seen.length != 16u64 || cur_states.length == 0u64
+            || cur_states.length != next_states.length || initial >= 1024u16 || required >= 1024u16 || goal >= 1024u16 {
         true -> AdditiveResult { ok: false, holds: false, final_states: 0u64 },
         false -> {
             let total_rows: u64 = 1u64 << atom_count;
-            match validate_terms(terms, literals.length, total_rows, 0u64) && validate_comparisons(comparisons, terms.length, 0u64) {
+            let literal_count: u64 = literals.length / words;
+            match validate_terms(terms, literal_count, total_rows, 0u64) && validate_comparisons(comparisons, terms.length, 0u64) {
                 false -> AdditiveResult { ok: false, holds: false, final_states: 0u64 },
                 true -> {
                     clear_seen_all(seen, 0u64);
@@ -468,10 +508,12 @@ public machine decide_additive_implication(
                         terms,
                         comparisons,
                         literals,
+                        literal_count,
                         width,
                         is_signed,
                         total_rows,
-                        0u8,
+                        0u16,
+                        MAX_WORK,
                         values,
                         seen,
                         cur_states,
