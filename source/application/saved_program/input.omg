@@ -33,15 +33,27 @@ public machine read_artifact(
 {
     transition |bytes|::no_nul(path) {
         false -> Result::Failed { reason: ReadError::InvalidPath },
-        true -> {
-            match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
-                |fs|::OpenResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
-                |fs|::OpenResult::Ok { file } -> {
-                    let result: Result = blocks? read_open(file, output, has_limit, limit);
-                    _ = blocks? |fs|::Filesystem::close(file);
-                    result
-                }
-            }
+        true -> blocks? open_and_read(path, output, has_limit, limit)
+    }
+}
+
+machine open_and_read(
+    path: @[u8],
+    output: @mutable [u8],
+    has_limit: bool,
+    limit: u64
+) -> Result
+    requires |bytes|::no_nul(path)
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        |fs|::OpenResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
+        |fs|::OpenResult::Ok { file } -> {
+            let result: Result = blocks? read_open(file, output, has_limit, limit);
+            _ = blocks? |fs|::Filesystem::close(file);
+            result
         }
     }
 }
