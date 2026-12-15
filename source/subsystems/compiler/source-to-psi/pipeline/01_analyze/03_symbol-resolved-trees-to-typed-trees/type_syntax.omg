@@ -2415,17 +2415,24 @@ machine check_domain_indices(
         true -> {
             let parameter: u64 = domain_argument(@tables.type_references, declared, offset);
             let argument: u64 = domain_argument(@tables.type_references, supplied, offset);
+            let slot: u64 = (supplied.start.arena_index as u64) + (offset as u64);
             transition {
-                parameter == 0 || parameter > resolved.type_syms.length || argument == 0 || argument > resolved.type_syms.length || argument > tables.type_references.nodes.length ->
+                slot == 0 || slot > typed.domain_indices.length || parameter == 0 || parameter > resolved.type_syms.length || argument == 0 || argument > resolved.type_syms.length || argument > tables.type_references.nodes.length ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
                 _ -> {
                     let binder: u32 = resolved.type_syms[parameter - 1];
+                    // Always overwrite this occurrence, including type and symbolic indices
+                    // when a workspace is reused across files.
+                    typed.domain_indices[slot - 1] = |tside|::DomainIndex { .. };
                     match const_parameter(@tables.generics, resolved, binder) {
                         true -> {
                             let expected: u32 = get_sym_type(typed, binder);
                             let node: |types|::TypeReferenceNode = tables.type_references.nodes[argument - 1];
                             let actual: u32 = match node {
-                                |types|::TypeReferenceNode::ConstExpression { expression } -> get_expr_type(typed, expression),
+                                |types|::TypeReferenceNode::ConstExpression { expression } -> {
+                                    typed.domain_indices[slot - 1] = |tside|::DomainIndex { binder: binder, value: expression };
+                                    get_expr_type(typed, expression)
+                                },
                                 |types|::TypeReferenceNode::Named { .. } -> {
                                     let target: u32 = resolved.type_syms[argument - 1];
                                     match lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT || const_parameter(@tables.generics, resolved, target) {
@@ -3550,16 +3557,18 @@ machine type_domain_facts(
         _ -> {
             let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
             transition {
-                slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length ->
+                slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length || slot >= typed.fact_indices.length ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 _ -> {
                     let fact: |machines|::ProofFact = clauses.facts[slot];
                     let value: |rel|::PageHandle = match fact {
                         |machines|::ProofFact::Expression { value } -> {
+                            typed.fact_indices[slot] = |rel|::PageHandleSpan { .. };
                             push_expr_work(stack, WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed);
                             value
                         },
                         |machines|::ProofFact::Membership { test } -> {
+                            typed.fact_indices[slot] = test.domain_arguments;
                             push_index_values(@tables.type_references, test.domain_arguments, test.domain_arguments.count, stack, typed);
                             test.value
                         }

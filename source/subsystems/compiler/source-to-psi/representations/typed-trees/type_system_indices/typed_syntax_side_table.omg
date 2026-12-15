@@ -120,6 +120,13 @@ public data TypedMetrics [copy] {
     borrow_checks: u32;
 }
 
+// Indexed by the argument page slot of a particular application.
+// A symbolic argument has no closed expression to replay.
+public data DomainIndex [copy] {
+    binder: u32;
+    value: |rel|::PageHandle;
+}
+
 public data DomainPredicate [copy] {
     indices: |rel|::PageHandleSpan;
     subject: u32;
@@ -135,6 +142,8 @@ public data TypedSyntaxSideTable {
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
     // Retain page coordinates so lowering can replay the checked facts without copying syntax.
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
+    domain_indices: [DomainIndex; |types|::TYPE_NODE_CAPACITY];
+    fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
     // Includes late selections. The frozen Stage 02 expression stays unchanged.
     membership_domains: [u32; MAX_EXPR_TYPES];

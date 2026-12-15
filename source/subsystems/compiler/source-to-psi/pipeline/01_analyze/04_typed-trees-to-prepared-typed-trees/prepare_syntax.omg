@@ -892,6 +892,35 @@ machine push_expr_handles(
     }
 }
 
+// The worklist is LIFO. Queue closed indices in reverse so the subject
+// can run first, followed by the written arguments in declaration order.
+machine push_domain_indices(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    first: u32,
+    remaining: u32,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || !|pside|::is_ok(prepared) -> {},
+        first == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let slot: u64 = ((first - 1) as u64) + ((remaining - 1) as u64);
+            transition slot < tables.type_references.argument_count && slot < typed.domain_indices.length {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> {
+                    // A type or symbolic index has no expression for push_work.
+                    push_work(stack, WORK_EXPR_EXPAND, typed.domain_indices[slot].value, true, prepared);
+                    push_domain_indices(tables, typed, first, remaining - 1, stack, prepared)
+                }
+            }
+        }
+    }
+}
+
 machine push_dispatch_subjects(
     page: @|flow|::DispatchPage,
     handle: |rel|::PageHandle,
@@ -1876,8 +1905,11 @@ machine drain_prep_worklist(
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.index, false, prepared);
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.collection, false, prepared);
                                                 },
-                                                |exprs|::ExpressionNode::Membership { expression } ->
-                                                    push_work(stack, WORK_EXPR_EXPAND, expression.value, false, prepared),
+                                                |exprs|::ExpressionNode::Membership { expression } -> {
+                                                    let indices: |rel|::PageHandleSpan = expression.domain_arguments;
+                                                    push_domain_indices(tables, typed, indices.start.arena_index, indices.count, stack, prepared);
+                                                    push_work(stack, WORK_EXPR_EXPAND, expression.value, false, prepared);
+                                                },
                                                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
                                                     push_expr_handles(@tables.expressions.expression_handles[..], elements, work.require_const, stack, prepared),
                                                 |exprs|::ExpressionNode::Block { value } -> {
@@ -2941,7 +2973,7 @@ public machine prepare_domain_predicates(
         _ -> {
             let first: u64 = (facts.start.arena_index - 1) as u64;
             let count: u64 = facts.count as u64;
-            transition first <= typed.fact_values.length && count <= typed.fact_values.length - first {
+            transition first <= typed.fact_values.length && count <= typed.fact_values.length - first && first + count <= typed.fact_indices.length {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 true -> {
                     mutable stack: PrepWorkStack;
@@ -2962,22 +2994,22 @@ public machine prepare_domain_predicates(
         stack: @mutable PrepWorkStack,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires slot <= limit && limit <= typed.fact_values.length
+        requires slot <= limit && limit <= typed.fact_values.length && limit <= typed.fact_indices.length
         terminates by limit - slot
     {
         transition slot < limit && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
                 let value: |rel|::PageHandle = typed.fact_values[slot];
-                // Consecutive facts in 'call(self) in A & B' share a single call site.
+                // Consecutive facts share a subject, but each has its own indices.
+                let indices: |rel|::PageHandleSpan = typed.fact_indices[slot];
+                push_domain_indices(tables, typed, indices.start.arena_index, indices.count, stack, prepared);
                 match {
                     value.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                    value.arena_index != previous -> {
-                        push_work(stack, WORK_EXPR_EXPAND, value, false, prepared);
-                        drain_prep_worklist(tables, resolved, typed, stack, prepared, WORKLIST_FUEL);
-                    },
+                    value.arena_index != previous -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared),
                     _ -> {}
                 };
+                drain_prep_worklist(tables, resolved, typed, stack, prepared, WORKLIST_FUEL);
                 prepare_facts(tables, resolved, typed, slot + 1, limit, value.arena_index, stack, prepared)
             }
         }
