@@ -3578,8 +3578,23 @@ machine drain_worklist(
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
                                 match {
                                     resolve_foundation_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
-                                    resolve_namespace_call(source, tables, value, slot, resolved) ->
-                                        resolve_call_types(tables, value, resolved.expr_syms[slot], handle.generation, scope_symbol, stack, resolved),
+                                    resolve_namespace_call(source, tables, value, slot, resolved) -> {
+                                        let route: |rside|::CallRoute = resolved.call_routes[slot];
+                                        // Unlike deferred Product names, an unsafe atom belongs to Build scope.
+                                        match route.kind == |rside|::CALL_PRODUCT && route.operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE && value.machine_arguments.count == 1 {
+                                            true ->
+                                                enqueue_rows(
+                                                    stack,
+                                                    value.machine_arguments,
+                                                    tables.expressions.static_count,
+                                                    WORK_STATIC_TYPE,
+                                                    scope_symbol,
+                                                    resolved
+                                                ),
+                                            false ->
+                                                resolve_call_types(tables, value, resolved.expr_syms[slot], handle.generation, scope_symbol, stack, resolved)
+                                        };
+                                    },
                                     resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     _ -> {
                                         let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);

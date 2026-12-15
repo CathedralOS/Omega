@@ -8,6 +8,7 @@ use record_casts.omg;
 use builtin_operators.omg as ops;
 use policy_operators.omg;
 use projection_embeddings.omg as projections;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {typed_trees_type_system_indices}/substitution.omg;
 use inferred_call_types.omg;
 use inferred_constructor_arguments.omg as constructors;
@@ -2298,10 +2299,11 @@ machine type_build_selection(
     let activation: u32 = |tside|::type_data_c(@typed.pool, setup);
     let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
     let used: u64 = expressions.handle_count as u64;
+    let selected: |vocabulary|::CoreVocabularyResult = static_vocabulary(resolved, site.machine_arguments, route);
     transition {
         !root && !static_arity(route.operation, site.machine_arguments.count as u64) ->
             refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, site.machine_arguments.count),
-        !root && !product_names(expressions, site, route.operation) -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, 0),
+        !root && !product_names(expressions, site, route.operation, selected) -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, 0),
         plan.protocol_op == |selections|::PROTO_INVALID -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
         at == 0 || at > expressions.expression_handles.length || arity == 0 || args.count == 0 || (root && args.count != 3) || used > expressions.expression_handles.length || at > used || (args.count as u64) > used - at + 1 ->
             refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
@@ -2336,6 +2338,7 @@ machine type_build_selection(
                     typed.selections[index] = |tside|::BuildSelection {
                         route: route,
                         protocol: plan.protocol_op,
+                        unsafe_atom: selected.vocab.sub,
                         receiver: resolved.selection_receiver,
                         prepare: preparation,
                         commit: committed,
@@ -2359,6 +2362,19 @@ machine type_build_selection(
         }
     }
 
+    machine static_vocabulary(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        span: |rel|::PageHandleSpan,
+        route: |rside|::CallRoute
+    ) -> |vocabulary|::CoreVocabularyResult {
+        let first: u64 = span.start.arena_index as u64;
+        transition {
+            route.kind != |rside|::CALL_PRODUCT || route.operation != |build_ops|::BUILD_OP_ENABLE_UNSAFE || span.count != 1 || first == 0 || first > resolved.static_syms.length ->
+                |vocabulary|::CoreVocabularyResult { found: false, .. },
+            _ -> |rside|::symbol_vocabulary(resolved, resolved.static_syms[first - 1])
+        }
+    }
+
     // product_selections.rs checks declaration roles before invoking the
     // protocol. Readiness additionally designates a Build-side requirement.
     machine static_arity(
@@ -2374,18 +2390,25 @@ machine type_build_selection(
     machine product_names(
         expressions: @|exprs|::ExpressionTable,
         site: |exprs|::TableCallExpression,
-        operation: u8
+        operation: u8,
+        selected: |vocabulary|::CoreVocabularyResult
     ) -> bool {
         let span: |rel|::PageHandleSpan = site.machine_arguments;
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
         let used: u64 = expressions.static_count as u64;
         transition {
-            // These require an authenticated boundary or unsafe atom from
-            // Build scope. An unresolved Product spelling cannot supply one.
-            operation == |build_ops|::BUILD_OP_PROVIDER_READINESS || operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE -> false,
+            // Readiness also needs a Build-side boundary requirement.
+            operation == |build_ops|::BUILD_OP_PROVIDER_READINESS -> false,
             site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 || span.start.generation != site.callee.generation -> false,
             used > expressions.static_arguments.length || first == 0 || first > used || count > used - first + 1 -> false,
+            operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE ->
+                match expressions.static_arguments[first - 1] {
+                    |exprs|::StaticMachineArgument::Name { path, application } ->
+                        selected.found && selected.vocab.tag == |vocabulary|::CV_UNSAFE_ATOM && path.count == 1 && path.start.generation == span.start.generation
+                            && application.member.arena_index == 0 && !|exprs|::has_application(application),
+                    _ -> false
+                },
             _ -> names(expressions, operation, span.start.generation, first - 1, 0, count)
         }
 
