@@ -851,54 +851,16 @@ public machine test_undeclared_type_names_and_type_ref_lowering_twins()
     require_ok(missing_ty == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
 
-    // Positive + negative twins for `undeclared_type_names`.
-    let empty_nodes: [|undecl|::TypeRefNode; 0] = [];
-    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    require_ok(|typer|::validate_undeclared_type_path("Packet", false, @empty_nodes[..], 0u64, 0u64, 6u64, @mutable typed));
-    require_ok(|tside|::is_ok(@typed));
+    require_ok(!|undecl|::should_record_undeclared_type_refusal(0, 6, "Packet", false));
+    require_ok(|undecl|::should_record_undeclared_type_refusal(10, 21, "MissingType", true));
 
-    require_ok(!|typer|::validate_undeclared_type_path("MissingType", true, @empty_nodes[..], 0u64, 10u64, 21u64, @mutable typed));
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
-
-    // Positive + negative twins for `type_reference_lowering` alias argument validation & binding.
     let valid_rows: [|ref_alias|::AliasArgumentCheckRow; 1] = [|ref_alias|::AliasArgumentCheckRow { parameter_kind: |ref_alias|::PARAMETER_KIND_TYPE, actual_names_value: false, actual_is_named_with_invalid_symbol: false }];
     mutable inferred: [|ref_alias|::InferredParameterSlot; 1] = [|ref_alias|::InferredParameterSlot { parameter_symbol: 7u32, has_binding: false, bound_type_handle: 0u32, bound_type_identity: 0u64 }];
-    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    require_ok(|typer|::validate_type_alias_arguments(
-        1u32,
-        0u32,
-        0u32,
-        @valid_rows[..],
-        @mutable inferred[..],
-        7u32,
-        |tside|::TYPE_U64,
-        |tside|::TYPE_U64 as u64,
-        0u64,
-        4u64,
-        @mutable typed
-    ));
-    require_ok(|tside|::is_ok(@typed));
-
-    // Negative twin: conflicting inferred type for the same parameter must fail closed.
-    require_ok(!|typer|::validate_type_alias_arguments(
-        1u32,
-        0u32,
-        0u32,
-        @valid_rows[..],
-        @mutable inferred[..],
-        7u32,
-        |tside|::TYPE_BOOL,
-        |tside|::TYPE_BOOL as u64,
-        0u64,
-        4u64,
-        @mutable typed
-    ));
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
-
-    // Negative twin: alias arity mismatch must fail closed.
-    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    require_ok(!|typer|::validate_type_alias_arguments(2u32, 0u32, 0u32, @valid_rows[..], @mutable inferred[..], 0u32, 0u32, 0u64, 0u64, 4u64, @mutable typed));
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+    require_ok(|ref_alias|::validate_type_alias_application_arguments(1, 0, 0, @valid_rows[..]) == |ref_alias|::ALIAS_CHECK_VALID);
+    require_ok(|ref_alias|::validate_type_alias_application_arguments(2, 0, 0, @valid_rows[..]) == |ref_alias|::ALIAS_CHECK_ARITY_MISMATCH);
+    require_ok(|ref_alias|::bind_inferred_type_argument(@mutable inferred[..], 7, |tside|::TYPE_U64, |tside|::TYPE_U64 as u64) == |ref_alias|::BIND_RESULT_BOUND);
+    require_ok(|ref_alias|::bind_inferred_type_argument(@mutable inferred[..], 7, |tside|::TYPE_BOOL, |tside|::TYPE_BOOL as u64) == |ref_alias|::BIND_RESULT_CONFLICTING_TYPE);
+    require_ok(inferred[0].bound_type_handle == |tside|::TYPE_U64);
 }
 
 public machine test_local_types_lowered_index_and_typing_queries_twins()
@@ -997,41 +959,25 @@ public machine test_local_types_lowered_index_and_typing_queries_twins()
     let proj_fields: [|tq_proj|::ProjectionFieldRow; 1] = [|tq_proj|::ProjectionFieldRow { field_name_hash: 777u64, field_symbol: 11u32, field_type_node: 1u32 }];
     let req_rows: [|tq_res|::TraitRequirementRow; 1] = [|tq_res|::TraitRequirementRow { trait_symbol: 20u32, name_hash: 999u64, requirement_symbol: 21u32, return_type: |tside|::TYPE_U64 }];
     let empty_edges: [|tq_res|::TraitReqParentEdge; 0] = [];
-    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    let ret_ty: u32 = |typer|::validate_projection_and_conformance_query(
-        @proj_exprs[..],
-        @proj_types[..],
-        @proj_fields[..],
-        1u32,
-        true,
+    mutable spine: [u32; 2];
+    require_ok(|tq_proj|::resolve_projection_spine_type(@proj_exprs[..], @proj_types[..], @proj_fields[..], 1, @mutable spine[..]) == 1);
+    mutable visited: [u32; 1];
+    let selected: |tq_res|::UniqueRequirementResult = |tq_res|::select_unique_conformance_requirement(
         @req_rows[..],
         @empty_edges[..],
-        20u32,
-        999u64,
-        0u64,
-        5u64,
-        @mutable typed
+        20,
+        999,
+        @mutable visited[..]
     );
-    require_ok(|tside|::is_ok(@typed));
-    require_ok(ret_ty == |tside|::TYPE_U64);
-
-    // Negative twin: missing conformance requirement fails closed.
-    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    _ = |typer|::validate_projection_and_conformance_query(
-        @proj_exprs[..],
-        @proj_types[..],
-        @proj_fields[..],
-        1u32,
-        true,
+    require_ok(selected.found_unique && selected.return_type == |tside|::TYPE_U64);
+    let missing: |tq_res|::UniqueRequirementResult = |tq_res|::select_unique_conformance_requirement(
         @req_rows[..],
         @empty_edges[..],
-        20u32,
-        12345u64,
-        0u64,
-        5u64,
-        @mutable typed
+        20,
+        12345,
+        @mutable visited[..]
     );
-    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+    require_ok(!missing.found_unique);
 }
 
 public machine test_callable_contracts_constructors_selections_and_atomics_twins()
@@ -1204,6 +1150,12 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
     );
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
     require_ok(typed.refusal.expected_type == 0u32 && typed.refusal.found_type == 1u32);
+
+    // Callable parameters are allocated for either source of generic context.
+    require_ok(!|ctor_inf|::should_allocate_machine_callable_parameters(0, 0));
+    require_ok(|ctor_inf|::should_allocate_machine_callable_parameters(1, 0));
+    require_ok(|ctor_inf|::should_allocate_machine_callable_parameters(0, 1));
+    require_ok(|ctor_inf|::should_allocate_machine_callable_parameters(2, 1));
 
     // Positive array carrier check via `constructor_applications`.
     let element_types: [u32; 3] = [|tside|::TYPE_U32, |tside|::TYPE_U32, |tside|::TYPE_U32];
