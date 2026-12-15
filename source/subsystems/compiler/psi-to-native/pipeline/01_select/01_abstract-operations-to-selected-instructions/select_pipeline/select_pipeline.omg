@@ -1260,6 +1260,7 @@ machine apply_shifted_alu_fusion_to_block(
     block_len: u64,
     term_extra_use: u64,
     has_term_extra_use: bool,
+    use_counts: @[u64],
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u64
@@ -1270,7 +1271,7 @@ machine apply_shifted_alu_fusion_to_block(
     match !has_aarch64_shifted || block_len < 2u64 || block_len > scratch.shift_rows.length {
         true -> block_len,
         false -> {
-            fill_shift_rows(out_selected, block_start, 0u64, block_len, scratch);
+            fill_shift_rows(out_selected, use_counts, block_start, 0u64, block_len, scratch);
             mutable extra_uses: [u64; 1];
             extra_uses[0u64] = term_extra_use;
             let extra_slice_len: u64 = match has_term_extra_use {
@@ -1334,6 +1335,7 @@ machine apply_shifted_alu_fusion_to_block(
 
     machine fill_shift_rows(
         source_selected: @|selected_ir|::SelectedInstructionProgram,
+        counts: @[u64],
         start_pos: u64,
         offset: u64,
         limit: u64,
@@ -1348,14 +1350,18 @@ machine apply_shifted_alu_fusion_to_block(
         transition offset < limit {
             true -> {
                 let inst: |selected_ir|::SelectedInstructionEntry = source_selected.instructions[start_pos + offset];
-                let mapped_kind: u64 = match (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR) && inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING {
+                // Local fusion rows omit some readers, including multiply and call arguments.
+                // Only erase a shift when selection also proved a single use across the function.
+                let is_shift: bool = inst.opcode == |selected_ir|::SEL_OP_SHL_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
+                let keep_shift: bool = is_shift && (inst.destination_vreg >= counts.length || counts[inst.destination_vreg] != 1u64);
+                let mapped_kind: u64 = match keep_shift || (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR)
+                        && inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING {
                     true -> |shifted_alu|::INST_OTHER,
                     false -> map_to_shifted_alu_kind(inst.opcode)
                 };
                 let has_two_ops: bool = inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RR
                     || inst.opcode == |selected_ir|::SEL_OP_OR_RR || inst.opcode == |selected_ir|::SEL_OP_XOR_RR;
-                let has_one_op: bool = inst.opcode == |selected_ir|::SEL_OP_SHL_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI
-                    || inst.opcode == |selected_ir|::SEL_OP_COPY_I64;
+                let has_one_op: bool = is_shift || inst.opcode == |selected_ir|::SEL_OP_COPY_I64;
                 target_scratch.shift_rows[offset] = |shifted_alu|::SelectedInstRow {
                     kind: mapped_kind,
                     alu_op: |shifted_alu|::ALU_NONE,
@@ -1374,7 +1380,7 @@ machine apply_shifted_alu_fusion_to_block(
                     has_work_or_obl: false,
                     expected_class: inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64
                 };
-                fill_shift_rows(source_selected, start_pos, offset + 1u64, limit, target_scratch)
+                fill_shift_rows(source_selected, counts, start_pos, offset + 1u64, limit, target_scratch)
             },
             false -> {}
         }
@@ -1720,9 +1726,9 @@ machine probe_slp_adjacent_loads(
     }
 }
 
-// Branch fusion can erase the materialized Boolean and its copies only
+// Branch and shift fusion may erase definitions only
 // when no instruction or terminator outside this block observes them.
-// Mirror Rust's function-wide use accounting before selecting the branch.
+// Reserve those uses before selecting the block.
 machine reserve_cross_block_uses(
     program: @|abstract_ir|::AbstractOperationProgram,
     state: @mutable BlockSelectionState,
@@ -1870,6 +1876,7 @@ machine select_function_blocks_loop(
                                         raw_len,
                                         term_entry.value_id,
                                         has_term_use,
+                                        @state.use_counts[..],
                                         scratch,
                                         out_selected
                                     );
