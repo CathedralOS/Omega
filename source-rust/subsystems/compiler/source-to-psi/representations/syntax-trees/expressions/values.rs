@@ -68,6 +68,17 @@ impl ExpressionTable {
         self.match_arms.span_or_empty(arms)
     }
 
+    /// Start with the original span and detach it on the first changed arm.
+    pub fn rewrite_match_arm(
+        &mut self,
+        original: HandleSpan<TableMatchArm>,
+        arms: &mut HandleSpan<TableMatchArm>,
+        offset: u32,
+        arm: TableMatchArm,
+    ) {
+        rewrite_span_item(&mut self.match_arms, original, arms, offset, arm);
+    }
+
     pub(crate) fn set_match_arm(&mut self, slot: Handle<TableMatchArm>, arm: TableMatchArm) {
         *self.match_arms.get_mut(slot) = arm;
     }
@@ -81,6 +92,23 @@ impl ExpressionTable {
 
     pub fn match_patterns(&self, patterns: HandleSpan<MatchPattern>) -> &[MatchPattern] {
         self.match_patterns.span_or_empty(patterns)
+    }
+
+    /// Start with the original span and detach it on the first changed pattern.
+    pub fn rewrite_match_pattern(
+        &mut self,
+        original: HandleSpan<MatchPattern>,
+        patterns: &mut HandleSpan<MatchPattern>,
+        offset: u32,
+        pattern: MatchPattern,
+    ) {
+        rewrite_span_item(
+            &mut self.match_patterns,
+            original,
+            patterns,
+            offset,
+            pattern,
+        );
     }
 
     pub(crate) fn set_match_pattern(&mut self, slot: Handle<MatchPattern>, pattern: MatchPattern) {
@@ -436,6 +464,26 @@ impl ExpressionTable {
     pub fn frontier(&self) -> ExpressionFrontier {
         self.expressions.frontier()
     }
+}
+
+// Finish the whole row before descending into another expression. Nested
+// rewrites can append to the same page without splitting this span.
+fn rewrite_span_item<T: Copy + Default>(
+    arena: &mut arena::PagedArenaSet<T>,
+    original: HandleSpan<T>,
+    rewritten: &mut HandleSpan<T>,
+    offset: u32,
+    value: T,
+) {
+    if *rewritten == original {
+        arena.reserve(original.len());
+        let start = arena.frontier();
+        for handle in original.handles() {
+            arena.append(*arena.get(handle));
+        }
+        *rewritten = arena.span_since(start);
+    }
+    *arena.get_mut(rewritten.handle_at(offset)) = value;
 }
 
 fn source_span_handle(handle: ExpressionHandle) -> Handle<SourceSpan> {

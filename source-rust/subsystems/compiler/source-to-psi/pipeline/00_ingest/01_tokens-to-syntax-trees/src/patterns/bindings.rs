@@ -299,14 +299,15 @@ fn rewrite_expression(
         RewritePlan::Match(dispatch) => {
             let outer_captures = captures.len();
             let subjects = rewrite_match_subjects(syntax_trees, dispatch, fields, captures);
-            let mut changed_arms = None;
-            for arm_index in 0..dispatch.arms.len() {
-                let original = syntax_trees.expressions.match_arms(dispatch.arms)[arm_index];
+            let mut arms = dispatch.arms;
+            for arm_index in 0..dispatch.arms.count() {
+                let original =
+                    syntax_trees.expressions.match_arms(dispatch.arms)[arm_index as usize];
                 let mut arm = original;
                 let mut visible = Cow::Borrowed(fields);
-                let mut changed_patterns = None;
-                for index in 0..arm.patterns.len() {
-                    let mut pattern = syntax_trees.expressions.match_patterns(arm.patterns)[index];
+                for pattern_index in 0..original.patterns.count() {
+                    let mut pattern = syntax_trees.expressions.match_patterns(original.patterns)
+                        [pattern_index as usize];
                     if rewrite_arm_pattern(
                         syntax_trees,
                         &mut pattern,
@@ -314,17 +315,13 @@ fn rewrite_expression(
                         &mut visible,
                         captures,
                     ) {
-                        let patterns = changed_patterns.get_or_insert_with(|| {
-                            syntax_trees
-                                .expressions
-                                .match_patterns(arm.patterns)
-                                .to_vec()
-                        });
-                        patterns[index] = pattern;
+                        syntax_trees.expressions.rewrite_match_pattern(
+                            original.patterns,
+                            &mut arm.patterns,
+                            pattern_index,
+                            pattern,
+                        );
                     }
-                }
-                if let Some(patterns) = changed_patterns {
-                    arm.patterns = syntax_trees.expressions.insert_match_patterns(patterns);
                 }
                 arm.guard = rewrite_optional_expression(
                     syntax_trees,
@@ -334,18 +331,18 @@ fn rewrite_expression(
                 );
                 arm.value = rewrite_expression(syntax_trees, arm.value, visible.as_ref(), captures);
                 if arm != original {
-                    let arms = changed_arms.get_or_insert_with(|| {
-                        syntax_trees.expressions.match_arms(dispatch.arms).to_vec()
-                    });
-                    arms[arm_index] = arm;
+                    syntax_trees.expressions.rewrite_match_arm(
+                        dispatch.arms,
+                        &mut arms,
+                        arm_index,
+                        arm,
+                    );
                 }
             }
             captures.truncate(outer_captures);
-            let arms = match changed_arms {
-                Some(arms) => syntax_trees.expressions.insert_match_arms(arms),
-                None if subjects == dispatch.subjects => return expression,
-                None => dispatch.arms,
-            };
+            if subjects == dispatch.subjects && arms == dispatch.arms {
+                return expression;
+            }
             ExpressionNode::Match(TableMatchExpression { subjects, arms })
         }
         RewritePlan::Block(block) => {

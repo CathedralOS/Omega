@@ -604,6 +604,81 @@ fn nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback() {
 }
 
 #[test]
+fn rewritten_match_rows_survive_a_nested_arm_between_changes() {
+    let trees = crate::tests::parse_source(
+        "machine choose() { match packet { selected -> match category { 0 -> 0, selected + 1 -> selected, 2 -> match flag { selected + 2 -> selected, _ -> 3 }, _ -> selected } } }",
+    );
+    let table = &trees.expressions;
+    let outer = table
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) if dispatch.arms.len() == 1 => Some(*dispatch),
+            _ => None,
+        })
+        .expect("outer match");
+    let capture = table.match_captures(outer)[0];
+    let arms = |handle| {
+        let ExpressionNode::Match(dispatch) = table.expression(handle) else {
+            panic!("expected a nested match");
+        };
+        table.match_arms(dispatch.arms)
+    };
+    let [unchanged, selected, nested, fallback] = arms(table.match_arms(outer.arms)[0].value)
+    else {
+        panic!("expected four arms in source order");
+    };
+    let [inner, default] = arms(nested.value) else {
+        panic!("expected the two innermost arms");
+    };
+    let original = table
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) if dispatch.arms.len() == 4 => {
+                Some(table.match_arms(dispatch.arms))
+            }
+            _ => None,
+        })
+        .expect("original arms");
+    assert_eq!(&original[0], unchanged);
+    assert_ne!(original[1].patterns, selected.patterns);
+    assert!(matches!(
+        table.expression(original[1].value),
+        ExpressionNode::Name { .. }
+    ));
+    assert_eq!(original[2].patterns, nested.patterns);
+    assert_ne!(original[2].value, nested.value);
+    assert!(matches!(
+        table.expression(original[3].value),
+        ExpressionNode::Name { .. }
+    ));
+    let assert_saved = |handle| {
+        let ExpressionNode::SavedSubject(saved) = table.expression(handle) else {
+            panic!("expected the outer binding");
+        };
+        assert_eq!(saved.capture, capture);
+    };
+    for arm in [selected, inner] {
+        let [MatchPattern::Value(test)] = table.match_patterns(arm.patterns) else {
+            panic!("expected a value pattern");
+        };
+        let ExpressionNode::Binary(sum) = table.expression(*test) else {
+            panic!("expected an addition");
+        };
+        assert_saved(sum.left);
+        assert_saved(arm.value);
+    }
+    assert_saved(fallback.value);
+    assert!(matches!(
+        table.expression(unchanged.value),
+        ExpressionNode::Integer(_)
+    ));
+    assert!(matches!(
+        table.expression(default.value),
+        ExpressionNode::Integer(_)
+    ));
+}
+
+#[test]
 fn shadowed_binding_keeps_the_original_nested_match() {
     let trees = crate::tests::parse_source(
         "machine choose() { match packet { selected -> match other { selected -> selected, _ -> 0 } } }",
