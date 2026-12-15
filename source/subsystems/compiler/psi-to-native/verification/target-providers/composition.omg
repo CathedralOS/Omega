@@ -963,7 +963,7 @@ public machine derive_provider_realization_inventory(
                     init_zero_u8_loop(@mutable scratch.visited[..], m_len, 0u64);
                     scratch.stack[0u64] = root_local;
                     mutable stack_top: u64 = 1u64;
-                    derive_inventory_dfs_loop(
+                    let dfs_st: u8 = derive_inventory_dfs_loop(
                         machines,
                         m_start,
                         m_len,
@@ -989,7 +989,15 @@ public machine derive_provider_realization_inventory(
                         out_entry_count,
                         m_len,
                         1u64
-                    )
+                    );
+                    transition dfs_st != COMP_OK {
+                        true -> {
+                            $out_slot_count = 0u64;
+                            $out_entry_count = 0u64;
+                            dfs_st
+                        },
+                        _ -> dfs_st
+                    }
                 }
             }
         }
@@ -2925,14 +2933,27 @@ public machine matching_folded_constant_dependencies(
 ) -> u8 {
     $out_count = 0u64;
     transition !closure_has_target {
-        true -> COMP_OK,
+        true ->
+            match deps.length == 0u64 {
+                true -> COMP_OK,
+                _ -> COMP_ERR_FOLDED_TARGET_MISMATCH
+            },
         _ -> {
             transition closure_target_id != target_id {
                 true -> COMP_ERR_FOLDED_TARGET_MISMATCH,
                 _ -> {
                     transition deps.length == 0u64 {
                         true -> COMP_OK,
-                        _ -> matching_folded_deps_loop(target_id, deps, 0u64, plans, rows, candidates, out_preimages, out_count)
+                        _ -> {
+                            let st: u8 = matching_folded_deps_loop(target_id, deps, 0u64, plans, rows, candidates, out_preimages, out_count);
+                            transition st != COMP_OK {
+                                true -> {
+                                    $out_count = 0u64;
+                                    st
+                                },
+                                _ -> st
+                            }
+                        }
                     }
                 }
             }
