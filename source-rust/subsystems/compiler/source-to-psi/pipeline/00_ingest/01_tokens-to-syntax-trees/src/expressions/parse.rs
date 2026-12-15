@@ -1744,53 +1744,30 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             input = rest;
         }
 
-        let mut proof_selectors = Vec::<TableOutcomeProofSelector>::new();
-        if input.at_punctuation(PunctuationKind::Semicolon) {
+        let proof_selectors = if input.at_punctuation(PunctuationKind::Semicolon) {
             input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-            while !input.at_punctuation(PunctuationKind::RightBrace) {
-                let (output_field, rest) = input.take_identifier()?;
-                let (binding, rest) = if rest.at_punctuation(PunctuationKind::Colon) {
-                    let rest = rest.take_punctuation(PunctuationKind::Colon, ":")?;
-                    rest.take_identifier()?
-                } else {
-                    (output_field.clone(), rest)
-                };
-                let output_name = output_field.as_str(syntax_trees);
-                let binding_name = binding.as_str(syntax_trees);
-                let mut repeated_binding = false;
-                for selector in &proof_selectors {
-                    // A repeated output takes precedence over a repeated local name.
-                    if selector.output_field.as_str(syntax_trees) == output_name {
-                        return Err(input.error_here(format!(
-                            "outcome proof selector `{output_name}` is bound more than once in this arm"
-                        )));
+            // Selectors contain no nested expressions. The suffix stays
+            // contiguous and only commits once its closing brace is read.
+            syntax_trees
+                .statements
+                .try_insert_outcome_proof_selectors(|selectors| {
+                    while !input.at_punctuation(PunctuationKind::RightBrace) {
+                        let (selector, rest) =
+                            take_outcome_proof_selector(input, selectors.inserted())?;
+                        selectors.insert(selector);
+                        let Some(next) = rest.take_comma()? else {
+                            input = rest;
+                            break;
+                        };
+                        input = next;
                     }
-                    repeated_binding =
-                        repeated_binding || selector.binding.as_str(syntax_trees) == binding_name;
-                }
-                if binding_name == "_" {
-                    return Err(input.error_here(
-                        "omit an outcome proof selector instead of binding it to `_`",
-                    ));
-                }
-                if repeated_binding {
-                    return Err(input.error_here(format!(
-                        "outcome evidence term `{binding_name}` is bound more than once in this arm"
-                    )));
-                }
-                proof_selectors.push(TableOutcomeProofSelector {
-                    output_field,
-                    binding,
-                });
-                input = rest;
-                if input.at_punctuation(PunctuationKind::Comma) {
-                    input = input.take_punctuation(PunctuationKind::Comma, ",")?;
-                } else {
-                    break;
-                }
-            }
-        }
-        let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
+                    input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
+                    Ok(())
+                })?
+        } else {
+            input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
+            HandleSpan::empty()
+        };
         Ok(Step::Fields(
             DestructureFields {
                 fields: state.fields,
@@ -1800,6 +1777,46 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             input,
         ))
     }
+}
+
+fn take_outcome_proof_selector<'tokens, 'source>(
+    input: Input<'tokens, 'source>,
+    prior: &[TableOutcomeProofSelector],
+) -> ParseResult<'tokens, 'source, TableOutcomeProofSelector> {
+    let (output_field, rest) = input.take_identifier()?;
+    let (binding, rest) = if rest.at_punctuation(PunctuationKind::Colon) {
+        let rest = rest.take_punctuation(PunctuationKind::Colon, ":")?;
+        rest.take_identifier()?
+    } else {
+        (output_field.clone(), rest)
+    };
+    let output_name = output_field.as_str(&input);
+    let binding_name = binding.as_str(&input);
+    let mut repeated_binding = false;
+    for selector in prior {
+        // A repeated output takes precedence over a repeated local name.
+        if selector.output_field.as_str(&input) == output_name {
+            return Err(input.error_here(format!(
+                "outcome proof selector `{output_name}` is bound more than once in this arm"
+            )));
+        }
+        repeated_binding = repeated_binding || selector.binding.as_str(&input) == binding_name;
+    }
+    if binding_name == "_" {
+        return Err(input.error_here("omit an outcome proof selector instead of binding it to `_`"));
+    }
+    if repeated_binding {
+        return Err(input.error_here(format!(
+            "outcome evidence term `{binding_name}` is bound more than once in this arm"
+        )));
+    }
+    Ok((
+        TableOutcomeProofSelector {
+            output_field,
+            binding,
+        },
+        rest,
+    ))
 }
 
 fn push_destructure_field(

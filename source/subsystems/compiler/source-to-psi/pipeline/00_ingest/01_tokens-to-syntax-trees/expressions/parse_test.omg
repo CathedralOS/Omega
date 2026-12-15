@@ -1,4 +1,7 @@
 use parse.omg;
+use outcome_proof_selectors.omg as selectors;
+use match_arms.omg as arms;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 use calls.omg;
 use static_calls.omg;
 use {source_parser_token_input}/token_input.omg as input;
@@ -239,6 +242,46 @@ machine test_evidence_projection_fits_a_full_path_page()
     check(result in |static_calls|::Result::Call);
     check((table.path_count as u64) == table.path_members.length && table.static_count == 1);
     check(table.static_arguments[0] in |values|::StaticMachineArgument::EvidenceProjection);
+}
+
+machine test_refused_proof_selector_suffix_preserves_the_next_slot()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    // Start each suffix immediately after the semicolon consumed by match_fields.
+    let source: @[u8] = "selected}selected,checked}";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 8u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 9u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COMMA, 17u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 18u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 25u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable page: |flow|::DispatchPage;
+    mutable frame: |arms|::Frame;
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    match |selectors|::parse(source, @stream, start, 7u32, @mutable page, @mutable frame) {
+        |parse|::ExpressionResult::Parsed { rest,.. } -> {
+            check(page.used.outcome_proof_selectors == 1);
+            mutable truncated: |input|::ParserCursor = rest;
+            truncated.end = 5;
+            mutable next: |arms|::Frame;
+            check(|selectors|::parse(source, @stream, truncated, 7u32, @mutable page, @mutable next) in |parse|::ExpressionResult::Expected);
+            check(page.used.outcome_proof_selectors == 1 && next.decomposition.proof_selectors.start.arena_index == 0);
+            check(|selectors|::parse(source, @stream, rest, 7u32, @mutable page, @mutable next) in |parse|::ExpressionResult::Parsed);
+            let span: |rel|::PageHandleSpan = next.decomposition.proof_selectors;
+            check(span.start.arena_index == 2 && span.start.generation == 7 && span.count == 2);
+            check(page.used.outcome_proof_selectors == 3);
+            check(page.outcome_proof_selectors[0].binding.source_span.span.start == 0);
+            check(page.outcome_proof_selectors[1].binding.source_span.span.start == 9);
+            check(page.outcome_proof_selectors[2].binding.source_span.span.start == 18);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
 }
 
 machine test_nested_static_arguments_respect_the_available_page_tail()

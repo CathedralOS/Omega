@@ -194,6 +194,36 @@ fn a_match_subject_does_not_consume_the_enclosing_arm_delimiter() {
 }
 
 #[test]
+fn refused_proof_selector_suffix_leaves_the_next_span_contiguous() {
+    use crate::patterns::fields::parse_destructure_fields;
+
+    let source_id = SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let mut parse = |source: &str| {
+        let tokens = Lexer::new(source).tokenize().expect("selector tokens");
+        let input = Input::new(source_id, &tokens, &mut trees);
+        parse_destructure_fields(&mut trees, input).map(|(fields, _)| fields.proof_selectors)
+    };
+    let first = parse("{; selected }").expect("first arm");
+    assert!(parse("{; left, right: }").is_err());
+    assert!(parse("{; left, right, left }").is_err());
+    assert!(parse("{; left, right").is_err());
+    let empty = parse("{; }").expect("empty selector list");
+    assert!(!empty.start().is_valid());
+    let next = parse("{; selected: local, checked, }").expect("next arm");
+    assert_eq!(next.start().arena_index(), first.start().arena_index() + 1);
+    let [original] = trees.statements.outcome_proof_selectors(first) else {
+        panic!("expected the first selector to survive rollback");
+    };
+    assert_eq!(original.binding.as_str(&trees), "selected");
+    let [renamed, shorthand] = trees.statements.outcome_proof_selectors(next) else {
+        panic!("expected two selectors after rollback");
+    };
+    assert_eq!(renamed.binding.as_str(&trees), "local");
+    assert_eq!(shorthand.binding.as_str(&trees), "checked");
+}
+
+#[test]
 fn value_match_keeps_proof_selectors_on_each_destructure() {
     let trees = crate::tests::parse_source(
         "machine inspect() { match result { Outcome::Success { payload; selected: local, shorthand, } if local -> payload, Outcome::Failure { ; selected } -> selected, Outcome::Empty { ; } -> 0 } }",

@@ -517,9 +517,7 @@ fn parse_decomposition<'tokens, 'source>(
             .expressions
             .insert_match_fields(parsed_fields.fields),
         has_rest: parsed_fields.has_rest,
-        proof_selectors: syntax_trees
-            .statements
-            .insert_outcome_proof_selectors(parsed_fields.proof_selectors),
+        proof_selectors: parsed_fields.proof_selectors,
         ..Default::default()
     };
     Ok((
