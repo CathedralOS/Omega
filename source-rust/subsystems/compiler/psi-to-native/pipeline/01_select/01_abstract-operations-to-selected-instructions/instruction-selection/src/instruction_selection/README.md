@@ -6,6 +6,19 @@ This stage chooses target machine instructions for Stage 04's execution plan. St
 
 When multiple cleanups run on one edge, each call records the claims transferred by its own argument and the return records its own ownership events. Object verification compares transferred claims against the source cleanup at the same edge and action ordinal.
 
+## Guarded bitwise operations
+
+Selection checks the range at the use before demanding either operand of
+OR or XOR. On the edge where an unsigned `word < 256`, `word & 256` is
+zero, so `(word & 256) ^ salt` needs only `salt`. Other uses can still
+require the masked value. At a join the combined range must justify the
+simplification again.
+
+For a nonzero constant mask, the interval must stay in one block whose size
+is the value of the mask's lowest set bit. All selected bits are constant
+within that block. For example, `[512, 767]` clears bit eight throughout.
+The endpoints of `[0, 512]` also clear it, but 256 lies inside that interval.
+
 ## Installations
 
 This stage binds the interrupt and callback groups that survived target lowering. [Installation binding](../input.rs) validates program, target, and entry before selection runs, and each selected body retains the installations and private references used to build it.

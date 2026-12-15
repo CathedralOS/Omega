@@ -2963,43 +2963,63 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         roots.push(result);
         masks.push(mask);
     }
-    // The same shift vanishes in the guarded block, but can be nonzero
-    // on the other path and at the join. Exercise both operand orders.
-    let mut shifts = Vec::new();
+    // A right shift by eight and a mask selecting bit eight both vanish
+    // inside the low byte. Keep each producer on the other path and at
+    // the join, where OR and XOR can still observe its result.
+    let mut uses = Vec::new();
     for (block, use_union) in [(2, false), (2, true), (3, false), (4, true)] {
-        let count_id = 14 + 2 * masks.len() as u64 + 3 * shifts.len() as u64;
-        let count = ValueId::new(count_id).unwrap();
-        let shifted = ValueId::new(count_id + 1).unwrap();
-        let combined = ValueId::new(count_id + 2).unwrap();
-        func.blocks[block].instructions.extend([
-            inst(
-                count_id,
-                Some(def(count_id, i64_type())),
-                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(8)),
-            ),
-            inst(
-                count_id + 1,
-                Some(def(count_id + 1, i64_type())),
-                LegalizedScalarInstructionKind::WrappingShiftRight { value: v_x, count },
-            ),
-            inst(
-                count_id + 2,
-                Some(def(count_id + 2, i64_type())),
-                if use_union {
-                    LegalizedScalarInstructionKind::BitwiseOr {
+        for masked in [false, true] {
+            let constant_id = 14 + 2 * masks.len() as u64 + 3 * uses.len() as u64;
+            let constant = ValueId::new(constant_id).unwrap();
+            let intermediate = ValueId::new(constant_id + 1).unwrap();
+            let combined = ValueId::new(constant_id + 2).unwrap();
+            let (literal, producer) = if masked {
+                (
+                    256,
+                    LegalizedScalarInstructionKind::BitwiseAnd {
                         left: v_x,
-                        right: shifted,
-                    }
-                } else {
-                    LegalizedScalarInstructionKind::BitwiseXor {
-                        left: shifted,
-                        right: v_x,
-                    }
-                },
-            ),
-        ]);
-        roots.push(combined);
-        shifts.push((shifted, combined));
+                        right: constant,
+                    },
+                )
+            } else {
+                (
+                    8,
+                    LegalizedScalarInstructionKind::WrappingShiftRight {
+                        value: v_x,
+                        count: constant,
+                    },
+                )
+            };
+            func.blocks[block].instructions.extend([
+                inst(
+                    constant_id,
+                    Some(def(constant_id, i64_type())),
+                    LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(literal)),
+                ),
+                inst(
+                    constant_id + 1,
+                    Some(def(constant_id + 1, i64_type())),
+                    producer,
+                ),
+                inst(
+                    constant_id + 2,
+                    Some(def(constant_id + 2, i64_type())),
+                    if use_union {
+                        LegalizedScalarInstructionKind::BitwiseOr {
+                            left: v_x,
+                            right: intermediate,
+                        }
+                    } else {
+                        LegalizedScalarInstructionKind::BitwiseXor {
+                            left: intermediate,
+                            right: v_x,
+                        }
+                    },
+                ),
+            ]);
+            roots.push(combined);
+            uses.push((block, intermediate, combined));
+        }
     }
     let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(&func, None, None);
     let demands =
@@ -3010,9 +3030,10 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         assert_eq!(demands.bitwise_source(*result), (index < 2).then_some(v_x));
         assert_eq!(demands.contains(&masks[index]), index >= 2);
     }
-    for (index, (shifted, combined)) in shifts.into_iter().enumerate() {
-        assert_eq!(demands.bitwise_source(combined), (index < 2).then_some(v_x));
-        assert_eq!(demands.contains(&shifted), index >= 2);
+    for (block, intermediate, combined) in uses {
+        let guarded = block == 2;
+        assert_eq!(demands.bitwise_source(combined), guarded.then_some(v_x));
+        assert_eq!(demands.contains(&intermediate), !guarded);
     }
     let required = crate::instruction_selection::selection::value_transport::required_values(
         &func,

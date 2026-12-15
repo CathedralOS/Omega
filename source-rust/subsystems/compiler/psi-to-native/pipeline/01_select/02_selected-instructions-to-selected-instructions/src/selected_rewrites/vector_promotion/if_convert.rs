@@ -1433,27 +1433,27 @@ fn return_source_on_path(
         })
     };
     let is_zero = |register| {
-        let (source, shift) = match definition(register) {
-            None => (register, 0),
-            Some(row) => {
-                let Kind::ShiftRightU64Immediate { shift } = row.kind else {
-                    return false;
-                };
-                let [input, output] = row.operands.as_slice() else {
-                    return false;
-                };
-                if shift >= 64
-                    || output.virtual_register != register
-                    || definition(input.virtual_register).is_some()
-                {
-                    return false;
-                }
-                (input.virtual_register, shift)
-            }
+        let Some(row) = definition(register) else {
+            return ranges
+                .range_at_block(register, path)
+                .is_some_and(|range| range.min == 0 && range.max == 0);
         };
-        ranges
-            .range_at_block(source, path)
-            .is_some_and(|range| range.min >= 0 && range.max < (1i128 << shift))
+        let [input, output] = row.operands.as_slice() else {
+            return false;
+        };
+        if output.virtual_register != register || definition(input.virtual_register).is_some() {
+            return false;
+        }
+        let incoming_range = || ranges.range_at_block(input.virtual_register, path);
+        if let Kind::ShiftRightU64Immediate { shift } = row.kind {
+            shift < 64
+                && incoming_range()
+                    .is_some_and(|range| range.min >= 0 && range.max < (1i128 << shift))
+        } else if let Kind::BitwiseAndI64Immediate { mask } = row.kind {
+            incoming_range().is_some_and(|range| range.masked_bits_are_zero(i128::from(mask)))
+        } else {
+            false
+        }
     };
     for row in instructions.iter().rev() {
         match (row.kind, row.operands.as_slice()) {
