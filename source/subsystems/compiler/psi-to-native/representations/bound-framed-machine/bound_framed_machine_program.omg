@@ -25,10 +25,18 @@ public const MAX_BOUND_FUNCTIONS: u64 = 8u64;
 public const MAX_BOUND_BLOCKS: u64 = 16u64;
 public const MAX_BOUND_INSTRUCTIONS: u64 = 64u64;
 
+// Entry moves run after saving the caller state and before any branch target.
+public data ParameterMove [copy] {
+    source: u8;
+    destination: u8;
+    spill_slot: u16;
+}
+
 public data BoundFunctionEntry [copy] {
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
+    parameter_move_mask: u8;
     blocks_start: u64;
     blocks_len: u64;
     frame_size_bytes: u64;
@@ -102,6 +110,7 @@ public data BoundFramedMachineProgram {
     total_frame_bytes: u64;
     callee_saved_count: u64;
     functions: [BoundFunctionEntry; 8];
+    parameter_moves: [ParameterMove; 64];
     blocks: [BoundBlockEntry; 16];
     instructions: [BoundInstructionEntry; 64];
     terminators: [BoundTerminatorEntry; 16];

@@ -502,6 +502,49 @@ machine emit_callee_saved_slots(
     }
 }
 
+// Place register parameters once, outside the block offsets used for backedges.
+machine emit_parameter_moves(
+    program: @|bound_ir|::BoundFramedMachineProgram,
+    function_index: u64,
+    index: u64,
+    mask: u8,
+    text_len: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64
+    requires function_index < 8u64 && index <= 8u64
+    terminates by 8u64 - index
+{
+    transition index < 8u64 && mask != 0u8 && text_len <= MAX_TEXT_BYTES {
+        false -> text_len,
+        true -> {
+            let next: u64 = match (mask & 1u8) == 0u8 {
+                true -> text_len,
+                false -> {
+                    let move_record: |bound_ir|::ParameterMove = program.parameter_moves[function_index * 8u64 + index];
+                    let source: u8 = move_record.source;
+                    let destination: u8 = move_record.destination;
+                    let frame: |bound_ir|::BoundFunctionEntry = program.functions[function_index];
+                    match {
+                        index >= frame.parameter_count -> MAX_TEXT_BYTES + 1u64,
+                        destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count ->
+                            emit_spill_store(program.target_arch, source, move_record.spill_slot, text_len, workspace),
+                        move_record.spill_slot != |bound_ir|::SPILL_SLOT_NONE || destination >= 32u8 || (frame.callee_saved_mask & (1u32 << (destination as u32))) == 0u32 ->
+                            MAX_TEXT_BYTES + 1u64,
+                        program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && source < 16u8 && destination < 16u8 ->
+                            append_x86_copy_i64(destination, source, text_len, workspace),
+                        program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source < 8u8 && destination <= 30u8 -> {
+                            let instruction: u32 = ARM64_OPC_ORR_X | ((source as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
+                            append_u32_le_text(instruction, text_len, @mutable workspace.text_bytes)
+                        },
+                        _ -> MAX_TEXT_BYTES + 1u64
+                    }
+                }
+            };
+            emit_parameter_moves(program, function_index, index + 1u64, mask >> 1u8, next, workspace)
+        }
+    }
+}
+
 machine emit_function_prologue(
     target_arch: u8,
     frame_bytes: u64,
@@ -3961,7 +4004,7 @@ public machine emit_bound_program_to_image(
                                     true -> func.frame_size_bytes,
                                     false -> min_frame_bytes
                                 };
-                                let after_pro: u64 = emit_function_prologue(
+                                let saved_entry: u64 = emit_function_prologue(
                                     prog.target_arch,
                                     frame_bytes,
                                     func.has_calls,
@@ -3969,6 +4012,7 @@ public machine emit_bound_program_to_image(
                                     cursor.text_len,
                                     ws
                                 );
+                                let after_pro: u64 = emit_parameter_moves(prog, fn_index, 0u64, func.parameter_move_mask, saved_entry, ws);
                                 transition after_pro > MAX_TEXT_BYTES {
                                     true ->
                                         EncodeCursor {
