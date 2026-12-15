@@ -65,6 +65,8 @@ public const TY_KIND_MACHINE: u8 = 16u8;
 // have no runtime width or overflow policy.
 public const TY_KIND_MATHEMATICAL_SORT: u8 = 17u8;
 public const TY_KIND_MATHEMATICAL_INTEGER: u8 = 18u8;
+// data_a is the fixed integer carrier. data_b is the selected domain symbol.
+public const TY_KIND_POLICY_INTEGER: u8 = 19u8;
 
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
 public const REF_ACCESS_SHARED: u32 = 0u32;
@@ -182,6 +184,7 @@ public data RankingExpressionCustody [copy] {
 public data TypedSyntaxSideTable {
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
+    numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
     // A nonzero owner identifies a variant. Its payload symbols immediately
     // follow it in declaration order, including when labels repeat across cases.
     variant_owner: [u32; MAX_TYPED_SYMBOLS];
@@ -665,6 +668,7 @@ public machine append_type_arg(
 public machine init_typed_side_table(
     typed: @mutable TypedSyntaxSideTable
 ) {
+    typed.numeric_policy_modules = zero_value::<[bool; MAX_TYPED_SYMBOLS]>();
     typed.pool.count = 0u32;
     typed.pool.length_count = 0;
     typed.pool.args_count = 0u32;
