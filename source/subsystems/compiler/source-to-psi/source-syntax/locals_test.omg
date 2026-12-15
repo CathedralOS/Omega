@@ -418,3 +418,37 @@ public machine test_large_nested_block_keeps_its_own_statement_range()
     check(file.roots.tables.statements.block_statements[128].arena_index == 130);
     check(file.roots.tables.statements.handles[0].arena_index == 1 && file.roots.tables.statements.handles[1].arena_index == 131);
 }
+
+public machine test_operator_span_at_the_end_of_the_expression_page()
+    satisfies LocalTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine a() { 0; }", @mutable file) in |syntax|::ParseResult::Complete);
+    let source: @[u8] = "1 + 2; }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    let capacity: u64 = file.roots.tables.expressions.nodes.length;
+    check(capacity >= 4096 && file.roots.tables.expressions.spans.length == capacity);
+
+    // Both operands fit. If the binary node does not, retrying the
+    // statement must be able to reuse both slots.
+    file.roots.tables.expressions.count = capacity - 2;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.expressions.count == capacity - 2 && file.roots.tables.statements.count == 1);
+    file.roots.tables.expressions.count = capacity - 3;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    check(file.roots.tables.expressions.count == capacity && file.roots.tables.statements.count == 2);
+    check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::Integer);
+    check(file.roots.tables.expressions.spans[capacity - 1].span.start == 2 && file.roots.tables.expressions.spans[capacity - 1].span.end == 3);
+    match file.roots.tables.expressions.nodes[capacity - 1] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Add);
+            check((expression.left.arena_index as u64) == capacity - 2 && (expression.right.arena_index as u64) == capacity - 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
