@@ -224,6 +224,8 @@ machine OmegaScalarCompiler::file_declaration_boundary(@mutable self, unit: i32,
         transition kind {
             OmegaDeclarationKind::Machine -> return self.parser.build_file_starts[index].machines
             OmegaDeclarationKind::OrdinaryTrait -> return self.parser.build_file_starts[index].traits
+            OmegaDeclarationKind::Data -> return self.parser.build_file_starts[index].records
+            OmegaDeclarationKind::Const -> return self.parser.build_file_starts[index].constants
             _ -> full()
         }
     }

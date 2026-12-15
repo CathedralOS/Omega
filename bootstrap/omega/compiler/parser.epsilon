@@ -345,6 +345,8 @@ machine OmegaParser::record_build_start(@mutable self, index: i32) {
     self.build_file_starts[index].imports = self.use_count;
     self.build_file_starts[index].machines = self.machine_count;
     self.build_file_starts[index].traits = self.ordinary_trait_count;
+    self.build_file_starts[index].records = self.data_count;
+    self.build_file_starts[index].constants = self.const_count;
 }
 
 machine OmegaParser::parse_included_unit(@mutable self, source: @[u8], index: i32, preflight: OmegaUnitPreflight) {
