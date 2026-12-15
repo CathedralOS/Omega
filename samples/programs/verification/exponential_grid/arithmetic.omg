@@ -2,14 +2,99 @@ use equations.omg;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/math/exponential.omg;
 
-// Independently sum the series forward. Round each term outward.
+// Independently sum the series forward. Each step checks its own
+// cross-products before advancing the partial sums and divisor.
 public machine accepts(
     answer: u64,
-    index: u64,
-    audit_terms: bool
+    index: u64
 ) -> bool
     requires index <= 512, answer <= 9000000000
 {
+    let fixed: u64 = 1000000000000000;
+    transition {
+        _ -> audit(answer, index, 16, fixed, fixed, fixed, fixed)
+    }
+}
+
+machine audit(
+    answer: u64,
+    index: u64,
+    remaining: u64,
+    previous_low: u64,
+    previous_high: u64,
+    lower_sum: u64,
+    upper_sum: u64
+) -> bool
+    requires index <= 512, answer <= 9000000000, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000
+    terminates by remaining
+{
+    let divisor: u64 = (17 - remaining) * 512;
+    let low: u64 = previous_low * index / divisor;
+    let high: u64 = (previous_high * index + (divisor - 1)) / divisor;
+    transition {
+        remaining == 0 -> check_range(lower_sum as u128, (upper_sum + previous_high) as u128, answer as u128),
+        low > 2000000000000000 -> false,
+        high > 2000000000000000 -> false,
+        low * divisor > previous_low * index -> false,
+        previous_high * index > high * divisor -> false,
+        lower_sum + low > 100000000000000000 -> false,
+        upper_sum + high > 100000000000000000 -> false,
+        _ -> step(answer, index, remaining, previous_low, previous_high, lower_sum, upper_sum, divisor, low, high)
+    }
+    machine step(
+        answer: u64,
+        index: u64,
+        remaining: u64,
+        previous_low: u64,
+        previous_high: u64,
+        lower_sum: u64,
+        upper_sum: u64,
+        divisor: u64,
+        low: u64,
+        high: u64
+    ) -> bool
+        requires index <= 512, answer <= 9000000000, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, divisor == (17 - remaining) * 512, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor, lower_sum + low <= 100000000000000000, upper_sum + high <= 100000000000000000
+    {
+        let row: Remainders = remainders(previous_low, previous_high, index, divisor, low, high);
+        let next: Sums = advance(previous_low, previous_high, index, divisor, low, high, row, lower_sum, upper_sum);
+        transition {
+            _ -> audit(answer, index, remaining - 1, low, high, next.lower, next.upper)
+        }
+    }
+}
+
+data Sums {
+    lower: u64;
+    upper: u64;
+}
+
+machine advance(
+    previous_low: u64,
+    previous_high: u64,
+    index: u64,
+    divisor: u64,
+    low: u64,
+    high: u64,
+    row: Remainders,
+    lower_sum: u64,
+    upper_sum: u64
+) -> Sums
+    requires low <= 2000000000000000, high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, lower_sum + low <= 100000000000000000, upper_sum + high <= 100000000000000000, |equations|::LowerStep(embed(previous_low) as |nat|::Nat, embed(index) as |nat|::Nat, embed(low) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(row.discarded) as |nat|::Nat), |equations|::UpperStep(embed(previous_high) as |nat|::Nat, embed(index) as |nat|::Nat, embed(high) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(row.added) as |nat|::Nat)
+    ensures result.lower <= 100000000000000000, result.upper <= 100000000000000000, |equations|::Accumulated(embed(lower_sum) as |nat|::Nat, embed(low) as |nat|::Nat, embed(result.lower) as |nat|::Nat), |equations|::Accumulated(embed(upper_sum) as |nat|::Nat, embed(high) as |nat|::Nat, embed(result.upper) as |nat|::Nat)
+{
+    transition {
+        _ -> Sums { lower: lower_sum + low, upper: upper_sum + high }
+    }
+}
+
+// Build has a fixed evaluation budget. Keep its unrolled interval check
+// separate so the executable always checks every row and both witnesses.
+public machine build_interval(
+    index: u64
+) -> bool
+    requires index <= 512
+{
+    let answer: u64 = |exponential|::exp_q8_billionths(index);
     let lower0: u64 = 1000000000000000;
     let upper0: u64 = 1000000000000000;
     let lower1: u64 = lower0 * index / 512;
@@ -50,91 +135,23 @@ public machine accepts(
     let wide_lower: u128 = lower as u128;
     let wide_upper: u128 = upper as u128;
     transition {
-        !audit_terms -> check_range(wide_lower, wide_upper, answer as u128),
-        !encloses(lower0, upper0, index, 512, lower1, upper1) -> false,
-        !encloses(lower1, upper1, index, 1024, lower2, upper2) -> false,
-        !encloses(lower2, upper2, index, 1536, lower3, upper3) -> false,
-        !encloses(lower3, upper3, index, 2048, lower4, upper4) -> false,
-        !encloses(lower4, upper4, index, 2560, lower5, upper5) -> false,
-        !encloses(lower5, upper5, index, 3072, lower6, upper6) -> false,
-        !encloses(lower6, upper6, index, 3584, lower7, upper7) -> false,
-        !encloses(lower7, upper7, index, 4096, lower8, upper8) -> false,
-        !encloses(lower8, upper8, index, 4608, lower9, upper9) -> false,
-        !encloses(lower9, upper9, index, 5120, lower10, upper10) -> false,
-        !encloses(lower10, upper10, index, 5632, lower11, upper11) -> false,
-        !encloses(lower11, upper11, index, 6144, lower12, upper12) -> false,
-        !encloses(lower12, upper12, index, 6656, lower13, upper13) -> false,
-        !encloses(lower13, upper13, index, 7168, lower14, upper14) -> false,
-        !encloses(lower14, upper14, index, 7680, lower15, upper15) -> false,
-        !encloses(lower15, upper15, index, 8192, lower16, upper16) -> false,
         _ -> check_range(wide_lower, wide_upper, answer as u128)
     }
 }
-
-public machine certified(
-    index: u64,
-    audit_terms: bool
-) -> bool
-    requires index <= 512
-{
-    let answer: u64 = |exponential|::exp_q8_billionths(index);
-    transition {
-        _ -> accepts(answer, index, audit_terms)
-    }
-}
-
-public machine complete(
-    index: u64,
-    audit_terms: bool
+public machine build_intervals(
+    index: u64
 ) -> bool
     requires index <= 512
     terminates by index
 {
-    let valid: bool = certified(index, audit_terms);
+    let valid: bool = build_interval(index);
     transition {
         !valid -> false,
         index == 0 -> true,
-        _ -> complete(index - 1, audit_terms)
+        _ -> build_intervals(index - 1)
     }
 }
 
-// Cross-multiply each proposed pair of outward roundings.
-machine encloses(
-    previous_low: u64,
-    previous_high: u64,
-    index: u64,
-    divisor: u64,
-    low: u64,
-    high: u64
-) -> bool
-    requires index <= 512, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000
-    ensures !result
-        || embed(low) * embed(divisor) <= embed(previous_low) * embed(index), !result
-        || embed(previous_high) * embed(index) <= embed(high) * embed(divisor)
-{
-    transition {
-        low * divisor > previous_low * index -> false,
-        previous_high * index > high * divisor -> false,
-        _ -> verified(previous_low, previous_high, index, divisor, low, high)
-    }
-    machine verified(
-        previous_low: u64,
-        previous_high: u64,
-        index: u64,
-        divisor: u64,
-        low: u64,
-        high: u64
-    ) -> bool
-        requires index <= 512, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor
-    {
-        _ = remainders(previous_low, previous_high, index, divisor, low, high);
-        transition {
-            _ -> true
-        }
-    }
-}
-
-// The two remainders are exactly the witnesses used by advance_bounds.
 public data Remainders {
     discarded: u64;
     added: u64;

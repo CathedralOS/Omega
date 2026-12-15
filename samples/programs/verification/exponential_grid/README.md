@@ -82,6 +82,9 @@ natural-number identities with nonnegative remainders to express inequalities.
   three prefix equations and the two strict margins, it puts every
   later squared sample inside the same rounding cell. The five premises
   are independent of the number of later terms.
+* `prepend` combines the two checked step identities with a suffix starting
+  at the next divisor. It proves the product equality for the longer trace
+  and identifies both new sums with those of the proof state.
 * `sum_trace` proves the three prefix equations by induction over the rows
   after order one. Each row holds both rounded terms and both remainders.
   Equality of `actual_products` and `expected_products` checks each pair
@@ -116,24 +119,26 @@ in `inside` uses the squared scale directly. Its contract expresses both strict
 comparisons as a gap of at least one in mathematical integers. The accepted endpoint limit of 10^17
 keeps each square below 10^34 + 1, well inside u128.
 
-[equations.omg](equations.omg) defines the two step identities and the two
-margin identities once. The running contracts of `remainders` and `margins`
-use the same predicates as the proof machines. The executable supplies
-exact nonnegative inputs, including the successor of each margin field.
+[equations.omg](equations.omg) defines the shared product, sum and margin
+identities. The executable starts `audit` with 16 rows left. With r rows
+left, the divisor is (17 − r) × 512. The two cross-product checks allow
+`remainders` to compute both differences without unsigned underflow.
+`advance` requires the identities for those exact differences before it
+updates both sums. The recursive call carries the two new terms and sums.
+At zero rows, the audit adds one more copy of the last upper term and
+checks the resulting interval. Build uses the unrolled interval calculation
+to stay within its evaluation budget. Every printed value goes through
+the recursive audit.
 
-Both `encloses` and `inside` use `embed` on the individual executable inputs
-before multiplication. Omega checks that successful u64 and u128 comparisons
-imply the corresponding unbounded integer inequalities. In particular,
-`encloses` ties the previous term to the index and `inside` excludes ties
-on both sides. Before accepting, `inside` calls `margins`. Its two u128
+`inside` excludes ties on both sides. Before accepting, it calls `margins`. Its two u128
 fields are the predecessors of the strict gaps. Omega checks both
 `Identity<Nat>` contracts using the actual endpoints and answer. Adding
 one to each field gives the positive margin used by `stable_rounding`.
 
 The rounding theorem and the convergence proof now refer to the same
 sequence. The proof composes any trace satisfying the step equations.
-Connecting the actual sixteen calls to that proof still requires a separate
-argument. The Omega construction defines the
+Omega checks the local row obligations in both settings. The executable
+does not yet produce a proof object for the whole trace. Omega defines the
 exponential by its Taylor limit on this interval. The Lean theorem uses
 Mathlib’s independently defined exponential.
 The independent theorem below covers the real-valued error of the full grid.

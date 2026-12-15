@@ -22,7 +22,7 @@ machine emit(
 {
     let index: u64 = 512 - remaining;
     let value: u64 = |exponential|::exp_q8_billionths(index);
-    let valid: bool = |arithmetic|::accepts(value, index, true);
+    let valid: bool = |arithmetic|::accepts(value, index);
     present(value, valid);
     transition {
         remaining == 0 -> done(),
