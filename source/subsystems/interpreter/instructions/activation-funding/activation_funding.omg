@@ -663,8 +663,7 @@ machine clear_u64_loop(
     terminates by buf.length - idx
 {
     match idx < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = 0u64;
             clear_u64_loop(buf, idx + 1u64)

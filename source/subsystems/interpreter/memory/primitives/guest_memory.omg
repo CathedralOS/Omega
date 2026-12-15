@@ -253,8 +253,7 @@ public machine encode_u64_le_loop(
     terminates by out.length - idx
 {
     transition (idx >= byte_count || idx >= out.length) {
-        true -> {
-        },
+        true -> {},
         false -> {
             out[idx] = (raw % 256u64) as u8;
             encode_u64_le_loop(raw / 256u64, byte_count, idx + 1u64, out)
