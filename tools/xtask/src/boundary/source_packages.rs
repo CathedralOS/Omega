@@ -275,6 +275,12 @@ impl Packages<'_> {
             Some("source/subsystems/compiler/psi/verify") => {
                 dependency.starts_with("source/subsystems/compiler/psi/")
             }
+            // The dataflow, private-cells, and spin/termination verifier composes canonical
+            // psi/semantics subpackages without pulling back the enclosing semantics umbrella.
+            Some("source/subsystems/compiler/psi/semantics/dataflow_and_cells_verifier") => {
+                dependency != "source/subsystems/compiler/psi/semantics"
+                    && under(dependency, &["source/subsystems/compiler/psi/semantics"])
+            }
             // The execution entry consumes saved Psi, never the writer's private publication records.
             Some(root @ "source/subsystems/interpreter") => {
                 under(dependency, &[root])

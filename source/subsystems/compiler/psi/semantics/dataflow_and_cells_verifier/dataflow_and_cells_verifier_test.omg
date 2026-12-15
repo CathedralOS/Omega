@@ -1,0 +1,494 @@
+// Positive and negative twin tests for the canonical Psi descriptor-dataflow,
+// private-cells, and spin/termination verifier composing 27 canonical subpackages.
+
+use dataflow_and_cells_verifier.omg as combined_verifier;
+use descriptor_dataflow_verifier.omg as dataflow_verifier;
+use private_cells_verifier.omg as cells_verifier;
+use spin_termination_verifier.omg as spin_verifier;
+use {psi_semantics_descriptor_loan_choices}/loan_choices.omg;
+use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as scalar_access;
+use {private_cells_storage_location}/private_cells_storage_location.omg as cell_location;
+use {psi_semantics_private_cell_effect_calls_and_guards}/private_cell_effect_calls_and_guards.omg as effect_guards;
+use {psi_semantics_private_cell_waits_and_continuations}/continuation_and_readiness.omg as continuation_ready;
+use {psi_semantics_private_cell_waits_and_continuations}/private_wait_classification.omg as wait_classify;
+use {psi_semantics_private_storage_locations_and_lock_checks}/storage_locations.omg as storage_locs;
+use {spin_conditions}/spin_conditions.omg as spin_cond;
+use {psi_semantics_spin_observations_and_helpers}/retry_observation_region.omg as retry_region;
+use {psi_semantics_spin_orbits_and_subjects}/spin_updates_and_orbits.omg as spin_orbits;
+use {psi_semantics_spin_predicates_and_resident_custody}/observation_predicate_dag.omg as pred_dag;
+use {spin_trace_and_cycles}/spin_trace_and_cycles.omg as spin_cycles;
+
+public trait DataflowAndCellsVerifierTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine valid_dataflow_request(
+) -> |dataflow_verifier|::DescriptorDataflowRequest {
+    |dataflow_verifier|::DescriptorDataflowRequest {
+        read_depth: 4u64,
+        summary_paths_match: true,
+        summary_invalidates_contents: false,
+        requested_machine_id: 11u64,
+        origin_first: 3u64,
+        origin_second: 7u64,
+        invocation_spatial: true,
+        invocation_strong: true,
+        return_any_local: false,
+        return_all_local_nonempty: false,
+        slot_kind: 1u64,
+        slot_root_access: 2u64,
+        slot_referent_access: 2u64,
+        entry_is_shared_input: false,
+        entry_has_symbolic_array: false,
+        write_is_unlocated: false,
+        write_place_def: 2u64,
+        write_all_steps_inline: true,
+        scc_min_cycle_depth: 2u64,
+        scc_current_depth: 2u64,
+        read_ends_with_unknown_contents: false,
+        read_has_referent_carrier: true,
+        expansion_second_equation: 22u64,
+        storage_has_unavailable_reason: false,
+        storage_family_valid: true,
+        write_first_field: 1u64,
+        write_second_field: 2u64,
+        transfer_exact_storage: true,
+        transfer_upgraded_mutability: false,
+        cleanup_edge: 9u64,
+        cleanup_missing_argument_contents: false,
+        known_case_id: 3u64,
+        queried_case_id: 3u64,
+        case_writes_known: true,
+        case_writes_count: 1u64,
+        case_all_writes_owned: true,
+        case_subject_owned: true,
+        case_write_invalidates: false,
+        borrowed_matching_edges: 1u64,
+        borrowed_binds_descriptor: true,
+        borrowed_binding_access: 1u64,
+        reborrow_previous_escaped: false,
+        reborrow_previous_live_at_birth: false,
+        transport_def_field: 2u64,
+        transport_live_field: 1u64,
+        arrival_actual_access: 1u64,
+        arrival_param_access: 1u64,
+        escape_initial_count: 0u64,
+        escape_successor_target: 1u32,
+        loan_second_node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+        loan_arrival_source_index: 0u64,
+        loan_is_live_at_position: true,
+        loan_is_authorized_at_position: true,
+        loan_predecessor_second_reaches: false,
+        boundary_target_id: 5u32,
+        boundary_second_row_id: 6u32,
+        return_actual_type_id: 12u32,
+        return_expected_type_id: 12u32,
+        handback_exclusive_borrow: true,
+        handback_ends_with_unknown_segment: true
+    }
+}
+
+machine valid_private_cells_request(
+) -> |cells_verifier|::PrivateCellsRequest {
+    |cells_verifier|::PrivateCellsRequest {
+        active_machine_id: 1u64,
+        callee_machine_id: 2u64,
+        callee_terminates: true,
+        bound_upper_limit: 64u64,
+        scalar_op_kind: |scalar_access|::SCALAR_OP_PRIMITIVE_READ,
+        scalar_location_includes_shared: false,
+        arrival_prior_visits: 1u64,
+        arrival_machine_terminates: true,
+        aggregate_all_paths_valid: true,
+        opaque_reference_outputs_empty: true,
+        opaque_local_root_intros_empty: true,
+        opaque_may_suspend_or_block: false,
+        window_start: 2u64,
+        window_end: 8u64,
+        window_literal_offset: 3u64,
+        extent_min_len: 4u64,
+        extent_max_len: 16u64,
+        computed_targets_resolved: true,
+        cell_allocation_kind: |cell_location|::ALLOC_PRIVATE,
+        cell_allocation_id: 5u64,
+        other_write_field_id: 2u64,
+        frontier_linear_steps: 4u64,
+        incoming_guard_answer: true,
+        cas_expected_value: 0u64,
+        cas_observed_value: 0u64,
+        effect_branch_status: |effect_guards|::BRANCH_OK,
+        guard_destructor_access: |effect_guards|::ACCESS_OWNED,
+        guard_destructor_type_matches: true,
+        guard_ctor_borrow_access: |effect_guards|::ACCESS_SHARED_BORROW,
+        guard_while_blocks_replacement: true,
+        wait_observation_kind: |wait_classify|::OBS_KNOWN_FALSE,
+        wait_orbit_stuck: false,
+        continuation_cycle_status: |continuation_ready|::CYCLE_SHARED_PARAMS,
+        continuation_shared_args_mask: 1u64,
+        paused_site_returns_without_authority: true,
+        boundary_empty_ref_outputs: true,
+        boundary_may_block: false,
+        private_candidate_used_place: 99u64,
+        lock_guard_pos_mask: 1u64,
+        lock_guard_neg_mask: 0u64,
+        home_alloc_kind: |storage_locs|::ALLOC_PRIVATE,
+        home_range_count: 0u64
+    }
+}
+
+machine valid_spin_request(
+) -> |spin_verifier|::SpinTerminationRequest {
+    |spin_verifier|::SpinTerminationRequest {
+        spin_pivot: 0u64,
+        spin_order: |spin_cond|::ORDER_EQUAL,
+        spin_positive: true,
+        spin_observed_value: 0u64,
+        update_replacement_value: 1u64,
+        obs_entry_term_kind: |retry_region|::TERM_COND,
+        obs_entry_cleanup_empty: true,
+        expr_apply_can_trap: false,
+        helper_is_local_machine: true,
+        helper_structural_arg_count: 0u64,
+        subject_index_value: 2u64,
+        subject_index_extent: 8u64,
+        orbit_rmw_op: |spin_orbits|::RMW_ADD,
+        orbit_step: 1u64,
+        orbit_initial_value: 0u64,
+        predicate_leaf_obs: |pred_dag|::OBS_FALSE,
+        stable_min_value: 5u64,
+        stable_max_value: 10u64,
+        resident_slot_vacant: false,
+        resident_target_exclusive: true,
+        resident_value_copyable: true,
+        resident_settled: true,
+        resident_nominal_ancestors_ok: true,
+        resident_expose_vacant: false,
+        cycle_machine_terminates: true,
+        cycle_has_backedge: false,
+        cycle_tainted_is_private: false,
+        trace_equal_completion: |spin_cycles|::COMPLETION_RETRIES,
+        trace_different_completion: |spin_cycles|::COMPLETION_RETURNS
+    }
+}
+
+machine test_descriptor_dataflow_positive_and_negative_twins()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    let base_request: |dataflow_verifier|::DescriptorDataflowRequest = valid_dataflow_request();
+    let admitted_verdict: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@base_request);
+    assert_true(admitted_verdict.admitted);
+    assert_true(admitted_verdict.refusal_code == |dataflow_verifier|::DATAFLOW_ADMITTED);
+    assert_true(admitted_verdict.normalized_origin_count == 2u64);
+    assert_true(admitted_verdict.pruned_edge_count == 1u64);
+    assert_true(admitted_verdict.resolved_write_count == 2u64);
+    assert_true(admitted_verdict.transported_authority_mask == 1u64);
+    assert_true(admitted_verdict.live_position_count == 1u64);
+    assert_true(admitted_verdict.grounded_loan_count == 1u64);
+    assert_true(admitted_verdict.selected_boundary_callee == 42u32);
+
+    // Negative twin 1: excessive descriptor read depth fails closed.
+    mutable bad_depth: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_depth.read_depth = 128u64;
+    let verdict_depth: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_depth);
+    assert_true(!verdict_depth.admitted && verdict_depth.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_ENGINE_DEPTH_OR_SUMMARY);
+
+    // Negative twin 2: non-strong invocation authority fails closed.
+    mutable bad_invocation: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_invocation.invocation_strong = false;
+    let verdict_invocation: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_invocation);
+    assert_true(!verdict_invocation.admitted && verdict_invocation.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_INVOCATION_OR_RETURN_BACKING);
+
+    // Negative twin 3: write through shared borrow referent fails closed.
+    mutable bad_slot: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_slot.slot_referent_access = 1u64;
+    let verdict_slot: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_slot);
+    assert_true(!verdict_slot.admitted && verdict_slot.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_SLOT_INVENTORY_OR_WRITABILITY);
+
+    // Negative twin 4: SCC cycle-unsafe write frame fails closed.
+    mutable bad_write_frame: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_write_frame.scc_min_cycle_depth = 1u64;
+    bad_write_frame.scc_current_depth = 2u64;
+    let verdict_write_frame: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_write_frame);
+    assert_true(!verdict_write_frame.admitted && verdict_write_frame.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_WRITE_FRAME_POLICY);
+
+    // Negative twin 5: cyclic storage expansion (duplicate equation) fails closed.
+    mutable bad_storage: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_storage.expansion_second_equation = 11u64;
+    let verdict_storage: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_storage);
+    assert_true(!verdict_storage.admitted && verdict_storage.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_STORAGE_RESOLUTION_OR_CYCLE);
+
+    // Negative twin 6: overlapping strong writes on same field fail closed.
+    mutable bad_overlap: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_overlap.write_second_field = bad_overlap.write_first_field;
+    let verdict_overlap: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_overlap);
+    assert_true(!verdict_overlap.admitted && verdict_overlap.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_TRANSFER_OVERLAP_OR_CLEANUP);
+
+    // Negative twin 7: impossible case membership fails closed.
+    mutable bad_case: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_case.queried_case_id = 9u64;
+    let verdict_case: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_case);
+    assert_true(!verdict_case.admitted && verdict_case.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_CASE_SURVIVAL_OR_FEASIBILITY);
+
+    // Negative twin 8: escaped previous view disqualifies final view reborrow.
+    mutable bad_reborrow: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_reborrow.reborrow_previous_escaped = true;
+    let verdict_reborrow: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_reborrow);
+    assert_true(!verdict_reborrow.admitted && verdict_reborrow.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LIFETIME_INDEX_OR_REBORROW);
+
+    // Negative twin 9: conflicting definition on live authority field fails closed.
+    mutable bad_transport: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_transport.transport_def_field = bad_transport.transport_live_field;
+    let verdict_transport: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_transport);
+    assert_true(!verdict_transport.admitted && verdict_transport.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_AUTHORITY_TRANSPORT_OR_CONFLICT);
+
+    // Negative twin 10: escaped live position fails closed.
+    mutable bad_escape: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_escape.escape_initial_count = 1u64;
+    let verdict_escape: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_escape);
+    assert_true(!verdict_escape.admitted && verdict_escape.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LIVE_POSITION_ESCAPE);
+
+    // Negative twin 11: ambiguous predecessor / self-cyclic ungrounded loan choice fails closed.
+    mutable bad_loan_cycle: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_loan_cycle.loan_arrival_source_index = 1u64;
+    let verdict_loan_cycle: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_loan_cycle);
+    assert_true(!verdict_loan_cycle.admitted && verdict_loan_cycle.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LOAN_CHOICE_CONFLICT_OR_UNGROUNDED);
+
+    mutable bad_loan_conflict: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_loan_conflict.loan_predecessor_second_reaches = true;
+    let verdict_loan_conflict: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_loan_conflict);
+    assert_true(!verdict_loan_conflict.admitted && verdict_loan_conflict.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LOAN_CHOICE_CONFLICT_OR_UNGROUNDED);
+
+    // Negative twin 12: ambiguous boundary selection or mismatched structural return type fails closed.
+    mutable bad_return: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_return.return_actual_type_id = 99u32;
+    let verdict_return: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_return);
+    assert_true(!verdict_return.admitted && verdict_return.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT);
+
+    mutable bad_boundary: |dataflow_verifier|::DescriptorDataflowRequest = base_request;
+    bad_boundary.boundary_second_row_id = bad_boundary.boundary_target_id;
+    let verdict_boundary: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@bad_boundary);
+    assert_true(!verdict_boundary.admitted && verdict_boundary.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT);
+}
+
+machine test_private_cells_positive_and_negative_twins()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    let base_request: |cells_verifier|::PrivateCellsRequest = valid_private_cells_request();
+    let admitted_verdict: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@base_request);
+    assert_true(admitted_verdict.admitted);
+    assert_true(admitted_verdict.refusal_code == |cells_verifier|::PRIVATE_CELLS_ADMITTED);
+    assert_true(admitted_verdict.refined_bound_max == 64u64);
+    assert_true(admitted_verdict.resolved_window_index == 5u64);
+    assert_true(admitted_verdict.held_guard_value == 1u64);
+    assert_true(admitted_verdict.restored_call_rows == 2u64);
+    assert_true(admitted_verdict.active_lock_clauses == 1u64);
+
+    // Negative twin 1: recursive non-terminating callee entry fails closed.
+    mutable bad_callee: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_callee.callee_machine_id = bad_callee.active_machine_id;
+    bad_callee.callee_terminates = false;
+    let verdict_callee: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_callee);
+    assert_true(!verdict_callee.admitted && verdict_callee.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_ENGINE_ENTRY_OR_BOUNDS);
+
+    // Negative twin 2: excessive frame revisits on arrival fails closed.
+    mutable bad_arrival: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_arrival.arrival_prior_visits = 300u64;
+    let verdict_arrival: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_arrival);
+    assert_true(!verdict_arrival.admitted && verdict_arrival.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_SCALAR_ACCESS_OR_ARRIVAL);
+
+    // Negative twin 3: opaque call escaping reference outputs fails closed.
+    mutable bad_opaque: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_opaque.opaque_reference_outputs_empty = false;
+    let verdict_opaque: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_opaque);
+    assert_true(!verdict_opaque.admitted && verdict_opaque.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_AGGREGATE_OR_OPAQUE_RETURN);
+
+    // Negative twin 4: unresolved computed call target fails closed.
+    mutable bad_dispatch: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_dispatch.computed_targets_resolved = false;
+    let verdict_dispatch: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_dispatch);
+    assert_true(!verdict_dispatch.admitted && verdict_dispatch.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_STORAGE_WINDOW_OR_DISPATCH);
+
+    // Negative twin 5: shared-input allocation or aliasing concurrent write fails closed.
+    mutable bad_shared_cell: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_shared_cell.cell_allocation_kind = |cell_location|::ALLOC_SHARED_INPUT;
+    let verdict_shared_cell: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_shared_cell);
+    assert_true(!verdict_shared_cell.admitted && verdict_shared_cell.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_STORAGE_LOCATION_ESCAPE);
+
+    mutable bad_alias_write: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_alias_write.other_write_field_id = 1u64;
+    let verdict_alias_write: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_alias_write);
+    assert_true(!verdict_alias_write.admitted && verdict_alias_write.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_STORAGE_LOCATION_ESCAPE);
+
+    // Negative twin 6: conflicting guard assumption fails closed.
+    mutable bad_guard_assume: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_guard_assume.incoming_guard_answer = false;
+    let verdict_guard_assume: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_guard_assume);
+    assert_true(!verdict_guard_assume.admitted && verdict_guard_assume.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_CONTROL_COVERAGE_OR_EFFECT);
+
+    // Negative twin 7: deadlocking effect branch or non-owned guard destructor fails closed.
+    mutable bad_effect: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_effect.effect_branch_status = |effect_guards|::BRANCH_DEADLOCK;
+    let verdict_effect: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_effect);
+    assert_true(!verdict_effect.admitted && verdict_effect.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_EFFECT_CALL_OR_GUARD_LOCK);
+
+    mutable bad_guard_lock: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_guard_lock.guard_destructor_access = |effect_guards|::ACCESS_SHARED_BORROW;
+    let verdict_guard_lock: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_guard_lock);
+    assert_true(!verdict_guard_lock.admitted && verdict_guard_lock.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_EFFECT_CALL_OR_GUARD_LOCK);
+
+    // Negative twin 8: unproved wait observation or invalid paused continuation fails closed.
+    mutable bad_wait: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_wait.wait_observation_kind = |wait_classify|::OBS_UNPROVED;
+    let verdict_wait: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_wait);
+    assert_true(!verdict_wait.admitted && verdict_wait.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_WAIT_OR_CONTINUATION);
+
+    mutable bad_continuation: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_continuation.continuation_shared_args_mask = 0u64;
+    let verdict_continuation: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_continuation);
+    assert_true(!verdict_continuation.admitted && verdict_continuation.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_WAIT_OR_CONTINUATION);
+
+    // Negative twin 9: exposed private parameter candidate fails closed.
+    mutable bad_escape_param: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_escape_param.private_candidate_used_place = 10u64;
+    let verdict_escape_param: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_escape_param);
+    assert_true(!verdict_escape_param.admitted && verdict_escape_param.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_PRIVATE_PARAMETER_ESCAPE);
+
+    // Negative twin 10: incompatible lock condition or shared home fails closed.
+    mutable bad_lock_cond: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_lock_cond.lock_guard_pos_mask = 0u64;
+    bad_lock_cond.lock_guard_neg_mask = 1u64;
+    let verdict_lock_cond: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_lock_cond);
+    assert_true(!verdict_lock_cond.admitted && verdict_lock_cond.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME);
+
+    mutable bad_home: |cells_verifier|::PrivateCellsRequest = base_request;
+    bad_home.home_alloc_kind = |storage_locs|::ALLOC_SHARED_INPUT;
+    let verdict_home: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@bad_home);
+    assert_true(!verdict_home.admitted && verdict_home.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_LOCK_CONDITION_OR_HOME);
+}
+
+machine test_spin_conditions_observation_and_orbits_twins()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    let base_request: |spin_verifier|::SpinTerminationRequest = valid_spin_request();
+    let admitted_verdict: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@base_request);
+    assert_true(admitted_verdict.admitted);
+    assert_true(admitted_verdict.refusal_code == |spin_verifier|::SPIN_ADMITTED);
+    assert_true(admitted_verdict.next_cell_value == 1u64);
+    assert_true(admitted_verdict.helper_eval_value == 1u64);
+    assert_true(admitted_verdict.orbit_post_value == 2u64);
+    assert_true(admitted_verdict.predicate_status == |pred_dag|::OBS_FALSE);
+    assert_true(admitted_verdict.cycle_kind == |spin_cycles|::CYCLE_NONE);
+    assert_true(admitted_verdict.synthesized_wait_positive);
+
+    // Negative twin 1: CAS replacement keeps spin condition blocked -> fails closed.
+    mutable bad_update: |spin_verifier|::SpinTerminationRequest = base_request;
+    bad_update.update_replacement_value = 0u64;
+    let verdict_update: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@bad_update);
+    assert_true(!verdict_update.admitted && verdict_update.refusal_code == |spin_verifier|::SPIN_REFUSED_CONDITION_OR_CELL_UPDATE);
+
+    // Negative twin 2: trapping scalar helper expression fails closed.
+    mutable bad_helper: |spin_verifier|::SpinTerminationRequest = base_request;
+    bad_helper.expr_apply_can_trap = true;
+    let verdict_helper: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@bad_helper);
+    assert_true(!verdict_helper.admitted && verdict_helper.refusal_code == |spin_verifier|::SPIN_REFUSED_OBSERVATION_DAG_OR_HELPER);
+
+    // Negative twin 3: zero-step RMW orbit stalls forever -> fails closed.
+    mutable bad_orbit: |spin_verifier|::SpinTerminationRequest = base_request;
+    bad_orbit.orbit_step = 0u64;
+    let verdict_orbit: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@bad_orbit);
+    assert_true(!verdict_orbit.admitted && verdict_orbit.refusal_code == |spin_verifier|::SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT);
+}
+
+machine test_spin_predicates_custody_and_cycles_twins()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    let base_request: |spin_verifier|::SpinTerminationRequest = valid_spin_request();
+
+    // Negative twin 4: unproved observation predicate DAG fails closed.
+    mutable bad_predicate: |spin_verifier|::SpinTerminationRequest = base_request;
+    bad_predicate.predicate_leaf_obs = |pred_dag|::OBS_UNPROVED;
+    let verdict_predicate: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@bad_predicate);
+    assert_true(!verdict_predicate.admitted && verdict_predicate.refusal_code == |spin_verifier|::SPIN_REFUSED_PREDICATE_DAG_UNPROVED);
+
+    // Negative twin 5: vacant resident custody exposure or non-exclusive write fails closed.
+    mutable bad_custody_vacant: |spin_verifier|::SpinTerminationRequest = base_request;
+    bad_custody_vacant.resident_expose_vacant = true;
+    let verdict_custody_vacant: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@bad_custody_vacant);
+    assert_true(!verdict_custody_vacant.admitted && verdict_custody_vacant.refusal_code == |spin_verifier|::SPIN_REFUSED_RESIDENT_CUSTODY_VIOLATION);
+
+    mutable bad_custody_excl: |spin_verifier|::SpinTerminationRequest = base_request;
+    bad_custody_excl.resident_target_exclusive = false;
+    let verdict_custody_excl: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@bad_custody_excl);
+    assert_true(!verdict_custody_excl.admitted && verdict_custody_excl.refusal_code == |spin_verifier|::SPIN_REFUSED_RESIDENT_CUSTODY_VIOLATION);
+
+    // Negative twin 6: unproved private spin cycle or degenerate wait trace fails closed.
+    mutable bad_cycle: |spin_verifier|::SpinTerminationRequest = base_request;
+    bad_cycle.cycle_machine_terminates = false;
+    bad_cycle.cycle_has_backedge = true;
+    bad_cycle.cycle_tainted_is_private = true;
+    let verdict_cycle: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@bad_cycle);
+    assert_true(!verdict_cycle.admitted && verdict_cycle.refusal_code == |spin_verifier|::SPIN_REFUSED_UNPROVED_CYCLE_OR_TRACE);
+
+    mutable bad_trace: |spin_verifier|::SpinTerminationRequest = base_request;
+    bad_trace.trace_different_completion = |spin_cycles|::COMPLETION_RETRIES;
+    let verdict_trace: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@bad_trace);
+    assert_true(!verdict_trace.admitted && verdict_trace.refusal_code == |spin_verifier|::SPIN_REFUSED_UNPROVED_CYCLE_OR_TRACE);
+}
+
+machine test_combined_dataflow_private_cells_and_spin_gate_twins()
+    satisfies DataflowAndCellsVerifierTests::run
+    crashes? Trap
+{
+    let base_request: |combined_verifier|::DataflowCellsSpinRequest = |combined_verifier|::DataflowCellsSpinRequest {
+        dataflow: valid_dataflow_request(),
+        private_cells: valid_private_cells_request(),
+        spin: valid_spin_request()
+    };
+    let admitted: |combined_verifier|::DataflowCellsSpinVerdict = |combined_verifier|::verify_dataflow_private_cells_and_spin(@base_request);
+    assert_true(admitted.admitted);
+    assert_true(admitted.failing_stage == |combined_verifier|::VERIFIER_STAGE_NONE);
+    assert_true(admitted.refusal_code == |combined_verifier|::VERIFIER_ADMITTED);
+    assert_true(admitted.dataflow.admitted && admitted.private_cells.admitted && admitted.spin.admitted);
+
+    // Combined negative twin 1: dataflow stage refusal stops pipeline fail-closed.
+    mutable fail_stage1: |combined_verifier|::DataflowCellsSpinRequest = base_request;
+    fail_stage1.dataflow.loan_arrival_source_index = 1u64;
+    let verdict_stage1: |combined_verifier|::DataflowCellsSpinVerdict = |combined_verifier|::verify_dataflow_private_cells_and_spin(@fail_stage1);
+    assert_true(!verdict_stage1.admitted);
+    assert_true(verdict_stage1.failing_stage == |combined_verifier|::VERIFIER_STAGE_DESCRIPTOR_DATAFLOW);
+    assert_true(verdict_stage1.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LOAN_CHOICE_CONFLICT_OR_UNGROUNDED);
+
+    // Combined negative twin 2: private-cells stage refusal stops pipeline fail-closed.
+    mutable fail_stage2: |combined_verifier|::DataflowCellsSpinRequest = base_request;
+    fail_stage2.private_cells.private_candidate_used_place = 10u64;
+    let verdict_stage2: |combined_verifier|::DataflowCellsSpinVerdict = |combined_verifier|::verify_dataflow_private_cells_and_spin(@fail_stage2);
+    assert_true(!verdict_stage2.admitted);
+    assert_true(verdict_stage2.failing_stage == |combined_verifier|::VERIFIER_STAGE_PRIVATE_CELLS);
+    assert_true(verdict_stage2.refusal_code == |cells_verifier|::PRIVATE_CELLS_REFUSED_PRIVATE_PARAMETER_ESCAPE);
+
+    // Combined negative twin 3: spin/custody stage refusal stops pipeline fail-closed.
+    mutable fail_stage3: |combined_verifier|::DataflowCellsSpinRequest = base_request;
+    fail_stage3.spin.orbit_step = 0u64;
+    let verdict_stage3: |combined_verifier|::DataflowCellsSpinVerdict = |combined_verifier|::verify_dataflow_private_cells_and_spin(@fail_stage3);
+    assert_true(!verdict_stage3.admitted);
+    assert_true(verdict_stage3.failing_stage == |combined_verifier|::VERIFIER_STAGE_SPIN_TERMINATION);
+    assert_true(verdict_stage3.refusal_code == |spin_verifier|::SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT);
+}

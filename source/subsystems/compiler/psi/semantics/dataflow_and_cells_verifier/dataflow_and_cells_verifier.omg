@@ -1,0 +1,112 @@
+// Combined canonical Psi verification gate composing 27 zero-dependency
+// `psi/semantics/` subpackages across:
+//   1. Descriptor dataflow, slot inventory, lifetimes, loan choices, and terminal flow (12 packages)
+//   2. Private cells, storage dispatch, effects/guards, waits/continuations, and lock checks (10 packages)
+//   3. Spin conditions, observation regions, orbits/subjects, predicates/resident custody, and trace/cycles (5 packages)
+
+use descriptor_dataflow_verifier.omg as dataflow_verifier;
+use private_cells_verifier.omg as cells_verifier;
+use spin_termination_verifier.omg as spin_verifier;
+
+public const VERIFIER_STAGE_NONE: u8 = 0u8;
+public const VERIFIER_STAGE_DESCRIPTOR_DATAFLOW: u8 = 1u8;
+public const VERIFIER_STAGE_PRIVATE_CELLS: u8 = 2u8;
+public const VERIFIER_STAGE_SPIN_TERMINATION: u8 = 3u8;
+
+public const VERIFIER_ADMITTED: u32 = 0u32;
+
+public data DataflowCellsSpinRequest [copy] {
+    dataflow: |dataflow_verifier|::DescriptorDataflowRequest;
+    private_cells: |cells_verifier|::PrivateCellsRequest;
+    spin: |spin_verifier|::SpinTerminationRequest;
+}
+
+public data DataflowCellsSpinVerdict [copy] {
+    admitted: bool;
+    failing_stage: u8;
+    refusal_code: u32;
+    dataflow: |dataflow_verifier|::DescriptorDataflowVerdict;
+    private_cells: |cells_verifier|::PrivateCellsVerdict;
+    spin: |spin_verifier|::SpinTerminationVerdict;
+}
+
+machine empty_private_cells_verdict(
+) -> |cells_verifier|::PrivateCellsVerdict {
+    |cells_verifier|::PrivateCellsVerdict {
+        admitted: false,
+        refusal_code: 0u32,
+        refined_bound_max: 0u64,
+        resolved_window_index: 0u64,
+        held_guard_value: 0u64,
+        restored_call_rows: 0u64,
+        active_lock_clauses: 0u64
+    }
+}
+
+machine empty_spin_verdict(
+) -> |spin_verifier|::SpinTerminationVerdict {
+    |spin_verifier|::SpinTerminationVerdict {
+        admitted: false,
+        refusal_code: 0u32,
+        next_cell_value: 0u64,
+        helper_eval_value: 0u64,
+        orbit_post_value: 0u64,
+        predicate_status: 0u64,
+        cycle_kind: 0u8,
+        synthesized_wait_positive: false
+    }
+}
+
+public machine verify_dataflow_private_cells_and_spin(
+    request: @DataflowCellsSpinRequest
+) -> DataflowCellsSpinVerdict {
+    let dataflow_verdict: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@request.dataflow);
+    transition dataflow_verdict.admitted {
+        false ->
+            DataflowCellsSpinVerdict {
+                admitted: false,
+                failing_stage: VERIFIER_STAGE_DESCRIPTOR_DATAFLOW,
+                refusal_code: dataflow_verdict.refusal_code,
+                dataflow: dataflow_verdict,
+                private_cells: empty_private_cells_verdict(),
+                spin: empty_spin_verdict()
+            },
+        true -> {
+            let cells_verdict: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@request.private_cells);
+            transition cells_verdict.admitted {
+                false ->
+                    DataflowCellsSpinVerdict {
+                        admitted: false,
+                        failing_stage: VERIFIER_STAGE_PRIVATE_CELLS,
+                        refusal_code: cells_verdict.refusal_code,
+                        dataflow: dataflow_verdict,
+                        private_cells: cells_verdict,
+                        spin: empty_spin_verdict()
+                    },
+                true -> {
+                    let spin_verdict: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@request.spin);
+                    transition spin_verdict.admitted {
+                        false ->
+                            DataflowCellsSpinVerdict {
+                                admitted: false,
+                                failing_stage: VERIFIER_STAGE_SPIN_TERMINATION,
+                                refusal_code: spin_verdict.refusal_code,
+                                dataflow: dataflow_verdict,
+                                private_cells: cells_verdict,
+                                spin: spin_verdict
+                            },
+                        true ->
+                            DataflowCellsSpinVerdict {
+                                admitted: true,
+                                failing_stage: VERIFIER_STAGE_NONE,
+                                refusal_code: VERIFIER_ADMITTED,
+                                dataflow: dataflow_verdict,
+                                private_cells: cells_verdict,
+                                spin: spin_verdict
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
