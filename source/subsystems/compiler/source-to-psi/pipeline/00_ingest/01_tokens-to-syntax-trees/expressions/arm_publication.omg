@@ -1,0 +1,35 @@
+// Closed frames own a prefix in source order. Pending arms grow backwards
+// from the other end. A frame may only publish its own part of that suffix.
+public data Placement [copy] {
+    case Invalid;
+    case Done;
+    case Move(first: u64, last: u64, swap: bool);
+}
+
+public machine placement(
+    capacity: u64,
+    published: u64,
+    pending: u64,
+    base: u64,
+    offset: u64
+) -> Placement {
+    transition {
+        base >= pending || pending > capacity || published > capacity - pending -> Placement::Invalid,
+        offset >= pending - base -> Placement::Done,
+        offset >= capacity - published || offset >= capacity - base -> Placement::Invalid,
+        _ -> {
+            let first: u64 = published + offset;
+            let end: u64 = capacity - base - offset;
+            // Once the gap closes, both ends are live. Swap them until
+            // they meet. A middle row is already in its final position.
+            transition first < end && end - first > 1 {
+                true -> Placement::Move {
+                        first: first,
+                        last: end - 1,
+                        swap: first >= capacity - pending
+                    },
+                false -> Placement::Done
+            }
+        }
+    }
+}

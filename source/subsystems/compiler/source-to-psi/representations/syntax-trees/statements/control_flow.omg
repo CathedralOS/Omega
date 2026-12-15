@@ -74,6 +74,7 @@ public data DispatchCheckpoint [copy] {
     count: u32;
     subjects: u32;
     arms: u32;
+    pending_arms: u32;
     patterns: u32;
     outcome_proof_selectors: u32;
 }
@@ -90,8 +91,10 @@ public const DISPATCH_CAPACITY: u64 = 256u64;
 public data DispatchPage {
     items: [TableDispatch; DISPATCH_CAPACITY];
     subjects: [|rel|::PageHandle; |values|::SUBJECT_CAPTURE_CAPACITY];
-    arms: [DispatchArm; DISPATCH_CAPACITY];
-    patterns: [DispatchPattern; DISPATCH_CAPACITY];
+    // Each arm needs a target. A tuple can spend several pattern slots
+    // on one arm, so its pattern budget is checked independently.
+    arms: [DispatchArm; STATEMENT_CAPACITY];
+    patterns: [DispatchPattern; STATEMENT_CAPACITY];
     outcome_proof_selectors: [TableOutcomeProofSelector; DISPATCH_CAPACITY];
     used: DispatchCheckpoint;
 }

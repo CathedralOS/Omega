@@ -174,24 +174,6 @@ machine empty_receiver(
     }
 }
 
-public machine copy_arms(
-    source: @[|control_flow|::DispatchArm],
-    slots: @mutable [|control_flow|::DispatchArm],
-    base: u64,
-    count: u64
-) -> bool
-    terminates by count
-{
-    transition {
-        count == 0 -> true,
-        count > source.length || base >= slots.length || count > slots.length - base -> false,
-        _ -> {
-            slots[base] = source[0];
-            copy_arms(@source[1..], slots, base + 1, count - 1)
-        }
-    }
-}
-
 public machine copy_subjects(
     input_values: @[|values|::MatchSubjectCapture],
     first: u64,

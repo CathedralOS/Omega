@@ -76,7 +76,6 @@ data Probe [copy] {
     base: u64;
     goal: |expressions|::Goal;
     fields: |expressions|::ExpressionLists;
-    matches: u64;
     match_fields: u64;
     bound: u64;
     lists: |expressions|::ExpressionLists;
@@ -1104,7 +1103,6 @@ public machine initialize(
     stack.pending.handles.argument_count = 0;
     stack.pending.constraint_count = 0;
     stack.expressions.base = 0;
-    stack.expressions.matches.used = 0;
     stack.expressions.match_fields.used = 0;
     stack.expressions.matches.bound = 0;
     stack.expressions.field_lists = |expressions|::ExpressionLists { page_used: fields, .. };
@@ -1228,7 +1226,6 @@ machine begin_probe(
         base: stack.expressions.base,
         goal: stack.expressions.goal,
         fields: stack.expressions.field_lists,
-        matches: stack.expressions.matches.used,
         match_fields: stack.expressions.match_fields.used,
         bound: stack.expressions.matches.bound,
         static_count: stack.expressions.static_lists.count,
@@ -1248,7 +1245,6 @@ machine rewind_probe(
     stack.pending.handles.argument_count = probe.first;
     stack.pending.constraint_count = probe.constraints;
     stack.expressions.field_lists = probe.fields;
-    stack.expressions.matches.used = probe.matches;
     stack.expressions.match_fields.used = probe.match_fields;
     stack.expressions.matches.bound = probe.bound;
     stack.expressions.static_lists.count = probe.static_count;

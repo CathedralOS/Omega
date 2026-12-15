@@ -79,7 +79,6 @@ public machine parse_statements(
     mutable stack: SequenceStack;
     stack.depth = 0;
     stack.requires_result = requires_result;
-    stack.pending.count = 0;
     stack.pending.subject_count = 0;
     stack.published = first;
     stack.site = cursor;
@@ -275,7 +274,6 @@ machine read_operand(
                                 |input|::cursor_advance(stream, after),
                                 generation,
                                 table,
-                                @mutable stack.pending,
                                 @mutable stack.parser,
                                 frame,
                                 |flow|::TransitionTargetNode::Terminal
@@ -373,17 +371,7 @@ machine continue_operand(
                             )),
                         Assignment::Target { frame } -> {
                             let node: |flow|::TransitionTargetNode = |construction|::target_node(stream, operand.site, @table.expressions, handle);
-                            dispatch_step(|blocks|::resume_target(
-                                source,
-                                stream,
-                                rest,
-                                generation,
-                                table,
-                                @mutable stack.pending,
-                                @mutable stack.parser,
-                                frame,
-                                node
-                            ))
+                            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.parser, frame, node))
                         },
                         Assignment::Statement -> expression_statement(source, stream, operand.site, generation, table, handle, rest),
                         _ -> assignment(stream, operand.site, generation, table, operand.target, operand.form, handle, rest)
@@ -535,17 +523,7 @@ machine close_scope(
                     transition frame.resume {
                         Continuation::Target { frame as enclosing } -> {
                             let node: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
-                            dispatch_step(|blocks|::resume_target(
-                                source,
-                                stream,
-                                rest,
-                                generation,
-                                table,
-                                @mutable stack.pending,
-                                @mutable stack.parser,
-                                enclosing,
-                                node
-                            ))
+                            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.parser, enclosing, node))
                         },
                         Continuation::Match { operand, root } -> {
                             let goal: |expressions|::Goal = stack.parser.expressions.goal;

@@ -3,6 +3,7 @@
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use transitions.omg as construction;
 use {source_parser_expressions}/paths.omg;
+use {source_parser_expressions}/arm_publication.omg;
 use {source_parser_expressions}/match_fields.omg as named_fields;
 use {source_parser_expressions}/outcome_proof_selectors.omg;
 use {source_parser_expressions}/match_arms.omg as arms;
@@ -30,14 +31,10 @@ public data Issue [copy] {
     case Arity(expected: u64, actual: u64);
 }
 
-// A suspended dispatch owns a suffix of the statement cursor's pending
-// arms. Only complete dispatches occupy the final, contiguous arm page.
 public data Pending {
     // Outer tuple components stay pending while an inner block parses.
     subjects: [|spans|::PageHandle; |values|::SUBJECT_CAPTURE_CAPACITY];
     subject_count: u64;
-    arms: [|flow|::DispatchArm; |flow|::DISPATCH_CAPACITY];
-    count: u32;
 }
 
 public data Dispatch [copy] {
@@ -94,7 +91,7 @@ public machine parse_transition_block(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    arms: @mutable Pending,
+    pending: @mutable Pending,
     parser: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap
@@ -103,11 +100,11 @@ public machine parse_transition_block(
     let start: |subjects|::SubjectStep = |construction|::begin_transition_subjects(stream, first);
     let dispatch: Dispatch = Dispatch {
         start: cursor,
-        first: arms.count,
+        first: tables.statements.dispatches.used.pending_arms,
         binding_base: parser.expressions.matches.bound,
         ..
     };
-    subjects_step(source, stream, generation, tables, arms, parser, dispatch, start)
+    subjects_step(source, stream, generation, tables, pending, parser, dispatch, start)
 }
 
 machine publish(
@@ -187,7 +184,7 @@ public machine resume_header(
                 }
             }
         },
-        _ -> resume_guard(@mutable tables.statements.dispatches, pending, dispatch, header, handle, rest)
+        _ -> resume_guard(@mutable tables.statements.dispatches, dispatch, header, handle, rest)
     }
 }
 
@@ -238,7 +235,7 @@ machine subjects_step(
             let offset: u32 = tables.statements.dispatches.used.subjects;
             let count: u64 = captures.count as u64;
             transition {
-                count == 0 -> next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, pending, parser, dispatch),
+                count == 0 -> next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, parser, dispatch),
                 count > 4294967295u64 - (used as u64) || count > 4294967295u64 - (offset as u64) -> Result::Incomplete,
                 !|construction|::copy_subjects(@tables.expressions.subjects[..], used as u64, @mutable tables.statements.dispatches.subjects[..], offset as u64, count) ->
                     Result::Incomplete,
@@ -249,7 +246,7 @@ machine subjects_step(
                     ready.captures = captures;
                     ready.subjects_span = span(stream, first, brace);
                     ready.subjects = |values|::appended_span(offset, generation, count);
-                    next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, pending, parser, ready)
+                    next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, parser, ready)
                 }
             }
         }
@@ -264,7 +261,6 @@ public machine resume_target(
     rest: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    pending: @mutable Pending,
     parser: @mutable |refs|::Stack,
     frame: Dispatch,
     node: |flow|::TransitionTargetNode
@@ -272,17 +268,19 @@ public machine resume_target(
     crashes? Trap
 {
     parser.expressions.matches.bound = frame.binding_base;
-    let count: u64 = pending.count as u64;
+    let count: u64 = tables.statements.dispatches.used.pending_arms as u64;
+    let capacity: u64 = tables.statements.dispatches.arms.length;
     let slot: u32 = tables.statements.target_count;
-    transition count >(frame.first as u64) && count <= pending.arms.length && (slot as u64) < tables.statements.targets.length && slot < 4294967295u32 {
+    transition count >(frame.first as u64) && count <= capacity && (tables.statements.dispatches.used.arms as u64) <= capacity - count && (slot as u64) < tables.statements.targets.length
+            && slot < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
             tables.statements.targets[slot as u64] = node;
             tables.statements.target_count = slot + 1u32;
-            pending.arms[count - 1].target = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
+            tables.statements.dispatches.arms[capacity - count].target = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
             transition |input|::cursor_code(stream, rest) {
-                |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, rest, generation, @mutable tables.statements, pending, frame),
-                |input|::PUNCT_COMMA -> next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, pending, parser, frame),
+                |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, rest, generation, @mutable tables.statements, frame),
+                |input|::PUNCT_COMMA -> next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, parser, frame),
                 _ -> Result::Expression { error: |expressions|::ExpressionError::ArmComma, site: rest }
             }
         }
@@ -294,28 +292,22 @@ machine close_dispatch(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |flow|::StatementTable,
-    pending: @mutable Pending,
     frame: Dispatch
 ) -> Result
     crashes? Trap
 {
     let start: u32 = table.dispatches.used.arms;
-    let end: u32 = pending.count;
+    let end: u32 = table.dispatches.used.pending_arms;
     transition {
         end == frame.first -> Result::Invalid { issue: Issue::Empty, site: cursor },
-        end < frame.first || (end as u64) > pending.arms.length || start == 4294967295u32 -> Result::Incomplete,
+        end < frame.first || start == 4294967295u32 -> Result::Incomplete,
         _ -> {
-            let n: u32 = end - frame.first;
-            transition n <= 4294967295u32 - start && |construction|::copy_arms(
-                    @pending.arms[frame.first as u64..end as u64],
-                    @mutable table.dispatches.arms[..],
-                    start as u64,
-                    n as u64
-                ) {
+            let count: u32 = end - frame.first;
+            transition count <= 4294967295u32 - start && publish_rows(@mutable table.dispatches.arms[..], start as u64, end as u64, frame.first as u64, 0) {
                 false -> Result::Incomplete,
                 true -> {
-                    pending.count = frame.first;
-                    table.dispatches.used.arms = start + n;
+                    table.dispatches.used.pending_arms = frame.first;
+                    table.dispatches.used.arms = start + count;
                     let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
                     let dispatch: |flow|::TableDispatch = |flow|::TableDispatch {
                         source_span: span(stream, frame.start, rest),
@@ -323,7 +315,7 @@ machine close_dispatch(
                         subjects_span: frame.subjects_span,
                         arms: |spans|::PageHandleSpan {
                             start: |spans|::PageHandle { arena_index: start + 1u32, generation: generation },
-                            count: n
+                            count: count
                         }
                     };
                     publish(table, dispatch, generation, rest)
@@ -339,7 +331,6 @@ machine next_arm(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    pending: @mutable Pending,
     parser: @mutable |refs|::Stack,
     frame: Dispatch
 ) -> Result
@@ -348,8 +339,9 @@ machine next_arm(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let arrow: |input|::OptionalTokenOffset = |input|::find_top_level_punctuation(stream, cursor, |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW);
     transition {
-        code == |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, cursor, generation, @mutable tables.statements, pending, frame),
-        pending.count > frame.first && code == |input|::PUNCT_COMMA -> Result::Expression {
+        code == |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, cursor, generation, @mutable tables.statements, frame),
+        tables.statements.dispatches.used.pending_arms > frame.first && code == |input|::PUNCT_COMMA ->
+            Result::Expression {
                 error: |expressions|::ExpressionError::ExtraArmComma,
                 site: cursor
             },
@@ -400,7 +392,6 @@ machine next_arm(
                                 @mutable row,
                                 generation,
                                 span(stream, at, after),
-                                pending,
                                 guarded,
                                 guard,
                                 after
@@ -490,13 +481,12 @@ machine read_row(
 // or the wrong number of components. Tuple bindings are checked earlier.
 machine resume_guard(
     page: @mutable |flow|::DispatchPage,
-    pending: @mutable Pending,
     dispatch: Dispatch,
     header: Header,
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> Result {
-    let end: u64 = pending.count as u64;
+    let end: u64 = page.used.pending_arms as u64;
     transition {
         rest.pos != rest.end && dispatch.subjects.count == 0 -> Result::Invalid { issue: Issue::Pattern, site: rest },
         rest.pos != rest.end -> Result::Expression { error: |expressions|::ExpressionError::GuardTail, site: rest },
@@ -512,10 +502,10 @@ machine resume_guard(
                         site: head
                     },
                 Header::Guard { target } -> {
-                    transition end >(dispatch.first as u64) && end <= pending.arms.length {
+                    transition end >(dispatch.first as u64) && end <= page.arms.length && (page.used.arms as u64) <= page.arms.length - end {
                         false -> Result::Incomplete,
                         true -> {
-                            let patterns: |spans|::PageHandleSpan = pending.arms[end - 1].patterns;
+                            let patterns: |spans|::PageHandleSpan = page.arms[page.arms.length - end].patterns;
                             let first: u64 = patterns.start.arena_index as u64;
                             let count: u64 = patterns.count as u64;
                             let start: u64 = match first == 0 {
@@ -525,7 +515,7 @@ machine resume_guard(
                             transition (count == 0 || first > 0) && start <= page.patterns.length && count <= page.patterns.length - start {
                                 false -> Result::Incomplete,
                                 true -> {
-                                    pending.arms[end - 1].guard = |construction|::place_guard(
+                                    page.arms[page.arms.length - end].guard = |construction|::place_guard(
                                         @mutable page.patterns[start..start + count],
                                         patterns.count,
                                         handle
@@ -826,17 +816,18 @@ machine finish_arm(
     row: @mutable Row,
     generation: u32,
     arrow: |spans|::SyntaxSourceSpan,
-    pending: @mutable Pending,
     guarded: bool,
     guard: |input|::ParserCursor,
     rest: |input|::ParserCursor
 ) -> Result {
-    let index: u32 = pending.count;
+    let index: u32 = page.used.pending_arms;
+    let capacity: u64 = page.arms.length;
     let subjects_count: u64 = frame.subjects.count as u64;
     let used: u32 = page.used.patterns;
     let count: u64 = row.count;
     let bound: u64 = row.bound;
-    transition bound <= row.bindings.length && count <= row.fields.length && (index as u64) < pending.arms.length && index < 4294967295u32 {
+    transition bound <= row.bindings.length && count <= row.fields.length && (index as u64) < capacity && (page.used.arms as u64) < capacity - (index as u64)
+            && index < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
             let result: |construction|::TransitionArmResult = |construction|::finish_transition_arm(
@@ -884,8 +875,8 @@ machine finish_arm(
                         false -> Result::Incomplete,
                         true -> {
                             page.used.patterns = used + n;
-                            pending.arms[index as u64] = arm;
-                            pending.count = index + 1u32;
+                            page.arms[capacity - (index as u64) - 1] = arm;
+                            page.used.pending_arms = index + 1u32;
                             transition guarded {
                                 true -> Result::Operand {
                                         dispatch: frame,
@@ -896,6 +887,38 @@ machine finish_arm(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine publish_rows(
+    rows: @mutable [|flow|::DispatchArm],
+    published: u64,
+    pending: u64,
+    base: u64,
+    offset: u64
+) -> bool
+    requires offset <= rows.length
+    terminates by rows.length - offset
+{
+    transition |arm_publication|::placement(rows.length, published, pending, base, offset) {
+        |arm_publication|::Placement::Invalid -> false,
+        |arm_publication|::Placement::Done -> true,
+        |arm_publication|::Placement::Move { first, last, swap } -> {
+            transition offset < rows.length && first < last && last < rows.length {
+                false -> false,
+                true -> {
+                    let next: |flow|::DispatchArm = rows[last];
+                    match swap {
+                        true -> {
+                            rows[last] = rows[first];
+                        },
+                        false -> {}
+                    };
+                    rows[first] = next;
+                    publish_rows(rows, published, pending, base, offset + 1)
                 }
             }
         }
