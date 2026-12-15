@@ -1,0 +1,132 @@
+use lower_syntax.omg as lowerer;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+
+public trait LowerSyntaxTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_handle(
+    slot: u64
+) -> |rel|::PageHandle
+    requires slot < 4096u64
+{
+    |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
+}
+
+machine make_span(
+    slot: u64,
+    count: u64
+) -> |rel|::PageHandleSpan
+    requires slot < 4096u64 && count < 4096u64
+{
+    |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
+}
+
+public machine test_lower_add_machine_to_ssa()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "add a b";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let add_name: u32 = |rside|::intern_name(@mutable resolved.names, "add");
+    let a_name: u32 = |rside|::intern_name(@mutable resolved.names, "a");
+    let b_name: u32 = |rside|::intern_name(@mutable resolved.names, "b");
+    let add_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, add_name, true, 0u32, 0u64, 3u64);
+    let a_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, add_sym, a_name, false, 0u32, 4u64, 5u64);
+    let b_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, add_sym, b_name, false, 1u32, 6u64, 7u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 2u32, |tside|::TYPE_U64);
+    require_ok(add_sym > 0u32 && (add_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+    require_ok(a_sym > 0u32 && (a_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+    require_ok(b_sym > 0u32 && (b_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    let spec_id: u32 = |pside|::register_monomorphic_spec(@mutable prepared, add_sym, 0u32, false);
+    require_ok(spec_id != |pside|::SPEC_NONE);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable params: |machines|::ParameterPage;
+    params.items[0] = |machines|::StateParameterNode { .. };
+    params.items[1] = |machines|::StateParameterNode { .. };
+    params.used = 2u32;
+
+    // Expr 0: Name(a), Expr 1: Name(b), Expr 2: Binary(a + b)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0u64),
+            operator: |exprs|::BinaryOperator::Add,
+            right: make_handle(1u64),
+            policy: 0u8,
+            negation: false
+        }
+    };
+    tables.expressions.count = 3u64;
+    resolved.expr_syms[0] = a_sym;
+    resolved.expr_syms[1] = b_sym;
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    let add_decl: |machines|::Machine = |machines|::Machine {
+        parameters: make_span(0u64, 2u64),
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, add_decl, add_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    require_ok(program.machine_count == 1u32);
+    require_ok(program.local_count == 2u32);
+    require_ok(program.block_count == 1u32);
+    // 2 OP_PARAM + 2 OP_LOAD_LOCAL + 1 OP_ADD = 5 instructions!
+    require_ok(program.inst_count == 5u32);
+    require_ok(program.insts[4].op == |lpir|::OP_ADD);
+    require_ok(program.blocks[0].terminator_kind == |lpir|::TERM_RETURN);
+    require_ok(program.blocks[0].term_val_a == 5u32);
+    require_ok(fn_ty != 0u32);
+}
