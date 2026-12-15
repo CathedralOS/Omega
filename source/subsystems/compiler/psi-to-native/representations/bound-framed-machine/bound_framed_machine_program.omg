@@ -54,8 +54,20 @@ public data BoundBlockEntry [copy] {
     instructions_len: u64;
 }
 
+// The value and count can have different carriers even for one shift.
+// Keep the original Psi operation site through physical register binding.
+public data TrappingShift [copy] {
+    psi_operation: u64;
+    left: bool;
+    value_bits: u16;
+    value_signed: bool;
+    count_bits: u16;
+    count_signed: bool;
+}
+
 public data BoundInstructionEntry [copy] {
     opcode: u8;
+    trapping_shift: TrappingShift;
     register_class: u8;
     destination_preg: u8;
     source_left_preg: u8;

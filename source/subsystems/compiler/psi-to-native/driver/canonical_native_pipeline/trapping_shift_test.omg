@@ -121,7 +121,7 @@ machine publish_shift(
     pub_res.written
 }
 
-public machine test_trapping_shift_reaches_selection_without_wrapping(
+public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping(
     bufs: @mutable TrappingShiftTestBufs
 )
     satisfies TrappingShiftTests::run
@@ -163,14 +163,25 @@ public machine test_trapping_shift_reaches_selection_without_wrapping(
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(!result.admitted && result.image_byte_length == 0 && result.failed_stage == |driver|::STAGE_SELECT);
-    require_ok(result.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(result.admitted && result.image_byte_length > 0 && result.failed_stage == |driver|::STAGE_NONE);
+    let shift: |selected_ir|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[2];
+    require_ok(shift.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && shift.writes_flags && !shift.trapping_shift.left);
+    require_ok(shift.trapping_shift.psi_operation == 3 && shift.trapping_shift.value_bits == 16 && shift.trapping_shift.value_signed);
+    require_ok(shift.trapping_shift.count_bits == 64 && !shift.trapping_shift.count_signed);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.admitted);
     let op: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[2];
     require_ok(op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && op.trapping.psi_operation == 3);
     require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_RIGHT && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I32);
     require_ok(op.trapping.value_bits == 16 && op.trapping.count_bits == 64 && !op.trapping.count_signed);
     require_ok(op.result_value_id == 3 && op.left_value_id == 1 && op.right_value_id == 2);
+    let other: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        bytes,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!other.admitted && other.image_byte_length == 0 && other.failed_stage == |driver|::STAGE_SELECT);
+    require_ok(other.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
 public machine test_unrouted_trapping_shift_is_not_admitted(

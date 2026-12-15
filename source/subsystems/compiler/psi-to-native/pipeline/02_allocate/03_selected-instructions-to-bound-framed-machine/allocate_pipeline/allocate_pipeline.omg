@@ -34,6 +34,9 @@ data VregAllocationState {
     problem: SelectedDomains;
     homes: [u64; 128];
     planned: bool;
+    // The checked x86 shift uses RCX for the count, R10 for the extended
+    // input and R11 for the overflow check.
+    trapping_live: [u64; 2];
     domain_of: [u64; 1025];
     vregs: [u64; 128];
     graph: ControlFlow;
@@ -131,6 +134,7 @@ machine init_vreg_state(
     state.graph.parameters = [0u64, 0u64];
     state.return_vreg = 0u64;
     state.planned = false;
+    state.trapping_live = [0, 0];
     clear_vregs(state, 0u64);
     clear_pool(state, 0u64);
     state.callee_saved_mask = 0u32;
@@ -399,9 +403,14 @@ machine build_domains(
                 true -> false,
                 false -> {
                     let pool: u64 = (1u64 << state.pool_len) -% 1u64;
-                    let allowed: u64 = match crosses_call(@state.graph, domain) {
+                    let available: u64 = match crosses_call(@state.graph, domain) {
                         true -> state.saved_views,
                         false -> pool
+                    };
+                    let trapped: bool = (state.trapping_live[domain >> 6] & (1u64 << (domain & 63))) != 0;
+                    let allowed: u64 = match trapped {
+                        true -> available & ~(pinned_mask(state, 1, 0) | pinned_mask(state, 10, 0) | pinned_mask(state, 11, 0)),
+                        false -> available
                     };
                     let mask: u64 = match
                     state.defined[vreg] {
@@ -862,6 +871,12 @@ machine scan_reverse(
                 false -> 0u64
             };
             let reads: u64 = arguments | domain_bit(state, inst.source_left_vreg, word) | domain_bit(state, inst.source_right_vreg, word);
+            match emit && inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER {
+                true -> {
+                    state.trapping_live[word] = state.trapping_live[word] | through | reads | written;
+                },
+                false -> {}
+            };
             match emit && call {
                 true -> {
                     state.graph.crossing[word] = state.graph.crossing[word] | through;
@@ -1577,6 +1592,14 @@ public machine allocate_selected_instructions(
                                             false -> {
                                                 out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
                                                     opcode: inst.opcode,
+                                                    trapping_shift: |bound_ir|::TrappingShift {
+                                                        psi_operation: inst.trapping_shift.psi_operation,
+                                                        left: inst.trapping_shift.left,
+                                                        value_bits: inst.trapping_shift.value_bits,
+                                                        value_signed: inst.trapping_shift.value_signed,
+                                                        count_bits: inst.trapping_shift.count_bits,
+                                                        count_signed: inst.trapping_shift.count_signed
+                                                    },
                                                     register_class: inst.register_class,
                                                     destination_preg: dst_bind.preg,
                                                     source_left_preg: left_bind.preg,
@@ -1723,13 +1746,20 @@ public machine allocate_selected_instructions(
                                         unpin_crossing_parameters(state, 0u64);
                                         let planned: bool = valid && plan_registers(state);
                                         state.planned = planned;
-                                        prefer_return_register(state);
+                                        // Renaming slots after solving would invalidate fixed shift clobbers.
+                                        let has_trap: bool = (state.trapping_live[0] | state.trapping_live[1]) != 0;
+                                        match !has_trap {
+                                            true -> {
+                                                prefer_return_register(state);
+                                            },
+                                            false -> {}
+                                        };
                                         let blk_res: AllocStepResult = match {
                                             !valid -> AllocStepResult {
                                                     status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
                                                     site: func_index
                                                 },
-                                            !bind_domains(state, 0u64) ->
+                                            (has_trap && !planned) || !bind_domains(state, 0u64) ->
                                                 AllocStepResult {
                                                     status: |bound_ir|::ALLOC_REFUSAL_REGISTER_EXHAUSTED,
                                                     site: func_index

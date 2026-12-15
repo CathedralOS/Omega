@@ -1903,6 +1903,113 @@ machine encode_x86_64_test_rr(
     }
 }
 
+machine append_x86_shift_input(
+    src: u8,
+    dst: u8,
+    bits: u16,
+    signed: bool,
+    pos: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64
+    requires src < 16 && dst < 16
+{
+    let ext: u8 = match bits {
+        8 ->
+            match signed {
+                true -> |x86_scalar|::EXT_SEXT_I8,
+                false -> |x86_scalar|::EXT_ZEXT_U8
+            },
+        16 ->
+            match signed {
+                true -> |x86_scalar|::EXT_SEXT_I16,
+                false -> |x86_scalar|::EXT_ZEXT_U16
+            },
+        _ ->
+            match signed {
+                true -> |x86_scalar|::EXT_SEXT_I32,
+                false -> |x86_scalar|::EXT_ZEXT_U32
+            }
+    };
+    transition {
+        pos > MAX_TEXT_BYTES -> MAX_TEXT_BYTES + 1,
+        bits == 64 -> append_x86_copy_i64(dst, src, pos, workspace),
+        bits != 8 && bits != 16 && bits != 32 -> MAX_TEXT_BYTES + 1,
+        _ -> {
+            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_extend_scalar(ext, src, dst, @mutable workspace.instruction_scratch[..]);
+            transition enc.ok && enc.next_len <= workspace.instruction_scratch.length {
+                true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, pos, @mutable workspace.text_bytes),
+                false -> MAX_TEXT_BYTES + 1
+            }
+        }
+    }
+}
+
+machine encode_x86_trapping_shift(
+    inst: |bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: EncodeCursor,
+    workspace: @mutable EmitPipelineWorkspace
+) -> EncodeCursor {
+    let shape: |bound_ir|::TrappingShift = inst.trapping_shift;
+    let dst: u8 = inst.destination_preg;
+    let lhs: u8 = inst.source_left_preg;
+    let rhs: u8 = inst.source_right_preg;
+    let bad_form: EncodeCursor = EncodeCursor {
+        status: EMIT_REFUSAL_UNSUPPORTED_OP,
+        site: site,
+        text_len: 0,
+        encoded_count: cursor.encoded_count
+    };
+    transition {
+        shape.psi_operation == 0 || inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags || inst.reads_flags -> bad_form,
+        lhs >= 16 || rhs >= 16 || dst >= 16 || reserved(lhs) || reserved(rhs) || reserved(dst) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
+            EncodeCursor {
+                status: EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0,
+                encoded_count: cursor.encoded_count
+            },
+        _ -> {
+            let first: u64 = append_x86_shift_input(lhs, 10, shape.value_bits, shape.value_signed, cursor.text_len, workspace);
+            let second: u64 = append_x86_shift_input(rhs, 1, shape.count_bits, shape.count_signed, first, workspace);
+            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trapping_shift(
+                shape.left,
+                shape.value_signed,
+                shape.value_bits,
+                10,
+                1,
+                dst,
+                11,
+                @mutable workspace.instruction_scratch[..]
+            );
+            let end: u64 = match enc.ok && second <= MAX_TEXT_BYTES && enc.next_len <= workspace.instruction_scratch.length {
+                true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second, @mutable workspace.text_bytes),
+                false -> MAX_TEXT_BYTES + 1
+            };
+            transition end <= MAX_TEXT_BYTES {
+                true -> EncodeCursor {
+                        status: EMIT_OK,
+                        site: 0,
+                        text_len: end,
+                        encoded_count: cursor.encoded_count +% 1
+                    },
+                false -> EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0,
+                        encoded_count: cursor.encoded_count
+                    }
+            }
+        }
+    }
+
+    machine reserved(
+        reg: u8
+    ) -> bool {
+        reg == 1 || reg == 4 || reg == 10 || reg == 11
+    }
+}
+
 machine encode_x86_64_instruction(
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
@@ -1914,6 +2021,7 @@ machine encode_x86_64_instruction(
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     match {
+        op == |selected_ir|::SEL_OP_TRAPPING_INTEGER -> encode_x86_trapping_shift(inst, site, cursor, workspace),
         op == |selected_ir|::SEL_OP_NOP -> {
             let next_len: u64 = match cursor.text_len < MAX_TEXT_BYTES {
                 true -> {
