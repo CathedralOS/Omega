@@ -718,13 +718,16 @@ public machine single_inline_pair_matches(
     left_region: CapturedStorageRegion,
     right_region: CapturedStorageRegion
 ) -> bool {
+    let spans_valid: bool = left_region.segment_offset <= segment_pool.length && left_region.segment_count <= segment_pool.length - left_region.segment_offset
+        && right_region.segment_offset <= segment_pool.length && right_region.segment_count <= segment_pool.length - right_region.segment_offset;
     let same_origin: bool = left_region.origin_kind == right_region.origin_kind && (left_region.origin_kind == CALL_ORIGIN_NONE || left_region.origin_identity == right_region.origin_identity);
-    left_region.place_is_exact && right_region.place_is_exact && left_region.root_place == right_region.root_place && same_origin && !segments_contains_kind(
+    spans_valid && left_region.place_is_exact && right_region.place_is_exact && left_region.root_place == right_region.root_place && same_origin
+        && !segments_contains_kind(segment_pool, left_region.segment_offset, left_region.segment_count, SEGMENT_REFERENT) && !segments_contains_kind(
         segment_pool,
-        left_region.segment_offset,
-        left_region.segment_count,
+        right_region.segment_offset,
+        right_region.segment_count,
         SEGMENT_REFERENT
-    ) && !segments_contains_kind(segment_pool, right_region.segment_offset, right_region.segment_count, SEGMENT_REFERENT)
+    )
 }
 
 machine selector_kind_of_segment(
@@ -948,7 +951,9 @@ public machine competing_windows_between(
         right_captured_ordinal: 0u64
     };
     let regions_ok: bool = !left_region.native_storage && !right_region.native_storage && !left_region.index_can_change_on_reentry && !right_region.index_can_change_on_reentry
-        && left_region.root_place == right_region.root_place && !left_has_native_operand && !right_has_native_operand && !segments_contains_kind(
+        && left_region.root_place == right_region.root_place && !left_has_native_operand && !right_has_native_operand && left_region.segment_offset <= segment_pool.length
+        && left_region.segment_count <= segment_pool.length - left_region.segment_offset && right_region.segment_offset <= segment_pool.length
+        && right_region.segment_count <= segment_pool.length - right_region.segment_offset && !segments_contains_kind(
         segment_pool,
         left_region.segment_offset,
         left_region.segment_count,
@@ -1394,68 +1399,73 @@ public machine captured_region_contains(
     child_region: CapturedStorageRegion,
     comparison_mode: u64
 ) -> bool {
-    match !parent_region.place_is_exact {
+    match comparison_mode == CAPTURE_COMPARE_INDEPENDENT || comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW {
+        false -> false,
         true ->
-            comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && !child_region.place_is_exact && child_region.native_storage == parent_region.native_storage
-                && child_region.root_place == parent_region.root_place && segments_equal(
-                segment_pool,
-                parent_region.segment_offset,
-                parent_region.segment_count,
-                child_region.segment_offset,
-                child_region.segment_count
-            ) && parent_region.origin_kind != CALL_ORIGIN_NONE && parent_region.origin_kind == child_region.origin_kind && parent_region.origin_identity == child_region.origin_identity,
-        false -> {
-            let prefix_ok: bool = !(comparison_mode == CAPTURE_COMPARE_INDEPENDENT && !child_region.place_is_exact) && child_region.native_storage == parent_region.native_storage
-                && child_region.root_place == parent_region.root_place && segments_starts_with(
-                segment_pool,
-                child_region.segment_offset,
-                child_region.segment_count,
-                parent_region.segment_offset,
-                parent_region.segment_count
-            );
-            match prefix_ok {
-                false -> false,
+            match !parent_region.place_is_exact {
                 true ->
-                    match !segments_contains_kind(segment_pool, parent_region.segment_offset, parent_region.segment_count, SEGMENT_RUNTIME_INDEX) {
-                        true -> true,
-                        false ->
-                            match parent_region.index_can_change_on_reentry && comparison_mode == CAPTURE_COMPARE_INDEPENDENT {
-                                true -> false,
+                    comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && !child_region.place_is_exact && child_region.native_storage == parent_region.native_storage
+                        && child_region.root_place == parent_region.root_place && segments_equal(
+                        segment_pool,
+                        parent_region.segment_offset,
+                        parent_region.segment_count,
+                        child_region.segment_offset,
+                        child_region.segment_count
+                    ) && parent_region.origin_kind != CALL_ORIGIN_NONE && parent_region.origin_kind == child_region.origin_kind && parent_region.origin_identity == child_region.origin_identity,
+                false -> {
+                    let prefix_ok: bool = !(comparison_mode == CAPTURE_COMPARE_INDEPENDENT && !child_region.place_is_exact) && child_region.native_storage == parent_region.native_storage
+                        && child_region.root_place == parent_region.root_place && segments_starts_with(
+                        segment_pool,
+                        child_region.segment_offset,
+                        child_region.segment_count,
+                        parent_region.segment_offset,
+                        parent_region.segment_count
+                    );
+                    match prefix_ok {
+                        false -> false,
+                        true ->
+                            match !segments_contains_kind(segment_pool, parent_region.segment_offset, parent_region.segment_count, SEGMENT_RUNTIME_INDEX) {
+                                true -> true,
                                 false ->
-                                    match parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_NONE {
-                                        true -> comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW,
+                                    match parent_region.index_can_change_on_reentry && comparison_mode == CAPTURE_COMPARE_INDEPENDENT {
+                                        true -> false,
                                         false ->
-                                            match parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_ARGUMENT {
-                                                true ->
-                                                    comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && child_region.place_is_exact && !child_region.native_storage
-                                                        && child_region.origin_source_place == parent_region.root_place && !child_region.index_can_change_on_reentry
-                                                        && !child_region.origin_indirect && !segments_contains_kind(
-                                                        segment_pool,
-                                                        child_region.segment_offset,
-                                                        child_region.segment_count,
-                                                        SEGMENT_REFERENT
-                                                    ) && region_retains_runtime_indices(segment_pool, child_region),
+                                            match parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_NONE {
+                                                true -> comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW,
                                                 false ->
-                                                    match parent_region.origin_kind == CALL_ORIGIN_ARGUMENT && child_region.origin_kind == CALL_ORIGIN_ARGUMENT {
+                                                    match parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_ARGUMENT {
                                                         true ->
-                                                            parent_region.origin_source_place == child_region.origin_source_place && region_retains_runtime_indices(
+                                                            comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && child_region.place_is_exact
+                                                                && !child_region.native_storage && child_region.origin_source_place == parent_region.root_place
+                                                                && !child_region.index_can_change_on_reentry && !child_region.origin_indirect
+                                                                && !segments_contains_kind(
                                                                 segment_pool,
-                                                                parent_region
-                                                            ) && segments_starts_with(
-                                                                segment_pool,
-                                                                child_region.origin_address_segment_offset,
-                                                                child_region.origin_address_segment_count,
-                                                                parent_region.origin_address_segment_offset,
-                                                                parent_region.origin_address_segment_count
-                                                            ),
-                                                        false -> false
+                                                                child_region.segment_offset,
+                                                                child_region.segment_count,
+                                                                SEGMENT_REFERENT
+                                                            ) && region_retains_runtime_indices(segment_pool, child_region),
+                                                        false ->
+                                                            match parent_region.origin_kind == CALL_ORIGIN_ARGUMENT && child_region.origin_kind == CALL_ORIGIN_ARGUMENT {
+                                                                true ->
+                                                                    parent_region.origin_source_place == child_region.origin_source_place && region_retains_runtime_indices(
+                                                                        segment_pool,
+                                                                        parent_region
+                                                                    ) && segments_starts_with(
+                                                                        segment_pool,
+                                                                        child_region.origin_address_segment_offset,
+                                                                        child_region.origin_address_segment_count,
+                                                                        parent_region.origin_address_segment_offset,
+                                                                        parent_region.origin_address_segment_count
+                                                                    ),
+                                                                false -> false
+                                                            }
                                                     }
                                             }
                                     }
                             }
                     }
+                }
             }
-        }
     }
 }
 
@@ -1688,8 +1698,9 @@ public machine backing_contains_regions(
     selected_backing: StorageBacking,
     comparison_mode: u64
 ) -> bool {
-    let bounds_ok: bool = parent_backing.region_count > 0u64 && selected_backing.region_count > 0u64 && parent_backing.region_offset < regions.length
-        && parent_backing.region_count <= regions.length - parent_backing.region_offset && selected_backing.region_offset < regions.length && selected_backing.region_count <= regions.length - selected_backing.region_offset;
+    let bounds_ok: bool = (comparison_mode == CAPTURE_COMPARE_INDEPENDENT || comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW) && parent_backing.region_count > 0u64
+        && selected_backing.region_count > 0u64 && parent_backing.region_offset < regions.length && parent_backing.region_count <= regions.length - parent_backing.region_offset
+        && selected_backing.region_offset < regions.length && selected_backing.region_count <= regions.length - selected_backing.region_offset;
     match bounds_ok {
         false -> false,
         true -> {
@@ -2160,7 +2171,7 @@ public machine backing_projections_from_owners(
     child_backing: StorageBacking,
     owners: @[StorageBacking]
 ) -> bool {
-    let bounds_ok: bool = child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset;
+    let bounds_ok: bool = child_backing.region_count > 0u64 && owners.length > 0u64 && child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset;
     match bounds_ok {
         false -> false,
         true ->
@@ -2283,6 +2294,7 @@ machine covers_complete_fixed_array_children_step(
                 false -> {
                     let array_length: u64 = child_fixed_array_lengths[child_index];
                     let eligible_array: bool = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS && parent_count >= array_length
+                        && child_region.segment_offset <= segment_pool.length && child_region.segment_count <= segment_pool.length - child_region.segment_offset
                         && !segments_contains_kind(segment_pool, child_region.segment_offset, child_region.segment_count, SEGMENT_RUNTIME_INDEX);
                     match eligible_array {
                         false -> false,
@@ -2487,35 +2499,24 @@ public machine resolve_optional_backing_route(
                             }
                     },
                 false ->
-                    match input.observed_family_status == 1u64 {
+                    match input.observed_family_status > 2u64 {
                         true -> OptionalBackingRouteResult {
-                                route_kind: BACKING_ROUTE_INACTIVE_NONE,
+                                route_kind: BACKING_ROUTE_ERR_REFUSAL,
                                 has_subject_owner: false,
                                 subject_owner_block: no_owner
                             },
                         false ->
-                            match input.observed_family_status == 0u64 && input.observed_has_native_or_access_origin {
+                            match input.observed_family_status == 1u64 {
                                 true ->
-                                    match (!input.has_referent_segment && input.has_local_native_slice) || input.has_native_referent_fallback {
-                                        true ->
-                                            OptionalBackingRouteResult {
-                                                route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
-                                                has_subject_owner: false,
-                                                subject_owner_block: no_owner
-                                            },
-                                        false ->
-                                            OptionalBackingRouteResult {
-                                                route_kind: BACKING_ROUTE_ERR_REFUSAL,
-                                                has_subject_owner: false,
-                                                subject_owner_block: no_owner
-                                            }
+                                    OptionalBackingRouteResult {
+                                        route_kind: BACKING_ROUTE_INACTIVE_NONE,
+                                        has_subject_owner: false,
+                                        subject_owner_block: no_owner
                                     },
-                                false -> {
-                                    let resolved_via_call_write_fallback: bool = input.observed_family_status == 2u64 && input.is_call_write && (input.has_local_call_write_origins
-                                        || input.has_provider_write_footprint);
-                                    match input.observed_family_status == 2u64 && !resolved_via_call_write_fallback {
+                                false ->
+                                    match input.observed_family_status == 0u64 && input.observed_has_native_or_access_origin {
                                         true ->
-                                            match input.has_native_referent_fallback {
+                                            match (!input.has_referent_segment && input.has_local_native_slice) || input.has_native_referent_fallback {
                                                 true ->
                                                     OptionalBackingRouteResult {
                                                         route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
@@ -2530,27 +2531,47 @@ public machine resolve_optional_backing_route(
                                                     }
                                             },
                                         false -> {
-                                            let borrowed_owner: bool = input.is_borrowed_arrival && !input.has_referent_segment && input.is_block_parameter_root;
-                                            let leading_referent_owner: bool = !borrowed_owner && input.leading_referent_only && !input.has_later_non_vacated_root_write_in_block;
-                                            let route_kind: u64 = match resolved_via_call_write_fallback {
-                                                true -> BACKING_ROUTE_CALL_WRITE_FALLBACK,
-                                                false -> BACKING_ROUTE_CAPTURED_FAMILY
-                                            };
-                                            OptionalBackingRouteResult {
-                                                route_kind: route_kind,
-                                                has_subject_owner: borrowed_owner || leading_referent_owner,
-                                                subject_owner_block: match borrowed_owner {
-                                                    true -> input.block_parameter_owner,
-                                                    false ->
-                                                        match leading_referent_owner {
-                                                            true -> input.query_block_id,
-                                                            false -> no_owner
+                                            let resolved_via_call_write_fallback: bool = input.observed_family_status == 2u64 && input.is_call_write
+                                                && (input.has_local_call_write_origins || input.has_provider_write_footprint);
+                                            match input.observed_family_status == 2u64 && !resolved_via_call_write_fallback {
+                                                true ->
+                                                    match input.has_native_referent_fallback {
+                                                        true ->
+                                                            OptionalBackingRouteResult {
+                                                                route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
+                                                                has_subject_owner: false,
+                                                                subject_owner_block: no_owner
+                                                            },
+                                                        false ->
+                                                            OptionalBackingRouteResult {
+                                                                route_kind: BACKING_ROUTE_ERR_REFUSAL,
+                                                                has_subject_owner: false,
+                                                                subject_owner_block: no_owner
+                                                            }
+                                                    },
+                                                false -> {
+                                                    let borrowed_owner: bool = input.is_borrowed_arrival && !input.has_referent_segment && input.is_block_parameter_root;
+                                                    let leading_referent_owner: bool = !borrowed_owner && input.leading_referent_only && !input.has_later_non_vacated_root_write_in_block;
+                                                    let route_kind: u64 = match resolved_via_call_write_fallback {
+                                                        true -> BACKING_ROUTE_CALL_WRITE_FALLBACK,
+                                                        false -> BACKING_ROUTE_CAPTURED_FAMILY
+                                                    };
+                                                    OptionalBackingRouteResult {
+                                                        route_kind: route_kind,
+                                                        has_subject_owner: borrowed_owner || leading_referent_owner,
+                                                        subject_owner_block: match borrowed_owner {
+                                                            true -> input.block_parameter_owner,
+                                                            false ->
+                                                                match leading_referent_owner {
+                                                                    true -> input.query_block_id,
+                                                                    false -> no_owner
+                                                                }
                                                         }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
                     }
             }
@@ -2773,21 +2794,25 @@ machine append_unique_payload_backing(
     requires written_count <= output_backings.length
     ensures result.backing_count <= output_backings.length
 {
-    match payload_backing_exists_step(output_backings, written_count, backing_kind, place_id, 0u64) {
-        true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
+    match place_id == 0u64 {
+        true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_FOREIGN, backing_count: written_count },
         false ->
-            match written_count < output_backings.length {
-                false -> PayloadBackingResolutionResult {
-                        status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
-                        backing_count: written_count
-                    },
-                true -> {
-                    output_backings[written_count] = ResolvedPayloadBacking { backing_kind: backing_kind, place_id: place_id };
-                    PayloadBackingResolutionResult {
-                        status: PAYLOAD_STATUS_OK,
-                        backing_count: written_count + 1u64
+            match payload_backing_exists_step(output_backings, written_count, backing_kind, place_id, 0u64) {
+                true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
+                false ->
+                    match written_count < output_backings.length {
+                        false -> PayloadBackingResolutionResult {
+                                status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                                backing_count: written_count
+                            },
+                        true -> {
+                            output_backings[written_count] = ResolvedPayloadBacking { backing_kind: backing_kind, place_id: place_id };
+                            PayloadBackingResolutionResult {
+                                status: PAYLOAD_STATUS_OK,
+                                backing_count: written_count + 1u64
+                            }
+                        }
                     }
-                }
             }
     }
 }
@@ -3331,7 +3356,7 @@ public machine path_crosses_shared_reference(
     prefix_is_shared_reference: @[bool]
 ) -> bool {
     match path_segments.length == prefix_is_shared_reference.length {
-        false -> false,
+        false -> true,
         true -> path_crosses_shared_reference_step(path_segments, prefix_is_shared_reference, 0u64)
     }
 }
@@ -3358,7 +3383,6 @@ public machine classify_payload_inventory_route(
         true -> INVENTORY_ROUTE_DIRECT_VIEW,
         false ->
             match shape_kind == |alignment_and_arrivals|::SHAPE_TYPED {
-                false -> INVENTORY_ROUTE_EMPTY,
                 true ->
                     match !has_complete_inventory {
                         true ->
@@ -3371,6 +3395,11 @@ public machine classify_payload_inventory_route(
                                 true -> INVENTORY_ROUTE_TYPED_SLOTS,
                                 false -> INVENTORY_ROUTE_EMPTY
                             }
+                    },
+                false ->
+                    match shape_kind == |alignment_and_arrivals|::SHAPE_ATOMIC || shape_kind == |alignment_and_arrivals|::SHAPE_SCALAR {
+                        true -> INVENTORY_ROUTE_EMPTY,
+                        false -> INVENTORY_ROUTE_ERR_FOREIGN
                     }
             }
     }
@@ -3834,22 +3863,7 @@ machine propagate_exposed_backing_step(
                     let top_index: u64 = pending_count - 1u64;
                     let position_index: u64 = pending_stack[top_index];
                     match position_index < flow_count {
-                        false ->
-                            propagate_exposed_backing_step(
-                                flow_count,
-                                successor_offsets,
-                                successor_edges,
-                                relevant,
-                                target_slots,
-                                lineage_id,
-                                current_stamp,
-                                visited_stamp,
-                                pending_stack,
-                                top_index,
-                                output_writes,
-                                emitted_count,
-                                steps_remaining - 1u64
-                            ),
+                        false -> EscapingPropagationResult { status: PAYLOAD_STATUS_FOREIGN, emitted_count: emitted_count },
                         true ->
                             match !relevant[position_index] || visited_stamp[position_index] == current_stamp {
                                 true ->

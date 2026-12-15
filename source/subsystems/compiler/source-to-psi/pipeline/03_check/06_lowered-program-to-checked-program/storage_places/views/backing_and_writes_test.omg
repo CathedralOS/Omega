@@ -1445,3 +1445,152 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
     );
     assert_true(bad_csr_rel != 0u64);
 }
+
+// 6. Negative twins for OOB segment spans, unknown comparison/status/shape tags,
+//    empty projection inputs, zero place IDs, and mismatched shared-reference slices.
+public machine test_fail_closed_bounds_enum_and_empty_projection_guards()
+    satisfies BackingAndWritesTests::run
+    crashes? Trap
+{
+    let segment_pool: [|backing_and_writes|::BackingSegment; 3] = [
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 1u64)
+    ];
+
+    // Out-of-bounds segment spans must fail closed in single_inline_pair_matches and competing_windows_between.
+    let valid_inline: |backing_and_writes|::CapturedStorageRegion = make_exact_region(1u64, 0u64, 1u64);
+    let oob_inline: |backing_and_writes|::CapturedStorageRegion = make_exact_region(1u64, 2u64, 5u64);
+    assert_true(|backing_and_writes|::single_inline_pair_matches(@segment_pool[..], valid_inline, valid_inline));
+    assert_true(!|backing_and_writes|::single_inline_pair_matches(@segment_pool[..], oob_inline, valid_inline));
+
+    let valid_win: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::narrow_region_window(
+        @segment_pool[..],
+        valid_inline,
+        10u64,
+        11u64,
+        1u64,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    let oob_win: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::narrow_region_window(
+        @segment_pool[..],
+        oob_inline,
+        12u64,
+        13u64,
+        1u64,
+        2u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(|backing_and_writes|::competing_windows_between(@segment_pool[..], valid_win, valid_win, false, false).found);
+    assert_true(!|backing_and_writes|::competing_windows_between(@segment_pool[..], oob_win, valid_win, false, false).found);
+
+    // Unknown comparison_mode must fail closed in captured_region_contains and backing_contains_regions.
+    let regions: [|backing_and_writes|::CapturedStorageRegion; 2] = [valid_inline, oob_inline];
+    let valid_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 0u64, 1u64, 0u64, 1u64);
+    let oob_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 2u64, 5u64, 1u64, 1u64);
+    assert_true(|backing_and_writes|::captured_region_contains(@segment_pool[..], valid_inline, valid_inline, |backing_and_writes|::CAPTURE_COMPARE_INDEPENDENT));
+    assert_true(!|backing_and_writes|::captured_region_contains(@segment_pool[..], valid_inline, valid_inline, 99u64));
+    assert_true(!|backing_and_writes|::backing_contains_regions(@segment_pool[..], @regions[..], valid_backing, valid_backing, 99u64));
+
+    // Empty child regions + empty owners must not vacuously pass backing_projections_from_owners.
+    let empty_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 0u64, 0u64, 0u64, 0u64);
+    let empty_owners: [|backing_and_writes|::StorageBacking; 0] = [];
+    assert_true(!|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], empty_backing, @empty_owners[..]));
+
+    // Out-of-bounds child segment span must fail closed in covers_complete_fixed_array_reborrow.
+    let array_len_one: [u64; 1] = [1u64];
+    assert_true(!|backing_and_writes|::covers_complete_fixed_array_reborrow(@segment_pool[..], @regions[..], valid_backing, oob_backing, @array_len_one[..]));
+
+    // Invalid observed_family_status (> 2) must return BACKING_ROUTE_ERR_REFUSAL.
+    let invalid_status_route: |backing_and_writes|::OptionalBackingRouteResult = |backing_and_writes|::resolve_optional_backing_route(|backing_and_writes|::OptionalBackingRouteInput {
+        is_borrowed_arrival: true,
+        has_referent_segment: false,
+        suffix_has_referent_segment: false,
+        selected_elements_expandable: false,
+        observed_family_status: 3u64,
+        observed_has_native_or_access_origin: false,
+        has_local_native_slice: false,
+        has_native_referent_fallback: false,
+        is_call_write: false,
+        has_local_call_write_origins: false,
+        has_provider_write_footprint: false,
+        is_block_parameter_root: false,
+        block_parameter_owner: 0u64,
+        leading_referent_only: false,
+        has_later_non_vacated_root_write_in_block: false,
+        query_block_id: 1u64
+    });
+    assert_true(invalid_status_route.route_kind == |backing_and_writes|::BACKING_ROUTE_ERR_REFUSAL);
+
+    // Zero enclosing_place_id or zero descriptor_place_id fallback must fail with PAYLOAD_STATUS_FOREIGN.
+    let zero_enclosing_arg: |backing_and_writes|::PayloadOriginNode = |backing_and_writes|::PayloadOriginNode {
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT,
+        has_enclosing_storage: true,
+        enclosing_place_id: 0u64,
+        backing_shape_is_typed: true,
+        backing_is_view_descriptor: false,
+        backing_is_bounded_owned_bytes: false,
+        resolved_region_start: 0u64,
+        resolved_region_count: 0u64,
+        incoming_view_place_id: 0u64,
+        provider_is_access_view: false,
+        provider_debt_start: 0u64,
+        provider_debt_count: 0u64,
+        access_formation_same_machine: false,
+        access_formation_local_non_resident: false,
+        access_formation_has_source_backing: false
+    };
+    let native_addr_origin: |backing_and_writes|::PayloadOriginNode = make_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_NATIVE_ADDRESS, 0u64);
+    let bad_origins: [|backing_and_writes|::PayloadOriginNode; 2] = [zero_enclosing_arg, native_addr_origin];
+    let empty_region_descs: [|backing_and_writes|::PayloadRegionDescriptor; 0] = [];
+    let empty_debts: [u64; 0] = [];
+    let seed_zero_arg: [u64; 1] = [0u64];
+    let seed_native: [u64; 1] = [1u64];
+    mutable worklist: [|backing_and_writes|::PayloadWorkItem; 4];
+    mutable output_backings: [|backing_and_writes|::ResolvedPayloadBacking; 4];
+    let bad_arg_res: |backing_and_writes|::PayloadBackingResolutionResult = |backing_and_writes|::resolve_payload_backings(
+        true,
+        99u64,
+        @seed_zero_arg[..],
+        @bad_origins[..],
+        @empty_region_descs[..],
+        @empty_debts[..],
+        @mutable worklist[..],
+        @mutable output_backings[..],
+        8u64
+    );
+    assert_true(bad_arg_res.status == |backing_and_writes|::PAYLOAD_STATUS_FOREIGN);
+    let bad_desc_res: |backing_and_writes|::PayloadBackingResolutionResult = |backing_and_writes|::resolve_payload_backings(
+        true,
+        0u64,
+        @seed_native[..],
+        @bad_origins[..],
+        @empty_region_descs[..],
+        @empty_debts[..],
+        @mutable worklist[..],
+        @mutable output_backings[..],
+        8u64
+    );
+    assert_true(bad_desc_res.status == |backing_and_writes|::PAYLOAD_STATUS_FOREIGN);
+
+    // Mismatched slice lengths in path_crosses_shared_reference fail closed (true).
+    let short_flags: [bool; 1] = [false];
+    assert_true(|backing_and_writes|::path_crosses_shared_reference(@segment_pool[..], @short_flags[..]));
+
+    // SHAPE_SCALAR / SHAPE_ATOMIC return INVENTORY_ROUTE_EMPTY; SHAPE_INVALID / unknown return INVENTORY_ROUTE_ERR_FOREIGN.
+    assert_true(|backing_and_writes|::classify_payload_inventory_route(|alignment_and_arrivals|::SHAPE_SCALAR, true, true, false) == |backing_and_writes|::INVENTORY_ROUTE_EMPTY);
+    assert_true(|backing_and_writes|::classify_payload_inventory_route(|alignment_and_arrivals|::SHAPE_ATOMIC, true, true, false) == |backing_and_writes|::INVENTORY_ROUTE_EMPTY);
+    assert_true(|backing_and_writes|::classify_payload_inventory_route(|alignment_and_arrivals|::SHAPE_INVALID, true, true, false) == |backing_and_writes|::INVENTORY_ROUTE_ERR_FOREIGN);
+    assert_true(|backing_and_writes|::classify_payload_inventory_route(99u64, true, true, false) == |backing_and_writes|::INVENTORY_ROUTE_ERR_FOREIGN);
+}
