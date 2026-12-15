@@ -17,7 +17,7 @@ public machine admit(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     selected: u32
 ) -> Admission {
-    let absent: Admission = Admission { status: |receiver|::RECEIVER_ERR_MISSING_SOURCE_MACHINE, .. };
+    let absent: Admission = |receiver|::SourceReceiverOutcome { status: |receiver|::RECEIVER_ERR_MISSING_SOURCE_MACHINE, .. };
     transition {
         !|symbols|::is_ok(resolved) || selected == 0 || selected > resolved.symbol_count || (selected as u64) > |symbols|::MAX_SYMBOLS -> absent,
         page.generation == 0 || roots.tables.text.count != 1 || page.generation != roots.tables.text.sources[0].generation -> absent,
