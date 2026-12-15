@@ -1,0 +1,58 @@
+use main.omg as app;
+use drag.omg;
+use {omega}/language/core/math/exponential.omg;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    let free: u64 = |exponential|::exp_q8_billionths(0);
+    let normal: u64 = |exponential|::exp_q8_billionths(4);
+    let strong: u64 = |exponential|::exp_q8_billionths(512);
+    let coast: u64 = |drag|::step(120000, free);
+    let rest: u64 = |drag|::step(0, normal);
+    let stop: u64 = |drag|::step(1, normal);
+    let slow: u64 = |drag|::step(120000, strong);
+    let accurate: bool = compare_steps(128, 120000, normal);
+    transition {
+        coast == 120000 && rest == 0 && stop == 0 && slow == 16240 && accurate -> publish(builder),
+        _ -> refuse()
+    }
+    machine refuse() {
+    }
+}
+
+machine publish(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "linear_drag" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 1] = [Build::service::<|process_authority|::StandardOutput>(builder)];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+}
+
+// Compare repeated updates with a single decay over the same elapsed time.
+// At frame 128 the direct argument reaches the end of the exponential grid.
+machine compare_steps(
+    remaining: u64,
+    speed: u64,
+    divisor: u64
+) -> bool
+    requires remaining <= 128, speed <= 120000, divisor >= 1000000000
+    terminates by remaining
+{
+    let elapsed: u64 = (128 - remaining) * 4;
+    let direct: u64 = 120000000000000 / |exponential|::exp_q8_billionths(elapsed);
+    transition {
+        speed > direct + 66 || direct > speed + 66 -> (false),
+        remaining == 0 -> (true),
+        _ -> compare_steps(remaining - 1, |drag|::step(speed, divisor), divisor)
+    }
+}

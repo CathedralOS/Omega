@@ -1,0 +1,107 @@
+use drag.omg;
+use {omega}/language/core/math/exponential.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+
+machine main()
+    reaches |process_authority|::StandardOutput
+{
+    // 60 Hz, k = 15/16 per second, so k * dt = 4/256.
+    let divisor: u64 = |exponential|::exp_q8_billionths(4);
+    |console|::Console::write_line("frame  vx (mm/s)  vy (mm/s)");
+    transition {
+        _ -> simulate(600, 120000, 50000, divisor)
+    }
+}
+
+machine simulate(
+    remaining: u64,
+    west: u64,
+    north: u64,
+    divisor: u64
+)
+    requires remaining <= 600, west <= 120000, north <= 120000, divisor >= 1000000000
+    terminates by remaining
+    reaches |process_authority|::StandardOutput
+{
+    report(600 - remaining, west, north);
+    transition {
+        remaining == 0 -> done(),
+        _ -> simulate(remaining - 1, |drag|::step(west, divisor), |drag|::step(north, divisor), divisor)
+    }
+    machine done() {
+    }
+}
+
+machine report(
+    frame: u64,
+    west: u64,
+    north: u64
+)
+    reaches |process_authority|::StandardOutput
+{
+    transition {
+        frame % 60 == 0 -> row(frame, west, north),
+        _ -> skip()
+    }
+    machine skip() {
+    }
+    machine row(
+        frame: u64,
+        west: u64,
+        north: u64
+    ) {
+        decimal(frame, 100000);
+        |console|::Console::write("  ");
+        sign(west);
+        decimal(west, 100000);
+        |console|::Console::write("  ");
+        decimal(north, 100000);
+        |console|::Console::write_byte(10);
+    }
+    machine sign(
+        west: u64
+    ) {
+        transition {
+            west > 0 -> minus(),
+            _ -> skip()
+        }
+    }
+    machine minus() {
+        |console|::Console::write_byte(45);
+    }
+}
+
+machine decimal(
+    value: u64,
+    place: u64
+)
+    requires place > 0
+    terminates by place
+    reaches |process_authority|::StandardOutput
+{
+    digit(value, place);
+    transition {
+        place < 10 -> done(),
+        _ -> decimal(value, place / 10)
+    }
+    machine done() {
+    }
+    machine digit(
+        value: u64,
+        place: u64
+    )
+        requires place > 0
+    {
+        transition {
+            value >= place || place == 1 -> write(value / place),
+            _ -> done()
+        }
+    }
+    machine write(
+        number: u64
+    ) {
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + number % 10));
+    }
+}

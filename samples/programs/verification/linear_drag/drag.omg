@@ -1,0 +1,14 @@
+// One velocity component in mm/s. The direction is fixed by the caller.
+public machine step(
+    speed: u64,
+    divisor: u64
+) -> u64
+    requires speed <= 120000, divisor >= 1000000000
+    ensures result <= speed
+{
+    let candidate: u64 = speed * 1000000000 / divisor;
+    transition {
+        candidate <= speed -> (candidate),
+        _ -> (speed)
+    }
+}
