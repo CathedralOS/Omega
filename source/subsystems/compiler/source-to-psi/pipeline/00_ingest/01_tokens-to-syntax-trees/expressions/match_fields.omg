@@ -231,9 +231,11 @@ public machine bind_name(
 ) -> bool {
     let count: u64 = pending.bound;
     let base: u64 = frame.binding_base;
-    transition base <= count && count <= pending.bindings.length {
-        false -> false,
-        true -> {
+    transition {
+        base > count || count > pending.bindings.length -> false,
+        // An enclosing binding may be shadowed. Only this arm can conflict.
+        base == count -> (saved.arena_index == 0 && base == 0) || |arms|::introduce(pending, name, saved, member_id),
+        _ -> {
             let start: u64 = pending.bindings.length - count;
             let end: u64 = pending.bindings.length - base;
             transition start <= end && end <= pending.bindings.length {

@@ -245,6 +245,20 @@ machine check_capture(
     }
 }
 
+public machine test_tuple_transition_bindings_end_before_the_wildcard_target()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { transition (packet, flag) { (Packet { count }, _) if count -> count, _ -> count } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.statements.dispatches.used.arms == 2);
+    check(file.roots.tables.statements.dispatches.arms[0].guard in |flow|::TransitionGuardNode::When);
+    check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Member);
+    check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Member);
+    check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Name);
+}
+
 public machine test_named_transition_fields_and_tuple_scope()
     satisfies TransitionTests::run
     crashes? Trap

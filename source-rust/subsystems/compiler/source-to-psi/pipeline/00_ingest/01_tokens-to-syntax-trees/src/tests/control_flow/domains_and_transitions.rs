@@ -685,6 +685,38 @@ fn transition_arms_share_ordered_captures_after_nested_subjects() {
 }
 
 #[test]
+fn tuple_transition_bindings_end_before_the_wildcard_target() {
+    use syntax_trees::statement::{TransitionGuardNode, TransitionTargetNode};
+    let parsed = crate::tests::parse_source(
+        "machine choose() { transition (packet, flag) { (Packet { count }, _) if count -> count, _ -> count } }",
+    );
+    let machine = crate::tests::root_machine(&parsed, "machine root item");
+    let state = crate::tests::entry_state(&parsed, machine);
+    let dispatch = crate::tests::dispatch(&parsed, parsed.items.statements(state.statements)[0]);
+    let [selected, fallback] = dispatch.arms.as_ref() else {
+        panic!("expected two transition arms");
+    };
+    let TransitionGuardNode::When(guard) = selected.guard else {
+        panic!("expected a row guard");
+    };
+    let target = |handle| {
+        let TransitionTargetNode::Value(value) = parsed.statements.transition_target(handle) else {
+            panic!("expected a value target");
+        };
+        parsed.expressions.expression(*value)
+    };
+    assert!(matches!(
+        parsed.expressions.expression(guard),
+        ExpressionNode::Member(_)
+    ));
+    assert!(matches!(target(selected.target), ExpressionNode::Member(_)));
+    assert!(matches!(
+        target(fallback.target),
+        ExpressionNode::Name { .. }
+    ));
+}
+
+#[test]
 fn tuple_transition_keeps_its_guard_on_the_row() {
     use syntax_trees::expression::MatchPattern;
     use syntax_trees::statement::TransitionGuardNode;

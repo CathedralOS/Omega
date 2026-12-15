@@ -34,9 +34,9 @@ use crate::expressions::primary::{
     applied_requirement_member, spanned, starts_fixed_array_type, starts_lifetime_reference_type,
     try_applied_requirement_head, try_generic_type_operand, try_uninvoked_application,
 };
-use crate::patterns::bindings::rewrite_row_bindings;
+use crate::patterns::bindings::{BoundField, rewrite_row_bindings};
 use crate::patterns::fields::DestructureFields;
-use crate::patterns::rows::{ParsedRow, parse_dispatch_row};
+use crate::patterns::rows::parse_dispatch_row;
 use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
 use crate::types::references::parse_type_reference_handle;
 use arena::{Handle, HandleSpan};
@@ -153,7 +153,9 @@ pub(crate) fn run<'tokens, 'source>(
         debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
         debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
         debug_assert!(machine.pending_patterns.is_empty() && machine.pending_fields.is_empty());
-        debug_assert!(machine.pending_match_fields.is_empty());
+        debug_assert!(
+            machine.pending_match_fields.is_empty() && machine.pending_bindings.is_empty()
+        );
         debug_assert!(machine.pending_values.is_empty() && machine.pending_calls.is_empty());
         file.expression.set(machine);
     }
@@ -317,6 +319,7 @@ struct MatchFrame<'tokens, 'source> {
     subject_base: usize,
     tuple: bool,
     pattern_base: usize,
+    binding_base: usize,
     arm_base: usize,
     arm_start: Input<'tokens, 'source>,
     phase: MatchPhase,
@@ -325,7 +328,7 @@ struct MatchFrame<'tokens, 'source> {
 enum MatchPhase {
     Subject,
     Condition,
-    Value(ParsedRow),
+    Value(ExpressionHandle),
 }
 
 #[derive(Default)]
@@ -347,6 +350,7 @@ pub(crate) struct Machine<'tokens, 'source> {
     // The enclosing match keeps its partial rows and subjects in place.
     pending_subjects: Vec<Handle<MatchSubjectCapture>>,
     pending_patterns: Vec<DispatchPattern>,
+    pending_bindings: Vec<BoundField>,
     pending_arms: Vec<TableMatchArm>,
 }
 
@@ -1190,6 +1194,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         subject_base: self.pending_subjects.len(),
                         tuple,
                         pattern_base: self.pending_patterns.len(),
+                        binding_base: self.pending_bindings.len(),
                         arm_base: self.pending_arms.len(),
                         arm_start: start,
                         phase: MatchPhase::Subject,
@@ -1552,10 +1557,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
                 self.match_arms(syntax_trees, state, input)
             }
-            MatchPhase::Condition => {
-                self.match_after_pattern(syntax_trees, state, ParsedRow::guard(value), input)
-            }
-            MatchPhase::Value(row) => self.match_arm(syntax_trees, state, row, value, input),
+            MatchPhase::Condition => self.match_after_pattern(syntax_trees, state, value, input),
+            MatchPhase::Value(guard) => self.match_arm(syntax_trees, state, guard, value, input),
         }
     }
 
@@ -1573,7 +1576,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     return self.match_after_pattern(
                         syntax_trees,
                         state,
-                        ParsedRow::guard(ExpressionHandle::invalid()),
+                        ExpressionHandle::invalid(),
                         input.take_contextual("_")?,
                     );
                 }
@@ -1584,13 +1587,14 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     input,
                 ));
             }
-            let (row, rest) = parse_dispatch_row(
+            let (guard, rest) = parse_dispatch_row(
                 syntax_trees,
                 input,
                 subjects.iter().copied(),
                 &mut self.pending_patterns,
+                &mut self.pending_bindings,
             )?;
-            return self.match_after_pattern(syntax_trees, state, row, rest);
+            return self.match_after_pattern(syntax_trees, state, guard, rest);
         }
         let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
         if self.pending_arms.len() == state.arm_base {
@@ -1623,15 +1627,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         mut state: Box<MatchFrame<'tokens, 'source>>,
-        row: ParsedRow,
+        guard: ExpressionHandle,
         rest: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
         let rest = rest.take_punctuation(PunctuationKind::Arrow, "->")?;
         if rest.at_punctuation(PunctuationKind::LeftBrace) {
             let (block, rest) = crate::statements::sequence::parse_block_value(syntax_trees, rest)?;
-            return self.match_arm(syntax_trees, state, row, block, rest);
+            return self.match_arm(syntax_trees, state, guard, block, rest);
         }
-        state.phase = MatchPhase::Value(row);
+        state.phase = MatchPhase::Value(guard);
         self.frames.push(Frame::Match(state));
         Ok(Step::Descend(
             Descent::Expression(ExpressionContext::Default),
@@ -1643,11 +1647,16 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         state: Box<MatchFrame<'tokens, 'source>>,
-        row: ParsedRow,
+        guard: ExpressionHandle,
         value: ExpressionHandle,
         rest: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        let value = rewrite_row_bindings(syntax_trees, value, &row.bindings);
+        let value = rewrite_row_bindings(
+            syntax_trees,
+            value,
+            &self.pending_bindings[state.binding_base..],
+        );
+        self.pending_bindings.truncate(state.binding_base);
         let patterns = syntax_trees.expressions.insert_match_patterns(
             self.pending_patterns
                 .drain(state.pattern_base..)
@@ -1655,7 +1664,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         );
         self.pending_arms.push(TableMatchArm {
             patterns,
-            guard: row.guard,
+            guard,
             value,
             source_span: state.arm_start.source_span_until(rest),
         });
