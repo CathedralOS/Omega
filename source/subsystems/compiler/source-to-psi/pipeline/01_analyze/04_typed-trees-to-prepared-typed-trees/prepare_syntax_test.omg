@@ -730,7 +730,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, good_caller, caller_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
-    require_ok(prepared.call_spec_ids[3] == target_spec && prepared.call_spec_ids[5] == target_spec);
+    require_ok(|pside|::machine_spec(prepared.calls[3]) == target_spec && |pside|::machine_spec(prepared.calls[5]) == target_spec);
     require_ok(prepared.metrics.call_sites_bound_count == 2u32);
 
     // Positive: runtime-entered static value prefix merge via `call_sites::build_runtime_entered_arguments`.

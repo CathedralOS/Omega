@@ -137,8 +137,7 @@ public data PreparedPage {
     generation: u32;
     module_scope: u32;
     expr_const: [|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS];
-    call_spec_ids: [u32; |pside|::MAX_PREPARED_EXPRS];
-    call_route_kinds: [u8; |pside|::MAX_PREPARED_EXPRS];
+    calls: [|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS];
 }
 
 public data ModuleResult [copy] {
@@ -155,8 +154,7 @@ public machine save_page(
     page: @mutable PreparedPage
 ) {
     page.expr_const = prepared.expr_const;
-    page.call_spec_ids = prepared.call_spec_ids;
-    page.call_route_kinds = prepared.call_route_kinds;
+    page.calls = prepared.calls;
 }
 
 public machine load_page(
@@ -164,8 +162,7 @@ public machine load_page(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     prepared.expr_const = page.expr_const;
-    prepared.call_spec_ids = page.call_spec_ids;
-    prepared.call_route_kinds = page.call_route_kinds;
+    prepared.calls = page.calls;
 }
 
 machine visit(
@@ -190,8 +187,7 @@ machine visit(
                     page.module_scope = binding.module_scope;
                     let empty: PreparedPage = PreparedPage { .. };
                     page.expr_const = empty.expr_const;
-                    page.call_spec_ids = empty.call_spec_ids;
-                    page.call_route_kinds = empty.call_route_kinds;
+                    page.calls = empty.calls;
                 },
                 Pass::Bodies -> {}
             };

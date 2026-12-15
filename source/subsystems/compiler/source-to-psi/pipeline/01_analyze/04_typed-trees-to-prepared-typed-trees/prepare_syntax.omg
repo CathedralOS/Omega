@@ -1615,6 +1615,7 @@ machine prepare_call_expression(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     expr_slot: u64,
     call_value: |exprs|::TableCallExpression,
+    typed: @|tside|::TypedSyntaxSideTable,
     selected: u32,
     span_start: u64,
     span_end: u64,
@@ -1634,9 +1635,22 @@ machine prepare_call_expression(
         _ -> resolved.expr_syms[expr_slot]
     };
 
-    transition callee_sym == |rside|::SYMBOL_NONE {
-        true -> {},
-        false -> {
+    let boundary: u32 = |tside|::boundary_signature(typed, callee_sym);
+    transition {
+        callee_sym == |rside|::SYMBOL_NONE -> {},
+        boundary != |tside|::TYPE_NONE -> {
+            transition {
+                !call_value.target_is_static || call_value.machine_arguments.count != 0 || call_value.evidence_arguments.count != 0 ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
+                call_value.arguments.count != |tside|::type_data_b(@typed.pool, boundary) ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
+                _ -> {
+                    prepared.calls[expr_slot].target = |pside|::CallTarget::Boundary { symbol: callee_sym };
+                    prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                }
+            }
+        },
+        _ -> {
             let entered: |call_sites|::EnteredMachineResult = resolve_entered_machine(resolved, callee_sym);
             let target_sym: u32 = match entered.found && entered.machine_symbol <= MAX_U32_U64 {
                 true -> entered.machine_symbol as u32,
@@ -1731,7 +1745,7 @@ machine prepare_call_expression(
                                             );
                                             match spec_id != |pside|::SPEC_NONE {
                                                 true -> {
-                                                    prepared.call_spec_ids[expr_slot] = spec_id;
+                                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
                                                     prepared.metrics.generic_specs_count = increment_u32_saturating(prepared.metrics.generic_specs_count);
                                                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                                 },
@@ -1751,7 +1765,7 @@ machine prepare_call_expression(
                     let spec_id: u32 = |pside|::find_monomorphic_spec(@prepared.specs, body_sym);
                     match spec_id != |pside|::SPEC_NONE {
                         true -> {
-                            prepared.call_spec_ids[expr_slot] = spec_id;
+                            prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
                             prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                         },
                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, body_sym)
@@ -1944,7 +1958,17 @@ machine finish_prep_expr(
                             match require_const {
                                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
                                 false ->
-                                    prepare_call_expression(tables, resolved, expr_slot, value, typed.call_targets[expr_slot], span_start, span_end, prepared)
+                                    prepare_call_expression(
+                                        tables,
+                                        resolved,
+                                        expr_slot,
+                                        value,
+                                        typed,
+                                        typed.call_targets[expr_slot],
+                                        span_start,
+                                        span_end,
+                                        prepared
+                                    )
                             };
                             |pside|::const_none()
                         },

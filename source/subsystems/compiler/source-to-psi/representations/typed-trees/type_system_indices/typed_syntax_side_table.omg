@@ -4,6 +4,7 @@
 // `typed_trees_type_system_indices` representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
 
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/relocation.omg as rel;
@@ -185,6 +186,9 @@ public data TypedSyntaxSideTable {
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
     numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
+    // Indexed by the exact requirement symbol, including overloaded names.
+    // Only ordinary, normally returning boundary signatures can use this lane.
+    boundary_owner: [u32; MAX_TYPED_SYMBOLS];
     // A nonzero owner identifies a variant. Its payload symbols immediately
     // follow it in declaration order, including when labels repeat across cases.
     variant_owner: [u32; MAX_TYPED_SYMBOLS];
@@ -398,6 +402,47 @@ public machine is_numeric_type(
     type_id: u32
 ) -> bool {
     is_int_type(pool, type_id) || is_float_type(pool, type_id)
+}
+
+public machine boundary_signature(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id > MAX_TYPED_SYMBOLS -> TYPE_NONE,
+        typed.boundary_owner[id - 1] == 0 || (typed.boundary_owner[id - 1] as u64) > MAX_TYPED_SYMBOLS -> TYPE_NONE,
+        _ -> {
+            let signature: u32 = typed.sym_types[id - 1];
+            let output: u32 = type_data_c(@typed.pool, signature);
+            transition type_kind(@typed.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE && output != TYPE_NEVER {
+                true -> signature,
+                false -> TYPE_NONE
+            }
+        }
+    }
+}
+
+public machine accepts_call_argument(
+    pool: @TypePool,
+    formal: u32,
+    actual: u32
+) -> bool {
+    types_compatible(pool, formal, actual) || lends_shared_argument(pool, formal, actual)
+}
+
+// read/invocations/calls/loans.rs checks the access granted to the callee.
+// Preserve the caller's reference type and any explicit borrow for loan checking.
+machine lends_shared_argument(
+    pool: @TypePool,
+    formal: u32,
+    actual: u32
+) -> bool {
+    let referent: u32 = type_data_a(pool, formal);
+    let access: u32 = type_data_b(pool, actual);
+    type_kind(pool, formal) == TY_KIND_REFERENCE && type_kind(pool, actual) == TY_KIND_REFERENCE && referent != TYPE_NONE && referent <= pool.count
+        && referent == type_data_a(pool, actual) && type_data_b(pool, formal) == REF_ACCESS_SHARED && access != REF_ACCESS_SHARED && access <= (|semantics|::REF_WRITE_ONLY as u32)
+        && |semantics|::ref_access_forms(access as u8, |semantics|::REF_SHARED)
 }
 
 public machine types_compatible(
@@ -682,6 +727,7 @@ public machine init_typed_side_table(
     // Each page uses zero for absent IDs, unset flags and empty predicates.
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();

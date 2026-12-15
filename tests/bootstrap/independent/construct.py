@@ -1936,7 +1936,7 @@ CLI_DEPENDENCIES = {
     'typed_trees_trait_scopes_and_machine_selection': (),
     'typed_trees_type_identity_methods': (),
     'typed_trees_type_queries_and_access_views': (),
-    'typed_trees_type_system_indices': ('symbol_table', 'syntax_trees_text',),
+    'typed_trees_type_system_indices': ('compiler_foundation', 'symbol_table', 'syntax_trees_text',),
     'typed_trees_witness_sizing_and_predicates': (),
     'source_to_psi_representations': ('checked_program', 'source_completion_accounting', 'lowered_program_names', 'lowered_program_call_closure_and_providers', 'lowered_program_contracts_and_math', 'lowered_program_width_inventory', 'lowered_source_publication', 'prepared_source', 'provider_choice_inputs', 'published_source_invocation', 'published_target_program', 'source_provider_publication', 'retained_product_selections', 'bundled_declarations', 'symbol_resolved_trees_callable_values', 'symbol_resolved_trees_continuations_and_lookups', 'source_declarations', 'symbol_resolved_trees_display_and_names', 'symbol_resolved_trees_expression_table_copies', 'symbol_resolved_trees_lookup_and_source_queries', 'symbol_resolved_trees_modules_and_child_batches', 'symbol_resolved_trees_positions_and_selection_rebase', 'symbol_resolved_trees_source_inputs', 'symbol_resolved_trees_state_bodies_and_headers', 'symbol_resolved_trees_statements_and_selections', 'symbol_table', 'symbol_resolved_trees_symbol_copies', 'symbol_resolved_trees_type_system', 'syntax_trees_display_and_root_bindings', 'syntax_trees_paths_and_copying', 'typed_trees',),
     'compiler_compile_time_calls_arguments': (),

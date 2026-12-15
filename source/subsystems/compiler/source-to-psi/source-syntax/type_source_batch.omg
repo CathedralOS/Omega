@@ -3,6 +3,7 @@
 use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/foundation_import.omg as installed;
 use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/types.omg as references;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
@@ -110,7 +111,15 @@ machine type_signatures(
                 },
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
-                    type_requirements(roots, resolved, declaration.machines, owner, 0, typed);
+                    type_requirements(
+                        roots,
+                        resolved,
+                        declaration.machines,
+                        owner,
+                        declaration.is_boundary && declaration.generics.type_parameters.count == 0,
+                        0,
+                        typed
+                    );
                 },
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
@@ -128,6 +137,7 @@ machine type_signatures(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
         owner: u32,
+        boundary: bool,
         offset: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
@@ -146,10 +156,69 @@ machine type_signatures(
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
                         |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[slot], symbol, typed);
-                        type_requirements(roots, resolved, signatures, owner, offset + 1, typed)
+                        let id: u64 = symbol as u64;
+                        match boundary && id > 0 && id <= typed.boundary_owner.length && ordinary(roots, roots.signatures.items[slot]) {
+                            true -> {
+                                typed.boundary_owner[id - 1] = owner;
+                            },
+                            false -> {}
+                        };
+                        type_requirements(roots, resolved, signatures, owner, boundary, offset + 1, typed)
                     }
                 }
             }
+        }
+    }
+
+    // Other completions, obligations and erased arguments need their own
+    // invocation evidence. Never discard those by preparing a plain call.
+    machine ordinary(
+        roots: @|parser|::ParsedRootItems,
+        signature: |machine_decl|::Machine
+    ) -> bool {
+        let parameters: @|machine_decl|::ParameterPage = @roots.parameters;
+        let first: u64 = signature.parameters.start.arena_index as u64;
+        let count: u64 = signature.parameters.count as u64;
+        let used: u64 = parameters.used as u64;
+        transition {
+            !signature.bodyless || signature.generics.type_parameters.count != 0 || signature.native_callback_parameters.count != 0 -> false,
+            signature.block_modality != |semantics|::MODALITY_NEVER || signature.suspend_modality != |semantics|::MODALITY_NEVER || signature.service_reach_is_installation_bound ->
+                false,
+            signature.service_reaches.count != 0 || signature.invokes.count != 0 || !empty_contract(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) ->
+                false,
+            count == 0 -> true,
+            used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> false,
+            _ -> runtime_parameters(@parameters.items[..used], first - 1, count)
+        }
+    }
+
+    // The parser retains an explicit "reaches none" as a clause, even
+    // though it contributes no effect or proof obligation to the call.
+    machine empty_contract(
+        page: @|machine_decl|::ClausePage,
+        span: |rel|::PageHandleSpan,
+        generation: u32
+    ) -> bool {
+        let first: u64 = span.start.arena_index as u64;
+        transition {
+            span.count == 0 -> true,
+            span.count != 1 || generation == 0 || span.start.generation != generation -> false,
+            first == 0 || first >(page.used as u64) || first > page.items.length -> false,
+            _ -> page.items[first - 1].kind in |machine_decl|::ClauseKind::ReachesNone && page.items[first - 1].facts.count == 0
+        }
+    }
+
+    machine runtime_parameters(
+        parameters: @[|machine_decl|::StateParameterNode],
+        at: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            at >= parameters.length || parameters[at].is_const || parameters[at].is_erased -> false,
+            _ -> runtime_parameters(parameters, at + 1, count - 1)
         }
     }
 }
