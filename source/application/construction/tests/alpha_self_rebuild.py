@@ -772,6 +772,7 @@ machine read({name}: u8) -> u8 requires {name} < 255 ensures result <= {name} {{
     # The direct rank check is narrower than general arithmetic descent.
     direct_ranks = {
         "u64", "zero", "u32-nested", "two-files", "helper-descent",
+        "cross-package-cycle", "non-tail", "helper-advance", "helper-reverse-order",
         "different-argument-decreases", "signed-carrier", "equal-self", "zero-step",
         "wrong-subject", "wrong-view", "stalled-subcycle",
         "stale-decrement", "stale-inline-decrement", "stale-increment",
@@ -791,6 +792,51 @@ machine read({name}: u8) -> u8 requires {name} < 255 ensures result <= {name} {{
             check_resolution(binary, gen2, packet, refusal, None, name, timeout=30)
         else:
             check_resolution(binary, gen2, packet, 0, expected, name, timeout=30)
+
+    # Bare and grouped returns and final match arms can use Alpha calls
+    # even though their source resumes no work after the transfer.
+    for body, status in (
+        ("count(n)", 0), ("(count(n))", 0),
+        ("match n == 0 { true -> 42, _ -> count(n) }", 0),
+        ("let v:u8=count(n); v", 247), ("count(n) as u8", 247),
+        ("let v:u8=((count(n))); v", 247), ("(count(n)) as u8", 247),
+        ("count(n) + 0", 247), ("ident(count(n))", 247),
+        ("_ = count(n); 42", 247),
+    ):
+        source = f"""
+machine count(n:u64)->u8 terminates by n {{
+    transition n > 0 {{ true -> call(n - 1), _ -> 42 }}
+}}
+machine call(n:u64)->u8 terminates by n {{ {body} }}
+machine ident(x:u8)->u8 {{x}}
+machine main()->u8 {{count(3)}}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, status, 42 if not status else None, body)
+
+    for guard in ("match count(n) { true -> true, _ -> false }",
+                  "transition { count(n) -> true, _ -> false }"):
+        source = f"""
+machine count(n:u64)->bool terminates by n {{
+    transition n > 0 {{ true -> call(n - 1), _ -> true }}
+}}
+machine call(n:u64)->bool terminates by n {{ {guard} }}
+machine main()->u8 {{ match count(3) {{ true -> 42, _ -> 0 }} }}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, 247, None, guard)
+
+    # Imports can be mutual while the calls between packages are acyclic.
+    # A cycle with every member opting out needs no shared ranking proof.
+    for clause, target in (("terminates by n", "42"), ("terminates ?", "|main|::count(n)")):
+        app = (f"use {{peer}}/part1.omg; public machine count(n:u64)->u8 {clause} "
+               "{ transition n>0 { true -> |part1|::step(n-1), _ -> 42 } } "
+               "machine main()->u8 { count(3) }")
+        peer = (f"use {{app}}/main.omg; public machine step(n:u64)->u8 {clause} "
+                f"{{ transition {{ _ -> {target} }} }}")
+        packet = encode_packet([("app", 0), ("peer", 0)], [(0, 1, "peer"), (1, 0, "app")],
+                               [(0, "main.omg", app.encode()), (1, "part1.omg", peer.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, 0, 42, clause)
 
     # A write invalidates the step value before capture. A new binding
     # in a later arm must also forget the previous occupant of its slot.
