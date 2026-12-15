@@ -98,8 +98,8 @@ public machine validate_stage00_admit_envelope(
                             _ = |s0_pe|::validate_entry_result(empty_header);
                             let empty_method: |s0_prr|::ServiceSchemaMethodRecord;
                             _ = |s0_prr|::calling_custody_valid(empty_method);
-                            let empty_props: [|s0_scc|::ProviderProposalCustody; 8];
-                            _ = |s0_scc|::validate_product_scalar_extend(1u64, 1u64, 2u64, 2u64, empty_props, 0u64, empty_props, 0u64, false);
+                            let empty_props: [|s0_scc|::ProviderProposalCustody; 0] = [];
+                            _ = |s0_scc|::validate_product_scalar_extend(1u64, 1u64, 2u64, 2u64, @empty_props[..], @empty_props[..], false);
                             let empty_entry_check: |s0_sill|::ExecutableEntryCheck;
                             _ = |s0_sill|::admit_executable_entry_boundary(empty_entry_check);
                             let key: |s0_ts|::DirectLeafKey = |s0_ts|::select_boundary_leaf_key(
