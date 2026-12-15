@@ -2273,6 +2273,23 @@ def verify_stream_limit(native: Path, rebuilt: Path) -> None:
     assert tapes[0] == tapes[1]
     assert run_alpha_native(tapes[0]) == (42, b"")
 
+    # Fill every table and compact the first unit. The last selected
+    # Build path ends at the final word of the row buffer.
+    units = [(1, "padding.omg", b" " * (1024 * 1024))]
+    units.extend((1, f"p{i}.omg", b"") for i in range(510))
+    units.append((0, "main.omg", main))
+    builds = [(1, f"b{i}.omg", b"") for i in range(448)]
+    builds.extend((i, "build.omg", b" ") for i in range(64))
+    full = encode_packet(
+        packages=[(f"pkg{i}", int(i == 1)) for i in range(64)],
+        edges=[(0, 1, f"dep{i}") for i in range(256)],
+        units=units, entry_unit=511, entry_name="main",
+        build_sources=builds, build_entries=[(i, 448 + i) for i in range(64)],
+    )
+    check_resolution(native, rebuilt, full, 0, 42, "full compacted tables")
+    assert full.endswith(b"build.omg")
+    check_resolution(native, rebuilt, full[:-1] + b"x", 253, None, "last Build path")
+
 
 def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
     """Reach both source limits together, then exceed each independently."""
