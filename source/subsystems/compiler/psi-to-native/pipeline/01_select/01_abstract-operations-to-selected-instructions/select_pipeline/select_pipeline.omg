@@ -145,7 +145,10 @@ machine init_block_state(
     parameter_count: u64
 ) {
     clear_loop(state, parameter_count, 0u64);
-    state.highest_vreg = parameter_count;
+    state.highest_vreg = match parameter_count > 0u64 && parameter_count < MAX_TRACKED_VREGS {
+        true -> parameter_count + 1u64,
+        false -> parameter_count
+    };
 
     machine clear_loop(
         target_state: @mutable BlockSelectionState,
@@ -157,7 +160,7 @@ machine init_block_state(
     {
         transition vreg_index < MAX_TRACKED_VREGS {
             true -> {
-                target_state.defined[vreg_index] = vreg_index < param_count;
+                target_state.defined[vreg_index] = param_count > 0u64 && vreg_index <= param_count;
                 target_state.is_constant[vreg_index] = false;
                 target_state.constant_negative[vreg_index] = false;
                 target_state.constant_magnitude[vreg_index] = 0u64;
@@ -403,6 +406,11 @@ machine select_single_operation(
                                                                 false -> |selected_ir|::SEL_OP_REM_RR
                                                             }
                                                     };
+                                                    let div_signed_aux: u8 = match (op_kind == |abstract_ir|::ADMIT_OP_DIV || op_kind == |abstract_ir|::ADMIT_OP_REM)
+                                                            && scalar_is_signed(operation.result_scalar_type) {
+                                                        true -> 1u8,
+                                                        false -> 0u8
+                                                    };
                                                     let emitted: bool = emit_instruction(
                                                         out_selected,
                                                         |selected_ir|::SelectedInstructionEntry {
@@ -411,6 +419,7 @@ machine select_single_operation(
                                                             destination_vreg: operation.result_value_id,
                                                             source_left_vreg: operation.left_value_id,
                                                             source_right_vreg: operation.right_value_id,
+                                                            auxiliary_kind: div_signed_aux,
                                                             ..
                                                         }
                                                     );
