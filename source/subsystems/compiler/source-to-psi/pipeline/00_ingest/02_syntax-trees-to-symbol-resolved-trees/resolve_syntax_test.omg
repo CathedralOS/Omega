@@ -196,6 +196,7 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
     parameters.used = 1u32;
     mutable members: [|ids|::Identifier; 4];
     members[0] = make_ident(0u64, 3u64);
+    members[0].source_span.source_id = 4294967305u64;
 
     // Type 0: u64
     tables.type_references.names[0] = make_ident(8u64, 11u64);
@@ -268,6 +269,15 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
         @mutable resolved
     );
     require_ok(|resolver|::is_ok(@resolved) && add_sym != |resolver|::SYMBOL_NONE);
+    match add_sym > 0 && (add_sym as u64) <= |resolver|::MAX_SYMBOLS {
+        true -> {
+            let name: |rel|::SyntaxSourceSpan = resolved.machine_name_spans[(add_sym - 1u32) as u64];
+            require_ok(name.source_id == 4294967305u64 && name.span.start == 0 && name.span.end == 3);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
 
     |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @members[0..1], add_machine, add_sym, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved));

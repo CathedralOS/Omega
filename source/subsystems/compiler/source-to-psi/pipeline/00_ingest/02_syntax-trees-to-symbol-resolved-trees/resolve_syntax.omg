@@ -859,6 +859,12 @@ machine index_single_machine(
             transition machine_sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
                 true -> {
+                    match machine_sym > 0 && (machine_sym as u64) <= MAX_SYMBOLS && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                        true -> {
+                            resolved.machine_name_spans[(machine_sym - 1u32) as u64] = leaf.source_span;
+                        },
+                        false -> {}
+                    };
                     index_generic_parameters(source, tables, declaration.generics, machine_sym, resolved);
                     machine_sym
                 }

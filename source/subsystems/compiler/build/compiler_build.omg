@@ -1,3 +1,6 @@
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/source_selection.omg as sources;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // Root `compiler_build` package entry facade coordinating project-build
 // orchestration, build-model accounting/contracts, normalized build settings,
 // product publication, build-time scalar evaluation, and build planning
@@ -164,7 +167,9 @@ public machine run_project_build_driver(
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
     plan: @|manifest_planner|::ValidatedBuildPlan,
-    build_machines: @[|execution_inputs|::TypedMachineCandidate],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    selection: @|sources|::SourceSelection,
     evaluation_request: @|project_build_driver|::EvaluationPhaseRequest,
     test_group_tag: @[u8],
     wasi_private_relative_path: @[u8],
@@ -179,6 +184,8 @@ public machine run_project_build_driver(
     publication_request: @|project_build_driver|::PublicationPhaseRequest,
     out_report: @mutable |project_build_driver|::ProjectBuildPipelineReport
 ) {
+    mutable build_machines: [|execution_inputs|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
+    let count: u64 = |execution_inputs|::typed_machine_candidates(resolved, typed, selection, @mutable build_machines);
     |project_build_driver|::execute_project_build_pipeline(
         requested_target_name,
         setting_field_name,
@@ -191,7 +198,7 @@ public machine run_project_build_driver(
         candidate_staging_path,
         tool_relative_path,
         plan.authored_entry,
-        build_machines,
+        @build_machines[..count],
         evaluation_request,
         test_group_tag,
         wasi_private_relative_path,

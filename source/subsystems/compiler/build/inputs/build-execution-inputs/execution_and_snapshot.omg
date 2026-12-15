@@ -1,3 +1,7 @@
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/source_selection.omg as sources;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/relocation.omg as rel;
 // Pre-execution Build inputs, snapshot request defaults, canonical product
 // source directory validation, and unique Build entry admission.
 //
@@ -305,5 +309,60 @@ public machine decide_build_execution_mode(
     transition filesystem_reachable {
         true -> MODE_GRANTED,
         _ -> MODE_PURE
+    }
+}
+
+// Join the machine signatures actually produced by Stage 03 with the
+// source-owned symbol names from Stage 02. Keep authored source IDs wide.
+public machine typed_machine_candidates(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    selection: @|sources|::SourceSelection,
+    output: @mutable [TypedMachineCandidate; |symbols|::MAX_SYMBOLS]
+) -> u64
+    ensures result <= |symbols|::MAX_SYMBOLS
+{
+    let count: u64 = resolved.symbol_count as u64;
+    transition !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS || (typed.pool.count as u64) > |types|::MAX_TYPES {
+        true -> 0,
+        false -> collect(resolved, typed, selection, output, 0, count, 0)
+    }
+    machine collect(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        selection: @|sources|::SourceSelection,
+        output: @mutable [TypedMachineCandidate; |symbols|::MAX_SYMBOLS],
+        slot: u64,
+        count: u64,
+        used: u64
+    ) -> u64
+        requires used <= slot && slot <= count
+        requires count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS
+        ensures result <= |symbols|::MAX_SYMBOLS
+        terminates by count - slot
+    {
+        transition slot < count {
+            false -> used,
+            true -> {
+                let name: |rel|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
+                transition resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE && |types|::type_kind(@typed.pool, typed.sym_types[slot]) == |types|::TY_KIND_MACHINE
+                        && name.span.start < name.span.end {
+                    false -> collect(resolved, typed, selection, output, slot + 1, count, used),
+                    true -> {
+                        let selected: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && name.source_id < |sources|::SRC_MAX_FILES
+                            && |sources|::source_selection_includes(selection, name.source_id as u32));
+                        output[used] = TypedMachineCandidate {
+                            symbol_id: slot + 1,
+                            source_is_selected: selected,
+                            has_source_span: true,
+                            source_id: name.source_id,
+                            span_start: name.span.start,
+                            span_end: name.span.end
+                        };
+                        collect(resolved, typed, selection, output, slot + 1, count, used + 1)
+                    }
+                }
+            }
+        }
     }
 }
