@@ -1396,3 +1396,143 @@ public machine test_prunes_unreachable_blocks_and_threads_multifunc_block_ids(
     require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_JUMP && bufs.selected_program.terminators[1u64].taken_target_block == 30u64);
     require_ok(bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT);
 }
+
+public machine test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. AArch64 shifted-ALU fusion + dead SHL_RI sweep:
+    //    v2 = v0 << 3
+    //    v3 = v2 + v1          (commutative swap -> SEL_OP_SHIFTED_ALU_RR(v1, v0, aux=1, shift=3))
+    //    v4 = v3 - (v0 << 3)   (reuses v2 -> SEL_OP_SHIFTED_ALU_RR(v3, v0, aux=2, shift=3))
+    //    v2 is now dead and swept by DCE -> 2 instructions remain!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        shift_amount: 3u8,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 2u64,
+        source_right_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 3u64,
+        source_right_vreg: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+    let fused_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(fused_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
+    let inst0: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0u64];
+    require_ok(inst0.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst0.auxiliary_kind == 1u8 && inst0.shift_amount == 3u8 && inst0.source_left_vreg == 1u64
+        && inst0.source_right_vreg == 0u64);
+    let inst1: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[1u64];
+    require_ok(inst1.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst1.auxiliary_kind == 2u8 && inst1.shift_amount == 3u8 && inst1.source_left_vreg == 3u64
+        && inst1.source_right_vreg == 0u64);
+
+    // 2. Non-commutative SUB_RR(shl(v0, 2), v1) MUST NOT swap operands.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        shift_amount: 2u8,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 2u64,
+        source_right_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let sub_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(sub_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SUB_RR);
+
+    // 3. Base+offset memory folding for LOAD_MEM and STORE_MEM:
+    //    v2 = ADD_RI(v0, 16)
+    //    v3 = LOAD_MEM(v2, offset=8, width=8)   -> LOAD_MEM(v0, offset=24, width=8)
+    //    v4 = SUB_RI(v0, 8)
+    //    STORE_MEM(v4, v3, offset=16, width=8)  -> STORE_MEM(v0, v3, offset=8, width=8)
+    //    Both ADD_RI and SUB_RI become dead and are swept by DCE -> 2 memory instructions remain!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 4u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 4u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        immediate_value: 16u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 2u64,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 0u64,
+        immediate_value: 8u64,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 4u64,
+        source_right_vreg: 3u64,
+        memory_offset: 16u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let mem_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(mem_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
+    let load_inst: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0u64];
+    require_ok(load_inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM && load_inst.source_left_vreg == 0u64 && load_inst.memory_offset == 24u32 && load_inst.memory_offset_folded);
+    let store_inst: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[1u64];
+    require_ok(store_inst.opcode == |selected_ir|::SEL_OP_STORE_MEM && store_inst.source_left_vreg == 0u64 && store_inst.source_right_vreg == 3u64
+        && store_inst.memory_offset == 8u32 && store_inst.memory_offset_folded);
+}
