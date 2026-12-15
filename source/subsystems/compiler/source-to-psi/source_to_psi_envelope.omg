@@ -25,7 +25,10 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {published_target_program}/published_psi_artifact.omg as pubpsi;
+use {stage01_data_and_domain_declarations}/imports.omg as syntax_imports;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
+use {syntax_trees_to_symbol_resolved_trees}/resolved_unit.omg as stage02_resolved_unit;
+use {syntax_trees_to_symbol_resolved_trees}/resolve.omg as stage02_unit_resolve;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 use {prepared_typed_trees_to_lowered_program}/lower_syntax.omg as stage05_lower;
@@ -852,4 +855,190 @@ public machine verify_published_artifact(
     workspace: @Stage07Workspace
 ) -> bool {
     |pubpsi|::verify_published_psi_bytes(@workspace.artifact)
+}
+
+// ============================================================================
+// Stage 01 ParsedText -> Canonical Stage 02 SymbolResolvedUnit Handoff
+// ============================================================================
+
+public const STAGE02_UNIT_ABSENT_INDEX: u32 = |stage02_resolved_unit|::RESOLVED_ABSENT_INDEX;
+public const STAGE02_UNIT_SYMBOL_KIND_DATA: u8 = |stage02_resolved_unit|::SYMBOL_KIND_DATA;
+public const STAGE02_UNIT_SYMBOL_KIND_TYPE_ALIAS: u8 = |stage02_resolved_unit|::SYMBOL_KIND_TYPE_ALIAS;
+public const STAGE02_UNIT_SYMBOL_KIND_TRAIT: u8 = |stage02_resolved_unit|::SYMBOL_KIND_TRAIT;
+public const STAGE02_UNIT_SYMBOL_KIND_CONSTANT: u8 = |stage02_resolved_unit|::SYMBOL_KIND_CONSTANT;
+public const STAGE02_UNIT_SYMBOL_KIND_MACHINE: u8 = |stage02_resolved_unit|::SYMBOL_KIND_MACHINE;
+
+public const STAGE02_UNIT_DIAG_DUPLICATE_PACKAGE: u32 = |stage02_resolved_unit|::DIAG_DUPLICATE_PACKAGE;
+public const STAGE02_UNIT_DIAG_DUPLICATE_DECLARATION: u32 = |stage02_resolved_unit|::DIAG_DUPLICATE_DECLARATION;
+public const STAGE02_UNIT_DIAG_DUPLICATE_MEMBER: u32 = |stage02_resolved_unit|::DIAG_DUPLICATE_MEMBER;
+public const STAGE02_UNIT_DIAG_DUPLICATE_PARAMETER: u32 = |stage02_resolved_unit|::DIAG_DUPLICATE_PARAMETER;
+public const STAGE02_UNIT_DIAG_UNRESOLVED_IMPORT_ALIAS: u32 = |stage02_resolved_unit|::DIAG_UNRESOLVED_IMPORT_ALIAS;
+public const STAGE02_UNIT_DIAG_UNRESOLVED_TYPE: u32 = |stage02_resolved_unit|::DIAG_UNRESOLVED_TYPE;
+public const STAGE02_UNIT_DIAG_UNRESOLVED_SYMBOL: u32 = |stage02_resolved_unit|::DIAG_UNRESOLVED_SYMBOL;
+public const STAGE02_UNIT_DIAG_UNRESOLVED_MEMBER: u32 = |stage02_resolved_unit|::DIAG_UNRESOLVED_MEMBER;
+public const STAGE02_UNIT_DIAG_UNRESOLVED_DOMAIN: u32 = |stage02_resolved_unit|::DIAG_UNRESOLVED_DOMAIN;
+
+public data SymbolUnitWorkspace {
+    parsed: |syntax|::ParsedText;
+    resolved: |stage02_resolved_unit|::SymbolResolvedUnit;
+}
+
+public data SymbolUnitOutcome [copy] {
+    case Complete(symbol_count: u64, declaration_count: u64, import_count: u64, type_binding_count: u64, name_binding_count: u64);
+    case Refused(first_code: u32, diagnostic_count: u64);
+    case ParseFailed(result: |syntax|::ParseResult);
+}
+
+machine project_symbol_unit_roots(
+    source_roots: @[|parser|::Root; 128],
+    destination_roots: @mutable [|stage02_resolved_unit|::RootDeclaration; 128],
+    item_index: u64,
+    item_count: u64
+)
+    requires item_index <= item_count && item_count <= 128u64
+    terminates by item_count - item_index
+{
+    transition item_index == item_count {
+        true -> {},
+        false -> {
+            let source_root: |parser|::Root = source_roots[item_index];
+            destination_roots[item_index] = match source_root {
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } -> |stage02_resolved_unit|::RootDeclaration::DataDefinition { definition: definition },
+                        |records|::DataItem::Alias { definition } -> |stage02_resolved_unit|::RootDeclaration::TypeAlias { definition: definition }
+                    },
+                |parser|::Root::Constant { declaration } -> |stage02_resolved_unit|::RootDeclaration::Constant { declaration: declaration },
+                |parser|::Root::Conformance { declaration } -> |stage02_resolved_unit|::RootDeclaration::Conformance { declaration: declaration },
+                |parser|::Root::Trait { declaration } -> |stage02_resolved_unit|::RootDeclaration::Trait { declaration: declaration },
+                |parser|::Root::Capability { declaration } -> |stage02_resolved_unit|::RootDeclaration::Capability { declaration: declaration },
+                |parser|::Root::Package { declaration } -> |stage02_resolved_unit|::RootDeclaration::Package { declaration: declaration },
+                |parser|::Root::Machine { declaration } -> |stage02_resolved_unit|::RootDeclaration::Machine { declaration: declaration },
+                |parser|::Root::Use { index } -> |stage02_resolved_unit|::RootDeclaration::Use { import_index: index }
+            };
+            project_symbol_unit_roots(source_roots, destination_roots, item_index + 1u64, item_count)
+        }
+    }
+}
+
+machine project_symbol_unit_imports(
+    source_imports: @[|syntax_imports|::UseItem; 128],
+    destination_imports: @mutable [|stage02_resolved_unit|::ImportDeclaration; 128],
+    import_index: u64,
+    import_count: u64
+)
+    requires import_index <= import_count && import_count <= 128u64
+    terminates by import_count - import_index
+{
+    transition import_index == import_count {
+        true -> {},
+        false -> {
+            let source_item: |syntax_imports|::UseItem = source_imports[import_index];
+            destination_imports[import_index] = |stage02_resolved_unit|::ImportDeclaration {
+                root: source_item.root,
+                components: source_item.components,
+                alias: source_item.alias,
+                span: source_item.span
+            };
+            project_symbol_unit_imports(source_imports, destination_imports, import_index + 1u64, import_count)
+        }
+    }
+}
+
+public machine resolve_parsed_text_to_symbol_unit(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    resolved: @mutable |stage02_resolved_unit|::SymbolResolvedUnit
+) -> SymbolUnitOutcome {
+    let root_count: u64 = parsed.roots.count;
+    let member_count: u64 = parsed.roots.used as u64;
+    let import_count: u64 = parsed.roots.import_count;
+    transition root_count <= 128u64 && member_count <= 128u64 && import_count <= 128u64 {
+        false -> {
+            |stage02_resolved_unit|::reset_resolved_unit(resolved);
+            SymbolUnitOutcome::Refused {
+                first_code: |stage02_resolved_unit|::DIAG_CAPACITY_EXCEEDED,
+                diagnostic_count: 1u64
+            }
+        },
+        true -> {
+            mutable projected_roots: [|stage02_resolved_unit|::RootDeclaration; 128];
+            mutable projected_imports: [|stage02_resolved_unit|::ImportDeclaration; 128];
+            project_symbol_unit_roots(@parsed.roots.items, @mutable projected_roots, 0u64, root_count);
+            project_symbol_unit_imports(@parsed.roots.imports, @mutable projected_imports, 0u64, import_count);
+            let summary: |stage02_resolved_unit|::ResolutionResult = |stage02_unit_resolve|::resolve_unit(
+                source,
+                @projected_roots[0..root_count],
+                @parsed.roots.members[0..member_count],
+                @projected_imports[0..import_count],
+                @parsed.roots.signatures,
+                @parsed.roots.clauses,
+                @parsed.roots.parameters,
+                @parsed.roots.tables,
+                1u32,
+                resolved
+            );
+            transition summary {
+                |stage02_resolved_unit|::ResolutionResult::Complete { symbol_count, declaration_count, import_count as resolved_imports, type_binding_count, name_binding_count } ->
+                    SymbolUnitOutcome::Complete {
+                        symbol_count: symbol_count,
+                        declaration_count: declaration_count,
+                        import_count: resolved_imports,
+                        type_binding_count: type_binding_count,
+                        name_binding_count: name_binding_count
+                    },
+                |stage02_resolved_unit|::ResolutionResult::Refused { first_code, diagnostic_count } ->
+                    SymbolUnitOutcome::Refused { first_code: first_code, diagnostic_count: diagnostic_count }
+            }
+        }
+    }
+}
+
+public machine parse_and_resolve_symbol_unit(
+    source: @[u8],
+    workspace: @mutable SymbolUnitWorkspace
+) -> SymbolUnitOutcome
+    crashes? Trap
+{
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    transition parse_result {
+        |syntax|::ParseResult::Complete -> resolve_parsed_text_to_symbol_unit(source, @workspace.parsed, @mutable workspace.resolved),
+        _ -> SymbolUnitOutcome::ParseFailed { result: parse_result }
+    }
+}
+
+public machine symbol_unit_has_package(
+    workspace: @SymbolUnitWorkspace
+) -> bool {
+    workspace.resolved.has_package_declaration
+}
+
+public machine symbol_unit_has_import_alias(
+    source: @[u8],
+    workspace: @SymbolUnitWorkspace,
+    alias_bytes: @[u8]
+) -> bool {
+    |stage02_resolved_unit|::symbol_handle_is_valid(|stage02_resolved_unit|::lookup_import_alias(source, @workspace.resolved, alias_bytes))
+}
+
+public machine symbol_unit_find_top_level_declaration(
+    source: @[u8],
+    workspace: @SymbolUnitWorkspace,
+    name_bytes: @[u8],
+    required_kind: u8
+) -> u32 {
+    |stage02_resolved_unit|::find_top_level_declaration_index(source, @workspace.resolved, name_bytes, required_kind, false)
+}
+
+public machine symbol_unit_custom_spelled_integer_count(
+    workspace: @SymbolUnitWorkspace
+) -> u64 {
+    |stage02_resolved_unit|::custom_spelled_integer_count(@workspace.resolved)
+}
+
+public machine symbol_unit_custom_spelled_integer_bits(
+    workspace: @SymbolUnitWorkspace,
+    carrier_index: u64
+) -> u64 {
+    |stage02_resolved_unit|::custom_spelled_integer_bits(@workspace.resolved, carrier_index)
 }

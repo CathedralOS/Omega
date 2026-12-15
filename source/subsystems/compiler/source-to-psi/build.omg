@@ -30,6 +30,7 @@ use source-syntax/calls_test.omg;
 use source-syntax/match_test.omg;
 use source-syntax/transition_test.omg;
 use resolve_pipeline_test.omg;
+use symbol_resolution_pipeline_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -153,5 +154,6 @@ machine build(
     _ = builder.tests.group::<|imports_test|::ImportTests::run>();
     _ = builder.tests.group::<|ingest_test|::IngestTests::run>();
     _ = builder.tests.group::<|resolve_pipeline_test|::ResolvePipelineTests::run>();
+    _ = builder.tests.group::<|symbol_resolution_pipeline_test|::SymbolResolutionTests::run>();
     _ = builder.tests.group::<|simd_lexer_test|::SimdLexerTests::run, |simd_lexer_test|::with_simd_lexer_fixture>();
 }

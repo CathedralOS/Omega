@@ -1,0 +1,914 @@
+// Canonical Stage 02 symbol-resolution input/output unit and lookup tables.
+// Bridges Stage 01 syntax-tree representations (`syntax_trees_text`, `imports`)
+// into `symbol_table` and `symbol_resolved_trees_lookup_and_source_queries`.
+
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/declarations.omg as syntax_decl;
+use {syntax_trees_text}/identifiers.omg as syntax_ids;
+use {syntax_trees_text}/machine_declarations.omg as syntax_machines;
+use {syntax_trees_text}/relocation.omg as syntax_spans;
+use {symbol_table}/source_tables.omg as domain_tables;
+use {symbol_table}/storage.omg as sym_storage;
+use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
+use {stage02_blocks_and_spelled_integers}/spelled_integer_carriers.omg as spelled_carriers;
+use {stage02_tables}/spelled_integers.omg as spelled_table;
+
+public const RESOLVED_ABSENT_INDEX: u32 = 4294967295u32;
+
+public const RESOLVED_DECLARATION_CAPACITY: u64 = 128u64;
+public const RESOLVED_IMPORT_CAPACITY: u64 = 128u64;
+public const RESOLVED_TYPE_BINDING_CAPACITY: u64 = 512u64;
+public const RESOLVED_NAME_BINDING_CAPACITY: u64 = 512u64;
+public const RESOLVED_DIAGNOSTIC_CAPACITY: u64 = 64u64;
+
+// Stage 02 symbol kinds (extending `lookup::KIND_*` for declarations & members).
+public const SYMBOL_KIND_ROOT: u8 = |lookup|::KIND_ROOT;
+public const SYMBOL_KIND_MODULE: u8 = |lookup|::KIND_MODULE;
+public const SYMBOL_KIND_MACHINE: u8 = |lookup|::KIND_MACHINE;
+public const SYMBOL_KIND_STATE: u8 = |lookup|::KIND_STATE;
+public const SYMBOL_KIND_DATA: u8 = |lookup|::KIND_DATA;
+public const SYMBOL_KIND_TRAIT: u8 = |lookup|::KIND_TRAIT;
+public const SYMBOL_KIND_DOMAIN: u8 = |lookup|::KIND_DOMAIN;
+public const SYMBOL_KIND_BUILTIN_TYPE: u8 = |lookup|::KIND_BUILTIN_TYPE;
+public const SYMBOL_KIND_TYPE_ALIAS: u8 = 9u8;
+public const SYMBOL_KIND_CAPABILITY: u8 = 10u8;
+public const SYMBOL_KIND_CONSTANT: u8 = 11u8;
+public const SYMBOL_KIND_IMPORT: u8 = 12u8;
+public const SYMBOL_KIND_DATA_CASE: u8 = 13u8;
+public const SYMBOL_KIND_DATA_FIELD: u8 = 14u8;
+public const SYMBOL_KIND_TYPE_PARAMETER: u8 = 15u8;
+public const SYMBOL_KIND_VALUE_PARAMETER: u8 = 16u8;
+public const SYMBOL_KIND_LOCAL: u8 = 17u8;
+
+// Stage 02 resolved binding classifications.
+public const BINDING_KIND_UNRESOLVED: u8 = 0u8;
+public const BINDING_KIND_LOCAL: u8 = 1u8;
+public const BINDING_KIND_PARAMETER: u8 = 2u8;
+public const BINDING_KIND_CONSTANT: u8 = 3u8;
+public const BINDING_KIND_MACHINE: u8 = 4u8;
+public const BINDING_KIND_DATA_TYPE: u8 = 5u8;
+public const BINDING_KIND_DATA_CASE: u8 = 6u8;
+public const BINDING_KIND_TRAIT: u8 = 7u8;
+public const BINDING_KIND_CAPABILITY: u8 = 8u8;
+public const BINDING_KIND_IMPORT_MEMBER: u8 = 9u8;
+public const BINDING_KIND_DOMAIN: u8 = 10u8;
+public const BINDING_KIND_BUILTIN_TYPE: u8 = 11u8;
+public const BINDING_KIND_SPELLED_INTEGER: u8 = 12u8;
+public const BINDING_KIND_TYPE_PARAMETER: u8 = 13u8;
+public const BINDING_KIND_TYPE_ALIAS: u8 = 14u8;
+
+// Stage 02 fail-closed refusal diagnostic codes.
+public const DIAG_NONE: u32 = 0u32;
+public const DIAG_INVALID_GENERATION: u32 = 1u32;
+public const DIAG_MALFORMED_IMPORT: u32 = 2u32;
+public const DIAG_DUPLICATE_IMPORT_ALIAS: u32 = 3u32;
+public const DIAG_DUPLICATE_PACKAGE: u32 = 4u32;
+public const DIAG_DUPLICATE_DECLARATION: u32 = 5u32;
+public const DIAG_DUPLICATE_MEMBER: u32 = 6u32;
+public const DIAG_DUPLICATE_GENERIC_PARAMETER: u32 = 7u32;
+public const DIAG_DUPLICATE_PARAMETER: u32 = 8u32;
+public const DIAG_UNRESOLVED_IMPORT_ALIAS: u32 = 9u32;
+public const DIAG_UNRESOLVED_TYPE: u32 = 10u32;
+public const DIAG_UNRESOLVED_SYMBOL: u32 = 11u32;
+public const DIAG_UNRESOLVED_MEMBER: u32 = 12u32;
+public const DIAG_UNRESOLVED_DOMAIN: u32 = 13u32;
+public const DIAG_MALFORMED_SYNTAX_HANDLE: u32 = 14u32;
+public const DIAG_CAPACITY_EXCEEDED: u32 = 15u32;
+
+// Canonical Stage 02 import input projected from Stage 01 `UseItem` using only `syntax_trees_text` records.
+public data ImportDeclaration [copy] {
+    root: |syntax_ids|::Identifier;
+    components: |syntax_spans|::PageHandleSpan;
+    alias: |syntax_ids|::Identifier;
+    span: |syntax_spans|::SyntaxSourceSpan;
+}
+
+// 1:1 projection of Stage 01 `parser::Root` using canonical `syntax_trees_text` records.
+public data RootDeclaration [copy] {
+    case DataDefinition(definition: |syntax_decl|::DataDefinition);
+    case TypeAlias(definition: |syntax_decl|::TypeAliasDefinition);
+    case Constant(declaration: |syntax_decl|::ConstSyntax);
+    case Conformance(declaration: |syntax_machines|::ConformanceItem);
+    case Trait(declaration: |syntax_machines|::TraitDefinition);
+    case Capability(declaration: |syntax_decl|::CapabilityDefinition);
+    case Package(declaration: |syntax_decl|::PackageDeclaration);
+    case Machine(declaration: |syntax_machines|::Machine);
+    case Use(import_index: u64);
+}
+
+public data ResolutionDiagnostic [copy] {
+    code: u32;
+    primary_span: |syntax_spans|::SyntaxSpan;
+    secondary_span: |syntax_spans|::SyntaxSpan;
+    detail_kind: u8;
+}
+
+public data ResolvedDeclarationRow [copy] {
+    symbol: |sym_storage|::SymbolHandle;
+    kind: u8;
+    is_public: bool;
+    root_index: u32;
+    parent_symbol: |sym_storage|::SymbolHandle;
+    name_span: |syntax_spans|::SyntaxSpan;
+    name_hash: u64;
+    owner_scope_span: |syntax_spans|::SyntaxSpan;
+    owner_scope_hash: u64;
+}
+
+public data ResolvedImportBinding [copy] {
+    symbol: |sym_storage|::SymbolHandle;
+    import_index: u32;
+    alias_span: |syntax_spans|::SyntaxSpan;
+    alias_hash: u64;
+    root_span: |syntax_spans|::SyntaxSpan;
+    component_count: u32;
+    registered: bool;
+}
+
+public data ResolvedTypeBinding [copy] {
+    type_handle: |syntax_spans|::PageHandle;
+    target_symbol: |sym_storage|::SymbolHandle;
+    qualifier_symbol: |sym_storage|::SymbolHandle;
+    binding_kind: u8;
+    site_span: |syntax_spans|::SyntaxSpan;
+}
+
+public data ResolvedNameBinding [copy] {
+    expression_handle: |syntax_spans|::PageHandle;
+    target_symbol: |sym_storage|::SymbolHandle;
+    qualifier_symbol: |sym_storage|::SymbolHandle;
+    binding_kind: u8;
+    site_span: |syntax_spans|::SyntaxSpan;
+}
+
+public data SymbolResolvedUnit {
+    root_module_symbol: |sym_storage|::SymbolHandle;
+    has_package_declaration: bool;
+    package_symbol: |sym_storage|::SymbolHandle;
+    symbols: |sym_storage|::SymbolRowsTable;
+    domains: |domain_tables|::SemanticDomainTable;
+    spelled_integers: |spelled_table|::SpelledIntegers;
+    declarations: [ResolvedDeclarationRow; RESOLVED_DECLARATION_CAPACITY];
+    declaration_count: u64;
+    import_bindings: [ResolvedImportBinding; RESOLVED_IMPORT_CAPACITY];
+    import_count: u64;
+    type_bindings: [ResolvedTypeBinding; RESOLVED_TYPE_BINDING_CAPACITY];
+    type_binding_count: u64;
+    name_bindings: [ResolvedNameBinding; RESOLVED_NAME_BINDING_CAPACITY];
+    name_binding_count: u64;
+    diagnostics: [ResolutionDiagnostic; RESOLVED_DIAGNOSTIC_CAPACITY];
+    diagnostic_count: u64;
+}
+
+public data ResolutionResult [copy] {
+    case Complete(symbol_count: u64, declaration_count: u64, import_count: u64, type_binding_count: u64, name_binding_count: u64);
+    case Refused(first_code: u32, diagnostic_count: u64);
+}
+
+public data SplitPathBytes [copy] {
+    has_qualifier: bool;
+    qualifier_start: u64;
+    qualifier_end: u64;
+    head_start: u64;
+    head_end: u64;
+    has_member: bool;
+    member_start: u64;
+    member_end: u64;
+    valid: bool;
+}
+
+public machine reset_resolved_unit(
+    unit: @mutable SymbolResolvedUnit
+) {
+    |sym_storage|::sym_rows_init(@mutable unit.symbols);
+    |domain_tables|::sdt_init_default(@mutable unit.domains);
+    |spelled_table|::si_init(@mutable unit.spelled_integers);
+    unit.root_module_symbol = |sym_storage|::sym_rows_insert(
+        @mutable unit.symbols,
+        |sym_storage|::SymbolNode {
+            kind: SYMBOL_KIND_ROOT,
+            parent: |sym_storage|::sym_handle_invalid(),
+            children: |sym_storage|::sym_span_empty(),
+            name_id: 0u32
+        }
+    );
+    unit.has_package_declaration = false;
+    unit.package_symbol = |sym_storage|::sym_handle_invalid();
+    unit.declaration_count = 0u64;
+    unit.import_count = 0u64;
+    unit.type_binding_count = 0u64;
+    unit.name_binding_count = 0u64;
+    unit.diagnostic_count = 0u64;
+}
+
+public machine record_diagnostic(
+    unit: @mutable SymbolResolvedUnit,
+    code: u32,
+    primary_span: |syntax_spans|::SyntaxSpan,
+    secondary_span: |syntax_spans|::SyntaxSpan,
+    detail_kind: u8
+) {
+    let slot: u64 = unit.diagnostic_count;
+    transition slot < RESOLVED_DIAGNOSTIC_CAPACITY {
+        true -> {
+            unit.diagnostics[slot] = ResolutionDiagnostic {
+                code: code,
+                primary_span: primary_span,
+                secondary_span: secondary_span,
+                detail_kind: detail_kind
+            };
+            unit.diagnostic_count = slot + 1u64;
+        },
+        false -> {}
+    }
+}
+
+public machine hash_name_bytes(
+    bytes: @[u8]
+) -> u64 {
+    hash_loop(bytes, 0u64, 14695981039346656037u64)
+
+    machine hash_loop(
+        text: @[u8],
+        byte_index: u64,
+        accumulator: u64
+    ) -> u64
+        requires byte_index <= text.length
+        terminates by text.length - byte_index
+    {
+        transition byte_index == text.length {
+            true -> accumulator,
+            false -> {
+                let mixed: u64 = (accumulator ^ (text[byte_index] as u64)) *% 1099511628211u64;
+                hash_loop(text, byte_index + 1u64, mixed)
+            }
+        }
+    }
+}
+
+public machine span_bytes(
+    source: @[u8],
+    span: |syntax_spans|::SyntaxSpan
+) -> @[u8] {
+    transition span.start <= span.end && span.end <= source.length {
+        true -> @source[span.start..span.end],
+        false -> @source[0..0]
+    }
+}
+
+public const IDENTIFIER_BUFFER_CAPACITY: u64 = 256u64;
+
+public data IdentifierTextBuffer [copy] {
+    length: u64;
+    bytes: [u8; IDENTIFIER_BUFFER_CAPACITY];
+}
+
+public machine load_identifier_buffer(
+    source: @[u8],
+    owned_bytes: @[u8],
+    identifier: |syntax_ids|::Identifier,
+    buffer: @mutable IdentifierTextBuffer
+) -> u64
+    ensures result <= IDENTIFIER_BUFFER_CAPACITY
+{
+    transition {
+        identifier.kind == |syntax_ids|::IDENT_KIND_SOURCE_BACKED -> {
+            let span: |syntax_spans|::SyntaxSpan = identifier.source_span.span;
+            transition span.start <= span.end && span.end <= source.length {
+                true -> {
+                    let span_len: u64 = span.end - span.start;
+                    let copy_len: u64 = match span_len <= IDENTIFIER_BUFFER_CAPACITY {
+                        true -> span_len,
+                        false -> IDENTIFIER_BUFFER_CAPACITY
+                    };
+                    copy_into_buffer(@source[span.start..span.start + copy_len], @mutable buffer.bytes, 0u64, copy_len);
+                    buffer.length = copy_len;
+                    copy_len
+                },
+                false -> {
+                    buffer.length = 0u64;
+                    0u64
+                }
+            }
+        },
+        identifier.kind == |syntax_ids|::IDENT_KIND_OWNED && identifier.owned_start <= owned_bytes.length && identifier.owned_len <= owned_bytes.length - identifier.owned_start -> {
+            let copy_len: u64 = match identifier.owned_len <= IDENTIFIER_BUFFER_CAPACITY {
+                true -> identifier.owned_len,
+                false -> IDENTIFIER_BUFFER_CAPACITY
+            };
+            transition copy_len <= owned_bytes.length - identifier.owned_start {
+                true -> {
+                    copy_into_buffer(@owned_bytes[identifier.owned_start..identifier.owned_start + copy_len], @mutable buffer.bytes, 0u64, copy_len);
+                    buffer.length = copy_len;
+                    copy_len
+                },
+                false -> {
+                    buffer.length = 0u64;
+                    0u64
+                }
+            }
+        },
+        _ -> {
+            buffer.length = 0u64;
+            0u64
+        }
+    }
+
+    machine copy_into_buffer(
+        input_bytes: @[u8],
+        destination: @mutable [u8; IDENTIFIER_BUFFER_CAPACITY],
+        byte_index: u64,
+        limit: u64
+    )
+        requires byte_index <= limit && limit <= IDENTIFIER_BUFFER_CAPACITY && limit <= input_bytes.length
+        terminates by limit - byte_index
+    {
+        transition byte_index == limit {
+            true -> {},
+            false -> {
+                destination[byte_index] = input_bytes[byte_index];
+                copy_into_buffer(input_bytes, destination, byte_index + 1u64, limit)
+            }
+        }
+    }
+}
+
+public machine span_equals_bytes(
+    source: @[u8],
+    span: |syntax_spans|::SyntaxSpan,
+    target: @[u8]
+) -> bool {
+    let slice: @[u8] = span_bytes(source, span);
+    |keywords|::lexeme_equals(slice, target)
+}
+
+public machine symbol_handles_equal(
+    left: |sym_storage|::SymbolHandle,
+    right: |sym_storage|::SymbolHandle
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine symbol_handle_is_valid(
+    handle: |sym_storage|::SymbolHandle
+) -> bool {
+    |sym_storage|::sym_handle_is_valid_shape(handle)
+}
+
+public machine custom_spelled_integer_count(
+    unit: @SymbolResolvedUnit
+) -> u64 {
+    unit.spelled_integers.carrier_len
+}
+
+public machine custom_spelled_integer_bits(
+    unit: @SymbolResolvedUnit,
+    carrier_index: u64
+) -> u64 {
+    transition carrier_index < unit.spelled_integers.carrier_len && carrier_index < |spelled_table|::SI_MAX_CARRIERS {
+        true -> unit.spelled_integers.carriers[carrier_index].bits,
+        false -> 0u64
+    }
+}
+
+public machine allocate_symbol(
+    unit: @mutable SymbolResolvedUnit,
+    kind: u8,
+    parent: |sym_storage|::SymbolHandle,
+    name_hash: u64,
+    site_span: |syntax_spans|::SyntaxSpan
+) -> |sym_storage|::SymbolHandle {
+    let handle: |sym_storage|::SymbolHandle = |sym_storage|::sym_rows_insert(
+        @mutable unit.symbols,
+        |sym_storage|::SymbolNode {
+            kind: kind,
+            parent: parent,
+            children: |sym_storage|::sym_span_empty(),
+            name_id: (name_hash & 4294967295u64) as u32
+        }
+    );
+    transition |sym_storage|::sym_handle_is_valid_shape(handle) {
+        true -> handle,
+        false -> {
+            record_diagnostic(unit, DIAG_CAPACITY_EXCEEDED, site_span, |syntax_spans|::SyntaxSpan { .. }, kind);
+            handle
+        }
+    }
+}
+
+public machine append_declaration_row(
+    unit: @mutable SymbolResolvedUnit,
+    row: ResolvedDeclarationRow
+) -> bool {
+    let slot: u64 = unit.declaration_count;
+    transition slot < RESOLVED_DECLARATION_CAPACITY {
+        true -> {
+            unit.declarations[slot] = row;
+            unit.declaration_count = slot + 1u64;
+            true
+        },
+        false -> {
+            record_diagnostic(unit, DIAG_CAPACITY_EXCEEDED, row.name_span, |syntax_spans|::SyntaxSpan { .. }, row.kind);
+            false
+        }
+    }
+}
+
+public machine append_type_binding(
+    unit: @mutable SymbolResolvedUnit,
+    binding: ResolvedTypeBinding
+) {
+    let slot: u64 = unit.type_binding_count;
+    transition slot < RESOLVED_TYPE_BINDING_CAPACITY {
+        true -> {
+            unit.type_bindings[slot] = binding;
+            unit.type_binding_count = slot + 1u64;
+        },
+        false -> {
+            record_diagnostic(unit, DIAG_CAPACITY_EXCEEDED, binding.site_span, |syntax_spans|::SyntaxSpan { .. }, binding.binding_kind);
+        }
+    }
+}
+
+public machine append_name_binding(
+    unit: @mutable SymbolResolvedUnit,
+    binding: ResolvedNameBinding
+) {
+    let slot: u64 = unit.name_binding_count;
+    transition slot < RESOLVED_NAME_BINDING_CAPACITY {
+        true -> {
+            unit.name_bindings[slot] = binding;
+            unit.name_binding_count = slot + 1u64;
+        },
+        false -> {
+            record_diagnostic(unit, DIAG_CAPACITY_EXCEEDED, binding.site_span, |syntax_spans|::SyntaxSpan { .. }, binding.binding_kind);
+        }
+    }
+}
+
+// Recognize Omega's canonical builtin type spellings (primitive scalars,
+// standard/custom spelled integers, and standard compiler/build contract types).
+public machine is_builtin_type_name(
+    name_bytes: @[u8]
+) -> bool {
+    let spelled: |spelled_carriers|::SpelledIntegerMatch = |spelled_carriers|::classify_spelled_integer_name(name_bytes);
+    transition spelled.match_kind != |spelled_carriers|::SPELLED_KIND_NONE {
+        true -> true,
+        false ->
+            |keywords|::lexeme_equals(name_bytes, "bool") || |keywords|::lexeme_equals(name_bytes, "f32") || |keywords|::lexeme_equals(name_bytes, "f64")
+                || |keywords|::lexeme_equals(name_bytes, "usize") || |keywords|::lexeme_equals(name_bytes, "isize") || |keywords|::lexeme_equals(
+                name_bytes,
+                "char"
+            ) || |keywords|::lexeme_equals(name_bytes, "str") || |keywords|::lexeme_equals(name_bytes, "Unit") || |keywords|::lexeme_equals(name_bytes, "Trap")
+                || |keywords|::lexeme_equals(name_bytes, "Never") || |keywords|::lexeme_equals(name_bytes, "Type") || |keywords|::lexeme_equals(
+                name_bytes,
+                "Build"
+            ) || |keywords|::lexeme_equals(name_bytes, "BuildPlan") || |keywords|::lexeme_equals(name_bytes, "BuildProduct") || |keywords|::lexeme_equals(
+                name_bytes,
+                "Source"
+            ) || |keywords|::lexeme_equals(name_bytes, "DependencyRegistration") || |keywords|::lexeme_equals(name_bytes, "DependencyDescription")
+                || |keywords|::lexeme_equals(name_bytes, "BoundaryServiceReference")
+    }
+}
+
+public machine record_spelled_integer_if_custom(
+    unit: @mutable SymbolResolvedUnit,
+    name_bytes: @[u8]
+) -> bool {
+    let spelled: |spelled_carriers|::SpelledIntegerMatch = |spelled_carriers|::classify_spelled_integer_name(name_bytes);
+    transition {
+        spelled.match_kind == |spelled_carriers|::SPELLED_KIND_CUSTOM_CARRIER || spelled.match_kind == |spelled_carriers|::SPELLED_KIND_FAMILY_HEAD -> {
+            mutable copy_buffer: [u8; 64];
+            let copy_length: u64 = match name_bytes.length <= 64u64 {
+                true -> name_bytes.length,
+                false -> 64u64
+            };
+            copy_bytes(@mutable copy_buffer, name_bytes, 0u64, copy_length);
+            |spelled_table|::si_record_name(@mutable unit.spelled_integers, @copy_buffer, copy_length);
+            true
+        },
+        _ -> false
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8; 64],
+        source_text: @[u8],
+        byte_index: u64,
+        limit: u64
+    )
+        requires byte_index <= limit && limit <= 64u64 && limit <= source_text.length
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true -> {
+                destination[byte_index] = source_text[byte_index];
+                copy_bytes(destination, source_text, byte_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine lookup_semantic_domain(
+    unit: @SymbolResolvedUnit,
+    domain_bytes: @[u8]
+) -> u32 {
+    transition domain_bytes.length == 0u64 || domain_bytes.length > |domain_tables|::SDT_MAX_NAME_BYTES {
+        true -> 0u32,
+        false -> {
+            mutable candidate: |domain_tables|::DomainName = |domain_tables|::DomainName { len: domain_bytes.length, .. };
+            fill_domain_bytes(@mutable candidate.bytes, domain_bytes, 0u64, domain_bytes.length);
+            |domain_tables|::sdt_lookup(@unit.domains, @candidate)
+        }
+    }
+
+    machine fill_domain_bytes(
+        destination: @mutable [u8; 32],
+        source_text: @[u8],
+        byte_index: u64,
+        limit: u64
+    )
+        requires byte_index <= limit && limit <= 32u64 && limit <= source_text.length
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true -> {
+                destination[byte_index] = source_text[byte_index];
+                fill_domain_bytes(destination, source_text, byte_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Look up a file import alias (`use foo.omg as alias;`) by exact byte spelling.
+public machine lookup_import_alias(
+    source: @[u8],
+    unit: @SymbolResolvedUnit,
+    alias_bytes: @[u8]
+) -> |sym_storage|::SymbolHandle {
+    let target_hash: u64 = hash_name_bytes(alias_bytes);
+    let limit: u64 = match unit.import_count <= RESOLVED_IMPORT_CAPACITY {
+        true -> unit.import_count,
+        false -> RESOLVED_IMPORT_CAPACITY
+    };
+    scan_imports(source, unit, alias_bytes, target_hash, 0u64, limit)
+
+    machine scan_imports(
+        source_text: @[u8],
+        resolved: @SymbolResolvedUnit,
+        target_bytes: @[u8],
+        target_hash: u64,
+        import_cursor: u64,
+        limit: u64
+    ) -> |sym_storage|::SymbolHandle
+        requires import_cursor <= limit && limit <= RESOLVED_IMPORT_CAPACITY
+        terminates by limit - import_cursor
+    {
+        transition import_cursor == limit {
+            true -> |sym_storage|::sym_handle_invalid(),
+            false -> {
+                let row: ResolvedImportBinding = resolved.import_bindings[import_cursor];
+                transition row.alias_hash == target_hash && span_equals_bytes(source_text, row.alias_span, target_bytes) {
+                    true -> row.symbol,
+                    false -> scan_imports(source_text, resolved, target_bytes, target_hash, import_cursor + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Look up a top-level declaration row by exact name and optional kind filter.
+// Returns `RESOLVED_ABSENT_INDEX` if absent.
+public machine find_top_level_declaration_index(
+    source: @[u8],
+    unit: @SymbolResolvedUnit,
+    name_bytes: @[u8],
+    required_kind: u8,
+    match_any_kind: bool
+) -> u32 {
+    let target_hash: u64 = hash_name_bytes(name_bytes);
+    let limit: u64 = match unit.declaration_count <= RESOLVED_DECLARATION_CAPACITY {
+        true -> unit.declaration_count,
+        false -> RESOLVED_DECLARATION_CAPACITY
+    };
+    scan_declarations(source, unit, name_bytes, target_hash, required_kind, match_any_kind, 0u64, limit)
+
+    machine scan_declarations(
+        source_text: @[u8],
+        resolved: @SymbolResolvedUnit,
+        target_bytes: @[u8],
+        target_hash: u64,
+        kind_filter: u8,
+        any_kind: bool,
+        declaration_cursor: u64,
+        limit: u64
+    ) -> u32
+        requires declaration_cursor <= limit && limit <= RESOLVED_DECLARATION_CAPACITY
+        terminates by limit - declaration_cursor
+    {
+        transition declaration_cursor == limit {
+            true -> RESOLVED_ABSENT_INDEX,
+            false -> {
+                let row: ResolvedDeclarationRow = resolved.declarations[declaration_cursor];
+                let is_top_level: bool = symbol_handles_equal(row.parent_symbol, resolved.root_module_symbol) && row.owner_scope_span.start == row.owner_scope_span.end;
+                let kind_matches: bool = any_kind || row.kind == kind_filter;
+                transition is_top_level && kind_matches && row.name_hash == target_hash && span_equals_bytes(source_text, row.name_span, target_bytes) {
+                    true -> declaration_cursor as u32,
+                    false -> scan_declarations(source_text, resolved, target_bytes, target_hash, kind_filter, any_kind, declaration_cursor + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Look up a child member declaration (case, field, trait requirement, or attached machine/const)
+// owned by `parent_symbol` (or `owner_scope_bytes` for attached `Owner::member` items).
+public machine find_member_declaration_index(
+    source: @[u8],
+    unit: @SymbolResolvedUnit,
+    parent_symbol: |sym_storage|::SymbolHandle,
+    owner_name_bytes: @[u8],
+    member_bytes: @[u8]
+) -> u32 {
+    let member_hash: u64 = hash_name_bytes(member_bytes);
+    let owner_hash: u64 = hash_name_bytes(owner_name_bytes);
+    let limit: u64 = match unit.declaration_count <= RESOLVED_DECLARATION_CAPACITY {
+        true -> unit.declaration_count,
+        false -> RESOLVED_DECLARATION_CAPACITY
+    };
+    scan_members(source, unit, parent_symbol, owner_name_bytes, owner_hash, member_bytes, member_hash, 0u64, limit)
+
+    machine scan_members(
+        source_text: @[u8],
+        resolved: @SymbolResolvedUnit,
+        parent: |sym_storage|::SymbolHandle,
+        owner_bytes: @[u8],
+        owner_hash: u64,
+        target_member_bytes: @[u8],
+        target_member_hash: u64,
+        declaration_cursor: u64,
+        limit: u64
+    ) -> u32
+        requires declaration_cursor <= limit && limit <= RESOLVED_DECLARATION_CAPACITY
+        terminates by limit - declaration_cursor
+    {
+        transition declaration_cursor == limit {
+            true -> RESOLVED_ABSENT_INDEX,
+            false -> {
+                let row: ResolvedDeclarationRow = resolved.declarations[declaration_cursor];
+                let direct_child: bool = |sym_storage|::sym_handle_is_valid_shape(parent) && symbol_handles_equal(row.parent_symbol, parent);
+                let attached_member: bool = owner_bytes.length > 0u64 && row.owner_scope_span.start < row.owner_scope_span.end && row.owner_scope_hash == owner_hash
+                    && span_equals_bytes(source_text, row.owner_scope_span, owner_bytes);
+                transition (direct_child || attached_member) && row.name_hash == target_member_hash && span_equals_bytes(
+                        source_text,
+                        row.name_span,
+                        target_member_bytes
+                    ) {
+                    true -> declaration_cursor as u32,
+                    false ->
+                        scan_members(
+                            source_text,
+                            resolved,
+                            parent,
+                            owner_bytes,
+                            owner_hash,
+                            target_member_bytes,
+                            target_member_hash,
+                            declaration_cursor + 1u64,
+                            limit
+                        )
+                }
+            }
+        }
+    }
+}
+
+// Lookup a top-level type declaration (`data`, `type alias`, `trait`, `capability`)
+// using `SymbolLookup` ambiguity semantics from `symbol_resolved_trees_lookup_and_source_queries`.
+public machine lookup_top_level_type_declaration(
+    source: @[u8],
+    unit: @SymbolResolvedUnit,
+    type_name_bytes: @[u8]
+) -> |lookup|::SymbolLookup {
+    let target_hash: u64 = hash_name_bytes(type_name_bytes);
+    let limit: u64 = match unit.declaration_count <= RESOLVED_DECLARATION_CAPACITY {
+        true -> unit.declaration_count,
+        false -> RESOLVED_DECLARATION_CAPACITY
+    };
+    scan_types(source, unit, type_name_bytes, target_hash, 0u64, limit, |lookup|::lookup_not_found())
+
+    machine scan_types(
+        source_text: @[u8],
+        resolved: @SymbolResolvedUnit,
+        target_bytes: @[u8],
+        target_hash: u64,
+        declaration_cursor: u64,
+        limit: u64,
+        accumulated: |lookup|::SymbolLookup
+    ) -> |lookup|::SymbolLookup
+        requires declaration_cursor <= limit && limit <= RESOLVED_DECLARATION_CAPACITY
+        terminates by limit - declaration_cursor
+    {
+        transition declaration_cursor == limit {
+            true -> accumulated,
+            false -> {
+                let row: ResolvedDeclarationRow = resolved.declarations[declaration_cursor];
+                let is_type_kind: bool = row.kind == SYMBOL_KIND_DATA || row.kind == SYMBOL_KIND_TYPE_ALIAS || row.kind == SYMBOL_KIND_TRAIT || row.kind == SYMBOL_KIND_CAPABILITY
+                    || row.kind == SYMBOL_KIND_DOMAIN;
+                let is_top_level: bool = symbol_handles_equal(row.parent_symbol, resolved.root_module_symbol) && row.owner_scope_span.start == row.owner_scope_span.end;
+                transition is_type_kind && is_top_level && row.name_hash == target_hash && span_equals_bytes(source_text, row.name_span, target_bytes) {
+                    true -> {
+                        let next_lookup: |lookup|::SymbolLookup = |lookup|::lookup_push_candidate(accumulated, declaration_cursor as u32);
+                        scan_types(source_text, resolved, target_bytes, target_hash, declaration_cursor + 1u64, limit, next_lookup)
+                    },
+                    false -> scan_types(source_text, resolved, target_bytes, target_hash, declaration_cursor + 1u64, limit, accumulated)
+                }
+            }
+        }
+    }
+}
+
+// Parse an expression/constructor spelling such as `foo`, `Type::Case`,
+// `|alias|::member`, or `| alias | :: Type :: Case` into qualifier, head, and member slices.
+public machine split_qualified_path_bytes(
+    raw_bytes: @[u8]
+) -> SplitPathBytes {
+    let trimmed_start: u64 = skip_spaces(raw_bytes, 0u64);
+    transition trimmed_start >= raw_bytes.length {
+        true -> SplitPathBytes { valid: false, .. },
+        false -> {
+            // 124u8 == '|'
+            transition raw_bytes[trimmed_start] == 124u8 {
+                true -> parse_qualified_prefix(raw_bytes, trimmed_start + 1u64),
+                false -> parse_head_and_member(raw_bytes, false, 0u64, 0u64, trimmed_start)
+            }
+        }
+    }
+
+    machine is_space(
+        byte_value: u8
+    ) -> bool {
+        byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
+    }
+
+    machine skip_spaces(
+        text: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= text.length
+        ensures result <= text.length
+        terminates by text.length - position
+    {
+        transition position < text.length && is_space(text[position]) {
+            true -> skip_spaces(text, position + 1u64),
+            false -> position
+        }
+    }
+
+    machine find_byte(
+        text: @[u8],
+        position: u64,
+        target_byte: u8
+    ) -> u64
+        requires position <= text.length
+        ensures result <= text.length
+        terminates by text.length - position
+    {
+        transition {
+            position >= text.length -> text.length,
+            text[position] == target_byte -> position,
+            _ -> find_byte(text, position + 1u64, target_byte)
+        }
+    }
+
+    machine find_double_colon(
+        text: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= text.length
+        ensures result >= position && result <= text.length
+        terminates by text.length - position
+    {
+        transition {
+            text.length < 2u64 || position >= text.length - 1u64 -> text.length,
+            // 58u8 == ':'
+            text[position] == 58u8 && text[position + 1u64] == 58u8 -> position,
+            _ -> find_double_colon(text, position + 1u64)
+        }
+    }
+
+    machine trim_trailing_spaces(
+        text: @[u8],
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end && end <= text.length
+        ensures result >= start && result <= end
+        terminates by end - start
+    {
+        transition end > start && is_space(text[end - 1u64]) {
+            true -> trim_trailing_spaces(text, start, end - 1u64),
+            false -> end
+        }
+    }
+
+    machine parse_qualified_prefix(
+        text: @[u8],
+        after_open_bar: u64
+    ) -> SplitPathBytes
+        requires after_open_bar <= text.length
+    {
+        let close_bar: u64 = find_byte(text, after_open_bar, 124u8);
+        transition close_bar >= text.length {
+            true -> SplitPathBytes { valid: false, .. },
+            false -> {
+                let alias_start: u64 = skip_spaces(text, after_open_bar);
+                let alias_end: u64 = match alias_start <= close_bar {
+                    true -> trim_trailing_spaces(text, alias_start, close_bar),
+                    false -> alias_start
+                };
+                let after_bar: u64 = skip_spaces(text, close_bar + 1u64);
+                transition alias_start >= alias_end || text.length < 2u64 || after_bar > text.length - 2u64 || text[after_bar] != 58u8 || text[after_bar + 1u64] != 58u8 {
+                    true -> SplitPathBytes { valid: false, .. },
+                    false -> {
+                        let rest_start: u64 = skip_spaces(text, after_bar + 2u64);
+                        parse_head_and_member(text, true, alias_start, alias_end, rest_start)
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_head_and_member(
+        text: @[u8],
+        has_qualifier: bool,
+        qualifier_start: u64,
+        qualifier_end: u64,
+        head_start: u64
+    ) -> SplitPathBytes
+        requires head_start <= text.length
+    {
+        transition head_start >= text.length {
+            true -> SplitPathBytes { valid: false, .. },
+            false -> {
+                let separator: u64 = find_double_colon(text, head_start);
+                transition separator >= text.length || text.length < 2u64 || separator > text.length - 2u64 {
+                    true -> {
+                        let head_end: u64 = trim_trailing_spaces(text, head_start, text.length);
+                        SplitPathBytes {
+                            has_qualifier: has_qualifier,
+                            qualifier_start: qualifier_start,
+                            qualifier_end: qualifier_end,
+                            head_start: head_start,
+                            head_end: head_end,
+                            has_member: false,
+                            member_start: 0u64,
+                            member_end: 0u64,
+                            valid: head_end > head_start
+                        }
+                    },
+                    false -> {
+                        let head_end: u64 = trim_trailing_spaces(text, head_start, separator);
+                        let member_start: u64 = skip_spaces(text, separator + 2u64);
+                        let next_sep: u64 = find_double_colon(text, member_start);
+                        let member_limit: u64 = match next_sep < text.length {
+                            true -> next_sep,
+                            false -> text.length
+                        };
+                        let member_end: u64 = trim_trailing_spaces(text, member_start, member_limit);
+                        SplitPathBytes {
+                            has_qualifier: has_qualifier,
+                            qualifier_start: qualifier_start,
+                            qualifier_end: qualifier_end,
+                            head_start: head_start,
+                            head_end: head_end,
+                            has_member: member_end > member_start,
+                            member_start: member_start,
+                            member_end: member_end,
+                            valid: head_end > head_start && member_end > member_start
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine declaration_binding_kind(
+    symbol_kind: u8
+) -> u8 {
+    transition {
+        symbol_kind == SYMBOL_KIND_DATA -> BINDING_KIND_DATA_TYPE,
+        symbol_kind == SYMBOL_KIND_TYPE_ALIAS -> BINDING_KIND_TYPE_ALIAS,
+        symbol_kind == SYMBOL_KIND_TRAIT -> BINDING_KIND_TRAIT,
+        symbol_kind == SYMBOL_KIND_CAPABILITY -> BINDING_KIND_CAPABILITY,
+        symbol_kind == SYMBOL_KIND_CONSTANT -> BINDING_KIND_CONSTANT,
+        symbol_kind == SYMBOL_KIND_MACHINE -> BINDING_KIND_MACHINE,
+        symbol_kind == SYMBOL_KIND_STATE -> BINDING_KIND_MACHINE,
+        symbol_kind == SYMBOL_KIND_DATA_CASE -> BINDING_KIND_DATA_CASE,
+        symbol_kind == SYMBOL_KIND_DOMAIN -> BINDING_KIND_DOMAIN,
+        symbol_kind == SYMBOL_KIND_IMPORT -> BINDING_KIND_IMPORT_MEMBER,
+        _ -> BINDING_KIND_UNRESOLVED
+    }
+}
