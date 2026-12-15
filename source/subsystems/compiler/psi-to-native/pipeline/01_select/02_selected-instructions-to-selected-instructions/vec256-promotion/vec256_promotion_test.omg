@@ -936,3 +936,100 @@ public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
     ];
     require_true(!|vp|::find_covering_slot_vector_qword(@duplicate_sv[..], 2u64, 1u32, 8u32, 32u32).matched);
 }
+
+public machine test_fail_closed_unaligned_splat_flush_and_liveness_bounds()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    // 1. Unaligned PackedLoad256 overlapping a pending chunk must flush and invalidate.
+    let chunks: [|vp|::ChunkDesc; 1] = [|vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 }];
+    let insts: [|vp|::InstOp; 3] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            dst: 0u32,
+            src0: 1u32,
+            src1: 10u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 11u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 16u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 12u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        }
+    ];
+    mutable cv: [u32; 1] = [0u32];
+    mutable qv: [u32; 1] = [0u32];
+    let zr: |vp|::RewriteOutcome = |vp|::RewriteOutcome { action: 0u8, forwarded_vreg: 0u32, flushed_before: false };
+    mutable out: [|vp|::RewriteOutcome; 3] = [zr, zr, zr];
+    let sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(@insts[..], @chunks[..], 1u64, @mutable cv[..], @mutable qv[..], @mutable out[..]);
+    require_true(sum.flushes_emitted == 1u32 && sum.forwarded_loads == 0u32 && sum.pending_flush_mask == 0u64);
+    require_true(out[1u64].action == |vp|::ACTION_FLUSH_AND_KEEP && out[1u64].flushed_before);
+
+    // 2. Invalid lane_bytes (3) and zero-splat fallback with NO_VREG fail closed in record_splat_store.
+    let empty_run: |sbp|::SlotSplatRun = |sbp|::empty_splat_run();
+    mutable runs: [|sbp|::SlotSplatRun; 2] = [empty_run, empty_run];
+    let bad_lane: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 0u32, 64u32, 0u32, 3u8, 10u32, false, true, 0u64);
+    require_true(bad_lane.action == |sbp|::SPLAT_ACTION_INVALIDATE_ONLY && !runs[0u64].active);
+
+    _ = |sbp|::record_splat_store(@mutable runs[..], false, false, 0u32, 64u32, 0u32, 8u8, |vp|::NO_VREG, false, true, 0u64);
+    _ = |sbp|::record_splat_store(@mutable runs[..], false, false, 0u32, 64u32, 8u32, 8u8, |vp|::NO_VREG, false, true, 0u64);
+    _ = |sbp|::record_splat_store(@mutable runs[..], false, false, 0u32, 64u32, 16u32, 8u8, |vp|::NO_VREG, false, true, 0u64);
+    let no_vreg_done: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(
+        @mutable runs[..],
+        false,
+        false,
+        0u32,
+        64u32,
+        24u32,
+        8u8,
+        |vp|::NO_VREG,
+        false,
+        true,
+        0u64
+    );
+    require_true(no_vreg_done.action == |sbp|::SPLAT_ACTION_INVALIDATE_ONLY);
+
+    // 3. chunk_needs_exit_flush fails closed (true) on chunk_index >= 64 or out-of-range successor tables.
+    let succs: [u32; 1] = [1u32];
+    let inherits: [u32; 2] = [|sbp|::NO_BLOCK, |sbp|::NO_BLOCK];
+    let live_in: [u64; 2] = [0u64, 0u64];
+    let param_masks: [u64; 2] = [0u64, 0u64];
+    require_true(|sbp|::chunk_needs_exit_flush(false, true, 64u32, 0u32, @succs[..], @inherits[..], @live_in[..], @param_masks[..]));
+    let short_live: [u64; 1] = [0u64];
+    require_true(|sbp|::chunk_needs_exit_flush(false, true, 0u32, 0u32, @succs[..], @inherits[..], @short_live[..], @param_masks[..]));
+
+    // 4. can_skip_wide_chunk_liveness fails closed (false) when incoming_edge_counts is undersized.
+    let blocks: [|sbp|::BlockParamEligibility; 2] = [
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        },
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        }
+    ];
+    let short_incoming: [u32; 1] = [0u32];
+    require_true(!|sbp|::can_skip_wide_chunk_liveness(true, @blocks[..], @inherits[..], @short_incoming[..], 0u32));
+}

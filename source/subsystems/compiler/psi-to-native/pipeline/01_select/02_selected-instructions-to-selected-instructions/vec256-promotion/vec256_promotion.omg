@@ -1336,7 +1336,35 @@ machine step_block_promo(
                                 false -> {}
                             };
                         },
-                        false -> {}
+                        false -> {
+                            let store_bytes: u32 = match op.access_bytes > 0u32 {
+                                true -> op.access_bytes,
+                                false -> 32u32
+                            };
+                            let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, store_bytes, 0u64, next_pending, 0u32);
+                            next_flushes = safe_add_u32(next_flushes, needed);
+                            next_pending = invalidate_overlapping_chunks(
+                                chunks,
+                                op.slot_id,
+                                op.offset,
+                                store_bytes,
+                                0u64,
+                                cached_vec,
+                                qword_valid_mask,
+                                next_pending,
+                                needed
+                            );
+                            match needed > 0u32 {
+                                true -> {
+                                    outcome = RewriteOutcome {
+                                        action: ACTION_FLUSH_AND_KEEP,
+                                        forwarded_vreg: NO_VREG,
+                                        flushed_before: true
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
                     };
                 },
                 false -> {
@@ -1373,7 +1401,35 @@ machine step_block_promo(
                                         }
                                     };
                                 },
-                                false -> {}
+                                false -> {
+                                    let load_bytes: u32 = match op.access_bytes > 0u32 {
+                                        true -> op.access_bytes,
+                                        false -> 32u32
+                                    };
+                                    let needed: u32 = count_overlapping_pending(chunks, op.slot_id, op.offset, load_bytes, 0u64, next_pending, 0u32);
+                                    next_flushes = safe_add_u32(next_flushes, needed);
+                                    next_pending = invalidate_overlapping_chunks(
+                                        chunks,
+                                        op.slot_id,
+                                        op.offset,
+                                        load_bytes,
+                                        0u64,
+                                        cached_vec,
+                                        qword_valid_mask,
+                                        next_pending,
+                                        needed
+                                    );
+                                    match needed > 0u32 {
+                                        true -> {
+                                            outcome = RewriteOutcome {
+                                                action: ACTION_FLUSH_AND_KEEP,
+                                                forwarded_vreg: NO_VREG,
+                                                flushed_before: true
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                }
                             };
                         },
                         false -> {
