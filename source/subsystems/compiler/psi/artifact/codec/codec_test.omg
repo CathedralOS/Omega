@@ -789,6 +789,132 @@ public machine test_public_contracts(
     }
 }
 
+public machine test_publish_fixed_scalar_array(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
+    let n_elem: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Word");
+    let n_pair: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Pair");
+    let word: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let unit_v: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() };
+    bufs.input.structural_types[0] = |canon|::make_primitive_scalar_type_spec(
+        1,
+        n_elem,
+        9,
+        |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64 }
+    );
+    bufs.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: 2,
+        name_start: n_pair,
+        name_len: 9,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        target_type: 1,
+        array_length: 2,
+        ..
+    };
+    bufs.input.structural_type_count = 2;
+    bufs.input.structural_places[0] = |canon|::PublishedStructuralPlace {
+        place_id: 1,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_OPERATION_RESULT, id_a: 3, id_b: 2, .. }
+    };
+    bufs.input.structural_place_count = 1;
+    bufs.input.struct_op_results[0] = |canon|::PublishedStructOpResult {
+        place_id: 1,
+        structural_type: 2,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    bufs.input.struct_op_result_count = 1;
+    bufs.input.struct_ids[0] = 1;
+    bufs.input.struct_ids[1] = 2;
+    bufs.input.struct_id_count = 2;
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0,
+        count_a: 2,
+        ..
+    };
+    bufs.input.struct_op_count = 1;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        kind: |scalar|::INTEGER_CONSTANT,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: word },
+        constant: 5,
+        ..
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2,
+        kind: |scalar|::INTEGER_CONSTANT,
+        result: |scalar|::ScalarValue { id: 2, scalar_type: word },
+        constant: 42,
+        ..
+    };
+    bufs.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: unit_v,
+        constant: 0,
+        ..
+    };
+    bufs.input.op_count = 3;
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1,
+        first_op: 0,
+        op_count: 3,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    bufs.input.blocks.count = 1;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(17u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: unit_v,
+        structural_place_count: 1,
+        ..
+    };
+    bufs.input.machine_count = 1;
+
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64);
+
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+    let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
+
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+    require_ok(tables.machines[0].body.structural_place_count == 1 && tables.machines[0].body.operation_count == 3);
+
+    bufs.input.structural_places[0].kind.id_a = 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_places[0].kind.id_a = 3;
+    bufs.input.struct_ops[0].count_a = 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_ops[0].count_a = 2;
+    bufs.input.struct_ids[1] = 7;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_ids[1] = 2;
+    bufs.input.ops[1].result.scalar_type = |scalar|::unsigned_type(32);
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
 public machine test_scalar_leaf_program(
     bufs: @mutable PublishTestBufs
 )
