@@ -1,3 +1,5 @@
+use {wire}/record_views.omg as views;
+use arguments.omg;
 use proof_policy.omg;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_catalog.omg as catalog;
@@ -535,6 +537,67 @@ public machine test_activation_lifecycle_and_project_coordinator()
         |lifecycle_and_coordinator|::DEPENDENCY_CHECK_DEMANDED_CLOSURE,
         |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY
     ) == |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY);
+}
+
+public machine test_build_arguments_retain_ordered_contents_on_the_selected_receiver()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap
+{
+    // Rust-emitted rows 2 through 5 for the byte view, element views and
+    // Receiver<'storage> { other: u64; arguments: @'storage[@'storage[u8]]; }.
+    // Retain the original field IDs and the two field names used for lookup.
+    let source: @[u8] = "otherarguments\x04\0\0\0\0\x02\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\x01\0\x01\0\x04\x01\x02\0\x03\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\x01\x01\0\x02\0\x08\x02\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x01\x01\0\x01\0\x08\x02\0\0\0\0\0\0\0\x01\x02\0\x05\0\0\0\0\0\0\0\x09\0\0\0\xc2\0\0\0\0\x01\x01\0\x02\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x07\0\0\0\xc3\0\0\0\x01\x01\x0c\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x04\0\0\0\0\0\0\0\x08\0\0\0\xc4\0\0\0\x01\0\x02\x04\0\0\0\0\0\0\0";
+    mutable rows: [|catalog|::StructuralRow; 4];
+    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
+    mutable names: [|prefix|::IdentitySlot; 200];
+    mutable ids: [u64; 4];
+    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
+        source,
+        14,
+        @mutable rows[..],
+        @mutable scratch[..],
+        @mutable names[..],
+        @mutable ids[..]
+    );
+    require_true(read.status == |codec|::CODEC_OK && read.type_count == 4 && read.next == source.length);
+    mutable identities: [|prefix|::IdentitySlot; 9];
+    identities[7] = |prefix|::IdentitySlot { start: 0, end: 5 };
+    identities[8] = |prefix|::IdentitySlot { start: 5, end: 14 };
+    let args: [@[u8]; 5] = ["--name", "two words", "", "--name", "\xc3\xa9"];
+
+    mutable values: [|views|::FieldSpan; 5];
+    mutable backing: [u8; 23];
+    match |arguments|::initial_values(source, @identities[..], @rows[..], 5, @args[..], @mutable values[..], @mutable backing[..]) {
+        |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
+            require_true(argument_index == 0 && field_id == 4 && length == 5 && byte_count == 23);
+            require_true(|views|::view_bytes_equal(@backing[..], values[0], "--name"));
+            require_true(|views|::view_bytes_equal(@backing[..], values[1], "two words"));
+            require_true(values[2].offset == 15 && values[2].length == 0);
+            require_true(|views|::view_bytes_equal(@backing[..], values[3], "--name"));
+            require_true(|views|::view_bytes_equal(@backing[..], values[4], "\xc3\xa9"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Empty input needs no receiver. A missing field on a record differs
+    // from a non-record receiver or malformed identity table.
+    require_true(|arguments|::initial_values(source, @identities[..0], @rows[..0], 0, @args[..0], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::Absent);
+    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 4, @args[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidReceiver);
+    require_true(|arguments|::initial_values(source, @identities[..8], @rows[..], 5, @args[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidReceiver);
+    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 5, @args[..], @mutable values[..4], @mutable backing[..]) in |arguments|::InitialValues::Capacity);
+    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 5, @args[..], @mutable values[..], @mutable backing[..22]) in |arguments|::InitialValues::Capacity);
+    let invalid: [@[u8]; 3] = ["", "a\0b", "\xff"];
+    match |arguments|::initial_values(source, @identities[..], @rows[..], 5, @invalid[..], @mutable values[..], @mutable backing[..]) {
+        |arguments|::InitialValues::InvalidArgument { index } -> require_true(index == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 5, @invalid[2..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidArgument);
+    identities[8] = |prefix|::IdentitySlot { start: 1, end: 5 };
+    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 5, @args[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::MissingField);
 }
 
 public machine test_proof_default_uses_the_selected_record_and_leaf()

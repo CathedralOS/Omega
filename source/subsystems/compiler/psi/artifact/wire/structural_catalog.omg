@@ -1,6 +1,7 @@
 // The structural type list immediately follows named declarations. Index
 // immutable rows without admitting the graph or discharging any obligations.
 use semantic_prefix.omg as prefix;
+use {wire}/record_views.omg as views;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_wire_structural_type_foundations}/structural_type_foundations.omg as foundation;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
@@ -35,6 +36,107 @@ public data CatalogResult [copy] {
     status: u8;
     type_count: u64;
     next: u64;
+}
+
+// Resolve a field by its spelling on one record of the admitted program.
+// The identity selects the name. The declaration keeps its own field ID.
+public data NamedField [copy] {
+    case MissingRecord;
+    case Absent;
+    case Found(value: |fields|::FieldDeclaration);
+    case Invalid;
+}
+
+public machine find_field(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[StructuralRow],
+    owner: u64,
+    name: @[u8]
+) -> NamedField {
+    lookup_field(semantic, identities, records, owner, name, 0)
+}
+
+machine lookup_field(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[StructuralRow],
+    owner: u64,
+    name: @[u8],
+    index: u64
+) -> NamedField
+    requires index <= records.length
+    terminates by records.length - index
+{
+    transition {
+        index == records.length -> NamedField::MissingRecord,
+        records[index].header.type_id == owner -> in_record_fields(semantic, identities, records[index], name),
+        _ -> lookup_field(semantic, identities, records, owner, name, index + 1)
+    }
+}
+
+machine in_record_fields(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    row: StructuralRow,
+    name: @[u8]
+) -> NamedField {
+    let shape: u8 = row.header.shape.shape_tag;
+    let start: u64 = row.header.shape.offset;
+    // Packed fields follow the tag. Authored layout first carries two
+    // u64s (size and alignment). Target layout carries its target index.
+    let skip: u64 = match shape {
+        |types|::TAG_RECORD_PACKED -> 0,
+        |types|::TAG_RECORD_TARGET_LAYOUT -> 4,
+        _ -> 16
+    };
+    let offset: u64 = start +| skip;
+    transition {
+        !|types|::is_ordinary_record_storage_tag(shape) -> NamedField::MissingRecord,
+        row.payload_end > semantic.length || offset > row.payload_end -> NamedField::Invalid,
+        _ -> {
+            let bytes: @[u8] = @semantic[..row.payload_end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+            transition count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count {
+                true -> named_field_list(semantic, identities, bytes, name, reader.offset, row.field_count),
+                false -> NamedField::Invalid
+            }
+        }
+    }
+}
+
+machine named_field_list(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    bytes: @[u8],
+    name: @[u8],
+    offset: u64,
+    remaining: u64
+) -> NamedField
+    terminates by remaining
+{
+    mutable field: |fields|::FieldDeclaration;
+    transition {
+        remaining == 0 -> NamedField::Absent,
+        |fields|::decode_field(bytes, offset, @mutable field) != |codec|::CODEC_OK -> NamedField::Invalid,
+        _ -> {
+            let index: u64 = field.header.identity as u64;
+            let next: u64 = field.end;
+            transition index > 0 && index < identities.length {
+                false -> NamedField::Invalid,
+                true -> {
+                    let span: |prefix|::IdentitySlot = identities[index];
+                    let text: |views|::FieldSpan = |views|::FieldSpan { offset: span.start, length: span.end -| span.start };
+                    transition {
+                        span.start >= span.end || span.end > semantic.length -> NamedField::Invalid,
+                        |views|::view_bytes_equal(semantic, text, name) -> NamedField::Found { value: field },
+                        _ -> named_field_list(semantic, identities, bytes, name, next, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Only a successful result publishes rows. Supply one scratch slot per

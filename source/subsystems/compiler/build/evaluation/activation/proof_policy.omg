@@ -4,12 +4,8 @@
 use {compiler_build_settings}/normalized_settings.omg as settings;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_catalog.omg as catalog;
-use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/places.omg;
-use {psi_declaration_encoding}/error.omg as codec;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
-use {wire}/record_views.omg as views;
 
 public data ProofPolicyOverride [copy] {
     case Absent;
@@ -26,27 +22,27 @@ public machine default_proof_policy_override(
     records: @[|catalog|::StructuralRow],
     receiver_type: u64
 ) -> ProofPolicyOverride {
-    mutable proof: |fields|::FieldDeclaration;
-    let found: Lookup = lookup(semantic, identities, records, receiver_type, "proof", @mutable proof, 0);
-    transition {
-        found in Lookup::Absent -> ProofPolicyOverride::Absent,
-        found in Lookup::Invalid -> ProofPolicyOverride::Invalid,
-        _ ->
+    transition |catalog|::find_field(semantic, identities, records, receiver_type, "proof") {
+        |catalog|::NamedField::MissingRecord -> ProofPolicyOverride::Absent,
+        |catalog|::NamedField::Absent -> ProofPolicyOverride::Absent,
+        |catalog|::NamedField::Invalid -> ProofPolicyOverride::Invalid,
+        |catalog|::NamedField::Found { value as proof } ->
             match proof.field_type {
-                |fields|::FieldType::Structural { type_id } -> {
-                    mutable terms: |fields|::FieldDeclaration;
-                    let term: Lookup = lookup(semantic, identities, records, type_id, "index_expansion_terms", @mutable terms, 0);
-                    transition term in Lookup::Found && is_u64(terms.field_type) {
-                        true ->
-                            ProofPolicyOverride::Scalar {
-                                argument_index: 0,
-                                parent_identity: proof.header.identity,
-                                field_id: terms.header.field_id,
-                                value: |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                |fields|::FieldType::Structural { type_id } ->
+                    match |catalog|::find_field(semantic, identities, records, type_id, "index_expansion_terms") {
+                        |catalog|::NamedField::Found { value as terms } ->
+                            match is_u64(terms.field_type) {
+                                true ->
+                                    ProofPolicyOverride::Scalar {
+                                        argument_index: 0,
+                                        parent_identity: proof.header.identity,
+                                        field_id: terms.header.field_id,
+                                        value: |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                                    },
+                                false -> ProofPolicyOverride::Invalid
                             },
-                        false -> ProofPolicyOverride::Invalid
-                    }
-                },
+                        _ -> ProofPolicyOverride::Invalid
+                    },
                 _ -> ProofPolicyOverride::Invalid
             }
     }
@@ -58,95 +54,5 @@ machine is_u64(
     match field {
         |fields|::FieldType::Scalar { value } -> value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64,
         _ -> false
-    }
-}
-
-data Lookup [copy] {
-    case Absent;
-    case Found;
-    case Invalid;
-}
-
-machine lookup(
-    semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    records: @[|catalog|::StructuralRow],
-    owner: u64,
-    name: @[u8],
-    out: @mutable |fields|::FieldDeclaration,
-    index: u64
-) -> Lookup
-    requires index <= records.length
-    terminates by records.length - index
-{
-    transition {
-        index == records.length -> Lookup::Absent,
-        records[index].header.type_id == owner -> in_record(semantic, identities, records[index], name, out),
-        _ -> lookup(semantic, identities, records, owner, name, out, index + 1)
-    }
-}
-
-machine in_record(
-    semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    row: |catalog|::StructuralRow,
-    name: @[u8],
-    out: @mutable |fields|::FieldDeclaration
-) -> Lookup {
-    let shape: u8 = row.header.shape.shape_tag;
-    let start: u64 = row.header.shape.offset;
-    // Packed fields follow the tag. Authored layout first carries two
-    // u64s (size and alignment). Target layout carries its target index.
-    let skip: u64 = match shape {
-        |types|::TAG_RECORD_PACKED -> 0,
-        |types|::TAG_RECORD_TARGET_LAYOUT -> 4,
-        _ -> 16
-    };
-    let offset: u64 = start +| skip;
-    transition {
-        !|types|::is_ordinary_record_storage_tag(shape) -> Lookup::Absent,
-        row.payload_end > semantic.length || offset > row.payload_end -> Lookup::Invalid,
-        _ -> {
-            let bytes: @[u8] = @semantic[..row.payload_end];
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-            transition count.status == |codec|::CODEC_OK && (count.value as u64) == row.field_count {
-                true -> field_list(semantic, identities, bytes, name, out, reader.offset, row.field_count),
-                false -> Lookup::Invalid
-            }
-        }
-    }
-}
-
-machine field_list(
-    semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    bytes: @[u8],
-    name: @[u8],
-    out: @mutable |fields|::FieldDeclaration,
-    offset: u64,
-    remaining: u64
-) -> Lookup
-    terminates by remaining
-{
-    transition {
-        remaining == 0 -> Lookup::Absent,
-        |fields|::decode_field(bytes, offset, out) != |codec|::CODEC_OK -> Lookup::Invalid,
-        _ -> {
-            let index: u64 = out.header.identity as u64;
-            let next: u64 = out.end;
-            transition index > 0 && index < identities.length {
-                false -> Lookup::Invalid,
-                true -> {
-                    let span: |prefix|::IdentitySlot = identities[index];
-                    let text: |views|::FieldSpan = |views|::FieldSpan { offset: span.start, length: span.end -| span.start };
-                    transition {
-                        span.start >= span.end || span.end > semantic.length -> Lookup::Invalid,
-                        |views|::view_bytes_equal(semantic, text, name) -> Lookup::Found,
-                        _ -> field_list(semantic, identities, bytes, name, out, next, remaining - 1)
-                    }
-                }
-            }
-        }
     }
 }
