@@ -5,6 +5,8 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/stderr.omg as err;
 
 use host_target.omg as hosted;
+use commands/build.omg;
+use {system}/virtual_memory.omg as vm;
 use commands/staged_entry.omg as staged;
 use commands/build_directory.omg as output;
 use {omega_package_manager}/driver/staged_entry.omg as project;
@@ -17,9 +19,11 @@ public machine run_build(
     request: |compile|::ProjectBuildRequest,
     names: @|compile|::TargetNames
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
     match targets {
@@ -169,9 +173,11 @@ machine open_project(
     request: |compile|::ProjectBuildRequest,
     targets: |compile|::RequestedTargets
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     mutable argument: [u8; 4096];
     transition |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable argument[..]) {
@@ -188,7 +194,7 @@ machine open_project(
                     transition specified {
                         |argv|::ArgumentRead::Ok { length as used } -> {
                             transition used <= directory.length && (used > 0 || request.directory_arg_index == 0) {
-                                true -> blocks? execute_targets(entry, @directory[..used], targets, request.verbose),
+                                true -> blocks? execute_targets(entry, @directory[..used], targets, request),
                                 false -> unavailable()
                             }
                         },
@@ -205,11 +211,13 @@ machine execute_targets(
     entry: @[u8],
     directory: @[u8],
     targets: |compile|::RequestedTargets,
-    verbose: bool
+    request: |compile|::ProjectBuildRequest
 )
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let host_id: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
@@ -227,8 +235,19 @@ machine execute_targets(
                         true -> blocks? |staged|::prepare(parts, entry, windows, @mutable path[..]),
                         false -> |staged|::Preparation::Unavailable
                     };
+                    mutable project: |build|::Project;
+                    project.loaded = false;
+                    match result {
+                        |staged|::Preparation::Ready { root_end as _, name_start as _, end } -> {
+                            transition end <= path.length {
+                                true -> blocks? |build|::load(@path[..end], entry, @mutable project),
+                                false -> unavailable()
+                            }
+                        },
+                        _ -> {}
+                    };
                     let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
-                    report_targets(rows, dirs.batch, result, entry, @path[..], verbose, 0);
+                    plan_targets(rows, dirs.batch, result, entry, @path[..], request, @project, 0);
                     match dirs.batch {
                         false -> {},
                         true -> {
@@ -267,15 +286,16 @@ machine report_names(
     }
 }
 
-// No output lease or captured source inventory is available yet. A target
-// with a directory failure reports its own diagnostic ahead of source errors.
-machine report_targets(
+// A failed directory takes precedence over the shared project result.
+// All targets still fail until a validated plan can produce a product.
+machine plan_targets(
     rows: @[|output|::Directory],
     batch: bool,
     result: |staged|::Preparation,
     entry: @[u8],
     path: @[u8],
-    verbose: bool,
+    request: |compile|::ProjectBuildRequest,
+    project: @|build|::Project,
     index: u64
 )
     reaches |process|::StandardError + |process|::StandardOutput
@@ -294,7 +314,20 @@ machine report_targets(
                 },
                 false -> {}
             };
-            report_preparation(@rows[index], result, entry, path, verbose);
+            match rows[index].created && result in |staged|::Preparation::Ready {
+                false -> report_preparation(@rows[index], result, entry, path, request.verbose),
+                true -> {
+                    match result {
+                        |staged|::Preparation::Ready { root_end as _, name_start, end } -> {
+                            transition project.loaded && name_start <= end && end <= path.length {
+                                true -> |build|::plan_target(project, entry, @path[name_start..end], name, request),
+                                false -> {}
+                            }
+                        },
+                        _ -> {}
+                    }
+                }
+            };
             match batch {
                 true -> {
                     |out|::Console::write("target ");
@@ -303,7 +336,7 @@ machine report_targets(
                 },
                 false -> {}
             };
-            report_targets(rows, batch, result, entry, path, verbose, index + 1)
+            plan_targets(rows, batch, result, entry, path, request, project, index + 1)
         }
     }
 }
