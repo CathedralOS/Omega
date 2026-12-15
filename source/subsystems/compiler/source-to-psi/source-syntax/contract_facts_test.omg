@@ -1,3 +1,6 @@
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_machines_and_math_bindings}/clauses.omg;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
@@ -373,4 +376,41 @@ public machine test_default_domain_logical_subject_is_local_and_failures_rewind(
     check(|syntax|::parse_text("data D requires", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data D requires self.x in 0..=5 { x: u64; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.fact_count == 1 && file.roots.clauses.facts[0] in |decl|::ProofFact::Expression);
+}
+
+public machine test_contract_pages_keep_the_last_fact_and_its_location()
+    satisfies ContractFactTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    |parser|::clear(@mutable file.roots);
+    let source: @[u8] = "requires true {}";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    mutable item: |decl|::Machine = |decl|::Machine { .. };
+    item.path.start.generation = 1u32;
+
+    // A file of machines with one precondition each must fit. Start the
+    // next machine at the last slot, without reparsing hundreds of headers.
+    let capacity: u64 = file.roots.clauses.items.length;
+    check(capacity >= file.roots.items.length && file.roots.clauses.facts.length >= file.roots.items.length);
+    let last: u64 = capacity - 1;
+    let fact: u64 = file.roots.clauses.facts.length - 1;
+    file.roots.clauses.used = last as u32;
+    file.roots.clauses.fact_count = fact as u32;
+    check(|clauses|::parse_machine_clauses(source, @file.tokens, start, item, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |clauses|::Result::Parsed);
+    check((file.roots.clauses.used as u64) == capacity);
+    check((file.roots.clauses.fact_count as u64) == file.roots.clauses.facts.length);
+    check(file.roots.clauses.items[last].facts.start.arena_index == file.roots.clauses.fact_count);
+    check(file.roots.clauses.items[last].facts.count == 1);
+    check(file.roots.clauses.facts[fact] in |decl|::ProofFact::Expression);
+    check(file.roots.clauses.fact_spans[fact].span.start == 9 && file.roots.clauses.fact_spans[fact].span.end == 13);
+
+    // A free clause slot cannot accommodate a missing fact slot.
+    check(|clauses|::parse_machine_clauses(source, @file.tokens, start, item, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |clauses|::Result::Incomplete);
+    file.roots.clauses.used = last as u32;
+    check(|clauses|::parse_machine_clauses(source, @file.tokens, start, item, false, @mutable file.roots.clauses, @mutable file.roots.tables) in |clauses|::Result::Incomplete);
+    check(|syntax|::parse_text("machine f() requires true {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.used == 1 && file.roots.clauses.fact_count == 1);
 }
