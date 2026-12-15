@@ -27,7 +27,6 @@ use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
 use {stage06_storage_loans}/conflicts.omg as s6_loans;
 use {stage06_verdict_checks}/verdict.omg as s6_verdict;
 
-const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_MACHINE_BLOCKS: u64 = 32u64;
 const MAX_MACHINE_EDGES: u64 = 64u64;
 const MAX_MACHINE_LOCALS: u64 = 32u64;
@@ -75,7 +74,7 @@ data MachineCheckWorkspace {
     component_buf: [u64; MAX_MACHINE_BLOCKS];
     pending: [u64; MAX_MACHINE_BLOCKS];
     out_cyclic: [u8; MAX_MACHINE_BLOCKS];
-    dom_mask: [u64; MAX_MACHINE_BLOCKS];
+    dominators: [Dominators; MAX_MACHINE_BLOCKS];
     block_checked: [bool; MAX_MACHINE_BLOCKS];
     normal_entry: [bool; MAX_MACHINE_BLOCKS];
     branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
@@ -155,7 +154,7 @@ machine reset_machine_workspace(
     {
         transition block_index < limit {
             true -> {
-                workspace.dom_mask[block_index] = 0u64;
+                workspace.dominators[block_index] = Dominators { .. };
                 workspace.block_checked[block_index] = false;
                 workspace.normal_entry[block_index] = false;
                 workspace.out_cyclic[block_index] = 0u8;
@@ -601,53 +600,77 @@ machine merge_predecessor_local_states(
     }
 }
 
-machine compute_block_dominator_mask(
+// A block bit records SSA dominance. An edge bit records which outcome
+// of that block's comparison every incoming path has taken.
+data Dominators [copy] {
+    blocks: u64;
+    positive: u64;
+    negative: u64;
+}
+
+machine compute_block_dominators(
     block_local_slot: u64,
     entry_local_slot: u64,
     workspace: @MachineCheckWorkspace
-) -> u64
+) -> Dominators
     requires block_local_slot < MAX_MACHINE_BLOCKS && entry_local_slot < MAX_MACHINE_BLOCKS
 {
-    let self_bit: u64 = 1u64 << block_local_slot;
-    match block_local_slot == entry_local_slot {
-        true -> self_bit,
-        false -> {
-            let pred_begin: u64 = workspace.pred_offsets[block_local_slot];
-            let pred_end: u64 = workspace.pred_offsets[block_local_slot + 1u64];
-            match pred_begin <= pred_end && pred_end <= MAX_MACHINE_EDGES {
-                false -> self_bit,
-                true -> intersect_dom(pred_begin, pred_end, false, MAX_U64, workspace) | self_bit
-            }
-        }
+    let begin: u64 = workspace.pred_offsets[block_local_slot];
+    let end: u64 = workspace.pred_offsets[block_local_slot + 1u64];
+    let common: Dominators = match block_local_slot != entry_local_slot && begin <= end && end <= MAX_MACHINE_EDGES {
+        true -> intersect_predecessors(begin, end, block_local_slot + 1u64, false, Dominators { .. }, workspace),
+        false -> Dominators { .. }
+    };
+    Dominators {
+        blocks: common.blocks | (1u64 << block_local_slot),
+        positive: common.positive,
+        negative: common.negative
     }
 
-    machine intersect_dom(
+    machine intersect_predecessors(
         edge_index: u64,
         pred_end: u64,
+        destination: u64,
         has_seed: bool,
-        acc_mask: u64,
+        intersection: Dominators,
         workspace: @MachineCheckWorkspace
-    ) -> u64
+    ) -> Dominators
         requires edge_index <= pred_end && pred_end <= MAX_MACHINE_EDGES
         terminates by pred_end - edge_index
     {
         transition edge_index < pred_end {
-            false ->
-                match has_seed {
-                    true -> acc_mask,
-                    false -> 0u64
-                },
+            false -> intersection,
             true -> {
-                let pred_slot: u64 = workspace.pred_sources[edge_index];
-                match pred_slot < MAX_MACHINE_BLOCKS && workspace.block_checked[pred_slot] {
+                let predecessor: u64 = workspace.pred_sources[edge_index];
+                match predecessor < MAX_MACHINE_BLOCKS && workspace.block_checked[predecessor] {
                     true -> {
-                        let next_mask: u64 = match has_seed {
-                            true -> acc_mask & workspace.dom_mask[pred_slot],
-                            false -> workspace.dom_mask[pred_slot]
+                        let parent: Dominators = workspace.dominators[predecessor];
+                        let branch: |branch_bounds|::Branch = workspace.branches[predecessor];
+                        let bit: u64 = 1u64 << predecessor;
+                        let positive: u64 = match branch.positive == destination {
+                            true -> parent.positive | bit,
+                            false -> parent.positive
                         };
-                        intersect_dom(edge_index + 1u64, pred_end, true, next_mask, workspace)
+                        let negative: u64 = match branch.negative == destination {
+                            true -> parent.negative | bit,
+                            false -> parent.negative
+                        };
+                        let common: Dominators = match has_seed {
+                            true ->
+                                Dominators {
+                                    blocks: intersection.blocks & parent.blocks,
+                                    positive: intersection.positive & positive,
+                                    negative: intersection.negative & negative
+                                },
+                            false -> Dominators {
+                                    blocks: parent.blocks,
+                                    positive: positive,
+                                    negative: negative
+                                }
+                        };
+                        intersect_predecessors(edge_index + 1u64, pred_end, destination, true, common, workspace)
                     },
-                    false -> intersect_dom(edge_index + 1u64, pred_end, has_seed, acc_mask, workspace)
+                    false -> intersect_predecessors(edge_index + 1u64, pred_end, destination, has_seed, intersection, workspace)
                 }
             }
         }
@@ -678,7 +701,7 @@ machine check_ssa_use(
                         true -> value_id < current_inst_id,
                         false ->
                             match def_block_local < MAX_MACHINE_BLOCKS {
-                                true -> (workspace.dom_mask[current_block_local] & |s6_kb|::wrap_shl_u64(1u64, def_block_local as u32)) != 0u64,
+                                true -> (workspace.dominators[current_block_local].blocks & |s6_kb|::wrap_shl_u64(1u64, def_block_local as u32)) != 0u64,
                                 false -> false
                             }
                     };
@@ -711,7 +734,7 @@ machine check_ssa_use_at_terminator(
                 true -> {
                     let def_block_local: u64 = (def_tag - 1u8) as u64;
                     match def_block_local < MAX_MACHINE_BLOCKS {
-                        true -> (workspace.dom_mask[current_block_local] & |s6_kb|::wrap_shl_u64(1u64, def_block_local as u32)) != 0u64,
+                        true -> (workspace.dominators[current_block_local].blocks & |s6_kb|::wrap_shl_u64(1u64, def_block_local as u32)) != 0u64,
                         false -> false
                     }
                 }
@@ -1434,18 +1457,25 @@ machine exact_interval(
     op: u8,
     a: |branch_bounds|::Interval,
     b: |branch_bounds|::Interval,
-    same: bool,
+    relation: |branch_bounds|::Order,
     limit: u64
 ) -> |branch_bounds|::Interval {
     transition {
         !a.known || !b.known || a.minimum > a.maximum || b.minimum > b.maximum || a.maximum > limit || b.maximum > limit -> |branch_bounds|::Interval { .. },
-        op == |lpir|::OP_SUB && same -> |branch_bounds|::Interval { known: true, .. },
-        op == |lpir|::OP_SUB && a.minimum >= b.maximum && a.maximum >= b.minimum ->
+        op == |lpir|::OP_SUB && !relation.less && relation.equal && !relation.greater -> |branch_bounds|::Interval { known: true, .. },
+        op == |lpir|::OP_SUB && a.maximum >= b.minimum && (a.minimum >= b.maximum || (!relation.less && relation.greater)) -> {
+            let minimum: u64 = match {
+                a.minimum > b.maximum -> a.minimum - b.maximum,
+                !relation.equal -> 1u64,
+                _ -> 0u64
+            };
+            let maximum: u64 = a.maximum - b.minimum;
             |branch_bounds|::Interval {
-                known: true,
-                minimum: a.minimum - b.maximum,
-                maximum: a.maximum - b.minimum
-            },
+                known: minimum <= maximum,
+                minimum: minimum,
+                maximum: maximum
+            }
+        },
         op == |lpir|::OP_ADD && a.maximum <= limit && b.maximum <= limit - a.maximum && a.minimum <= limit && b.minimum <= limit - a.minimum ->
             |branch_bounds|::Interval {
                 known: true,
@@ -1870,8 +1900,21 @@ machine check_instruction(
                                     let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_b);
                                     let a: |branch_bounds|::Interval = interval(verdict, lhs_slot, left.range);
                                     let b: |branch_bounds|::Interval = interval(verdict, rhs_slot, right.range);
-                                    let same: bool = inst.arg_a == inst.arg_b || (left.local != 0 && left.local == right.local);
-                                    let result_range: |branch_bounds|::Interval = exact_interval(op, a, b, same, carrier_max);
+                                    let relation: |branch_bounds|::Order = match {
+                                        op != |lpir|::OP_SUB -> |branch_bounds|::Order { less: true, equal: true, greater: true },
+                                        inst.arg_a == inst.arg_b -> |branch_bounds|::Order { equal: true, .. },
+                                        _ -> {
+                                            let dominators: Dominators = workspace.dominators[block_local_slot];
+                                            |branch_bounds|::relative(
+                                                @workspace.branches[..],
+                                                dominators.positive,
+                                                dominators.negative,
+                                                left.local,
+                                                right.local
+                                            )
+                                        }
+                                    };
+                                    let result_range: |branch_bounds|::Interval = exact_interval(op, a, b, relation, carrier_max);
                                     match {
                                         result_range.known -> {
                                             |cverdict|::set_value_bounds(verdict, inst_id, result_range.minimum, result_range.maximum);
@@ -2919,7 +2962,7 @@ public machine check_lowered_program(
                         match reachable_block {
                             true -> {
                                 workspace.normal_path = block_local_slot == entry_local_slot || workspace.normal_entry[block_local_slot];
-                                workspace.dom_mask[block_local_slot] = compute_block_dominator_mask(block_local_slot, entry_local_slot, workspace);
+                                workspace.dominators[block_local_slot] = compute_block_dominators(block_local_slot, entry_local_slot, workspace);
                                 check_block(
                                     program,
                                     typed,

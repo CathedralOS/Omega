@@ -2307,6 +2307,60 @@ public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
     require_ok(workspace.lowered.insts[7].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[7]);
 }
 
+public machine test_guarded_subtraction_uses_dominating_comparisons()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition y < x { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x < y { true -> 0u64, false -> x - y } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition !(x < y) { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y && flag { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { match x == y { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove(
+        "machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y { true -> match flag { true -> x - y, false -> 0u64 }, false -> 0u64 } }",
+        1,
+        @mutable workspace
+    );
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x > y { true -> (x - y) - 1u64, false -> 0u64 } }", 2, @mutable workspace);
+    prove("machine gap(x: u64, y: u64) -> u64 ensures result > 0u64 { transition x > y { true -> x - y, false -> 1u64 } }", 1, @mutable workspace);
+
+    machine prove(
+        source: @[u8],
+        count: u32,
+        ws: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
+        require_ok(ws.verdict.discharged_obligations == count);
+    }
+}
+
+public machine test_guarded_subtraction_requires_the_order_on_every_path()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x < y { true -> x - y, false -> 0u64 } }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { let p: u64 = match x >= y { true -> 1u64, _ -> 0u64 }; x - y }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y || flag { true -> x - y, false -> 0u64 } }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y { true -> (x - y) - 1u64, false -> 0u64 } }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= z { true -> x - y, false -> 0u64 } }", @mutable workspace);
+    refuse("machine gap(x: u64, y: u64) -> u64 ensures result > 0u64 { transition x >= y { true -> x - y, false -> 1u64 } }", @mutable workspace);
+    require_ok(workspace.verdict.discharged_obligations == 1);
+
+    machine refuse(
+        source: @[u8],
+        ws: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    }
+}
+
 public machine test_boolean_guards_follow_the_comparison_edge()
     satisfies ResolvePipelineTests::run
     crashes? Trap

@@ -163,6 +163,80 @@ machine comparison(
     }
 }
 
+// The three possible outcomes of comparing the requested operands.
+public data Order [copy] {
+    less: bool;
+    equal: bool;
+    greater: bool;
+}
+
+machine order(
+    op: u8,
+    positive: bool,
+    forward: bool
+) -> Order {
+    let less: bool = (op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_NE) == positive;
+    let greater: bool = (op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_NE) == positive;
+    let equal: bool = (op == |ir|::OP_EQ || op == |ir|::OP_LE || op == |ir|::OP_GE) == positive;
+    match forward {
+        true -> Order { less: less, equal: equal, greater: greater },
+        false -> Order { less: greater, equal: equal, greater: less }
+    }
+}
+
+// Intersect only comparisons whose chosen edge dominates this use.
+// A zero local has no stable identity across separate SSA loads.
+public machine relative(
+    branches: @[Branch],
+    positive: u64,
+    negative: u64,
+    left: u32,
+    right: u32
+) -> Order {
+    let any: Order = Order { less: true, equal: true, greater: true };
+    transition {
+        left == 0 || right == 0 -> any,
+        left == right -> Order { equal: true, .. },
+        _ -> scan(branches, 0, positive, negative, left, right, any)
+    }
+
+    machine scan(
+        branches: @[Branch],
+        slot: u64,
+        positive: u64,
+        negative: u64,
+        left: u32,
+        right: u32,
+        prior: Order
+    ) -> Order
+        requires slot <= branches.length
+        terminates by branches.length - slot
+    {
+        transition slot < branches.length && (positive | negative) != 0 {
+            false -> prior,
+            true -> {
+                let branch: Branch = branches[slot];
+                let yes: bool = (positive & 1u64) != 0;
+                let no: bool = (negative & 1u64) != 0;
+                let forward: bool = branch.left.local == left && branch.right.local == right;
+                let reverse: bool = branch.left.local == right && branch.right.local == left;
+                let common: Order = match yes != no && (forward || reverse) {
+                    false -> prior,
+                    true -> {
+                        let edge: Order = order(branch.op, yes, forward);
+                        Order {
+                            less: prior.less && edge.less,
+                            equal: prior.equal && edge.equal,
+                            greater: prior.greater && edge.greater
+                        }
+                    }
+                };
+                scan(branches, slot + 1, positive >> 1u64, negative >> 1u64, left, right, common)
+            }
+        }
+    }
+}
+
 // Normalize both operand orders and both edges to the possible orderings
 // of this local against the other operand. A disequality can remove an
 // endpoint, but a hole in the middle is not representable by one interval.
@@ -187,17 +261,7 @@ public machine narrow(
                 true -> branch.right.range,
                 false -> branch.left.range
             };
-            let less: bool = (branch.op == |ir|::OP_LT || branch.op == |ir|::OP_LE || branch.op == |ir|::OP_NE) == positive;
-            let greater: bool = (branch.op == |ir|::OP_GT || branch.op == |ir|::OP_GE || branch.op == |ir|::OP_NE) == positive;
-            let equal: bool = (branch.op == |ir|::OP_EQ || branch.op == |ir|::OP_LE || branch.op == |ir|::OP_GE) == positive;
-            let may_lower: bool = match left {
-                true -> less,
-                false -> greater
-            };
-            let may_higher: bool = match left {
-                true -> greater,
-                false -> less
-            };
+            let edge: Order = order(branch.op, positive, left);
             let low: u64 = match prior.known && prior.minimum > value.minimum {
                 true -> prior.minimum,
                 false -> value.minimum
@@ -207,16 +271,16 @@ public machine narrow(
                 false -> value.maximum
             };
             let point: bool = other.minimum == other.maximum;
-            let floor: u64 = match !may_lower && low < other.minimum {
+            let floor: u64 = match !edge.less && low < other.minimum {
                 true -> other.minimum,
                 false -> low
             };
-            let ceiling: u64 = match !may_higher && high > other.maximum {
+            let ceiling: u64 = match !edge.greater && high > other.maximum {
                 true -> other.maximum,
                 false -> high
             };
-            let exclude_floor: bool = !equal && (!may_lower || point) && floor == other.minimum;
-            let exclude_ceiling: bool = !equal && (!may_higher || point) && ceiling == other.maximum;
+            let exclude_floor: bool = !edge.equal && (!edge.less || point) && floor == other.minimum;
+            let exclude_ceiling: bool = !edge.equal && (!edge.greater || point) && ceiling == other.maximum;
             transition {
                 floor > ceiling || (floor == ceiling && (exclude_floor || exclude_ceiling)) -> prior,
                 _ -> {
