@@ -1,0 +1,43 @@
+# Omega proof map
+
+Use matching revisions of `CathedralOS/Omega` and `CathedralOS/omega-proofs`. Treat paths and names here as starting points. Check the current sources and the matching proof revision before making a claim. Within omega-proofs, the files below live under `soundness/synchronization/`.
+
+## Read the scope before the conclusion
+
+| Question | Read first | Check for this gap |
+| --- | --- | --- |
+| What does the source theorem accept? | `PsiCompilerSource.lean`, `PsiCompilerGate.lean`, `PsiCompilerSafety.lean` | Compare the definition of `CompilesSuccessfully` with the actual compiler entry. Check the accepted grammar and the source-to-artifact link. |
+| Can a subset of workers deadlock? | `PsiCore.lean`, `PsiNestedSafety.lean`, `PsiClosure.lean` | Inspect `Blocked`, `InternalDeadlock`, suspended ownership and the step relation. A guarantee that some worker can advance can miss a closed subgroup. |
+| Does a launch require fresh evidence? | `PsiMandatory.lean`, `PsiCertified.lean`, `PsiProviderIdentity.lean`, `PsiRebind.lean` | Identify the exact request, capture, slot map and live installation. Check whether a replacement or a resumed call can change what runs. |
+| Does every VM fetch refine the checked code? | `PsiCursor.lean`, `PsiVm.lean`, `PsiControl.lean` | Compare the entry, ordered successors, direct calls, cleanup, continuations, fast dispatch and stop states. Read `all_runs` and `paired_runs` with their hypotheses. |
+| Does the self-host runner enforce the same decision at dispatch? | `PsiSelfFetch.lean`, `PsiSelfBytes.lean`, `PsiSelfFetchCheck.lean` | Check the indexed offset, active machine prefix, tag, payload span, trailer and saved frame. Identify the remaining trusted readers and handlers. |
+| Can a published provider choice or a suspension plan authorize a wait? | `PsiPortableProvider.lean`, `PsiDirectTransfer.lean` | A serialization exception cannot install a pending provider. For a direct transfer match every crossing to its plan, operation and target. Inspect caller-owned activations separately. |
+| What is proved for native or Wasm output? | `PsiSavedOutput.lean`, `PsiWasmBytes.lean`, `PSISYNC-MANDATORY.md` | Separate input admission, emitted bytes, linking, runtime and target memory model. Check which profile actually invokes the validator. |
+
+If a file is absent at the pinned revision, find the corresponding definition or record the uncovered obligation. Never import a conclusion from a different revision without checking its premises.
+
+## Inspect all six families
+
+Start with the current matrix in `PSISYNC-MANDATORY.md` and the source pins in `PSISYNC-MANDATORY.sha256`. Use `PSISYNC-V6.json` for the restricted source theorem's inventory. These measure different properties. Count a family once. Enumerate its subpaths before giving it credit.
+
+| Family | Where to inspect in Omega |
+| --- | --- |
+| Restricted source compiler and loader | Trace the checked source entry in omega-proofs and compare it with ordinary compilation. |
+| Ordinary Rust Psi | `source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs`, `source-rust/subsystems/interpreter/host/src/execution/` and `source-rust/subsystems/interpreter/instructions/vm/`. Check source, saved, embedded, test, retained and raw paths. |
+| Rust native including Wasm | `source-rust/subsystems/compiler/psi-to-native/`. Trace each retained root, component, builtin provider, reuse path and final output. |
+| Self-host Psi | `source/subsystems/interpreter/engine.omg` and `storage.omg`. Follow `execute_compilation` and `execute_artifact` through the shared gate. Compare with `source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg` and `source/subsystems/compiler/psi/artifact/wire/machine_body_catalog.omg`. |
+| Self-host native | `source/subsystems/compiler/psi-to-native/driver/`. Follow source and saved inputs through the direct, canonical and full drivers. |
+| Self-host Wasm | `source/subsystems/compiler/psi-to-native/targets/wasm/`. Check freestanding, core and component outputs separately. |
+
+## Worked example — the wrong local callee
+
+A program has two valid local callees. Replace the checked target of one call with the other. Both machines exist. Every synchronization counter can still be zero. A check for local membership alone cannot establish that the translation preserved the call.
+
+1. Derive the target at the exact source location using the active artifact. Record its owner, block, ordinal, encoded target and continuation. Check every arm including dormant code.
+2. Compare that site with the translated site and the target actually selected for dispatch. Test a valid local replacement, a stale row beyond the active table and an invalid trailer. Require a refusal at the responsible check.
+3. For the Rust VM, compare the translation with canonical control. For self-host, check shared decoding, block entry and advances. Prove the next address from the count and first offset. Verify the eight-byte target lies inside the payload. A changed input certified anew is a different program. Keep the original evidence fixed for the substitution test.
+4. Report exactly what the test and theorem establish. A source comparison catches drift. Proving the byte reader's behavior or the deployed compiler's correspondence requires a separate argument.
+
+## Worked example — published application, missing provider
+
+A direct build can have a console provider that a saved image's receiver lacks. Preserve the receiver's refusal. Compare exact image bytes, root, target, ordered control, service requirements, bindings and deployment package. Follow `examples/construction-host/README.md` only for a matching reviewed configuration. If the application or package inventory changes, stage and review the new inputs separately. Keep the original evidence. A paired installation result belongs to that exact deployment and cannot establish a general source theorem.
