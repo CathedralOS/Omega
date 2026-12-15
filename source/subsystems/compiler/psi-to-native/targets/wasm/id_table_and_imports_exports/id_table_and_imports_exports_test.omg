@@ -86,10 +86,57 @@ public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
     mutable sig: |wasm_mod|::LoweredBoundarySignature;
     |wasm_mod|::plan_boundary_func_signature(params[0u64..2u64], |wasm_mod|::RESULT_KIND_STRUCTURAL, |wasm_mod|::VAL_TYPE_I32, false, true, @mutable sig);
     // wasm64: f64 param + i64 struct ptr + i64 sret ptr, no direct result
-    require_true(sig.param_count == 3u64 && !sig.has_result);
+    require_true(sig.ok && sig.param_count == 3u64 && !sig.has_result);
     require_true(sig.param_types[0u64] == |wasm_mod|::VAL_TYPE_F64 && sig.param_types[1u64] == |wasm_mod|::VAL_TYPE_I64 && sig.param_types[2u64] == |wasm_mod|::VAL_TYPE_I64);
 
     // Uninhabited structural result omits sret pointer parameter
     |wasm_mod|::plan_boundary_func_signature(params[0u64..1u64], |wasm_mod|::RESULT_KIND_STRUCTURAL, |wasm_mod|::VAL_TYPE_I32, true, false, @mutable sig);
-    require_true(sig.param_count == 1u64 && !sig.has_result);
+    require_true(sig.ok && sig.param_count == 1u64 && !sig.has_result);
+
+    // Negative twins: unknown param_kind, unknown scalar val_type, unknown result_kind, and > 16 params with sret fail closed.
+    let bad_param_kind: [|wasm_mod|::BoundaryParamSpec; 1] = [|wasm_mod|::BoundaryParamSpec { param_kind: 9u64, scalar_val_type: |wasm_mod|::VAL_TYPE_I32 }];
+    |wasm_mod|::plan_boundary_func_signature(bad_param_kind[0u64..1u64], |wasm_mod|::RESULT_KIND_UNIT, |wasm_mod|::VAL_TYPE_I32, false, false, @mutable sig);
+    require_true(!sig.ok && sig.param_count == 0u64);
+
+    let bad_param_val: [|wasm_mod|::BoundaryParamSpec; 1] = [|wasm_mod|::BoundaryParamSpec { param_kind: |wasm_mod|::PARAM_KIND_SCALAR, scalar_val_type: 99u64 }];
+    |wasm_mod|::plan_boundary_func_signature(bad_param_val[0u64..1u64], |wasm_mod|::RESULT_KIND_UNIT, |wasm_mod|::VAL_TYPE_I32, false, false, @mutable sig);
+    require_true(!sig.ok);
+
+    |wasm_mod|::plan_boundary_func_signature(params[0u64..1u64], 99u64, |wasm_mod|::VAL_TYPE_I32, false, false, @mutable sig);
+    require_true(!sig.ok);
+
+    |wasm_mod|::plan_boundary_func_signature(params[0u64..1u64], |wasm_mod|::RESULT_KIND_SCALAR, 99u64, false, false, @mutable sig);
+    require_true(!sig.ok);
+
+    let one_i32: |wasm_mod|::BoundaryParamSpec = |wasm_mod|::BoundaryParamSpec {
+        param_kind: |wasm_mod|::PARAM_KIND_SCALAR,
+        scalar_val_type: |wasm_mod|::VAL_TYPE_I32
+    };
+    let sixteen_params: [|wasm_mod|::BoundaryParamSpec; 16] = [
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32,
+        one_i32
+    ];
+    |wasm_mod|::plan_boundary_func_signature(
+        sixteen_params[0u64..16u64],
+        |wasm_mod|::RESULT_KIND_STRUCTURAL,
+        |wasm_mod|::VAL_TYPE_I32,
+        false,
+        false,
+        @mutable sig
+    );
+    require_true(!sig.ok && sig.param_count == 0u64);
 }

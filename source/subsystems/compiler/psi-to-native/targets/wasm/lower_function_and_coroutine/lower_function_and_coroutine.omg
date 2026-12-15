@@ -29,6 +29,7 @@ public const ATOMIC_ADAPT_EXTEND_I32_U: u64 = 2u64;
 public const ATOMIC_ADAPT_TRUNC_U64_TO_I32: u64 = 3u64;
 
 public data FunctionSignatureSummary [copy] {
+    ok: bool;
     wasm_param_count: u64;
     wasm_result_count: u64;
     has_sret: bool;
@@ -42,6 +43,7 @@ public data IndirectTableRegistry [copy] {
 }
 
 public data CoroutineArgResultLayout [copy] {
+    ok: bool;
     result_offset_bytes: u64;
     result_size_bytes: u64;
     reply_offset_bytes: u64;
@@ -61,6 +63,7 @@ public data WorkerDepNode [copy] {
 }
 
 public data WorkerTopoOrder [copy] {
+    ok: bool;
     ordered_ids: [u64; 16];
     ordered_count: u64;
 }
@@ -99,6 +102,7 @@ public machine plan_function_meta_signature(
     let base_params: u64 = scalar_param_count + structural_param_count;
     match result_kind == RESULT_UNIT {
         true -> FunctionSignatureSummary {
+                ok: true,
                 wasm_param_count: base_params,
                 wasm_result_count: 0u64,
                 has_sret: false,
@@ -107,35 +111,49 @@ public machine plan_function_meta_signature(
         false ->
             match result_kind == RESULT_SCALAR {
                 true -> FunctionSignatureSummary {
+                        ok: true,
                         wasm_param_count: base_params,
                         wasm_result_count: 1u64,
                         has_sret: false,
                         sret_size_bytes: 0u64
                     },
                 false ->
-                    match structural_result_uninhabited {
-                        true -> FunctionSignatureSummary {
-                                wasm_param_count: base_params,
+                    match result_kind == RESULT_STRUCTURAL {
+                        false -> FunctionSignatureSummary {
+                                ok: false,
+                                wasm_param_count: 0u64,
                                 wasm_result_count: 0u64,
                                 has_sret: false,
                                 sret_size_bytes: 0u64
                             },
-                        false -> {
-                            let sret_sz: u64 = match structural_result_size > 0u64 {
-                                true -> structural_result_size,
-                                false ->
-                                    match pointer_size > 0u64 {
-                                        true -> pointer_size,
-                                        false -> 1u64
+                        true ->
+                            match structural_result_uninhabited {
+                                true ->
+                                    FunctionSignatureSummary {
+                                        ok: true,
+                                        wasm_param_count: base_params,
+                                        wasm_result_count: 0u64,
+                                        has_sret: false,
+                                        sret_size_bytes: 0u64
+                                    },
+                                false -> {
+                                    let sret_sz: u64 = match structural_result_size > 0u64 {
+                                        true -> structural_result_size,
+                                        false ->
+                                            match pointer_size > 0u64 {
+                                                true -> pointer_size,
+                                                false -> 1u64
+                                            }
+                                    };
+                                    FunctionSignatureSummary {
+                                        ok: true,
+                                        wasm_param_count: base_params + 1u64,
+                                        wasm_result_count: 0u64,
+                                        has_sret: true,
+                                        sret_size_bytes: sret_sz
                                     }
-                            };
-                            FunctionSignatureSummary {
-                                wasm_param_count: base_params + 1u64,
-                                wasm_result_count: 0u64,
-                                has_sret: true,
-                                sret_size_bytes: sret_sz
+                                }
                             }
-                        }
                     }
             }
     }
@@ -210,34 +228,43 @@ public machine plan_coroutine_arg_result_layout(
     requires scalar_param_count <= 1000u64
     requires sret_size_bytes <= 1000000u64
 {
-    let after_scalars: u64 = CORO_HEADER_BYTES + (scalar_param_count * 8u64);
-    let res_offset: u64 = advance_struct_args(struct_param_sizes, 0u64, after_scalars);
-    let res_bytes: u64 = match result_kind == RESULT_UNIT {
-        true -> 0u64,
-        false ->
-            match result_kind == RESULT_SCALAR {
-                true -> 8u64,
+    let invalid: CoroutineArgResultLayout = CoroutineArgResultLayout {
+        ok: false,
+        result_offset_bytes: 0u64,
+        result_size_bytes: 0u64,
+        reply_offset_bytes: 0u64
+    };
+    match result_kind > RESULT_STRUCTURAL {
+        true -> invalid,
+        false -> {
+            let after_scalars: u64 = CORO_HEADER_BYTES + (scalar_param_count * 8u64);
+            let res_offset: u64 = advance_struct_args(struct_param_sizes, 0u64, after_scalars);
+            match res_offset > 500000000u64 {
+                true -> invalid,
                 false -> {
-                    let min_sz: u64 = match sret_size_bytes < 8u64 {
-                        true -> 8u64,
-                        false -> sret_size_bytes
+                    let res_bytes: u64 = match result_kind == RESULT_UNIT {
+                        true -> 0u64,
+                        false ->
+                            match result_kind == RESULT_SCALAR {
+                                true -> 8u64,
+                                false -> {
+                                    let min_sz: u64 = match sret_size_bytes < 8u64 {
+                                        true -> 8u64,
+                                        false -> sret_size_bytes
+                                    };
+                                    align_up_8(min_sz)
+                                }
+                            }
                     };
-                    align_up_8(min_sz)
+                    CoroutineArgResultLayout {
+                        ok: true,
+                        result_offset_bytes: res_offset,
+                        result_size_bytes: res_bytes,
+                        reply_offset_bytes: res_offset + res_bytes
+                    }
                 }
             }
-    };
-    let safe_res_offset: u64 = match res_offset <= 500000000u64 {
-        true -> res_offset,
-        false -> 500000000u64
-    };
-    let safe_res_bytes: u64 = match res_bytes <= 2000000u64 {
-        true -> res_bytes,
-        false -> 2000000u64
-    };
-    CoroutineArgResultLayout {
-        result_offset_bytes: safe_res_offset,
-        result_size_bytes: safe_res_bytes,
-        reply_offset_bytes: safe_res_offset + safe_res_bytes
+        }
     }
 
     machine advance_struct_args(
@@ -253,24 +280,17 @@ public machine plan_coroutine_arg_result_layout(
             false -> cursor,
             true -> {
                 let raw_sz: u64 = sizes[param_index];
-                let clamped_sz: u64 = match raw_sz < 8u64 {
-                    true -> 8u64,
-                    false ->
-                        match raw_sz <= 1000000u64 {
-                            true -> raw_sz,
-                            false -> 1000000u64
-                        }
-                };
-                let aligned_sz: u64 = align_up_8(clamped_sz);
-                let safe_cursor: u64 = match cursor <= 400000000u64 {
-                    true -> cursor,
-                    false -> 400000000u64
-                };
-                let safe_aligned: u64 = match aligned_sz <= 2000000u64 {
-                    true -> aligned_sz,
-                    false -> 2000000u64
-                };
-                advance_struct_args(sizes, param_index + 1u64, safe_cursor + safe_aligned)
+                match raw_sz > 1000000u64 || cursor > 400000000u64 {
+                    true -> 500000001u64,
+                    false -> {
+                        let min_sz: u64 = match raw_sz < 8u64 {
+                            true -> 8u64,
+                            false -> raw_sz
+                        };
+                        let aligned_sz: u64 = align_up_8(min_sz);
+                        advance_struct_args(sizes, param_index + 1u64, cursor + aligned_sz)
+                    }
+                }
             }
         }
     }
@@ -283,6 +303,12 @@ public machine compute_atomic_scalar_geometry(
 ) -> AtomicScalarGeometry
     reaches none
 {
+    let invalid: AtomicScalarGeometry = AtomicScalarGeometry {
+        byte_size: 0u8,
+        align_log2: 0u32,
+        is_64_bit: false,
+        is_signed: false
+    };
     match scalar_kind == SCALAR_BOOLEAN {
         true -> AtomicScalarGeometry {
                 byte_size: 1u8,
@@ -293,37 +319,32 @@ public machine compute_atomic_scalar_geometry(
         false ->
             match scalar_kind == SCALAR_INT {
                 true ->
-                    match int_bit_width == 8u64 {
-                        true -> AtomicScalarGeometry {
+                    match int_bit_width {
+                        8u64 -> AtomicScalarGeometry {
                                 byte_size: 1u8,
                                 align_log2: 0u32,
                                 is_64_bit: false,
                                 is_signed: int_is_signed
                             },
-                        false ->
-                            match int_bit_width == 16u64 {
-                                true -> AtomicScalarGeometry {
-                                        byte_size: 2u8,
-                                        align_log2: 1u32,
-                                        is_64_bit: false,
-                                        is_signed: int_is_signed
-                                    },
-                                false ->
-                                    match int_bit_width == 32u64 {
-                                        true -> AtomicScalarGeometry {
-                                                byte_size: 4u8,
-                                                align_log2: 2u32,
-                                                is_64_bit: false,
-                                                is_signed: int_is_signed
-                                            },
-                                        false -> AtomicScalarGeometry {
-                                                byte_size: 8u8,
-                                                align_log2: 3u32,
-                                                is_64_bit: true,
-                                                is_signed: int_is_signed
-                                            }
-                                    }
-                            }
+                        16u64 -> AtomicScalarGeometry {
+                                byte_size: 2u8,
+                                align_log2: 1u32,
+                                is_64_bit: false,
+                                is_signed: int_is_signed
+                            },
+                        32u64 -> AtomicScalarGeometry {
+                                byte_size: 4u8,
+                                align_log2: 2u32,
+                                is_64_bit: false,
+                                is_signed: int_is_signed
+                            },
+                        64u64 -> AtomicScalarGeometry {
+                                byte_size: 8u8,
+                                align_log2: 3u32,
+                                is_64_bit: true,
+                                is_signed: int_is_signed
+                            },
+                        _ -> invalid
                     },
                 false ->
                     match scalar_kind == SCALAR_FLOAT32 {
@@ -333,11 +354,15 @@ public machine compute_atomic_scalar_geometry(
                                 is_64_bit: false,
                                 is_signed: false
                             },
-                        false -> AtomicScalarGeometry {
-                                byte_size: 8u8,
-                                align_log2: 3u32,
-                                is_64_bit: true,
-                                is_signed: false
+                        false ->
+                            match scalar_kind == SCALAR_FLOAT64 {
+                                true -> AtomicScalarGeometry {
+                                        byte_size: 8u8,
+                                        align_log2: 3u32,
+                                        is_64_bit: true,
+                                        is_signed: false
+                                    },
+                                false -> invalid
                             }
                     }
             }
@@ -372,17 +397,47 @@ public machine toposort_worker_machines(
 )
     reaches none
 {
-    let total: u64 = match nodes.length <= MAX_WORKER_NODES {
-        true -> nodes.length,
-        false -> MAX_WORKER_NODES
-    };
-    mutable states: [u8; 16];
-    mutable stack: [WorkerVisitFrame; 64];
-    mutable stack_count: u64 = 0u64;
-    init_states(@mutable states, 0u64);
     output.ordered_count = 0u64;
-    push_all_roots(total, total, @mutable stack, @mutable stack_count);
-    step_postorder(nodes, total, @mutable states, @mutable stack, @mutable stack_count, output, 128u64);
+    match nodes.length > MAX_WORKER_NODES || !validate_worker_deps(nodes, 0u64) {
+        true -> {
+            output.ok = false;
+        },
+        false -> {
+            let total: u64 = nodes.length;
+            mutable states: [u8; 16];
+            mutable stack: [WorkerVisitFrame; 64];
+            mutable stack_count: u64 = 0u64;
+            output.ok = true;
+            init_states(@mutable states, 0u64);
+            push_all_roots(total, total, @mutable stack, @mutable stack_count, output);
+            step_postorder(nodes, total, @mutable states, @mutable stack, @mutable stack_count, output, 128u64);
+            match !output.ok || stack_count != 0u64 || output.ordered_count != total {
+                true -> {
+                    output.ok = false;
+                    output.ordered_count = 0u64;
+                },
+                false -> {}
+            }
+        }
+    };
+
+    machine validate_worker_deps(
+        rows: @[WorkerDepNode],
+        cursor: u64
+    ) -> bool
+        reaches none
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+    {
+        match cursor < rows.length {
+            false -> true,
+            true ->
+                match rows[cursor].dep_count <= 4u64 {
+                    false -> false,
+                    true -> validate_worker_deps(rows, cursor + 1u64)
+                }
+        }
+    }
 
     machine init_states(
         buf: @mutable [u8; 16],
@@ -404,7 +459,8 @@ public machine toposort_worker_machines(
     machine push_frame(
         frame: WorkerVisitFrame,
         stack_buf: @mutable [WorkerVisitFrame; 64],
-        count_ref: @mutable u64
+        count_ref: @mutable u64,
+        result: @mutable WorkerTopoOrder
     )
         reaches none
     {
@@ -414,7 +470,9 @@ public machine toposort_worker_machines(
                 stack_buf[current] = frame;
                 $count_ref = current + 1u64;
             },
-            false -> {}
+            false -> {
+                result.ok = false;
+            }
         }
     }
 
@@ -422,7 +480,8 @@ public machine toposort_worker_machines(
         total_count: u64,
         remaining: u64,
         stack_buf: @mutable [WorkerVisitFrame; 64],
-        count_ref: @mutable u64
+        count_ref: @mutable u64,
+        result: @mutable WorkerTopoOrder
     )
         reaches none
         requires remaining <= total_count
@@ -431,8 +490,8 @@ public machine toposort_worker_machines(
         match remaining == 0u64 {
             true -> {},
             false -> {
-                push_frame(WorkerVisitFrame { is_finish: false, node_index: remaining - 1u64 }, stack_buf, count_ref);
-                push_all_roots(total_count, remaining - 1u64, stack_buf, count_ref)
+                push_frame(WorkerVisitFrame { is_finish: false, node_index: remaining - 1u64 }, stack_buf, count_ref, result);
+                push_all_roots(total_count, remaining - 1u64, stack_buf, count_ref, result)
             }
         }
     }
@@ -470,10 +529,12 @@ public machine toposort_worker_machines(
     machine push_children_reverse(
         rows: @[WorkerDepNode],
         count: u64,
+        state_buf: @[u8; 16],
         dep_ids: @[u64; 4],
         remaining: u64,
         stack_buf: @mutable [WorkerVisitFrame; 64],
-        count_ref: @mutable u64
+        count_ref: @mutable u64,
+        result: @mutable WorkerTopoOrder
     )
         reaches none
         requires count <= rows.length
@@ -488,12 +549,22 @@ public machine toposort_worker_machines(
                 mutable dep_slot: u64 = 0u64;
                 find_worker_slot(rows, count, dep_ids[remaining - 1u64], 0u64, @mutable found, @mutable dep_slot);
                 match found && dep_slot < count {
-                    true -> {
-                        push_frame(WorkerVisitFrame { is_finish: false, node_index: dep_slot }, stack_buf, count_ref);
-                    },
+                    true ->
+                        match state_buf[dep_slot] == 1u8 {
+                            true -> {
+                                result.ok = false;
+                            },
+                            false ->
+                                match state_buf[dep_slot] == 0u8 {
+                                    true -> {
+                                        push_frame(WorkerVisitFrame { is_finish: false, node_index: dep_slot }, stack_buf, count_ref, result);
+                                    },
+                                    false -> {}
+                                }
+                        },
                     false -> {}
                 };
-                push_children_reverse(rows, count, dep_ids, remaining - 1u64, stack_buf, count_ref)
+                push_children_reverse(rows, count, state_buf, dep_ids, remaining - 1u64, stack_buf, count_ref, result)
             }
         }
     }
@@ -512,7 +583,7 @@ public machine toposort_worker_machines(
         requires count <= MAX_WORKER_NODES
         terminates by remaining_steps
     {
-        match remaining_steps == 0u64 || $stack_count_ref == 0u64 {
+        match remaining_steps == 0u64 || $stack_count_ref == 0u64 || !result.ok {
             true -> {},
             false -> {
                 let top_index: u64 = match $stack_count_ref <= 64u64 {
@@ -535,7 +606,9 @@ public machine toposort_worker_machines(
                                                 result.ordered_ids[write_index] = rows[frame.node_index].worker_id;
                                                 result.ordered_count = write_index + 1u64;
                                             },
-                                            false -> {}
+                                            false -> {
+                                                result.ok = false;
+                                            }
                                         };
                                     },
                                     false -> {}
@@ -547,13 +620,16 @@ public machine toposort_worker_machines(
                                     true -> step_postorder(rows, count, state_buf, stack_buf, stack_count_ref, result, remaining_steps - 1u64),
                                     false -> {
                                         state_buf[frame.node_index] = 1u8;
-                                        push_frame(WorkerVisitFrame { is_finish: true, node_index: frame.node_index }, stack_buf, stack_count_ref);
+                                        push_frame(WorkerVisitFrame { is_finish: true, node_index: frame.node_index }, stack_buf, stack_count_ref, result);
                                         let node: WorkerDepNode = rows[frame.node_index];
-                                        let dep_count: u64 = match node.dep_count <= 4u64 {
-                                            true -> node.dep_count,
-                                            false -> 4u64
+                                        match node.dep_count <= 4u64 {
+                                            false -> {
+                                                result.ok = false;
+                                            },
+                                            true -> {
+                                                push_children_reverse(rows, count, state_buf, @node.dep_ids, node.dep_count, stack_buf, stack_count_ref, result);
+                                            }
                                         };
-                                        push_children_reverse(rows, count, @node.dep_ids, dep_count, stack_buf, stack_count_ref);
                                         step_postorder(rows, count, state_buf, stack_buf, stack_count_ref, result, remaining_steps - 1u64)
                                     }
                                 }
