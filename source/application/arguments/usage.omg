@@ -66,6 +66,78 @@ public machine run(
     write_usage(text, error)
 }
 
+public machine packages_usage(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega packages help <add|update>\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] ...\n       omega packages update [package-or-alias...] [--to <revision>] ...\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] ...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\nRun `omega packages <install|update|audit> --help` for that command's options.";
+    write_usage(text, error)
+}
+
+public machine packages_guide(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "Declare each direct dependency in the Build that consumes it.\nRun `omega packages help add` to add a dependency in source.\nRun `omega packages help update` to check a candidate and edit its revision.\nRun `omega packages --help` for audit and lock-based commands.";
+    write_usage(text, error)
+}
+
+public machine packages_help_usage(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega packages help <add|update>";
+    write_usage(text, error)
+}
+
+public machine packages_help_add(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "Choose the Build that supplies the dependency to its immediate product.\nFor a helper used by a successor Build, register it in the plan returning InterpretedBuild. For application code, register it in the plan returning Application.\n\nuse {omega}/build/dependencies/providers/git.omg as git;\n\nmachine build(plan: @mutable BuildPlan) {\n    plan.product = BuildProduct::Package { name: \"board\" };\n    let layout: DependencyDescription = |git|::dependency(\n        \"layout\", \"https://example.org/layout.git\", \"refs/heads/stable\",\n        \"8e76d2a18f2ecb674b75670ab380aa1cf32f9d44\");\n    _ = Build::dependency(plan, layout);\n}\n\nReplace the example repository and commit with the verified upstream revision. Import the library in that product with `use {layout}/api.omg;`. This example uses a service-free library.";
+    write_usage(text, error)
+}
+
+public machine packages_help_update(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "Find the executed Git declaration in the consuming Build. Resolve its tracking reference with Git and verify the candidate commit. Replace the revision argument in that call, keeping the alias and reach ceiling intact.\nIf several calls or branches match, show their filenames, locations and proposed edits so the author can choose the occurrence.\nRun `omega build build.omg` on the candidate. Use `omega packages audit` to inspect the selected project and target. A historical comparison requires the old inputs or a comparable recorded result.";
+    write_usage(text, error)
+}
+
+public machine packages_install(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--dangerously-accept-all]\n       omega packages install --resume [--project <dir>] [--offline]\n       omega packages install --discard-review [--project <dir>] [--offline]\n       omega packages install --help\n--allow Network raises the root Build ceiling. --network-peer <ip:port> supplies a fixed UDP destination. --network-max-datagram <bytes> limits each send.\n--allow ProgramLaunch --program <logical-path> <executable> binds a program for this invocation, including --resume. Its optional --program-read, --program-write and --program-timeout limits follow the binding.\n--offline disables package source network acquisition for this invocation.\n--package selects a Git workspace member by its declared name.\n--discard-review abandons pending review; it does not discard publication recovery.\n--dangerously-accept-all accepts every pending review decision unread and publishes; omega.lock records each acceptance as if edited by hand.";
+    write_usage(text, error)
+}
+
+public machine packages_update(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--dangerously-accept-all]\n       omega packages update --resume [--project <dir>] [--offline]\n       omega packages update --discard-review [--project <dir>] [--offline]\n       omega packages update --help\n--allow Network raises the root Build ceiling. --network-peer <ip:port> supplies a fixed UDP destination. --network-max-datagram <bytes> limits each send.\n--allow ProgramLaunch --program <logical-path> <executable> binds a program for this invocation, including --resume. Its optional --program-read, --program-write and --program-timeout limits follow the binding.\n--offline disables package source network acquisition for this invocation.\n--discard-review abandons pending review; it does not discard publication recovery.\n--dangerously-accept-all accepts every pending review decision unread and publishes; omega.lock records each acceptance as if edited by hand.";
+    write_usage(text, error)
+}
+
+public machine packages_audit(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\nChecks current project source with accepted dependency pins; no lock means fresh unaccepted inspection.\n--allow Network raises the root Build ceiling. --network-peer <ip:port> supplies a fixed UDP destination. --network-max-datagram <bytes> limits each send.\nProject audits can bind a reviewed executable with --allow ProgramLaunch --program <logical-path> <executable>.\n--offline disables package source network acquisition for this invocation.\n--details includes full normalized policy after the readable summary.\nExit 0: checked; 1: unavailable; 3: policy requires review; 64: invalid arguments.\nInspection never accepts changes or resumes a pending publication.";
+    write_usage(text, error)
+}
+
 machine write_usage(
     text: @[u8],
     error: bool

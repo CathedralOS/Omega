@@ -1,0 +1,428 @@
+// Positive and negative twin tests for the canonical package-manager driver.
+
+use driver/driver.omg as pm_driver;
+use {package_manager_lockfile_primitives}/policy_membership.omg;
+use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_review_inspect}/source_request.omg as source_inspect;
+use {package_review_decision}/decision.omg as review_decision;
+use {pm_dependency_graph_reconcile}/reconcile.omg as graph_reconcile;
+
+public trait PackageManagerDriverTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_condition(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine valid_single_target_lock_text(
+) -> @[u8] {
+    "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 82\nomega-source-closure 8\ntarget omega.target-profile.v1:linux_x86_64\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 138\nacceptance_schema 80\nrows 1\nrow callable\nkey 0101010101010101010101010101010101010101010101010101010101010101\nmeaning 3\nok\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 229\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 1\ndecision root-role accept\nend\nend_target\nend\n"
+}
+
+machine valid_two_target_lock_text(
+) -> @[u8] {
+    "omega_lock 4\ntargets 2\ntarget omega.target-profile.v1:linux_x86_64\nsource 82\nomega-source-closure 8\ntarget omega.target-profile.v1:linux_x86_64\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\ntarget omega.target-profile.v1:windows_x86_64\nsource 84\nomega-source-closure 8\ntarget omega.target-profile.v1:windows_x86_64\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:windows_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 251\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:windows_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n"
+}
+
+public machine test_valid_lockfile_v4_and_report()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    let limits: |pm_driver|::LockfileLimits = |pm_driver|::default_lockfile_limits();
+    let single: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(valid_single_target_lock_text(), limits);
+    require_condition(|pm_driver|::is_lockfile_valid(single.status));
+    require_condition(single.target_count == 1u64);
+    require_condition(single.total_packages == 1u64);
+    require_condition(single.total_occurrences == 1u64);
+    require_condition(single.total_acceptance_rows == 1u64);
+    require_condition(single.total_decisions == 1u64);
+    require_condition(single.identity_hash_count == 1u64);
+
+    let dual: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(valid_two_target_lock_text(), limits);
+    require_condition(|pm_driver|::is_lockfile_valid(dual.status));
+    require_condition(dual.target_count == 2u64);
+    require_condition(dual.total_packages == 2u64);
+    require_condition(dual.total_occurrences == 2u64);
+    require_condition(dual.total_acceptance_rows == 0u64);
+    require_condition(dual.total_decisions == 0u64);
+
+    mutable report_buffer: [u8; 512];
+    let written: u64 = |pm_driver|::render_project_lock_audit_report(".", @single, true, @mutable report_buffer[..]);
+    require_condition(written > 0u64);
+    require_condition(|review_render|::bytes_eq(
+        @report_buffer[0u64..written],
+        "package audit\nproject: .\nlockfile: omega.lock v4 (valid)\ntargets: 1\npackages: 1\noccurrences: 1\ndecisions: 1\nacceptance rows: 1\nidentity hashes: 1\n"
+    ));
+}
+
+public machine test_lockfile_negative_twins()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    let limits: |pm_driver|::LockfileLimits = |pm_driver|::default_lockfile_limits();
+
+    // Negative twin 1: CRLF rejected.
+    let crlf_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4("omega_lock 4\r\ntargets 0\r\nend\r\n", limits);
+    let is_crlf: bool = match crlf_result.status {
+        |pm_driver|::LockfileStatus::CrlfRejected -> true,
+        _ -> false
+    };
+    require_condition(is_crlf);
+
+    // Negative twin 2: v3 header rejected.
+    let v3_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4("omega_lock 3\ntargets 0\nend\n", limits);
+    let is_unsupported: bool = match v3_result.status {
+        |pm_driver|::LockfileStatus::UnsupportedVersion -> true,
+        _ -> false
+    };
+    require_condition(is_unsupported);
+
+    // Negative twin 3: out-of-order targets rejected (windows before linux).
+    let bad_order_text: @[u8] = "omega_lock 4\ntargets 2\ntarget omega.target-profile.v1:windows_x86_64\nsource 84\nomega-source-closure 8\ntarget omega.target-profile.v1:windows_x86_64\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:windows_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 251\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:windows_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\ntarget omega.target-profile.v1:linux_x86_64\nsource 82\nomega-source-closure 8\ntarget omega.target-profile.v1:linux_x86_64\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n";
+    let order_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(bad_order_text, limits);
+    let is_order_err: bool = match order_result.status {
+        |pm_driver|::LockfileStatus::TargetOrder -> true,
+        _ -> false
+    };
+    require_condition(is_order_err);
+
+    // Negative twin 4: zero compiler identity rejected.
+    let zero_compiler_text: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 82\nomega-source-closure 8\ntarget omega.target-profile.v1:linux_x86_64\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0000000000000000000000000000000000000000000000000000000000000000\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n";
+    let zero_comp_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(zero_compiler_text, limits);
+    let is_zero_comp: bool = match zero_comp_result.status {
+        |pm_driver|::LockfileStatus::ZeroCompilerIdentity -> true,
+        _ -> false
+    };
+    require_condition(is_zero_comp);
+
+    // Negative twin 5: trailing bytes rejected.
+    let trailing_text: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 82\nomega-source-closure 8\ntarget omega.target-profile.v1:linux_x86_64\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\nextra\n";
+    let trailing_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(trailing_text, limits);
+    let is_trailing: bool = match trailing_result.status {
+        |pm_driver|::LockfileStatus::TrailingBytes -> true,
+        _ -> false
+    };
+    require_condition(is_trailing);
+
+    // Negative twin 6: superseded acceptance schema rejected.
+    let old_schema_text: @[u8] = "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 82\nomega-source-closure 8\ntarget omega.target-profile.v1:linux_x86_64\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 79\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n";
+    let old_schema_result: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(old_schema_text, limits);
+    let is_old_schema: bool = match old_schema_result.status {
+        |pm_driver|::LockfileStatus::UnsupportedAcceptanceSchema -> true,
+        _ -> false
+    };
+    require_condition(is_old_schema);
+}
+
+public machine test_graph_reconciliation_positive_and_negative_twins()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    let limits: |graph_reconcile|::ClosureLimits = |graph_reconcile|::ClosureLimits {
+        max_packages: 16u64,
+        max_dependency_requests: 32u64,
+        max_depth: 8u64
+    };
+
+    // Positive: acyclic diamond DAG (root -> dep_a, root -> dep_b, dep_a -> dep_b)
+    let acyclic_custodies: [|graph_reconcile|::PackageCustodyInput; 3] = [
+        |graph_reconcile|::PackageCustodyInput {
+            key_id: 10u32,
+            package_name_id: 100u32,
+            role: |graph_reconcile|::ROLE_APPLICATION,
+            custody_hash: 1001u64,
+            edges_start: 0u64,
+            edges_len: 2u64
+        },
+        |graph_reconcile|::PackageCustodyInput {
+            key_id: 20u32,
+            package_name_id: 200u32,
+            role: |graph_reconcile|::ROLE_PACKAGE,
+            custody_hash: 2002u64,
+            edges_start: 2u64,
+            edges_len: 1u64
+        },
+        |graph_reconcile|::PackageCustodyInput {
+            key_id: 30u32,
+            package_name_id: 300u32,
+            role: |graph_reconcile|::ROLE_PACKAGE,
+            custody_hash: 3003u64,
+            edges_start: 0u64,
+            edges_len: 0u64
+        }
+    ];
+    let acyclic_edges: [|graph_reconcile|::DependencyEdgeInput; 3] = [
+        |graph_reconcile|::DependencyEdgeInput {
+            purpose: |graph_reconcile|::PURPOSE_PRODUCT,
+            has_explicit_alias: false,
+            explicit_alias_id: 0u32,
+            resolved_custody_idx: 1u64
+        },
+        |graph_reconcile|::DependencyEdgeInput {
+            purpose: |graph_reconcile|::PURPOSE_BUILD,
+            has_explicit_alias: false,
+            explicit_alias_id: 0u32,
+            resolved_custody_idx: 2u64
+        },
+        |graph_reconcile|::DependencyEdgeInput {
+            purpose: |graph_reconcile|::PURPOSE_PRODUCT,
+            has_explicit_alias: false,
+            explicit_alias_id: 0u32,
+            resolved_custody_idx: 2u64
+        }
+    ];
+    mutable valid_baselines: [|policy_membership|::PolicyBaselineRow; 1] = [|policy_membership|::PolicyBaselineRow { package_id: 20u64, context_id: 1u32, referenced_pkg: 30u64, has_boundary_owner: false, owner_pkg: 0u64 }];
+    let acyclic_summary: |pm_driver|::GraphValidationSummary = |pm_driver|::reconcile_and_validate_graph(
+        @acyclic_custodies[..],
+        0u64,
+        @acyclic_edges[..],
+        limits,
+        @mutable valid_baselines[..],
+        1u64
+    );
+    let acyclic_ok: bool = match acyclic_summary.status {
+        |pm_driver|::GraphValidationStatus::Valid -> true,
+        _ -> false
+    };
+    require_condition(acyclic_ok);
+    require_condition(acyclic_summary.package_count == 3u64);
+    require_condition(acyclic_summary.edge_count == 3u64);
+
+    // Negative twin 1: dependency cycle (dep_a -> dep_b -> dep_a).
+    let cyclic_custodies: [|graph_reconcile|::PackageCustodyInput; 3] = [
+        |graph_reconcile|::PackageCustodyInput {
+            key_id: 10u32,
+            package_name_id: 100u32,
+            role: |graph_reconcile|::ROLE_APPLICATION,
+            custody_hash: 1001u64,
+            edges_start: 0u64,
+            edges_len: 1u64
+        },
+        |graph_reconcile|::PackageCustodyInput {
+            key_id: 20u32,
+            package_name_id: 200u32,
+            role: |graph_reconcile|::ROLE_PACKAGE,
+            custody_hash: 2002u64,
+            edges_start: 1u64,
+            edges_len: 1u64
+        },
+        |graph_reconcile|::PackageCustodyInput {
+            key_id: 30u32,
+            package_name_id: 300u32,
+            role: |graph_reconcile|::ROLE_PACKAGE,
+            custody_hash: 3003u64,
+            edges_start: 2u64,
+            edges_len: 1u64
+        }
+    ];
+    let cyclic_edges: [|graph_reconcile|::DependencyEdgeInput; 3] = [
+        |graph_reconcile|::DependencyEdgeInput {
+            purpose: |graph_reconcile|::PURPOSE_PRODUCT,
+            has_explicit_alias: false,
+            explicit_alias_id: 0u32,
+            resolved_custody_idx: 1u64
+        },
+        |graph_reconcile|::DependencyEdgeInput {
+            purpose: |graph_reconcile|::PURPOSE_PRODUCT,
+            has_explicit_alias: false,
+            explicit_alias_id: 0u32,
+            resolved_custody_idx: 2u64
+        },
+        |graph_reconcile|::DependencyEdgeInput {
+            purpose: |graph_reconcile|::PURPOSE_PRODUCT,
+            has_explicit_alias: false,
+            explicit_alias_id: 0u32,
+            resolved_custody_idx: 1u64
+        }
+    ];
+    let cyclic_summary: |pm_driver|::GraphValidationSummary = |pm_driver|::reconcile_and_validate_graph(
+        @cyclic_custodies[..],
+        0u64,
+        @cyclic_edges[..],
+        limits,
+        @mutable valid_baselines[..],
+        0u64
+    );
+    let cycle_detected: bool = match cyclic_summary.status {
+        |pm_driver|::GraphValidationStatus::CycleDetected -> true,
+        _ -> false
+    };
+    require_condition(cycle_detected);
+
+    // Negative twin 2: missing/dangling edge target fails closed.
+    let dangling_edges: [|graph_reconcile|::DependencyEdgeInput; 1] = [|graph_reconcile|::DependencyEdgeInput { purpose: |graph_reconcile|::PURPOSE_PRODUCT, has_explicit_alias: false, explicit_alias_id: 0u32, resolved_custody_idx: 99u64 }];
+    let dangling_summary: |pm_driver|::GraphValidationSummary = |pm_driver|::reconcile_and_validate_graph(
+        @cyclic_custodies[..],
+        0u64,
+        @dangling_edges[..],
+        limits,
+        @mutable valid_baselines[..],
+        0u64
+    );
+    let dangling_refused: bool = match dangling_summary.status {
+        |pm_driver|::GraphValidationStatus::MissingOrInvalidEdge -> true,
+        _ -> false
+    };
+    require_condition(dangling_refused);
+
+    // Negative twin 3: policy baseline referencing an absent package fails closed.
+    mutable missing_pkg_baselines: [|policy_membership|::PolicyBaselineRow; 1] = [|policy_membership|::PolicyBaselineRow { package_id: 20u64, context_id: 1u32, referenced_pkg: 999u64, has_boundary_owner: false, owner_pkg: 0u64 }];
+    let membership_summary: |pm_driver|::GraphValidationSummary = |pm_driver|::reconcile_and_validate_graph(
+        @acyclic_custodies[..],
+        0u64,
+        @acyclic_edges[..],
+        limits,
+        @mutable missing_pkg_baselines[..],
+        1u64
+    );
+    let membership_refused: bool = match membership_summary.status {
+        |pm_driver|::GraphValidationStatus::PolicyMembershipMismatch -> true,
+        _ -> false
+    };
+    require_condition(membership_refused);
+}
+
+public machine test_source_audit_and_review_decisions()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    // Source audit request validation positive + negative twins.
+    let ok_local: |source_inspect|::ParsedSourceRequest = |pm_driver|::validate_source_audit_request("local", "samples/hello", false);
+    require_condition(ok_local.status == |source_inspect|::REQ_OK);
+    require_condition(ok_local.adapter == |source_inspect|::ADAPTER_LOCAL);
+
+    let bad_local_rev: |source_inspect|::ParsedSourceRequest = |pm_driver|::validate_source_audit_request("local", "samples/hello", true);
+    require_condition(bad_local_rev.status == |source_inspect|::REQ_ERR_LOCAL_CANNOT_USE_REV);
+
+    let bad_adapter: |source_inspect|::ParsedSourceRequest = |pm_driver|::validate_source_audit_request("hg", "samples/hello", false);
+    require_condition(bad_adapter.status == |source_inspect|::REQ_ERR_UNSUPPORTED_ADAPTER);
+
+    let summary_local: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("local", "samples/hello", false);
+    require_condition(summary_local.ok && !summary_local.is_git && summary_local.path_len == 13u64);
+    let summary_git: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("git", "https://example.invalid/repo.git", true);
+    require_condition(summary_git.ok && summary_git.is_git);
+    let summary_bad: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("local", "samples/hello", true);
+    require_condition(!summary_bad.ok);
+
+    // Local capture exclusion rules.
+    require_condition(|pm_driver|::is_local_entry_excluded(0u64, ".git"));
+    require_condition(|pm_driver|::is_local_entry_excluded(0u64, "omega.lock"));
+    require_condition(|pm_driver|::is_local_entry_excluded(0u64, "build"));
+    require_condition(!|pm_driver|::is_local_entry_excluded(4u64, "build"));
+    require_condition(!|pm_driver|::is_local_entry_excluded(0u64, "main.omg"));
+
+    // Project file state gate.
+    let valid_files: bool = match |pm_driver|::check_project_files_state(false, true, true) {
+        |pm_driver|::ProjectFilesVerdict::Valid -> true,
+        _ -> false
+    };
+    require_condition(valid_files);
+    let missing_build: bool = match |pm_driver|::check_project_files_state(false, true, false) {
+        |pm_driver|::ProjectFilesVerdict::MissingBuildForLock -> true,
+        _ -> false
+    };
+    require_condition(missing_build);
+
+    // Local source inspection report rendering.
+    mutable digest_bytes: [u8; 32];
+    digest_bytes[0u64] = 171u8;
+    digest_bytes[31u64] = 205u8;
+    mutable report_buffer: [u8; 512];
+    let report_len: u64 = |pm_driver|::render_local_source_audit_report("demo/pkg", @digest_bytes, 3u64, 512u64, @mutable report_buffer[..]);
+    require_condition(report_len > 0u64);
+    require_condition(|review_render|::bytes_eq(
+        @report_buffer[0u64..report_len],
+        "package source inspection\nsource kind: local\nlocator: demo/pkg\ncontent identity: ab000000000000000000000000000000000000000000000000000000000000cd\nfiles: 3\nbytes: 512\n"
+    ));
+
+    // Review decision document verification positive + negative twins.
+    let root_subject: |review_decision|::PackagePolicyDecisionSubject = |review_decision|::zero_subject();
+    let subjects: [|review_decision|::PackagePolicyChangeSubjectSpec; 1] = [|review_decision|::PackagePolicyChangeSubjectSpec { subject: root_subject, requires_decision: true }];
+    let template_subjects: [|review_decision|::PackagePolicyDecisionSubject; 1] = [root_subject];
+    let template_text: @[u8] = "comparison abcd\ndecision root-role pending\n";
+    let accepted_text: @[u8] = "comparison abcd\ndecision root-role accept\n";
+    let rejected_text: @[u8] = "comparison abcd\ndecision root-role reject\n";
+    let tampered_text: @[u8] = "comparison abcd\nfinding altered\ndecision root-role accept\n";
+    let wrong_comp_text: @[u8] = "comparison 9999\ndecision root-role accept\n";
+
+    let accepted_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+        digest_bytes,
+        @subjects[..],
+        template_text,
+        @template_subjects[..],
+        accepted_text,
+        4096u64
+    );
+    let was_accepted: bool = match accepted_res.status {
+        |pm_driver|::ReviewVerificationStatus::Accepted -> true,
+        _ -> false
+    };
+    require_condition(was_accepted && accepted_res.decision_count == 1u64);
+
+    let rejected_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+        digest_bytes,
+        @subjects[..],
+        template_text,
+        @template_subjects[..],
+        rejected_text,
+        4096u64
+    );
+    let was_rejected: bool = match rejected_res.status {
+        |pm_driver|::ReviewVerificationStatus::RejectedByReviewer -> true,
+        _ -> false
+    };
+    require_condition(was_rejected);
+
+    let pending_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+        digest_bytes,
+        @subjects[..],
+        template_text,
+        @template_subjects[..],
+        template_text,
+        4096u64
+    );
+    let was_unresolved: bool = match pending_res.status {
+        |pm_driver|::ReviewVerificationStatus::UnresolvedDecision -> true,
+        _ -> false
+    };
+    require_condition(was_unresolved);
+
+    let tampered_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+        digest_bytes,
+        @subjects[..],
+        template_text,
+        @template_subjects[..],
+        tampered_text,
+        4096u64
+    );
+    let was_tampered: bool = match tampered_res.status {
+        |pm_driver|::ReviewVerificationStatus::ChangedFindings -> true,
+        _ -> false
+    };
+    require_condition(was_tampered);
+
+    let wrong_comp_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
+        digest_bytes,
+        @subjects[..],
+        template_text,
+        @template_subjects[..],
+        wrong_comp_text,
+        4096u64
+    );
+    let was_wrong_comp: bool = match wrong_comp_res.status {
+        |pm_driver|::ReviewVerificationStatus::WrongComparison -> true,
+        _ -> false
+    };
+    require_condition(was_wrong_comp);
+}
