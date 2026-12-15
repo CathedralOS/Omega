@@ -31,6 +31,7 @@ public const DESC_BYTE_LITERAL: u64 = 3u64;
 public const ACCESS_OWNED: u64 = 0u64;
 public const ACCESS_SHARED_BORROW: u64 = 1u64;
 public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
 
 public const CARRIER_OTHER: u64 = 0u64;
 public const CARRIER_BORROWED_VIEW: u64 = 1u64;
@@ -592,7 +593,8 @@ public machine validate_local_view_location(
         false -> {
             let arg_ok: bool = match arg.has_path {
                 true ->
-                    arg.access != ACCESS_OWNED && arg.path_segments_valid && arg.shape_alignment > 0u64 && !arg.has_fixed_array_length && !arg.has_element_stride,
+                    (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW || arg.access == ACCESS_WRITE_ONLY_BORROW) && arg.path_segments_valid
+                        && arg.shape_alignment > 0u64 && !arg.has_fixed_array_length && !arg.has_element_stride,
                 false ->
                     (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW) && arg.referent_unchanged && arg.shape_byte_size == byte_size
                         && arg.shape_alignment == 8u64 && arg.source_byte_offset == 0u64 && !arg.has_fixed_array_length && !arg.has_element_stride
@@ -648,7 +650,8 @@ public machine validate_local_view_location(
                                                                     let inst: ViewFrameAddrInst = insts[inst_hit.index];
                                                                     let prov_ok: bool = match origin_kind == ORIGIN_OPERATION {
                                                                         true -> inst.last_prov_op_matches,
-                                                                        false -> inst.prov_is_empty && inst.belongs_to_owner_block
+                                                                        false ->
+                                                                            origin_kind == ORIGIN_BLOCK && inst.prov_is_empty && inst.belongs_to_owner_block
                                                                     };
                                                                     let inst_ok: bool = inst.is_local_frame_address && inst.slot_id == slot_id
                                                                         && inst.byte_offset == 0u64 && prov_ok;
@@ -714,11 +717,13 @@ public machine validate_block_view_parameter(
     param: BlockParamViewSpec,
     arg: ViewArgumentSpec
 ) -> u64 {
+    let tags_valid: bool = param.param_access <= ACCESS_WRITE_ONLY_BORROW && param.descriptor_access <= ACCESS_WRITE_ONLY_BORROW;
     let owned_transfer: bool = arg.access == ACCESS_OWNED && param.param_access == ACCESS_OWNED && param.owned_transfer_matches;
     let borrow_transfer: bool = (param.descriptor_access == ACCESS_SHARED_BORROW && arg.access == ACCESS_SHARED_BORROW) || (param.descriptor_access == ACCESS_MUTABLE_BORROW
         && (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW));
     let qual_ok: bool = param.qualifications_empty || param.descriptor_access == ACCESS_SHARED_BORROW;
-    let ok: bool = param.place == arg.place && param.structural_type == arg.root_structural_type && (owned_transfer || borrow_transfer) && qual_ok;
+    let ok: bool = tags_valid && param.place == arg.place && param.structural_type == arg.root_structural_type && (owned_transfer || borrow_transfer)
+        && qual_ok;
     match ok {
         true -> IC_OK,
         false -> IC_ERR_BLOCK_VIEW_MISMATCH
