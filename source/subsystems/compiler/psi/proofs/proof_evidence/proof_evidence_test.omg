@@ -13,8 +13,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -178,4 +177,19 @@ machine multi_child_rules_equality_test()
 
     require_true(|ops|::proof_nodes_equal(@nodes[..], 8u64, @children[..], 3u64, 4u64) && !|ops|::proof_nodes_equal(@nodes[..], 8u64, @children[..], 5u64, 6u64)
         && !|ops|::proof_nodes_equal(@nodes[..], 8u64, @children[..], 3u64, 7u64));
+
+    // OOB self-equality fails closed.
+    require_true(!|ops|::proof_nodes_equal(@nodes[..], 8u64, @children[..], 99u64, 99u64));
+
+    // Unknown rule_kind > RULE_FLOAT_MEANING_NORM fails closed on both self and pair comparisons.
+    mutable bad_nodes: [|evidence|::ProofNode; 4];
+    bad_nodes[0u64] = |evidence|::make_leaf_node(50u64, 99u8, 0u64);
+    bad_nodes[1u64] = |evidence|::make_leaf_node(50u64, 99u8, 0u64);
+    require_true(!|ops|::proof_nodes_equal(@bad_nodes[..], 4u64, @children[..], 0u64, 0u64));
+    require_true(!|ops|::proof_nodes_equal(@bad_nodes[..], 4u64, @children[..], 0u64, 1u64));
+
+    // Dangling identical child index (>= nodes_len) fails closed instead of short-circuiting l == r.
+    bad_nodes[2u64] = |evidence|::make_unary_node(60u64, |evidence|::RULE_CONJ_ELIM, 0u64, 99u64);
+    bad_nodes[3u64] = |evidence|::make_unary_node(60u64, |evidence|::RULE_CONJ_ELIM, 0u64, 99u64);
+    require_true(!|ops|::proof_nodes_equal(@bad_nodes[..], 4u64, @children[..], 2u64, 3u64));
 }

@@ -108,6 +108,7 @@ public machine test_seccomp_policy_and_descriptor_closure()
     require_true(|cas|::evaluate_seccomp_filter(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_AARCH64, @allowed, 4u64, 1u32) == |cas|::SECCOMP_KILL_PROCESS);
     require_true(|cas|::evaluate_seccomp_filter(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_X86_64, @allowed, 4u64, 231u32) == |cas|::SECCOMP_ALLOW);
     require_true(|cas|::evaluate_seccomp_filter(|cas|::AUDIT_ARCH_X86_64, |cas|::AUDIT_ARCH_X86_64, @allowed, 4u64, 41u32) == |cas|::SECCOMP_ERRNO_ENOSYS);
+    require_true(|cas|::evaluate_seccomp_filter(0x12345678u32, 0x12345678u32, @allowed, 4u64, 231u32) == |cas|::SECCOMP_KILL_PROCESS);
 
     // Ambient descriptors >= 3 closed unless explicitly retained.
     let retained: [u32; 16] = [

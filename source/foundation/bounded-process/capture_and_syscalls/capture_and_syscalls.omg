@@ -102,8 +102,7 @@ public machine capture_stream_chunk(
                         true -> {
                             state.truncated = true;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     state.captured_bytes = state.captured_bytes + keep;
                     StreamStepOutcome { code: CAPTURE_OK, kept_bytes: keep }
@@ -206,7 +205,8 @@ public machine evaluate_seccomp_filter(
 ) -> u32
     requires allowed_count <= MAX_SYSCALLS
 {
-    match actual_arch != expected_arch {
+    let arch_supported: bool = expected_arch == AUDIT_ARCH_X86_64 || expected_arch == AUDIT_ARCH_AARCH64;
+    match !arch_supported || actual_arch != expected_arch {
         true -> SECCOMP_KILL_PROCESS,
         _ ->
             match syscall_in_allowlist_loop(allowed_nrs, allowed_count, syscall_nr) {
