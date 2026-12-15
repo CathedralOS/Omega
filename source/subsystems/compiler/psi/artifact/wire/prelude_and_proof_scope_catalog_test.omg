@@ -2212,7 +2212,8 @@ machine check_proof_association(
     crashes? Trap
 {
     mutable buffer: [u8; 128];
-    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 1 };
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u8(@mutable writer, @mutable buffer[..], 0); // scope starts at offset 1
     put_u32(@mutable writer, @mutable buffer[..], 3);
     put_u8(@mutable writer, @mutable buffer[..], 1);
     put_u32(@mutable writer, @mutable buffer[..], 1);

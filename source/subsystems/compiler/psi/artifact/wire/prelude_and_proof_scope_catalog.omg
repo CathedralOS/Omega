@@ -492,16 +492,53 @@ machine read_ids_stream(
     }
 }
 
+data CallableRef [copy] {
+    status: u8;
+    tag: u8;
+    id: u64;
+}
+
 machine read_callable_ref(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> u8 {
+) -> CallableRef {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        tag.status != |codec|::CODEC_OK -> tag.status,
-        tag.value == 1u8 || tag.value == 2u8 -> |wire|::read_id(reader, bytes).status,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    let id: |wire|::ReadU64Result = match {
+        tag.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: tag.status, value: 0 },
+        tag.value == 1 || tag.value == 2 -> |wire|::read_id(reader, bytes),
+        _ -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0 }
+    };
+    CallableRef { status: id.status, tag: tag.value, id: id.value }
+}
+
+// Dense or increasing identifiers need one pass. A collision only requests
+// an exact comparison with the checked prefix. It never rejects a sparse ID.
+data AssociationIds {
+    greatest: u64;
+    bits: [u64; 8];
+}
+
+machine possibly_repeated(
+    seen: @mutable AssociationIds,
+    id: u64
+) -> bool {
+    let word: u64 = (id / 64) % 8;
+    let bit: u64 = 1u64 << (id % 64);
+    let prior: u64 = seen.bits[word];
+    seen.bits[word] = prior | bit;
+    match id > seen.greatest {
+        true -> {
+            seen.greatest = id;
+            false
+        },
+        false -> (prior & bit) != 0
     }
+}
+
+data AssociationIndex {
+    owners: AssociationIds;
+    machines: AssociationIds;
+    boundaries: AssociationIds;
 }
 
 machine read_u64_count_stream(
@@ -4424,8 +4461,10 @@ public machine decode_proof_scope(
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 13u64),
         false -> |wire|::ReadU64Result { status: headers_status, value: 0u64 }
     };
+    let association_start: u64 = reader.offset;
+    mutable associations: AssociationIndex;
     let callables_status: u8 = match callable_count.status == |codec|::CODEC_OK {
-        true -> read_callable_associations(@mutable reader, bytes, decl_count.value, callable_count.value),
+        true -> read_callable_associations(@mutable reader, bytes, decl_count.value, association_start, callable_count.value, 0, @mutable associations),
         false -> callable_count.status
     };
     let has_obligations: |wire|::ReadBoolResult = match callables_status == |codec|::CODEC_OK {
@@ -4839,25 +4878,67 @@ public machine decode_proof_scope(
         }
     }
 
+    // As in proof_scope.rs::validate, both the declaration and the tagged
+    // callable must be unique. Neither column has a required wire order.
     machine read_callable_associations(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         decl_count: u64,
-        remaining_items: u64
+        start: u64,
+        count: u64,
+        index: u64,
+        seen: @mutable AssociationIndex
     ) -> u8
-        terminates by remaining_items
+        requires index <= count
+        terminates by count - index
     {
-        match remaining_items == 0u64 {
+        transition index == count {
             true -> |codec|::CODEC_OK,
             false -> {
-                let decl_id: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
-                let callable_status: u8 = match decl_id.status == |codec|::CODEC_OK {
-                    true -> read_callable_ref(reader, bytes),
-                    false -> decl_id.status
-                };
-                match callable_status != |codec|::CODEC_OK {
-                    true -> callable_status,
-                    false -> read_callable_associations(reader, bytes, decl_count, remaining_items - 1u64)
+                let owner: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
+                transition owner.status != |codec|::CODEC_OK {
+                    true -> owner.status,
+                    false -> {
+                        let target: CallableRef = read_callable_ref(reader, bytes);
+                        transition target.status != |codec|::CODEC_OK {
+                            true -> target.status,
+                            false -> {
+                                let check_target: bool = match target.tag == 1 {
+                                    true -> possibly_repeated(@mutable seen.machines, target.id),
+                                    false -> possibly_repeated(@mutable seen.boundaries, target.id)
+                                };
+                                let check_owner: bool = possibly_repeated(@mutable seen.owners, owner.value as u64);
+                                mutable previous: |wire|::WireReader = |wire|::WireReader { offset: start };
+                                transition (check_owner || check_target) && conflicts(@mutable previous, bytes, index, owner.value, target) {
+                                    true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                    false -> read_callable_associations(reader, bytes, decl_count, start, count, index + 1, seen)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine conflicts(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        remaining: u64,
+        owner: u32,
+        target: CallableRef
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> false,
+            false -> {
+                let prior: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                let other: CallableRef = read_callable_ref(reader, bytes);
+                transition prior.status != |codec|::CODEC_OK || other.status != |codec|::CODEC_OK || prior.value == owner || (other.tag == target.tag
+                        && other.id == target.id) {
+                    true -> true,
+                    false -> conflicts(reader, bytes, remaining - 1, owner, target)
                 }
             }
         }
@@ -5222,7 +5303,7 @@ public machine decode_scalar_applications(
                         }
                     },
                     decl_tag.value == 2u8 -> {
-                        let entry_status: u8 = read_callable_ref(reader, bytes);
+                        let entry_status: u8 = read_callable_ref(reader, bytes).status;
                         match entry_status != |codec|::CODEC_OK {
                             true -> entry_status,
                             false -> |places|::decode_scalar_type_wire(reader, bytes).status
