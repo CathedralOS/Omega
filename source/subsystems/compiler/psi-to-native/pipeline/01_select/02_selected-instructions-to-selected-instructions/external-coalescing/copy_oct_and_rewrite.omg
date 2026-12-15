@@ -48,6 +48,16 @@ public data CopyOctMatchResult [copy] {
     q0_is_a: bool;
 }
 
+public data CopyBlockSliceRewriteResult [copy] {
+    changed: bool;
+    overflow: bool;
+    oct_count: u64;
+    quad128_count: u64;
+    instruction_count: u64;
+    next_instruction_id: u32;
+    next_vreg_id: u32;
+}
+
 public data CopyBlockRewriteResult [copy] {
     changed: bool;
     oct_count: u64;
@@ -82,9 +92,25 @@ machine max_u64(
     }
 }
 
+machine clear_bool_prefix(
+    buf: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bool_prefix(buf, idx + 1u64, count)
+        }
+    }
+}
+
 machine check_oct_span_loop(
-    insts: @[CopyBlockInst; 16],
-    inst_count: u64,
+    insts: @[CopyBlockInst],
     k: u64,
     end_exclusive: u64,
     load_min: u64,
@@ -94,7 +120,7 @@ machine check_oct_span_loop(
     q0: CopyQuad,
     q1: CopyQuad
 ) -> bool
-    requires inst_count <= MAX_BLOCK_INSTS && end_exclusive <= inst_count && k <= end_exclusive
+    requires end_exclusive <= insts.length && k <= end_exclusive
     terminates by end_exclusive - k
 {
     transition k < end_exclusive {
@@ -102,7 +128,7 @@ machine check_oct_span_loop(
             let is_part: bool = k == q0.lo.load_idx || k == q0.hi.load_idx || k == q1.lo.load_idx || k == q1.hi.load_idx || k == q0.lo.store_idx
                 || k == q0.hi.store_idx || k == q1.lo.store_idx || k == q1.hi.store_idx;
             match is_part {
-                true -> check_oct_span_loop(insts, inst_count, k + 1u64, end_exclusive, load_min, load_max, store_min, store_max, q0, q1),
+                true -> check_oct_span_loop(insts, k + 1u64, end_exclusive, load_min, load_max, store_min, store_max, q0, q1),
                 false -> {
                     let mid: CopyBlockInst = insts[k];
                     let mid_is_pure: bool = mid.kind_tag == INST_OTHER_PURE;
@@ -111,7 +137,7 @@ machine check_oct_span_loop(
                     let redefs_store_ptr: bool = mid.has_def && mid.def_vreg == q0.store_ptr && k >= store_min && k <= store_max;
                     match (!mid_is_pure && !mid_is_load_before_stores) || redefs_load_ptr || redefs_store_ptr {
                         true -> false,
-                        false -> check_oct_span_loop(insts, inst_count, k + 1u64, end_exclusive, load_min, load_max, store_min, store_max, q0, q1)
+                        false -> check_oct_span_loop(insts, k + 1u64, end_exclusive, load_min, load_max, store_min, store_max, q0, q1)
                     }
                 }
             }
@@ -163,12 +189,9 @@ machine distinct_8_u64(
 public machine match_32byte_copy_oct(
     qa: CopyQuad,
     qb: CopyQuad,
-    insts: @[CopyBlockInst; 16],
-    inst_count: u64,
+    insts: @[CopyBlockInst],
     is_arm64: bool
-) -> CopyOctMatchResult
-    requires inst_count <= MAX_BLOCK_INSTS
-{
+) -> CopyOctMatchResult {
     let no_match: CopyOctMatchResult = CopyOctMatchResult { matched: false, q0_is_a: false };
     let asc: bool = |ec|::copy_addrs_contiguous(qa.lo.src, qb.lo.src, 16u32) && |ec|::copy_addrs_contiguous(qa.lo.dst, qb.lo.dst, 16u32);
     let desc: bool = |ec|::copy_addrs_contiguous(qb.lo.src, qa.lo.src, 16u32) && |ec|::copy_addrs_contiguous(qb.lo.dst, qa.lo.dst, 16u32);
@@ -207,10 +230,10 @@ public machine match_32byte_copy_oct(
                     let min_i: u64 = min_u64(load_min, store_min);
                     let max_i: u64 = max_u64(load_max, store_max);
                     let overlap_safe: bool = load_max < store_min || oct_addrs_disjoint_32(q0.lo.src, q0.lo.dst);
-                    match !indices_distinct_and_ordered || !overlap_safe || max_i >= inst_count || max_i - min_i > |ec|::MAX_EXTERNAL_COALESCE_WINDOW * 2u64 {
+                    match !indices_distinct_and_ordered || !overlap_safe || max_i >= insts.length || max_i - min_i > |ec|::MAX_EXTERNAL_COALESCE_WINDOW * 2u64 {
                         true -> no_match,
                         false -> {
-                            let span_ok: bool = check_oct_span_loop(insts, inst_count, min_i, max_i + 1u64, load_min, load_max, store_min, store_max, q0, q1);
+                            let span_ok: bool = check_oct_span_loop(insts, min_i, max_i + 1u64, load_min, load_max, store_min, store_max, q0, q1);
                             match span_ok {
                                 true -> CopyOctMatchResult { matched: true, q0_is_a: asc },
                                 false -> no_match
@@ -223,106 +246,77 @@ public machine match_32byte_copy_oct(
     }
 }
 
-machine find_oct_partner_loop(
-    quads: @[CopyQuad; 8],
-    quad_count: u64,
-    a_idx: u64,
-    b_idx: u64,
-    used_mask: u64,
-    insts: @[CopyBlockInst; 16],
-    inst_count: u64,
-    is_arm64: bool
-) -> CopyOctMatchResult
-    requires quad_count <= MAX_QUADS && a_idx < quad_count && b_idx <= quad_count && inst_count <= MAX_BLOCK_INSTS
-    terminates by quad_count - b_idx
-{
-    transition b_idx < quad_count {
-        true -> {
-            let b_used: bool = (used_mask & |ec|::bit_u64(b_idx)) != 0u64;
-            match b_used || !quads[b_idx].is_vec256 {
-                true -> find_oct_partner_loop(quads, quad_count, a_idx, b_idx + 1u64, used_mask, insts, inst_count, is_arm64),
-                false -> {
-                    let check: CopyOctMatchResult = match_32byte_copy_oct(quads[a_idx], quads[b_idx], insts, inst_count, is_arm64);
-                    match check.matched {
-                        true -> check,
-                        false -> find_oct_partner_loop(quads, quad_count, a_idx, b_idx + 1u64, used_mask, insts, inst_count, is_arm64)
-                    }
-                }
-            }
-        },
-        _ -> CopyOctMatchResult { matched: false, q0_is_a: false }
-    }
+data OctPartnerFound [copy] {
+    found: bool;
+    partner_idx: u64;
+    q0_is_a: bool;
 }
 
-machine find_oct_partner_index_loop(
-    quads: @[CopyQuad; 8],
-    quad_count: u64,
+machine find_oct_partner_loop(
+    quads: @[CopyQuad],
     a_idx: u64,
     b_idx: u64,
-    used_mask: u64,
-    insts: @[CopyBlockInst; 16],
-    inst_count: u64,
+    quad_used: @[bool],
+    insts: @[CopyBlockInst],
     is_arm64: bool
-) -> u64
-    requires quad_count <= MAX_QUADS && a_idx < quad_count && b_idx <= quad_count && inst_count <= MAX_BLOCK_INSTS
-    terminates by quad_count - b_idx
+) -> OctPartnerFound
+    requires a_idx < quads.length && b_idx <= quads.length && quads.length <= quad_used.length
+    ensures !result.found || result.partner_idx < quads.length
+    terminates by quads.length - b_idx
 {
-    transition b_idx < quad_count {
+    transition b_idx < quads.length {
         true -> {
-            let b_used: bool = (used_mask & |ec|::bit_u64(b_idx)) != 0u64;
-            match b_used || !quads[b_idx].is_vec256 {
-                true -> find_oct_partner_index_loop(quads, quad_count, a_idx, b_idx + 1u64, used_mask, insts, inst_count, is_arm64),
+            match quad_used[b_idx] || !quads[b_idx].is_vec256 {
+                true -> find_oct_partner_loop(quads, a_idx, b_idx + 1u64, quad_used, insts, is_arm64),
                 false -> {
-                    let check: CopyOctMatchResult = match_32byte_copy_oct(quads[a_idx], quads[b_idx], insts, inst_count, is_arm64);
+                    let check: CopyOctMatchResult = match_32byte_copy_oct(quads[a_idx], quads[b_idx], insts, is_arm64);
                     match check.matched {
-                        true -> b_idx,
-                        false -> find_oct_partner_index_loop(quads, quad_count, a_idx, b_idx + 1u64, used_mask, insts, inst_count, is_arm64)
+                        true -> OctPartnerFound { found: true, partner_idx: b_idx, q0_is_a: check.q0_is_a },
+                        false -> find_oct_partner_loop(quads, a_idx, b_idx + 1u64, quad_used, insts, is_arm64)
                     }
                 }
             }
         },
-        _ -> MAX_QUADS
+        _ -> OctPartnerFound { found: false, partner_idx: 0u64, q0_is_a: false }
     }
 }
 
 machine pair_vec256_octs_loop(
-    quads: @[CopyQuad; 8],
-    quad_count: u64,
+    quads: @[CopyQuad],
     a_idx: u64,
-    used_mask: u64,
-    insts: @[CopyBlockInst; 16],
-    inst_count: u64,
+    quad_used: @mutable [bool],
+    insts: @[CopyBlockInst],
     is_arm64: bool,
-    octs_out: @mutable [CopyOct; 4],
+    octs_out: @mutable [CopyOct],
     oct_count: u64
 ) -> u64
-    requires quad_count <= MAX_QUADS && a_idx <= quad_count && inst_count <= MAX_BLOCK_INSTS && oct_count <= MAX_OCTS
-    ensures result <= MAX_OCTS
-    terminates by quad_count - a_idx
+    requires a_idx <= quads.length && quads.length <= quad_used.length && oct_count <= octs_out.length
+    ensures result <= octs_out.length
+    terminates by quads.length - a_idx
 {
-    transition a_idx < quad_count {
+    transition a_idx < quads.length {
         true -> {
-            let a_used: bool = (used_mask & |ec|::bit_u64(a_idx)) != 0u64;
-            match a_used || !quads[a_idx].is_vec256 || oct_count >= MAX_OCTS {
-                true -> pair_vec256_octs_loop(quads, quad_count, a_idx + 1u64, used_mask, insts, inst_count, is_arm64, octs_out, oct_count),
+            match quad_used[a_idx] || !quads[a_idx].is_vec256 || oct_count >= octs_out.length {
+                true -> pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, is_arm64, octs_out, oct_count),
                 false -> {
-                    let partner_idx: u64 = find_oct_partner_index_loop(quads, quad_count, a_idx, a_idx + 1u64, used_mask, insts, inst_count, is_arm64);
-                    match partner_idx < quad_count {
+                    let partner: OctPartnerFound = find_oct_partner_loop(quads, a_idx, a_idx + 1u64, quad_used, insts, is_arm64);
+                    match partner.found && partner.partner_idx < quads.length {
                         true -> {
-                            let check: CopyOctMatchResult = find_oct_partner_loop(quads, quad_count, a_idx, partner_idx, used_mask, insts, inst_count, is_arm64);
-                            let q0: CopyQuad = match check.q0_is_a {
+                            let p_idx: u64 = partner.partner_idx;
+                            let q0: CopyQuad = match partner.q0_is_a {
                                 true -> quads[a_idx],
-                                false -> quads[partner_idx]
+                                false -> quads[p_idx]
                             };
-                            let q1: CopyQuad = match check.q0_is_a {
-                                true -> quads[partner_idx],
+                            let q1: CopyQuad = match partner.q0_is_a {
+                                true -> quads[p_idx],
                                 false -> quads[a_idx]
                             };
                             octs_out[oct_count] = CopyOct { q0: q0, q1: q1 };
-                            let next_used: u64 = used_mask | |ec|::bit_u64(a_idx) | |ec|::bit_u64(partner_idx);
-                            pair_vec256_octs_loop(quads, quad_count, a_idx + 1u64, next_used, insts, inst_count, is_arm64, octs_out, oct_count + 1u64)
+                            quad_used[a_idx] = true;
+                            quad_used[p_idx] = true;
+                            pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, is_arm64, octs_out, oct_count + 1u64)
                         },
-                        false -> pair_vec256_octs_loop(quads, quad_count, a_idx + 1u64, used_mask, insts, inst_count, is_arm64, octs_out, oct_count)
+                        false -> pair_vec256_octs_loop(quads, a_idx + 1u64, quad_used, insts, is_arm64, octs_out, oct_count)
                     }
                 }
             }
@@ -334,8 +328,6 @@ machine pair_vec256_octs_loop(
 data RewriteIdsState [copy] {
     next_instruction_id: u32;
     next_vreg_id: u32;
-    removed_mask: u64;
-    touched_mask: u64;
 }
 
 data ApplyOctsOutcome [copy] {
@@ -344,15 +336,18 @@ data ApplyOctsOutcome [copy] {
 }
 
 machine apply_octs_loop(
-    octs: @[CopyOct; 4],
+    octs: @[CopyOct],
     oct_count: u64,
     oct_index: u64,
-    insts: @mutable [CopyBlockInst; 16],
+    insts: @mutable [CopyBlockInst],
     inst_count: u64,
+    inst_removed: @mutable [bool],
+    inst_touched: @mutable [bool],
     applied_count: u64,
     state: RewriteIdsState
 ) -> ApplyOctsOutcome
-    requires oct_count <= MAX_OCTS && oct_index <= oct_count && inst_count <= MAX_BLOCK_INSTS
+    requires oct_count <= octs.length && oct_index <= oct_count
+    requires inst_count <= insts.length && inst_count <= inst_removed.length && inst_count <= inst_touched.length
     terminates by oct_count - oct_index
 {
     transition oct_index < oct_count {
@@ -373,13 +368,12 @@ machine apply_octs_loop(
                 && s2 < inst_count && s3 < inst_count && distinct_8_u64(l0, l1, l2, l3, s0, s1, s2, s3) && l0 < store_keep;
             let ids_ok: bool = state.next_instruction_id <= 4294967293u32 && state.next_vreg_id < 4294967295u32;
             match !indices_ok || !ids_ok {
-                true -> apply_octs_loop(octs, oct_count, oct_index + 1u64, insts, inst_count, applied_count, state),
+                true -> apply_octs_loop(octs, oct_count, oct_index + 1u64, insts, inst_count, inst_removed, inst_touched, applied_count, state),
                 false -> {
-                    let all_loads: u64 = |ec|::bit_u64(l0) | |ec|::bit_u64(l1) | |ec|::bit_u64(l2) | |ec|::bit_u64(l3);
-                    let all_stores: u64 = |ec|::bit_u64(s0) | |ec|::bit_u64(s1) | |ec|::bit_u64(s2) | |ec|::bit_u64(s3);
-                    let oct_mask: u64 = all_loads | all_stores;
-                    match (state.touched_mask & oct_mask) != 0u64 {
-                        true -> apply_octs_loop(octs, oct_count, oct_index + 1u64, insts, inst_count, applied_count, state),
+                    let any_touched: bool = inst_touched[l0] || inst_touched[l1] || inst_touched[l2] || inst_touched[l3]
+                        || inst_touched[s0] || inst_touched[s1] || inst_touched[s2] || inst_touched[s3];
+                    match any_touched {
+                        true -> apply_octs_loop(octs, oct_count, oct_index + 1u64, insts, inst_count, inst_removed, inst_touched, applied_count, state),
                         false -> {
                             let load_prov: u64 = insts[l0].provenance_mask | insts[l1].provenance_mask | insts[l2].provenance_mask | insts[l3].provenance_mask;
                             let store_prov: u64 = insts[s0].provenance_mask | insts[s1].provenance_mask | insts[s2].provenance_mask | insts[s3].provenance_mask;
@@ -418,8 +412,33 @@ machine apply_octs_loop(
                                 provenance_mask: store_prov,
                                 mem_access_bytes: widened_store_bytes
                             };
-                            let load_drops: u64 = |ec|::bit_u64(l1) | |ec|::bit_u64(l2) | |ec|::bit_u64(l3);
-                            let store_drops: u64 = all_stores & (|ec|::bit_u64(store_keep) ^ 18446744073709551615u64);
+                            inst_touched[l0] = true;
+                            inst_touched[l1] = true;
+                            inst_touched[l2] = true;
+                            inst_touched[l3] = true;
+                            inst_touched[s0] = true;
+                            inst_touched[s1] = true;
+                            inst_touched[s2] = true;
+                            inst_touched[s3] = true;
+                            inst_removed[l1] = true;
+                            inst_removed[l2] = true;
+                            inst_removed[l3] = true;
+                            match s0 != store_keep {
+                                true -> { inst_removed[s0] = true; },
+                                false -> {}
+                            };
+                            match s1 != store_keep {
+                                true -> { inst_removed[s1] = true; },
+                                false -> {}
+                            };
+                            match s2 != store_keep {
+                                true -> { inst_removed[s2] = true; },
+                                false -> {}
+                            };
+                            match s3 != store_keep {
+                                true -> { inst_removed[s3] = true; },
+                                false -> {}
+                            };
                             let next_applied: u64 = match applied_count < 18446744073709551615u64 {
                                 true -> applied_count + 1u64,
                                 _ -> applied_count
@@ -430,12 +449,12 @@ machine apply_octs_loop(
                                 oct_index + 1u64,
                                 insts,
                                 inst_count,
+                                inst_removed,
+                                inst_touched,
                                 next_applied,
                                 RewriteIdsState {
                                     next_instruction_id: next_id,
-                                    next_vreg_id: next_vr,
-                                    removed_mask: state.removed_mask | load_drops | store_drops,
-                                    touched_mask: state.touched_mask | oct_mask
+                                    next_vreg_id: next_vr
                                 }
                             )
                         }
@@ -453,22 +472,24 @@ data ApplyQuads128Outcome [copy] {
 }
 
 machine apply_quads128_loop(
-    quads: @[CopyQuad; 8],
-    quad_count: u64,
+    quads: @[CopyQuad],
     quad_index: u64,
-    insts: @mutable [CopyBlockInst; 16],
+    insts: @mutable [CopyBlockInst],
     inst_count: u64,
+    inst_removed: @mutable [bool],
+    inst_touched: @mutable [bool],
     applied_count: u64,
     state: RewriteIdsState
 ) -> ApplyQuads128Outcome
-    requires quad_count <= MAX_QUADS && quad_index <= quad_count && inst_count <= MAX_BLOCK_INSTS
-    terminates by quad_count - quad_index
+    requires quad_index <= quads.length
+    requires inst_count <= insts.length && inst_count <= inst_removed.length && inst_count <= inst_touched.length
+    terminates by quads.length - quad_index
 {
-    transition quad_index < quad_count {
+    transition quad_index < quads.length {
         true -> {
             let q: CopyQuad = quads[quad_index];
             match q.is_vec256 {
-                true -> apply_quads128_loop(quads, quad_count, quad_index + 1u64, insts, inst_count, applied_count, state),
+                true -> apply_quads128_loop(quads, quad_index + 1u64, insts, inst_count, inst_removed, inst_touched, applied_count, state),
                 false -> {
                     let l0: u64 = q.lo.load_idx;
                     let l1: u64 = q.hi.load_idx;
@@ -480,11 +501,11 @@ machine apply_quads128_loop(
                         && l0 < store_keep;
                     let ids_ok: bool = state.next_instruction_id <= 4294967293u32 && state.next_vreg_id < 4294967295u32;
                     match !indices_ok || !ids_ok {
-                        true -> apply_quads128_loop(quads, quad_count, quad_index + 1u64, insts, inst_count, applied_count, state),
+                        true -> apply_quads128_loop(quads, quad_index + 1u64, insts, inst_count, inst_removed, inst_touched, applied_count, state),
                         false -> {
-                            let quad_mask: u64 = |ec|::bit_u64(l0) | |ec|::bit_u64(l1) | |ec|::bit_u64(s0) | |ec|::bit_u64(s1);
-                            match (state.touched_mask & quad_mask) != 0u64 {
-                                true -> apply_quads128_loop(quads, quad_count, quad_index + 1u64, insts, inst_count, applied_count, state),
+                            let any_touched: bool = inst_touched[l0] || inst_touched[l1] || inst_touched[s0] || inst_touched[s1];
+                            match any_touched {
+                                true -> apply_quads128_loop(quads, quad_index + 1u64, insts, inst_count, inst_removed, inst_touched, applied_count, state),
                                 false -> {
                                     let load_prov: u64 = insts[l0].provenance_mask | insts[l1].provenance_mask;
                                     let store_prov: u64 = insts[s0].provenance_mask | insts[s1].provenance_mask;
@@ -523,22 +544,27 @@ machine apply_quads128_loop(
                                         provenance_mask: store_prov,
                                         mem_access_bytes: widened_store_bytes
                                     };
+                                    inst_touched[l0] = true;
+                                    inst_touched[l1] = true;
+                                    inst_touched[s0] = true;
+                                    inst_touched[s1] = true;
+                                    inst_removed[l1] = true;
+                                    inst_removed[store_drop] = true;
                                     let next_applied: u64 = match applied_count < 18446744073709551615u64 {
                                         true -> applied_count + 1u64,
                                         _ -> applied_count
                                     };
                                     apply_quads128_loop(
                                         quads,
-                                        quad_count,
                                         quad_index + 1u64,
                                         insts,
                                         inst_count,
+                                        inst_removed,
+                                        inst_touched,
                                         next_applied,
                                         RewriteIdsState {
                                             next_instruction_id: next_id,
-                                            next_vreg_id: next_vr,
-                                            removed_mask: state.removed_mask | |ec|::bit_u64(l1) | |ec|::bit_u64(store_drop),
-                                            touched_mask: state.touched_mask | quad_mask
+                                            next_vreg_id: next_vr
                                         }
                                     )
                                 }
@@ -553,24 +579,25 @@ machine apply_quads128_loop(
 }
 
 machine compact_copy_insts_loop(
-    src_insts: @[CopyBlockInst; 16],
+    src_insts: @[CopyBlockInst],
     inst_count: u64,
     inst_index: u64,
-    removed_mask: u64,
-    out_insts: @mutable [CopyBlockInst; 16],
+    inst_removed: @[bool],
+    out_insts: @mutable [CopyBlockInst],
     out_count: u64
 ) -> u64
-    requires inst_count <= MAX_BLOCK_INSTS && inst_index <= inst_count && out_count <= inst_index
-    ensures result <= MAX_BLOCK_INSTS
+    requires inst_count <= src_insts.length && inst_count <= inst_removed.length && inst_count <= out_insts.length
+    requires inst_index <= inst_count && out_count <= inst_index
+    ensures result <= inst_count
     terminates by inst_count - inst_index
 {
     transition inst_index < inst_count {
         true -> {
-            match (removed_mask & |ec|::bit_u64(inst_index)) != 0u64 {
-                true -> compact_copy_insts_loop(src_insts, inst_count, inst_index + 1u64, removed_mask, out_insts, out_count),
+            match inst_removed[inst_index] {
+                true -> compact_copy_insts_loop(src_insts, inst_count, inst_index + 1u64, inst_removed, out_insts, out_count),
                 false -> {
                     out_insts[out_count] = src_insts[inst_index];
-                    compact_copy_insts_loop(src_insts, inst_count, inst_index + 1u64, removed_mask, out_insts, out_count + 1u64)
+                    compact_copy_insts_loop(src_insts, inst_count, inst_index + 1u64, inst_removed, out_insts, out_count + 1u64)
                 }
             }
         },
@@ -579,62 +606,127 @@ machine compact_copy_insts_loop(
 }
 
 machine copy_block_insts_loop(
-    src_insts: @[CopyBlockInst; 16],
-    inst_count: u64,
+    src_insts: @[CopyBlockInst],
     inst_index: u64,
-    dst_insts: @mutable [CopyBlockInst; 16]
+    dst_insts: @mutable [CopyBlockInst]
 )
-    requires inst_count <= MAX_BLOCK_INSTS && inst_index <= inst_count
-    terminates by inst_count - inst_index
+    requires src_insts.length <= dst_insts.length && inst_index <= src_insts.length
+    terminates by src_insts.length - inst_index
 {
-    transition inst_index < inst_count {
+    transition inst_index < src_insts.length {
         true -> {
             dst_insts[inst_index] = src_insts[inst_index];
-            copy_block_insts_loop(src_insts, inst_count, inst_index + 1u64, dst_insts)
+            copy_block_insts_loop(src_insts, inst_index + 1u64, dst_insts)
         },
         _ -> {}
     }
 }
 
+public machine plan_and_rewrite_copy_block_into(
+    input_insts: @[CopyBlockInst],
+    quads: @[CopyQuad],
+    is_arm64: bool,
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    working_insts: @mutable [CopyBlockInst],
+    octs_scratch: @mutable [CopyOct],
+    quad_used: @mutable [bool],
+    inst_removed: @mutable [bool],
+    inst_touched: @mutable [bool],
+    out_insts: @mutable [CopyBlockInst]
+) -> CopyBlockSliceRewriteResult {
+    let inst_count: u64 = input_insts.length;
+    let capacity_ok: bool = working_insts.length >= inst_count && inst_removed.length >= inst_count && inst_touched.length >= inst_count
+        && out_insts.length >= inst_count && quad_used.length >= quads.length;
+    match capacity_ok {
+        false -> CopyBlockSliceRewriteResult {
+            changed: false,
+            overflow: true,
+            oct_count: 0u64,
+            quad128_count: 0u64,
+            instruction_count: 0u64,
+            next_instruction_id: next_instruction_id,
+            next_vreg_id: next_vreg_id
+        },
+        true -> {
+            clear_bool_prefix(quad_used, 0u64, quads.length);
+            clear_bool_prefix(inst_removed, 0u64, inst_count);
+            clear_bool_prefix(inst_touched, 0u64, inst_count);
+            copy_block_insts_loop(input_insts, 0u64, working_insts);
+            let oct_count: u64 = pair_vec256_octs_loop(quads, 0u64, quad_used, input_insts, is_arm64, octs_scratch, 0u64);
+            let after_octs: ApplyOctsOutcome = apply_octs_loop(
+                octs_scratch,
+                oct_count,
+                0u64,
+                working_insts,
+                inst_count,
+                inst_removed,
+                inst_touched,
+                0u64,
+                RewriteIdsState {
+                    next_instruction_id: next_instruction_id,
+                    next_vreg_id: next_vreg_id
+                }
+            );
+            let after_128: ApplyQuads128Outcome = apply_quads128_loop(
+                quads,
+                0u64,
+                working_insts,
+                inst_count,
+                inst_removed,
+                inst_touched,
+                0u64,
+                after_octs.state
+            );
+            let out_len: u64 = compact_copy_insts_loop(working_insts, inst_count, 0u64, inst_removed, out_insts, 0u64);
+            CopyBlockSliceRewriteResult {
+                changed: after_octs.oct_count > 0u64 || after_128.quad128_count > 0u64,
+                overflow: false,
+                oct_count: after_octs.oct_count,
+                quad128_count: after_128.quad128_count,
+                instruction_count: out_len,
+                next_instruction_id: after_128.state.next_instruction_id,
+                next_vreg_id: after_128.state.next_vreg_id
+            }
+        }
+    }
+}
+
 public machine plan_and_rewrite_copy_block(
-    input_insts: @[CopyBlockInst; 16],
-    inst_count: u64,
-    quads: @[CopyQuad; 8],
-    quad_count: u64,
+    input_insts: @[CopyBlockInst],
+    quads: @[CopyQuad],
     is_arm64: bool,
     next_instruction_id: u32,
     next_vreg_id: u32
 ) -> CopyBlockRewriteResult
-    requires inst_count <= MAX_BLOCK_INSTS && quad_count <= MAX_QUADS
+    requires input_insts.length <= MAX_BLOCK_INSTS && quads.length <= MAX_QUADS
 {
     mutable working: [CopyBlockInst; 16];
-    copy_block_insts_loop(input_insts, inst_count, 0u64, @mutable working);
     mutable octs: [CopyOct; 4];
-    let oct_count: u64 = pair_vec256_octs_loop(quads, quad_count, 0u64, 0u64, input_insts, inst_count, is_arm64, @mutable octs, 0u64);
-    let after_octs: ApplyOctsOutcome = apply_octs_loop(
-        @octs,
-        oct_count,
-        0u64,
-        @mutable working,
-        inst_count,
-        0u64,
-        RewriteIdsState {
-            next_instruction_id: next_instruction_id,
-            next_vreg_id: next_vreg_id,
-            removed_mask: 0u64,
-            touched_mask: 0u64
-        }
-    );
-    let after_128: ApplyQuads128Outcome = apply_quads128_loop(quads, quad_count, 0u64, @mutable working, inst_count, 0u64, after_octs.state);
+    mutable quad_used: [bool; 8];
+    mutable inst_removed: [bool; 16];
+    mutable inst_touched: [bool; 16];
     mutable compacted: [CopyBlockInst; 16];
-    let out_len: u64 = compact_copy_insts_loop(@working, inst_count, 0u64, after_128.state.removed_mask, @mutable compacted, 0u64);
+    let summary: CopyBlockSliceRewriteResult = plan_and_rewrite_copy_block_into(
+        input_insts,
+        quads,
+        is_arm64,
+        next_instruction_id,
+        next_vreg_id,
+        @mutable working[..],
+        @mutable octs[..],
+        @mutable quad_used[..],
+        @mutable inst_removed[..],
+        @mutable inst_touched[..],
+        @mutable compacted[..]
+    );
     CopyBlockRewriteResult {
-        changed: after_octs.oct_count > 0u64 || after_128.quad128_count > 0u64,
-        oct_count: after_octs.oct_count,
-        quad128_count: after_128.quad128_count,
-        instruction_count: out_len,
+        changed: summary.changed,
+        oct_count: summary.oct_count,
+        quad128_count: summary.quad128_count,
+        instruction_count: summary.instruction_count,
         instructions: compacted,
-        next_instruction_id: after_128.state.next_instruction_id,
-        next_vreg_id: after_128.state.next_vreg_id
+        next_instruction_id: summary.next_instruction_id,
+        next_vreg_id: summary.next_vreg_id
     }
 }

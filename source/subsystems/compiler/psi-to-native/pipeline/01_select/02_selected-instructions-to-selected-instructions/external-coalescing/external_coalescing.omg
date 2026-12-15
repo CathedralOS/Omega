@@ -517,28 +517,46 @@ data SlotBfsStep [copy] {
 
 // Mirrors `external_coalescing.rs::propagate_vec256_slots_worklist`:
 // O(V + E) undirected BFS worklist across frame-to-frame copy quads.
-public machine propagate_vector_slot_mask(
+public machine propagate_vector_slot_mask_with_scratch(
     src_slots: @[u64],
     dst_slots: @[u64],
     quad_count: u64,
-    initial_mask: u64
+    initial_mask: u64,
+    adj_masks: @mutable [u64],
+    worklist: @mutable [u64]
 ) -> u64
-    requires quad_count <= src_slots.length && quad_count <= dst_slots.length
+    requires quad_count <= src_slots.length && quad_count <= dst_slots.length && adj_masks.length >= 64u64 && worklist.length >= 64u64
 {
-    mutable adj_masks: [u64; 64];
-    build_adj_masks(src_slots, dst_slots, quad_count, 0u64, @mutable adj_masks);
-    mutable worklist: [u64; 64];
-    let seed_count: u64 = seed_initial_slots(initial_mask, 0u64, @mutable worklist, 0u64);
-    bfs_slots(@adj_masks, @mutable worklist, 0u64, seed_count, initial_mask, 64u64)
+    clear_u64_prefix(adj_masks, 0u64, 64u64);
+    build_adj_masks(src_slots, dst_slots, quad_count, 0u64, adj_masks);
+    let seed_count: u64 = seed_initial_slots(initial_mask, 0u64, worklist, 0u64);
+    bfs_slots(adj_masks, worklist, 0u64, seed_count, initial_mask, 64u64)
+
+    machine clear_u64_prefix(
+        buf: @mutable [u64],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                buf[idx] = 0u64;
+                clear_u64_prefix(buf, idx + 1u64, count)
+            }
+        }
+    }
 
     machine build_adj_masks(
         srcs: @[u64],
         dsts: @[u64],
         count: u64,
         quad_index: u64,
-        adj: @mutable [u64; 64]
+        adj: @mutable [u64]
     )
-        requires count <= srcs.length && count <= dsts.length && quad_index <= count
+        requires count <= srcs.length && count <= dsts.length && quad_index <= count && adj.length >= 64u64
         terminates by count - quad_index
     {
         transition quad_index < count {
@@ -561,10 +579,10 @@ public machine propagate_vector_slot_mask(
     machine seed_initial_slots(
         mask: u64,
         slot_index: u64,
-        worklist: @mutable [u64; 64],
+        wl: @mutable [u64],
         seed_count: u64
     ) -> u64
-        requires slot_index <= 64u64 && seed_count <= 64u64
+        requires slot_index <= 64u64 && seed_count <= 64u64 && wl.length >= 64u64
         ensures result <= 64u64
         terminates by 64u64 - slot_index
     {
@@ -573,12 +591,12 @@ public machine propagate_vector_slot_mask(
             true -> {
                 let next_count: u64 = match (mask & bit_u64(slot_index)) != 0u64 && seed_count < 64u64 {
                     true -> {
-                        worklist[seed_count] = slot_index;
+                        wl[seed_count] = slot_index;
                         seed_count + 1u64
                     },
                     false -> seed_count
                 };
-                seed_initial_slots(mask, slot_index + 1u64, worklist, next_count)
+                seed_initial_slots(mask, slot_index + 1u64, wl, next_count)
             }
         }
     }
@@ -586,11 +604,11 @@ public machine propagate_vector_slot_mask(
     machine enqueue_neighbors(
         neighbors_mask: u64,
         neighbor_index: u64,
-        worklist: @mutable [u64; 64],
+        wl: @mutable [u64],
         tail_index: u64,
         visited_mask: u64
     ) -> SlotBfsStep
-        requires neighbor_index <= 64u64 && tail_index <= 64u64
+        requires neighbor_index <= 64u64 && tail_index <= 64u64 && wl.length >= 64u64
         ensures result.tail_index <= 64u64
         terminates by 64u64 - neighbor_index
     {
@@ -600,7 +618,7 @@ public machine propagate_vector_slot_mask(
                 let bit: u64 = bit_u64(neighbor_index);
                 let step: SlotBfsStep = match (neighbors_mask & bit) != 0u64 && (visited_mask & bit) == 0u64 && tail_index < 64u64 {
                     true -> {
-                        worklist[tail_index] = neighbor_index;
+                        wl[tail_index] = neighbor_index;
                         SlotBfsStep {
                             tail_index: tail_index + 1u64,
                             visited_mask: visited_mask | bit
@@ -608,34 +626,47 @@ public machine propagate_vector_slot_mask(
                     },
                     false -> SlotBfsStep { tail_index: tail_index, visited_mask: visited_mask }
                 };
-                enqueue_neighbors(neighbors_mask, neighbor_index + 1u64, worklist, step.tail_index, step.visited_mask)
+                enqueue_neighbors(neighbors_mask, neighbor_index + 1u64, wl, step.tail_index, step.visited_mask)
             }
         }
     }
 
     machine bfs_slots(
-        adj: @[u64; 64],
-        worklist: @mutable [u64; 64],
+        adj: @[u64],
+        wl: @mutable [u64],
         head_index: u64,
         tail_index: u64,
         visited_mask: u64,
         remaining_steps: u64
     ) -> u64
-        requires head_index <= 64u64 && tail_index <= 64u64
+        requires head_index <= 64u64 && tail_index <= 64u64 && adj.length >= 64u64 && wl.length >= 64u64
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
             false -> visited_mask,
             true -> {
-                let cur_slot: u64 = worklist[head_index];
+                let cur_slot: u64 = wl[head_index];
                 let step: SlotBfsStep = match cur_slot < 64u64 {
-                    true -> enqueue_neighbors(adj[cur_slot], 0u64, worklist, tail_index, visited_mask),
+                    true -> enqueue_neighbors(adj[cur_slot], 0u64, wl, tail_index, visited_mask),
                     false -> SlotBfsStep { tail_index: tail_index, visited_mask: visited_mask }
                 };
-                bfs_slots(adj, worklist, head_index + 1u64, step.tail_index, step.visited_mask, remaining_steps - 1u64)
+                bfs_slots(adj, wl, head_index + 1u64, step.tail_index, step.visited_mask, remaining_steps - 1u64)
             }
         }
     }
+}
+
+public machine propagate_vector_slot_mask(
+    src_slots: @[u64],
+    dst_slots: @[u64],
+    quad_count: u64,
+    initial_mask: u64
+) -> u64
+    requires quad_count <= src_slots.length && quad_count <= dst_slots.length
+{
+    mutable adj_masks: [u64; 64];
+    mutable worklist: [u64; 64];
+    propagate_vector_slot_mask_with_scratch(src_slots, dst_slots, quad_count, initial_mask, @mutable adj_masks[..], @mutable worklist[..])
 }
 
 public data SortedSlotInsertResult [copy] {
