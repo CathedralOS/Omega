@@ -1021,8 +1021,9 @@ machine deref_once_if_ref(
 // reference layer, as does an ordinary element whose type is a reference.
 machine borrow_referent(
     tables: @|trees|::SyntaxTreeTables,
-    typed: @|tside|::TypedSyntaxSideTable,
-    target: |rel|::PageHandle
+    target: |rel|::PageHandle,
+    access: u8,
+    typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let result: u32 = get_expr_type(typed, target);
     let index: u64 = target.arena_index as u64;
@@ -1031,18 +1032,42 @@ machine borrow_referent(
         _ ->
             match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Indexed { expression } -> {
-                    let selector: u64 = expression.index.arena_index as u64;
-                    transition selector > 0 && selector <= tables.expressions.count && selector <= tables.expressions.nodes.length {
+                    transition is_range(@tables.expressions, expression.index) {
                         false -> result,
-                        true ->
-                            match tables.expressions.nodes[selector - 1] {
-                                |exprs|::ExpressionNode::Range { .. } -> deref_once_if_ref(@typed.pool, result),
-                                _ -> result
+                        true -> {
+                            let parent: u32 = get_expr_type(typed, expression.collection);
+                            let mode: u32 = |tside|::type_data_b(@typed.pool, parent);
+                            transition |tside|::type_kind(@typed.pool, parent) == |tside|::TY_KIND_REFERENCE && (mode >(|semantics|::REF_WRITE_ONLY as u32)
+                                    || !|semantics|::ref_access_forms(mode as u8, access)) {
+                                true -> {
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_BORROW_TARGET,
+                                        expr_span_start(tables, target),
+                                        expr_span_end(tables, target),
+                                        0,
+                                        parent
+                                    );
+                                    |tside|::TYPE_NONE
+                                },
+                                false -> deref_once_if_ref(@typed.pool, result)
                             }
+                        }
                     }
                 },
                 _ -> result
             }
+    }
+
+    machine is_range(
+        expressions: @|exprs|::ExpressionTable,
+        selector: |rel|::PageHandle
+    ) -> bool {
+        let id: u64 = selector.arena_index as u64;
+        transition id > 0 && id <= expressions.count && id <= expressions.nodes.length {
+            true -> expressions.nodes[id - 1] in |exprs|::ExpressionNode::Range,
+            false -> false
+        }
     }
 }
 
@@ -2630,7 +2655,7 @@ machine finish_expression_type(
                             }
                         },
                         |exprs|::ExpressionNode::Borrow { expression } -> {
-                            let target_ty: u32 = borrow_referent(tables, typed, expression.target);
+                            let target_ty: u32 = borrow_referent(tables, expression.target, expression.access, typed);
                             let target_sym: u32 = match expression.target.arena_index > 0u32 {
                                 true -> {
                                     let target_expr_slot: u64 = (expression.target.arena_index - 1u32) as u64;

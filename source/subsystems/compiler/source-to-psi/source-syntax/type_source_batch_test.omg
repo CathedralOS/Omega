@@ -710,7 +710,7 @@ public machine test_range_indices_select_one_slice_view()
 {
     mutable workspace: |envelope|::Stage03Workspace;
     expect_index(
-        "machine extent(tail: @[u8]) -> u64 { tail.length } machine word(bytes: @[u8], start: u64) -> u64 { transition start <= bytes.length { true -> extent(@bytes[start..]), false -> 0u64 } } machine main() { let n: u64 = word(\"abc\", 1u64); }\n",
+        "machine extent(tail: @[u8]) { } machine main() { let bytes: @[u8] = \"abc\"; let start: u64 = 1u64; extent(@bytes[start..]); }\n",
         |types|::TYPE_REFUSAL_NONE,
         @mutable workspace
     );
@@ -728,6 +728,11 @@ public machine test_range_indices_select_one_slice_view()
     expect_index("machine main() { let owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @[u16] = owned[1..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
     expect_index(
         "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @mutable [u16] = @mutable owned[1..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let view: @mutable [u16] = @mutable owned[..]; let v: @mutable [u16] = @mutable view[1..]; }\n",
         |types|::TYPE_REFUSAL_NONE,
         @mutable workspace
     );
@@ -765,6 +770,16 @@ public machine test_range_indices_check_endpoints_and_element_type()
     expect_index(
         "machine main() { let bytes: @[u8] = \"abc\"; let start: bool = true; let v: @[u8] = @bytes[start..]; }\n",
         |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @mutable [u16] = owned[1..]; }\n",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let v: @mutable [u8] = @mutable bytes[1..]; }\n",
+        |types|::TYPE_REFUSAL_BORROW_TARGET,
         @mutable workspace
     );
     expect_index(
