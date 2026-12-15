@@ -392,7 +392,7 @@ machine build_location(
             },
         BuildInputResult::Preparation { result } ->
             match result {
-                |preparation|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
+                |preparation|::ModuleResult::Refused { source_id, start } -> BuildLocation::File { source_id: source_id, start: start },
                 _ -> BuildLocation::Unknown
             },
         _ -> BuildLocation::Unknown

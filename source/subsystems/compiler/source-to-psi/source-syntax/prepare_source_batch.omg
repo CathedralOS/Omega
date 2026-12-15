@@ -121,7 +121,8 @@ public data ModuleResult [copy] {
     case TypingFailed;
     case Capacity;
     case InvalidPage(source_id: u64);
-    case Refused(source_id: u64, refusal: |pside|::PrepareRefusal);
+    // The module retains the full refusal. Return its location on the owning page.
+    case Refused(source_id: u64, start: u64);
 }
 
 public machine load_page(
@@ -172,7 +173,7 @@ machine visit(
                     page.call_route_kinds = prepared.call_route_kinds;
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
-                        false -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal }
+                        false -> ModuleResult::Refused { source_id: id, start: prepared.refusal.span_start }
                     }
                 }
             }
