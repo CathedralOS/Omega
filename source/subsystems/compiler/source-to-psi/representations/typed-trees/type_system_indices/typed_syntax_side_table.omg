@@ -263,6 +263,9 @@ public data TypedSyntaxSideTable {
     boundary_count: u64;
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
+    // Indexed by the alias symbol. A carrier alone cannot distinguish an
+    // unqualified scalar alias from a constrained or applied declaration.
+    scalar_alias_targets: [u32; MAX_TYPED_SYMBOLS];
     // The byte view keeps its storage type. The selected field domain
     // belongs to the declaration, independent of the active source page.
     byte_field_domains: [u32; MAX_TYPED_SYMBOLS];
@@ -1108,6 +1111,7 @@ public machine init_typed_side_table(
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.selection_count = 0;
+    typed.scalar_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.boundary_count = 0;
     typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();

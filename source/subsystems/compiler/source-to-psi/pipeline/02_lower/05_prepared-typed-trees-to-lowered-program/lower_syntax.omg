@@ -740,12 +740,86 @@ machine builtin_zero(
                 },
                 false -> false
             };
-            transition {
-                !builtin -> |lpir|::VALUE_NONE,
-                ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
-                |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::VALUE_NONE,
-                |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, ty, 0, 0, 0),
-                _ -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 0)
+            transition builtin {
+                true -> scalar_zero(typed, ty, block, program),
+                false -> |lpir|::VALUE_NONE
+            }
+        }
+    }
+}
+
+machine scalar_zero(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    block: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    transition {
+        ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
+        |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::VALUE_NONE,
+        |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, ty, 0, 0, 0),
+        _ -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 0)
+    }
+}
+
+// Only local declarations may use the retained single-hop alias. Omitted
+// record fields still require a direct builtin at the field declaration.
+machine local_zero(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    ty: u32,
+    block: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let id: u64 = reference.arena_index as u64;
+    transition {
+        id == 0 || id > resolved.type_syms.length || id > tables.type_references.count || id > tables.type_references.nodes.length -> |lpir|::VALUE_NONE,
+        _ -> {
+            let symbol: u32 = resolved.type_syms[id - 1];
+            transition symbol > 0 && symbol <= resolved.symbol_count {
+                false -> |lpir|::VALUE_NONE,
+                true -> {
+                    let slot: u64 = (symbol - 1) as u64;
+                    let node: |references|::TypeReferenceNode = tables.type_references.nodes[id - 1];
+                    transition {
+                        slot >= resolved.symbol_kind.length -> |lpir|::VALUE_NONE,
+                        resolved.symbol_kind[slot] != |rside|::KIND_TYPE_ALIAS -> builtin_zero(resolved, typed, reference, ty, block, program),
+                        _ ->
+                            match node {
+                                |references|::TypeReferenceNode::Named { name } ->
+                                    match name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && matching_target(resolved, typed, slot, ty) {
+                                        true -> scalar_zero(typed, ty, block, program),
+                                        false -> |lpir|::VALUE_NONE
+                                    },
+                                _ -> |lpir|::VALUE_NONE
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine matching_target(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        slot: u64,
+        ty: u32
+    ) -> bool {
+        transition slot < typed.sym_types.length && slot < typed.scalar_alias_targets.length && slot < resolved.alias_target_name.length {
+            false -> false,
+            true -> {
+                let target: u32 = typed.scalar_alias_targets[slot];
+                let name: u32 = resolved.alias_target_name[slot];
+                transition target > 0 && target <= resolved.symbol_count && name != 0 && typed.sym_types[slot] == ty {
+                    false -> false,
+                    true -> {
+                        let at: u64 = (target -1) as u64;
+                        at < resolved.symbol_kind.length && at < resolved.symbol_name.length && at < typed.sym_types.length && resolved.symbol_kind[at] == |rside|::KIND_BUILTIN_TYPE
+                            && resolved.symbol_name[at] == name && typed.sym_types[at] == ty
+                    }
+                }
             }
         }
     }
@@ -783,7 +857,7 @@ machine initialize_local(
             };
             let zero: u32 = match {
                 structural -> |lpir|::append_inst(program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
-                node in |references|::TypeReferenceNode::Named -> builtin_zero(resolved, typed, local.type_reference, ty, block, program),
+                node in |references|::TypeReferenceNode::Named -> local_zero(tables, resolved, typed, local.type_reference, ty, block, program),
                 _ -> |lpir|::VALUE_NONE
             };
             match zero != |lpir|::VALUE_NONE {
