@@ -49,6 +49,7 @@ public const PREP_REFUSAL_CONFORMANCE_MISMATCH: u8 = 11u8;
 public const PREP_REFUSAL_BINDER_CONTRACT: u8 = 12u8;
 public const PREP_REFUSAL_DOMAIN_APPLICATION: u8 = 13u8;
 public const PREP_REFUSAL_TEMPLATE_INVALID: u8 = 14u8;
+public const PREP_REFUSAL_UNSUPPORTED_MEASURE: u8 = 15u8;
 
 public data ConstValue [copy] {
     kind: u8;

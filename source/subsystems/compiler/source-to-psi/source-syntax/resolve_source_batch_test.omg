@@ -370,9 +370,12 @@ public machine test_measure_symbols_are_private_and_subjects_stay_local()
     check(symbols.type_syms[0] != 0 && symbols.type_syms[0] == symbols.type_syms[1]);
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     |envelope|::type_resolved_file(bytes, @file.roots, @symbols, @mutable typed);
-    check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
-    check(typed.refusal.span_start == 19 && typed.refusal.span_end == 23);
+    check(|typed_side|::is_ok(@typed));
+    check(rank > 0 && (rank as u64) - 1 < typed.sym_types.length && typed.sym_types[(rank as u64) - 1] == |typed_side|::TYPE_U64);
+    check(typed.expr_types[0] == |typed_side|::TYPE_U64 && typed.expr_types[1] == |typed_side|::TYPE_U64);
     file.roots.tables.expressions.expression_handles[0].generation = 2u32;
+    |envelope|::type_resolved_file(bytes, @file.roots, @symbols, @mutable typed);
+    check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_INVALID_HANDLE);
     |resolve_batch|::resolve_parsed_file(bytes, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
     file.roots.tables.expressions.expression_handles[0].generation = 1u32;
