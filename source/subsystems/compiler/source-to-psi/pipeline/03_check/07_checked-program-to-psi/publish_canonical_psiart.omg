@@ -970,7 +970,12 @@ machine emit_place(
                             transition place > 0 {
                                 false -> invalid,
                                 true -> {
-                                    workspace.value_places[slot] = |projection|::Place { id: place, .. };
+                                    workspace.value_places[slot] = |projection|::Place {
+                                        id: place,
+                                        storage: id,
+                                        access: |declaration|::ACCESS_OWNED,
+                                        ..
+                                    };
                                     block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
                                 }
                             }
@@ -1040,7 +1045,7 @@ machine emit_place(
                 local.type_id != inst.type_id -> invalid,
                 inst.op == |lowered_ir|::OP_PARAM && !local.is_param -> invalid,
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
-                !local.is_param && local.is_mutable && |typed_table|::type_kind(@typed.pool, local.type_id) != |typed_table|::TY_KIND_DATA && !(local.defaulted && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY) ->
+                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id) && !(local.defaulted && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY) ->
                     invalid,
                 inst.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     transition {
@@ -1048,7 +1053,7 @@ machine emit_place(
                         _ -> {
                             let source: u64 = b - 1;
                             let place: |projection|::Place = workspace.value_places[source];
-                            let record: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_DATA;
+                            let record: bool = |projection|::nominal(@typed.pool, local.type_id);
                             let producer: u8 = program.insts[source].op;
                             let fresh: bool = match {
                                 record -> b == slot && (establishes_storage(producer) || producer == |lowered_ir|::OP_CALL),
@@ -1929,7 +1934,7 @@ machine publish_selected(
                     false -> 0u8
                 };
                 match {
-                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(resolved, typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true ->
@@ -2148,7 +2153,12 @@ machine publish_selected(
                             unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                             !emitted.ok -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             _ -> {
-                                workspace.value_places[inst_slot] = |projection|::Place { id: emitted.place, storage: result_shape.storage, .. };
+                                workspace.value_places[inst_slot] = |projection|::Place {
+                                    id: emitted.place,
+                                    storage: result_shape.storage,
+                                    access: |declaration|::ACCESS_OWNED,
+                                    ..
+                                };
                                 workspace.val_remap[inst_slot] = value;
                                 workspace.val_types[inst_slot] = match emitted.place == 0 {
                                     true -> carrier,
