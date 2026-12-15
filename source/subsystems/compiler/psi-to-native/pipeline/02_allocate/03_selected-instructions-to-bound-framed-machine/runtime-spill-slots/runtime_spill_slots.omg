@@ -381,19 +381,41 @@ machine lookup_slot_span(
     }
 }
 
+machine inst_slots_strictly_sorted_loop(
+    entries: @[InstSlotEntry],
+    idx: u64
+) -> bool
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx < entries.length {
+        false -> true,
+        true ->
+            match idx == 0u64 || entries[idx - 1u64].inst_idx < entries[idx].inst_idx {
+                true -> inst_slots_strictly_sorted_loop(entries, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
 public machine lookup_sorted_load_slot(
     entries: @[InstSlotEntry],
     target_inst: u64,
     fallback_slot: u32
 ) -> u32 {
-    lookup_slot_span(entries, target_inst, fallback_slot, 0u64, entries.length)
+    match inst_slots_strictly_sorted_loop(entries, 0u64) {
+        false -> fallback_slot,
+        true -> lookup_slot_span(entries, target_inst, fallback_slot, 0u64, entries.length)
+    }
 }
 
 // Simulates intra-block EXISTING vs NEW slot occupancy to verify safe slot sharing.
 machine step_block_slot_events_loop(
     events: @[SlotTimelineEvent],
     idx: u64,
-    cur_state: u8
+    cur_state: u8,
+    has_prev: bool,
+    prev_inst_idx: u64
 ) -> BlockSlotStepResult
     requires idx <= events.length
     terminates by events.length - idx
@@ -402,20 +424,24 @@ machine step_block_slot_events_loop(
         false -> BlockSlotStepResult { ok: true, exit_state: cur_state },
         true -> {
             let ev: SlotTimelineEvent = events[idx];
-            match ev.kind {
-                0u8 -> step_block_slot_events_loop(events, idx + 1u64, STATE_EXISTING),
-                2u8 -> step_block_slot_events_loop(events, idx + 1u64, STATE_NEW),
-                1u8 ->
-                    match cur_state == STATE_NEW || cur_state == STATE_CONFLICT {
-                        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
-                        false -> step_block_slot_events_loop(events, idx + 1u64, cur_state)
-                    },
-                3u8 ->
-                    match cur_state == STATE_EXISTING || cur_state == STATE_CONFLICT {
-                        true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
-                        false -> step_block_slot_events_loop(events, idx + 1u64, cur_state)
-                    },
-                _ -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT }
+            match has_prev && ev.inst_idx < prev_inst_idx {
+                true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
+                false ->
+                    match ev.kind {
+                        0u8 -> step_block_slot_events_loop(events, idx + 1u64, STATE_EXISTING, true, ev.inst_idx),
+                        2u8 -> step_block_slot_events_loop(events, idx + 1u64, STATE_NEW, true, ev.inst_idx),
+                        1u8 ->
+                            match cur_state == STATE_NEW || cur_state == STATE_CONFLICT {
+                                true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
+                                false -> step_block_slot_events_loop(events, idx + 1u64, cur_state, true, ev.inst_idx)
+                            },
+                        3u8 ->
+                            match cur_state == STATE_EXISTING || cur_state == STATE_CONFLICT {
+                                true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
+                                false -> step_block_slot_events_loop(events, idx + 1u64, cur_state, true, ev.inst_idx)
+                            },
+                        _ -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT }
+                    }
             }
         }
     }
@@ -427,7 +453,7 @@ public machine check_block_slot_interference(
 ) -> BlockSlotStepResult {
     match entry_state != STATE_NONE && entry_state != STATE_EXISTING && entry_state != STATE_NEW {
         true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
-        false -> step_block_slot_events_loop(events, 0u64, entry_state)
+        false -> step_block_slot_events_loop(events, 0u64, entry_state, false, 0u64)
     }
 }
 
@@ -575,13 +601,32 @@ public data SparseBlockRange [copy] {
     end_offset: u32;
 }
 
+machine sparse_ranges_valid_loop(
+    ranges: @[SparseBlockRange],
+    idx: u64
+) -> bool
+    requires idx <= ranges.length
+    terminates by ranges.length - idx
+{
+    match idx < ranges.length {
+        false -> true,
+        true -> {
+            let cur: SparseBlockRange = ranges[idx];
+            match cur.start_offset <= cur.end_offset && (idx == 0u64 || ranges[idx - 1u64].block_index < cur.block_index) {
+                true -> sparse_ranges_valid_loop(ranges, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 // 1:1 port of `SparseBlockTable::block_slice` in `slot/slot.rs`:
 // single-block fast path + binary search over strictly ascending `block_index` runs.
 public machine lookup_sparse_block_range(
     ranges: @[SparseBlockRange],
     target_block_index: u32
 ) -> SparseBlockRange {
-    match ranges.length == 0u64 {
+    match !sparse_ranges_valid_loop(ranges, 0u64) || ranges.length == 0u64 {
         true -> SparseBlockRange {
                 block_index: target_block_index,
                 start_offset: 0u32,

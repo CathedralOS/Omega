@@ -960,4 +960,48 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         1u64
     );
     require_ok(bad_arch_plan.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+
+    // 7. Invalid load_operand_count (0 or 3) and word store_operand_count (> 2) fail closed.
+    let bad_load_cnt: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_X86_64,
+        |uec|::SPILL_WIDTH_WORD,
+        0u16,
+        false,
+        0u16,
+        false,
+        false,
+        false,
+        false,
+        4u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        1u64,
+        1u64
+    );
+    require_ok(bad_load_cnt.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+    let bad_word_store_cnt: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_X86_64,
+        |uec|::SPILL_WIDTH_WORD,
+        0u16,
+        false,
+        0u16,
+        false,
+        true,
+        false,
+        false,
+        4u64,
+        0u64,
+        4u64,
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        3u64,
+        1u64
+    );
+    require_ok(bad_word_store_cnt.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
 }
