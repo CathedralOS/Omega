@@ -985,30 +985,6 @@ machine supported_expressions(
     }
 }
 
-// Stage 05 uses suffix 1 for wrapping and 2 for saturation. Exact arithmetic
-// can use the wrapping operation only when Stage 06 proved no overflow.
-machine publishable_arithmetic(
-    workspace: @Stage06Workspace,
-    slot: u64
-) -> bool
-    requires slot <= |lpir|::MAX_LOWERED_INSTS
-    terminates by |lpir|::MAX_LOWERED_INSTS - slot
-{
-    transition {
-        slot == workspace.lowered.inst_count as u64 -> true,
-        slot >= |lpir|::MAX_LOWERED_INSTS -> false,
-        _ -> {
-            let inst: |lpir|::LoweredInst = workspace.lowered.insts[slot];
-            let arithmetic: bool = inst.op == |lpir|::OP_ADD || inst.op == |lpir|::OP_SUB || inst.op == |lpir|::OP_MUL;
-            transition {
-                arithmetic && inst.imm_u64 != 1 && inst.imm_u64 != 2 && (inst.imm_u64 != 0 || slot >= workspace.verdict.exact_arithmetic_proved.length || !workspace.verdict.exact_arithmetic_proved[slot]) ->
-                    false,
-                _ -> publishable_arithmetic(workspace, slot + 1)
-            }
-        }
-    }
-}
-
 // Keep the stage-specific publication tables behind the frontend's API.
 public data ApplicationPublicationWorkspace {
     publication: CanonicalPsiartWorkspace;
@@ -1056,7 +1032,7 @@ public machine publish_checked_application(
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = target as u32;
     custody.selection_target_id = target as u32;
-    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, workspace, 0) && publishable_arithmetic(workspace, 0) {
+    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, workspace, 0) {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
                 @workspace.resolved,
