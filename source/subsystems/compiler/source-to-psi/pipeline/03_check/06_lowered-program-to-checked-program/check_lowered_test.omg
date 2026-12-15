@@ -370,6 +370,82 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
+public machine test_wide_locals_reach_the_last_exit_row()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    // Keep the final local live through 32 blocks of 512 locals. The
+    // predecessor row must preserve its value and the vacancy next to it.
+    add_locals(@mutable program, 512);
+    let first: u32 = |lpir|::append_block(@mutable program);
+    let value: u32 = |lpir|::append_inst(@mutable program, first, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 19);
+    _ = |lpir|::append_inst(@mutable program, first, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, 512, value, 0);
+    let last: u32 = chain(@mutable program, first, 31);
+    let loaded: u32 = |lpir|::append_inst(@mutable program, last, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, 512, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, last, |lpir|::TERM_RETURN, loaded, 0, 0, 0);
+    program.machine_count = 1;
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        return_type: |tside|::TYPE_U64,
+        entry_block: first,
+        block_count: program.block_count,
+        local_count: program.local_count,
+        ..
+    };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.checked_block_count == 32);
+    require_ok(verdict.ranges[2].known && verdict.ranges[2].minimum == 19 && verdict.ranges[2].maximum == 19);
+
+    program.insts[2].arg_a = 511;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+
+    program.insts[2].arg_a = 512;
+    let extra: u32 = chain(@mutable program, last, 1);
+    |lpir|::set_block_terminator(@mutable program, extra, |lpir|::TERM_RETURN, loaded, 0, 0, 0);
+    program.machines[0].block_count = program.block_count;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_CAPACITY);
+
+    machine add_locals(
+        program: @mutable |lpir|::LoweredProgram,
+        remaining: u32
+    )
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                _ = |lpir|::append_local(program, remaining, |tside|::TYPE_U64, false, false);
+                add_locals(program, remaining - 1)
+            }
+        }
+    }
+
+    machine chain(
+        program: @mutable |lpir|::LoweredProgram,
+        prior: u32,
+        remaining: u32
+    ) -> u32
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            false -> prior,
+            true -> {
+                let next: u32 = |lpir|::append_block(program);
+                |lpir|::set_block_terminator(program, prior, |lpir|::TERM_JUMP, 0, 0, next, 0);
+                chain(program, next, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
     satisfies CheckLoweredTests::run
     crashes? Trap
