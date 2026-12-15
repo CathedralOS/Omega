@@ -194,7 +194,61 @@ public data ScalarOperation [copy] {
 public const CRASH_MASK_TRAP: u8 = 1u8;
 public const CRASH_MASK_ABORT: u8 = 2u8;
 
+// Field types in declaration order retain the exact storage codec through
+// scalar admission. Places and operation results use separate namespaces.
+public data FieldLayout [copy] {
+    first: [u8; 64];
+    fields: [ScalarType; 64];
+}
+
+machine field_layout(
+    locals: @|local_records|::Locals,
+    out: @mutable FieldLayout,
+    index: u64
+) -> bool
+    requires index <= 64
+    terminates by 64 - index
+{
+    transition {
+        index >= locals.count && index >= locals.total -> true,
+        index >= 64 -> false,
+        _ -> {
+            match index < locals.count {
+                true -> {
+                    out.first[index] = locals.slots[index].first as u8;
+                },
+                false -> {}
+            };
+            match index < locals.total {
+                true -> {
+                    out.fields[index] = admitted_type(locals.scalars[index]);
+                },
+                false -> {}
+            };
+            field_layout(locals, out, index + 1)
+        }
+    }
+}
+
+public machine local_field_type(
+    layout: @FieldLayout,
+    place: u64,
+    position: u64
+) -> ScalarType {
+    transition {
+        place == 0 || place > layout.first.length -> unknown_type(),
+        _ -> {
+            let start: u64 = layout.first[place - 1] as u64;
+            transition start < layout.fields.length && position < layout.fields.length - start {
+                true -> layout.fields[start + position],
+                false -> unknown_type()
+            }
+        }
+    }
+}
+
 public data ScalarBodyResult [copy] {
+    layout: FieldLayout;
     ok: bool;
     tail_count: u64;
     has_crash_exit: bool;
@@ -813,7 +867,7 @@ machine read_operations(
                     transition {
                         !kind.ok || unit != (op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || (!unit && !storage && result.id == 0) ->
                             false,
-                        (direct_call(op.kind) && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != direct_call(op.kind) || !read_operands(bytes, pos, @mutable op, site, arguments, locals, @produced, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
+                        (direct_call(op.kind) && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != direct_call(op.kind) || !read_operands(bytes, pos, @mutable op, site, arguments, locals, @produced, @body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
                         op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
                         _ -> {
@@ -845,6 +899,7 @@ machine read_operands(
     arguments: @mutable [u64],
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
+    layout: @FieldLayout,
     entry: bool
 ) -> bool {
     transition {
@@ -867,25 +922,27 @@ machine read_operands(
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
             transition {
                 !entry || source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || path.len != 1 -> false,
-                !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
                 path.segments[0].tag == |places|::SEG_FIELD -> {
                     let index: u64 = |local_records|::field_position(locals, source.value, path.segments[0].field_index as u64, true);
                     pos.offset = reader.offset;
                     op.left = source.value;
                     op.constant = index;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
-                    index < locals.ids.length
+                    index < locals.ids.length && same_type(op.result.scalar_type, local_field_type(layout, op.left, index))
                 },
                 path.segments[0].tag != |places|::SEG_FIXED_INDEX -> false,
                 _ -> {
                     pos.offset = reader.offset;
                     op.left = source.value;
                     op.constant = path.segments[0].u64_a;
-                    |local_records|::array_index(locals, op.left, op.constant)
+                    source.value > 0 && source.value <= locals.slots.length && |local_records|::array_index(locals, op.left, op.constant) && same_type(
+                        op.result.scalar_type,
+                        admitted_type(locals.slots[source.value - 1].element)
+                    )
                 }
             }
         },
-        op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> {
+        op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD -> {
             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let path: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
             let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -894,7 +951,11 @@ machine read_operands(
             op.constant = index;
             transition {
                 !entry || !place.ok || !path.ok || path.value != 0 || !field.ok || index >= locals.ids.length -> false,
-                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> same_type(op.result.scalar_type, unsigned_type(64)),
+                op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
+                    let boolean_read: bool = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
+                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+                    boolean_read == is_boolean(op.result.scalar_type) && same_type(op.result.scalar_type, local_field_type(layout, op.left, index))
+                },
                 _ -> {
                     let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                     op.right = value.value;
@@ -2156,7 +2217,7 @@ machine valid_ops(
             let op: ScalarOperation = ops[index];
             transition {
                 known_op(ops, index, op.id) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
-                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_type(visible_type(table, block_slot, params, body, ops, index, op.right), unsigned_type(64)) ->
+                op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
                 local_record_operation(op.kind) -> valid_ops(table, body, params, ops, block_slot, index + 1, remaining - 1),
                 !direct_call(op.kind) && !valid_scalar_operation(@op, visible_type(table, block_slot, params, body, ops, index, op.left), visible_type(table, block_slot, params, body, ops, index, op.right)) ->
@@ -2358,6 +2419,7 @@ public machine read_with_records(
 ) -> ScalarBodyResult {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
+        layout: FieldLayout { .. },
         ok: false,
         tail_count: 0,
         has_crash_exit: false,
@@ -2385,6 +2447,7 @@ public machine read_with_records(
         !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !|local_records|::declarations(bytes, @mutable pos, records, @mutable locals) || !empty_lists(bytes, @mutable pos, 1) ->
             body,
         !native_admission && locals.count != 0 -> body,
+        !field_layout(@locals, @mutable body.layout, 0) -> body,
         !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails) || !empty_lists(bytes, @mutable pos, 3) -> body,
         !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established != locals.count -> body,
         !signature(bytes, @mutable pos, decl_start, decl_end, parameter_types, parameters, @mutable body) -> body,

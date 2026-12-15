@@ -24,7 +24,7 @@ machine scalar_array_inventory(
     transition {
         rows.length < 2 -> false,
         index == rows.length -> true,
-        index == 0 && !word_type(bytes, @rows[0]) -> false,
+        index == 0 && scalar_type(bytes, @rows[0], false).tag == 0 -> false,
         index > 0 && array_extent(bytes, @rows[index], rows[0].header.type_id, false) == 0 -> false,
         _ -> scalar_array_inventory(bytes, rows, index + 1)
     }
@@ -44,24 +44,36 @@ machine plain_storage(
         && !h.owns_linear_claim && !h.has_erased_lifetimes && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
 }
 
-machine word_type(
-    bytes: @[u8],
-    row: @|catalog|::StructuralRow
+// Preserve exact scalar identity, including signedness, before any native
+// register widening. Address carriers and restricted storage stay excluded.
+machine local_scalar(
+    value: |places|::ScalarTypeWire
 ) -> bool {
-    plain_storage(row, |types|::TAG_PRIMITIVE_SCALAR, false) && word_payload(bytes, row)
+    let bits: u16 = value.width_bits;
+    transition {
+        value.tag == |places|::SCALAR_BOOLEAN -> true,
+        value.tag != |places|::SCALAR_INTEGER -> false,
+        value.sub_tag == |places|::INT_WIRE_UNSIGNED -> bits == 64,
+        value.sub_tag == |places|::INT_WIRE_SIGNED -> bits == 8 || bits == 16 || bits == 32 || bits == 64,
+        _ -> false
+    }
 }
 
-machine word_payload(
+machine scalar_type(
     bytes: @[u8],
-    row: @|catalog|::StructuralRow
-) -> bool {
+    row: @|catalog|::StructuralRow,
+    saved: bool
+) -> |places|::ScalarTypeWire {
+    let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
     transition {
-        row.payload_end > bytes.length || reader.offset >= row.payload_end -> false,
+        !plain_storage(row, |types|::TAG_PRIMITIVE_SCALAR, saved) || row.payload_end > bytes.length || reader.offset >= row.payload_end -> absent,
         _ -> {
             let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @bytes[..row.payload_end]);
-            scalar.status == |codec|::CODEC_OK && reader.offset == row.payload_end && scalar.value.tag == |places|::SCALAR_INTEGER && scalar.value.sub_tag == |places|::INT_WIRE_UNSIGNED
-                && scalar.value.width_bits == 64
+            transition scalar.status == |codec|::CODEC_OK && reader.offset == row.payload_end && local_scalar(scalar.value) {
+                true -> scalar.value,
+                false -> absent
+            }
         }
     }
 }
@@ -185,6 +197,7 @@ public data Place [copy] {
     count: u64;
     // Positive only for immutable fixed-index projections. No IDs allocated.
     extent: u64;
+    element: |places|::ScalarTypeWire;
     live: bool;
 }
 
@@ -192,6 +205,7 @@ public data Locals {
     slots: [Place; 64];
     ids: [u64; 64];
     identities: [u64; 64];
+    scalars: [|places|::ScalarTypeWire; 64];
     count: u64;
     established: u64;
     total: u64;
@@ -266,10 +280,11 @@ machine read_storage(
             let element: u64 = records[index].target_type;
             let saved: bool = records[index].header.declaration_identity == 0;
             place.extent = array_extent(bytes, @records[index], element, saved);
-            transition saved {
-                true -> place.extent != 0 && inline_word(bytes, records, element, 0),
-                false -> place.extent != 0 && element == records[0].header.type_id && word_type(bytes, @records[0])
-            }
+            place.element = match saved {
+                true -> inline_scalar(bytes, records, element, 0),
+                false -> scalar_type(bytes, @records[0], false)
+            };
+            place.extent != 0 && (saved || element == records[0].header.type_id) && place.element.tag != 0
         },
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
@@ -315,21 +330,24 @@ machine read_fields(
     transition {
         remaining == 0 -> offset == bytes.length,
         index >= locals.ids.length || |fields|::decode_field(bytes, offset, @mutable field) != |codec|::CODEC_OK -> false,
-        field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (field.header.has_inline_carrier && !inline_word(module_bytes, records, field.header.inline_carrier, 0)) || field.header.field_id <= previous ->
-            false,
+        field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field.header.field_id <= previous -> false,
         _ -> {
-            let word: bool = match field.field_type {
-                |fields|::FieldType::Scalar { value } ->
-                    value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64,
-                _ -> false
+            let scalar: |places|::ScalarTypeWire = match field.field_type {
+                |fields|::FieldType::Scalar { value } -> value,
+                _ -> |places|::ScalarTypeWire { .. }
             };
+            let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
+                true -> inline_scalar(module_bytes, records, field.header.inline_carrier, 0),
+                false -> scalar
+            };
+            locals.scalars[index] = scalar;
             locals.ids[index] = field.header.field_id;
             locals.identities[index] = match field.header.has_inline_carrier {
                 true -> field.header.identity as u64,
                 false -> 0
             };
             locals.total = index + 1;
-            transition word {
+            transition local_scalar(scalar) && carrier.tag == scalar.tag && carrier.sub_tag == scalar.sub_tag && carrier.width_bits == scalar.width_bits {
                 true -> read_fields(module_bytes, records, bytes, field.end, locals, remaining - 1, field.header.field_id),
                 false -> false
             }
@@ -339,19 +357,19 @@ machine read_fields(
 
 // A primitive read projects by field identity through its declared carrier.
 // An arbitrary same-width type or a different declaration cannot stand in.
-machine inline_word(
+machine inline_scalar(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
     carrier: u64,
     index: u64
-) -> bool
+) -> |places|::ScalarTypeWire
     requires index <= records.length
     terminates by records.length - index
 {
     transition {
-        index == records.length -> false,
-        records[index].header.type_id != carrier -> inline_word(bytes, records, carrier, index + 1),
-        _ -> plain_storage(@records[index], |types|::TAG_PRIMITIVE_SCALAR, true) && word_payload(bytes, @records[index])
+        index == records.length -> |places|::ScalarTypeWire { .. },
+        records[index].header.type_id != carrier -> inline_scalar(bytes, records, carrier, index + 1),
+        _ -> scalar_type(bytes, @records[index], true)
     }
 }
 

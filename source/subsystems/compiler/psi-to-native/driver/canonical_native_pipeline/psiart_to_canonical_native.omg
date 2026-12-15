@@ -1128,7 +1128,7 @@ machine lower_one_scalar_op(
     let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
     match {
         |scalar_body|::local_record_operation(op_kind) -> {
-            let step: |record_fields|::FieldStep = |record_fields|::lower(locals, op, in_acyclic_entry, dest_cursor, out_input);
+            let step: |record_fields|::FieldStep = |record_fields|::lower(locals, op, mapped_result_type, in_acyclic_entry, dest_cursor, out_input);
             ScalarOpEmitOutcome {
                 ok: step.ok,
                 next_dest: step.next_dest,
@@ -2261,6 +2261,7 @@ machine translate_blocks(
     next_block_id: u64,
     next_temp_vreg: u64,
     record_entry: u64,
+    layout: @|scalar_body|::FieldLayout,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
     requires machine_param_base <= 64u64
@@ -2299,6 +2300,8 @@ machine translate_blocks(
                 false -> {
                     let op_start: u64 = machine_op_base + local_op_start;
                     mutable locals: |record_fields|::LocalFields;
+                    locals.layout.first = layout.first;
+                    locals.layout.fields = layout.fields;
                     let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
                         blocks_table,
                         first_block,
@@ -2385,6 +2388,7 @@ machine translate_blocks(
                                         lowered_exit.next_block_id,
                                         lowered_exit.next_temp_vreg,
                                         record_entry,
+                                        layout,
                                         out_input
                                     )
                                 }
@@ -2486,6 +2490,7 @@ machine translate_machines(
                                     true -> 0u64,
                                     false -> machine_summary.body.entry_block
                                 },
+                                @machine_summary.body.layout,
                                 out_input
                             );
                             transition !translated.ok || translated.total_blocks < block_cursor || translated.total_blocks > |abstract_ir|::MAX_ABSTRACT_BLOCKS
