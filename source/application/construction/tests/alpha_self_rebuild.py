@@ -2240,6 +2240,39 @@ machine main() -> u8 {{
             check_resolution(native, rebuilt, packet, 0, 42, f"{expr} {pattern}")
 
 
+def verify_record_capacity(native: Path, rebuilt: Path) -> None:
+    # Former scalar tags must not alias a record of the same number.
+    # Include both declaration orders and exercise the last table slot.
+    for count in (16, 17, 19, 21, 25, 26, 28, 30, 64, 65):
+        records = "".join(f"data Cell{i} {{ x: u8; }}\n" for i in range(count))
+        last = f"Cell{count - 1}"
+        read = f"machine read(input: @{last}) -> u8 {{ input.x }}\n"
+
+        def check(kind: str, arg: str, status: int, forward: bool) -> None:
+            main = f"machine main()->u8 {{ mutable c: {kind}; c.x = 42; read({arg}) }}\n"
+            source = records + (main + read if forward else read + main)
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, status, None if status else 42, source)
+
+        check(last, "@c", 0 if count <= 64 else 252, True)
+        if count <= 64:
+            check(last, "c", 0, False)
+            check("Cell0", "@c", 249, False)
+            check(last, "42", 249, True)
+
+    # A forwarded exclusive reference may be shared by two readers.
+    # The later declaration must retain both call-site constraints.
+    records = "".join(f"data R{i} {{ x:u8; }}\n" for i in range(64))
+    for second, status in (("@R63", 0), ("@mutable R63", 247)):
+        source = records + f"""
+machine run(c: @mutable R63) -> u8 {{ both(c, c) }}
+machine both(a: @R63, b: {second}) -> u8 {{ b.x }}
+machine main() -> u8 {{ mutable c: R63; c.x = 42; run(@mutable c) }}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, status, None if status else 42, second)
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2758,6 +2791,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_constant_limits(binary, g2_exe)
         verify_short_circuit_calls(binary, g2_exe)
         verify_comparison_arms(binary, g2_exe)
+        verify_record_capacity(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)

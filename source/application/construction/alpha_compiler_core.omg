@@ -9,7 +9,7 @@ const LAST_PACKET_WORD: u64 = 524284;
 public const MAX_UNIT_BYTES: u64 = 262144;
 public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 224;
-public const MAX_DATAS: u64 = 16;
+public const MAX_DATAS: u64 = 64;
 public const MAX_FIELDS: u64 = 256;
 public const MAX_MACHINES: u64 = 1024;
 const MACHINE_BUCKETS: u64 = 256;
@@ -79,9 +79,12 @@ public const EXPR_READ_CALL: u64 = 31;
 public const EXPR_UNIT: u64 = 32;
 public const EXPR_EXIT_CALL: u64 = 33;
 
-// Parameter shapes below MAX_DATAS identify records. MAX_DATAS denotes
-// an unclassified scalar. Integer constraints precede the concrete types
-// so merging compatible observations retains the more specific one.
+// Keep record identities separate from scalar and magnitude constraints.
+// Integer constraints precede the concrete types so merging compatible
+// observations retains the more specific one.
+const RECORD_PARAMETER: u64 = 32;
+const PARAMETER_LIMIT: u64 = RECORD_PARAMETER + MAX_DATAS;
+const ANY_SCALAR: u64 = 16;
 const EXPR_INTEGER: u64 = 17;
 const WIDE_INTEGER: u64 = 18;
 const UNSIGNED_WIDE: u64 = 19;
@@ -93,7 +96,7 @@ public const SCALAR_U64: u64 = 23;
 public const SCALAR_BOOL: u64 = 24;
 public const SCALAR_ADDRESS: u64 = 25;
 // A known reference or aggregate parameter must not unify with a scalar.
-// This tag is only used in the five-bit parameter shape.
+// This tag is only used in the parameter shape.
 public const INDIRECT_PARAMETER: u64 = 26;
 // A name outside the scalar table may be a narrower integer carrier.
 // It permits an untyped magnitude, but cannot equal a known scalar.
@@ -268,14 +271,14 @@ public data CompilerState {
     c_scope: [u64; 224];
     c_public: [u8; 224];
     c_count: u64;
-    d_start: [u64; 16];
-    d_len: [u64; 16];
-    d_size: [u64; 16];
-    d_scope: [u64; 16];
-    d_public: [u8; 16];
+    d_start: [u64; 64];
+    d_len: [u64; 64];
+    d_size: [u64; 64];
+    d_scope: [u64; 64];
+    d_public: [u8; 64];
     // Zero for ordinary records, one while pending, otherwise the size
     // of an existing loan. A linear record never receives an owned size.
-    d_loan: [u64; 16];
+    d_loan: [u64; 64];
     any_loan: bool;
     d_count: u64;
     cur_data: u64;
@@ -304,10 +307,11 @@ public data CompilerState {
     m_defined: [u8; 1024];
     m_public: [u8; 1024];
     m_result: [u8; 1024];
-    // 1024 machines * 48 parameters. The low two bits store the access
-    // constraint. The next five bits store a one-based parameter tag.
+    // One byte per parameter for access and one for its shape. The
+    // low seven shape bits hold a one-based tag (at most 32 + 64).
     // Bit 7 remembers if any observation rules out an address.
     m_param: [u8; 49152];
+    m_access: [u8; 49152];
     m_parent: [u64; 1024];
     m_count: u64;
     // From high to low: resumption flag, previous call to the same
@@ -4387,6 +4391,15 @@ public machine scalar_shape(
     }
 }
 
+public machine record_parameter(
+    record: u64
+) -> u64 {
+    transition record < MAX_DATAS {
+        true -> RECORD_PARAMETER + record,
+        _ -> ANY_SCALAR
+    }
+}
+
 machine accepts_shape(
     required: u64,
     supplied: u64
@@ -4396,7 +4409,7 @@ machine accepts_shape(
     let unsigned: bool = supplied == SCALAR_U32 || supplied == SCALAR_U64;
     transition {
         required == supplied -> true,
-        required == MAX_DATAS && supplied >= MAX_DATAS -> true,
+        required == ANY_SCALAR && supplied >= ANY_SCALAR && supplied < RECORD_PARAMETER -> true,
         required == UNKNOWN_PARAMETER -> supplied >= EXPR_INTEGER && supplied <= UNSIGNED_WIDE,
         required == EXPR_INTEGER -> integer,
         required == WIDE_INTEGER -> wide,
@@ -4432,8 +4445,9 @@ machine compatible_parameter(
     required: u64,
     supplied: u64
 ) -> bool {
-    transition required == UNKNOWN_PARAMETER && supplied >= SIGNED_MAGNITUDE {
-        true -> true,
+    transition {
+        required >= RECORD_PARAMETER || supplied >= RECORD_PARAMETER -> required == supplied,
+        required == UNKNOWN_PARAMETER && supplied >= SIGNED_MAGNITUDE -> true,
         _ -> accepts_shape(parameter_carrier(required), parameter_carrier(supplied))
     }
 }
@@ -4464,7 +4478,7 @@ public machine constrain_parameter(
     shape: u64,
     possible: bool
 ) {
-    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= WIDE_MAGNITUDE && access <= EXCLUSIVE {
+    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape < PARAMETER_LIMIT && access <= EXCLUSIVE {
         true -> constrain(compiler, machine_index, position, access, shape, possible),
         _ -> set_err(compiler, ERR_CAPACITY)
     }
@@ -4477,12 +4491,12 @@ public machine constrain_parameter(
         shape: u64,
         possible: bool
     )
-        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= WIDE_MAGNITUDE, access <= EXCLUSIVE
+        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape < PARAMETER_LIMIT, access <= EXCLUSIVE
     {
         let slot: u64 = machine_index * MAX_VARS + position;
         let packed: u64 = compiler.m_param[slot] as u64;
-        let previous_tag: u64 = packed % 128 / 4;
-        let prior: u64 = packed % 4;
+        let previous_tag: u64 = packed % 128;
+        let prior: u64 = compiler.m_access[slot] as u64;
         let tag: u64 = shape + 1;
         let previous: u64 = match previous_tag > 0 {
             true -> previous_tag - 1,
@@ -4508,7 +4522,8 @@ public machine constrain_parameter(
                     true -> 128,
                     _ -> 0
                 };
-                compiler.m_param[slot] = (flag + merged_tag * 4 + merged_access) as u8;
+                compiler.m_param[slot] = (flag + merged_tag) as u8;
+                compiler.m_access[slot] = merged_access as u8;
             }
         }
     }
@@ -4647,9 +4662,9 @@ machine check_prior_arguments(
                         true -> set_err(st, ERR_CHECKING),
                         _ -> {
                             let first: u64 = st.op_a[prior];
-                            constrain_parameter(st, first, index, SHARED, record, false);
+                            constrain_parameter(st, first, index, SHARED, record_parameter(record), false);
                             match callee < MAX_MACHINES {
-                                true -> constrain_parameter(st, callee, position, SHARED, record, false),
+                                true -> constrain_parameter(st, callee, position, SHARED, record_parameter(record), false),
                                 _ -> {}
                             };
                         }
