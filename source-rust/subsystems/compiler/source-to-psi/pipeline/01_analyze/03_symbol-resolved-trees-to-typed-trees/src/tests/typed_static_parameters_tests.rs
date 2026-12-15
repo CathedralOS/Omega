@@ -64,7 +64,7 @@ fn nested_machine_bindings_keep_their_owners_across_deep_lexical_chains() {
     );
     assert_eq!(parameters[3].name.as_str(), "Policy");
     let captured =
-        crate::signatures::lexical_context::captured_arguments(Some(&resolved), publish.symbol);
+        crate::signatures::lexical_context::captured_arguments(Some(&resolved), publish.symbol, 0);
     assert_eq!(captured.len(), 3);
     for (argument, parameter) in captured.iter().zip(parameters) {
         assert_eq!(argument.symbol, parameter.symbol);
@@ -76,10 +76,87 @@ fn nested_machine_bindings_keep_their_owners_across_deep_lexical_chains() {
     assert!(
         crate::signatures::lexical_context::captured_arguments(
             Some(&resolved),
-            declaration("outer").symbol
+            declaration("outer").symbol,
+            0,
         )
         .is_empty()
     );
+}
+
+#[test]
+fn nested_machine_bindings_precede_authored_arguments_exactly_once() {
+    use crate::expressions::expression::lower_static_machine_argument;
+    use crate::source_resolved::expression::{StaticMachineArgument, StaticSymbolApplication};
+    use crate::source_resolved::name::DiagnosticName;
+
+    let resolved = crate::resolve_fixture(
+        "machine assemble<Environment>() {
+             machine convert<Destination>() {}
+             machine reset() {}
+         }
+         machine standalone() {}",
+    );
+    let mut typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let symbol = |name: &str| {
+        typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == name)
+            .unwrap()
+            .symbol
+    };
+    let assemble = symbol("assemble");
+    let convert = symbol("convert");
+    let reset = symbol("reset");
+    let standalone = symbol("standalone");
+    let environment =
+        typed.machine_type_parameters(typed.machine_by_symbol(assemble).unwrap())[0].symbol;
+    let authored = StaticMachineArgument {
+        path: Box::new([DiagnosticName::generated_static("u32")]),
+        ..Default::default()
+    };
+    let direct = crate::signatures::lexical_context::call_arguments(
+        Some(&resolved),
+        &mut typed,
+        assemble,
+        None,
+        convert,
+        std::slice::from_ref(&authored),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(direct.len(), 2);
+    assert_eq!(direct[0].symbol, environment);
+    assert_eq!(direct[1].path[0].as_str(), "u32");
+
+    let applied = StaticMachineArgument {
+        symbol: convert,
+        application: Some(Box::new(StaticSymbolApplication {
+            member: arena::Handle::invalid(),
+            lifetime_arguments: Box::default(),
+            arguments: Box::new([authored]),
+        })),
+        ..Default::default()
+    };
+    let selected =
+        lower_static_machine_argument(Some(&resolved), &mut typed, None, &applied).unwrap();
+    assert_eq!(selected.application.unwrap().arguments, direct);
+
+    let nested = StaticMachineArgument {
+        symbol: reset,
+        ..Default::default()
+    };
+    let selected =
+        lower_static_machine_argument(Some(&resolved), &mut typed, None, &nested).unwrap();
+    let captured = selected.application.unwrap().arguments;
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].symbol, environment);
+    let bare = StaticMachineArgument {
+        symbol: standalone,
+        ..Default::default()
+    };
+    let selected = lower_static_machine_argument(Some(&resolved), &mut typed, None, &bare).unwrap();
+    assert!(selected.application.is_none());
 }
 
 #[test]

@@ -398,23 +398,35 @@ pub(crate) mod lexical_context {
         occurrences: &[crate::source_selections::AuthoredDeclarationSelectionOccurrenceId],
     ) -> Result<Box<[typed::expression::StaticMachineArgument]>, Diagnostic> {
         let first = target.type_reference_table.type_reference_count();
-        let mut arguments = captured_arguments(program, callee);
-        if !authored.is_empty() {
-            arguments.reserve(authored.len());
-            for argument in authored {
-                arguments.push(
-                    crate::expressions::expression::lower_static_machine_argument_with_occurrences(
-                        program,
-                        target,
-                        exposure,
-                        argument,
-                        occurrences,
-                    )?,
-                );
-            }
-        }
+        let arguments =
+            application_arguments(program, target, exposure, callee, authored, occurrences)?;
         if target.type_reference_table.type_reference_count() > first {
             crate::types::type_reference::retain_new_type_owners(target, owner, first)?;
+        }
+        Ok(arguments)
+    }
+
+    /// Lower directly into the final application buffer. Nested applications
+    /// leave type ownership to the enclosing call's reference range.
+    pub(crate) fn application_arguments(
+        program: Option<&resolved::SymbolResolvedTrees>,
+        target: &mut typed::TypedTrees,
+        exposure: Option<SelectionExposure>,
+        callee: SymbolHandle,
+        authored: &[resolved::expression::StaticMachineArgument],
+        occurrences: &[crate::source_selections::AuthoredDeclarationSelectionOccurrenceId],
+    ) -> Result<Box<[typed::expression::StaticMachineArgument]>, Diagnostic> {
+        let mut arguments = captured_arguments(program, callee, authored.len());
+        for argument in authored {
+            arguments.push(
+                crate::expressions::expression::lower_static_machine_argument_with_occurrences(
+                    program,
+                    target,
+                    exposure,
+                    argument,
+                    occurrences,
+                )?,
+            );
         }
         Ok(arguments.into_boxed_slice())
     }
@@ -422,39 +434,41 @@ pub(crate) mod lexical_context {
     pub(crate) fn captured_arguments(
         program: Option<&resolved::SymbolResolvedTrees>,
         callee: SymbolHandle,
+        authored_count: usize,
     ) -> Vec<typed::expression::StaticMachineArgument> {
+        let authored_only = || Vec::with_capacity(authored_count);
         let Some(program) = program.filter(|_| callee.is_valid()) else {
-            return Vec::new();
+            return authored_only();
         };
         let callee_symbol = program.symbols.get(callee);
         let owner = match callee_symbol.kind {
             SymbolKind::Machine => callee,
             SymbolKind::State => callee_symbol.parent,
-            _ => return Vec::new(),
+            _ => return authored_only(),
         };
         if !owner.is_valid() {
-            return Vec::new();
+            return authored_only();
         }
         let parent_symbol = program.symbols.get(owner).parent;
         if !parent_symbol.is_valid()
             || program.symbols.get(parent_symbol).kind != SymbolKind::Machine
         {
-            return Vec::new();
+            return authored_only();
         }
         let Some(machine) = program.machine(owner) else {
-            return Vec::new();
+            return authored_only();
         };
         if !machine.lexical_parent.is_valid() {
-            return Vec::new();
+            return authored_only();
         }
         let enclosing = enclosing_declarations(program, machine);
         let total = enclosing.parameter_count + enclosing.bound_count;
         if total == 0 {
-            return Vec::new();
+            return authored_only();
         }
         // Static applications carry all type parameters before any evidence.
         // Each group follows the outermost declaration first.
-        let mut captured = Vec::with_capacity(total);
+        let mut captured = Vec::with_capacity(total + authored_count);
         for parameter in enclosing.parameters(program) {
             captured.push(typed::expression::StaticMachineArgument {
                 symbol: parameter.symbol,
