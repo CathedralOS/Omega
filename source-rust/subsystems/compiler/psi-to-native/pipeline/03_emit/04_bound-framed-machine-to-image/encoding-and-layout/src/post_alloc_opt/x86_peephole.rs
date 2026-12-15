@@ -2557,9 +2557,12 @@ fn vector_move(bytes: &[u8]) -> Option<VectorMove> {
 /// Only walk consecutive, ascending XMM stack stores followed by unaligned
 /// YMM loads through the stack address just materialized by LEA. A copy
 /// may interleave stores through a second, provably disjoint stack address.
+/// An unknown destination requires rereading memory instead of reusing lanes.
 pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) -> bool {
     let mut changed = false;
-    for i in 0..rows.len() {
+    // Visit later addresses first. Splitting a reload creates a compound
+    // span that must remain a barrier to the SIMD decoder.
+    for i in (0..rows.len()).rev() {
         let Some((ptr, addr)) = match_lea64(&rows[i].bytes) else {
             continue;
         };
@@ -2569,21 +2572,12 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
         if ptr == 4 || start < 0 {
             continue;
         }
-        let mut rest = &mut rows[i + 1..];
         let mut output = None;
-        if let Some(next) = rest.first()
-            && let Some((reg, address)) = match_lea64(&next.bytes)
-            && let Some((4, offset)) = address.base_and_offset()
-            && reg != 4
-            && reg != ptr
-        {
-            output = Some((reg, offset));
-            rest = &mut rest[1..];
-        }
         let mut lanes = [0u8; 16];
         let mut count = 0usize;
         let mut overwritten = 0u16;
-        for row in rest {
+        let mut may_alias = false;
+        for (distance, row) in rows[i + 1..].iter_mut().enumerate() {
             match vector_move(&row.bytes) {
                 Some(VectorMove::StoreLane(4, offset, src))
                     if overwritten == 0
@@ -2594,9 +2588,12 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
                     count += 1;
                 }
                 Some(VectorMove::StoreWide(base, offset)) if overwritten != 0 => {
-                    let Some((reg, dest)) = output else { break };
+                    let Some((_, dest)) = output.filter(|(reg, _)| *reg == base) else {
+                        may_alias = true;
+                        continue;
+                    };
                     let write = dest + offset;
-                    if base != reg || (write < start + 16 * count as i64 && write + 32 > start) {
+                    if write < start + 16 * count as i64 && write + 32 > start {
                         break;
                     }
                 }
@@ -2607,6 +2604,13 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
                     if lane + 1 >= count {
                         break;
                     }
+                    if may_alias {
+                        if let Some(bytes) = split_lane_reload(&row.bytes) {
+                            row.bytes = bytes;
+                            changed = true;
+                        }
+                        break;
+                    }
                     let (low, high) = (lanes[lane], lanes[lane + 1]);
                     if overwritten & ((1 << low) | (1 << high)) != 0 {
                         break;
@@ -2615,9 +2619,50 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
                     overwritten |= 1 << dst;
                     changed = true;
                 }
+                // Before the first store only the stack pointer and the
+                // materialized addresses matter. SIMD operations may change
+                // lanes or memory: all forwarded bytes must still be written
+                // by the subsequent uninterrupted sequence of stores.
+                _ if count == 0 && distance < 12 => {
+                    if let Some((reg, address)) = match_lea64(&row.bytes)
+                        && let Some((4, offset)) = address.base_and_offset()
+                        && reg != 4
+                        && reg != ptr
+                    {
+                        output = Some((reg, offset));
+                    } else if decode_vex_simd_gpr_reads(&row.bytes).is_none() {
+                        break;
+                    }
+                }
                 _ => break,
             }
         }
     }
     changed
+}
+
+// After a potentially aliasing store, reload both halves from memory.
+// Matching the width of the original stores allows hardware forwarding.
+fn split_lane_reload(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut vex = VexPrefix::parse(bytes)?;
+    let (reg, mut addr, _) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
+    if addr.disp_len != 1 {
+        return None;
+    }
+    let upper = i8::from_le_bytes([addr.disp[0]]).checked_add(16)?;
+    let mut out = Vec::with_capacity(16);
+    vex.l = 0;
+    vex.emit(&mut out);
+    addr.emit(reg, &mut out);
+    vex.map = 3;
+    vex.opcode = 0x18;
+    vex.pp = 1;
+    vex.w = 0;
+    vex.l = 1;
+    vex.vvvv = reg | vex.r << 3;
+    vex.emit(&mut out);
+    addr.disp[0] = upper as u8;
+    addr.emit(reg, &mut out);
+    out.push(1);
+    Some(out)
 }
