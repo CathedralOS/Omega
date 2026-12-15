@@ -55,6 +55,60 @@ public machine test_parse_and_resolve_generics_and_match_bindings()
     require_ok(option_sym != |envelope|::STAGE02_SYMBOL_NONE && some_sym != |envelope|::STAGE02_SYMBOL_NONE);
 }
 
+// The only use of port is inside the nested machine. Check the symbol
+// published for the expression, since both declarations have the same type.
+public machine test_nested_machine_reads_package_constant()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "const port: u32 = 1; machine connect() -> u32 { let port: u32 = 99; default_port() machine default_port() -> u32 { port } }";
+    mutable workspace: |envelope|::Stage02Workspace;
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let constant: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "port", |envelope|::STAGE02_NS_VALUE);
+    require_ok(constant != |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(selects(@workspace.resolved.expr_syms, constant, 0u64));
+
+    machine selects(
+        symbols: @[u32],
+        expected: u32,
+        index: u64
+    ) -> bool
+        requires index <= symbols.length
+        terminates by symbols.length - index
+    {
+        transition {
+            index == symbols.length -> false,
+            symbols[index] == expected -> true,
+            _ -> selects(symbols, expected, index + 1u64)
+        }
+    }
+}
+
+public machine test_nested_machines_have_their_own_runtime_scope()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    match |envelope|::parse_and_resolve_text("machine outer(x: u32) -> u32 { child() machine child() -> u32 { match true { _ -> x } } }", @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER);
+            require_ok(refusal.span_start == 82 && refusal.span_end == 83);
+        },
+        _ -> require_ok(false)
+    };
+    match |envelope|::parse_and_resolve_text("machine outer() -> u32 { let x: u32 = 1; child() machine child() -> u32 { x } }", @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER);
+            require_ok(refusal.span_start == 74 && refusal.span_end == 75);
+        },
+        _ -> require_ok(false)
+    };
+    require_ok(|envelope|::parse_and_resolve_text(
+        "machine outer<T>(x: T) -> T { first(x) machine first(y: T) -> T { second(y) } machine second(x: T) -> T { match true { _ -> x } } }",
+        @mutable workspace
+    ) in |envelope|::ParseAndResolveResult::Complete);
+}
+
 public machine test_parse_and_resolve_refuses_duplicate_undeclared_and_self_let()
     satisfies ResolvePipelineTests::run
     crashes? Trap
