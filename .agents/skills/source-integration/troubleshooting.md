@@ -110,9 +110,29 @@ and check which obligation fails. Keep an unguarded twin that must refuse.
 See the [hosted output path investigation](https://github.com/CathedralOS/Omega/pull/16895).
 
 At the first failure record the owning boundary, missing fact and a minimal
-control. At the third occurrence revisit the architecture before retrying.
+control. At the second occurrence investigate the cause and update this
+skill before retrying.
 Check whether the producer can express the required fact at all. Retain a
 regression test when resolved and update the inventory with the evidence.
+
+When a long application test traps on both engines, use one temporary Omega
+entry that logs each assertion before evaluating it. Keep the input and the
+original order. Stop at the first failed assertion and reduce its producer.
+Splitting a long shared prefix across registered tests repeats the expensive
+work. In the saved entry investigation eight prefixes exceeded 900 seconds
+without a result. `build --tests` can schedule both engines. Use a scoped
+`build --no-opt` executable for diagnosis and rerun the unchanged acceptance
+through `build --compare-tests` after the fix.
+
+If native passes and Psi exhausts its work budget, inspect repeated source
+projection and publication before splitting the test. Reject duplicate
+targets before projection. Registered tests use TEST_PSI_WORK_ALLOWANCE
+in source-rust/subsystems/compiler/build/planning/registered_tests/psi.rs.
+Even `run --tests` uses that fixed allowance. For a separate measurement,
+bind a temporary main to the unchanged test with its normal buffer setup.
+Use `omega run --keep --psi-work-budget <units>` on that application and
+read work_used from the retained report. Report separate runs as such.
+Only claim comparison when `build --compare-tests` passes.
 
 For explicit Build refusals compare a direct file, an authored Build selecting
 a renamed machine and a twin missing the third `Build::bind` argument. Check

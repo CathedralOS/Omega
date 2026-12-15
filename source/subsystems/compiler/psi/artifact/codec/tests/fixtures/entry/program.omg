@@ -37,45 +37,79 @@ public machine add_schema(
 public machine add_calling(
     input: @mutable |canon|::CanonicalPublishInput
 ) {
-    let declaration: |ssw|::ByteSpan = input.interfaces.schemas[0].declaration;
-    let application: |ssw|::ByteSpan = input.interfaces.schemas[0].application;
+    add_policy(input, 0);
+    match input.interfaces.schema_count == 2 {
+        true -> {
+            add_policy(input, 1);
+            // ABI rows are ordered by signature ID. Requests retain schema order.
+            match input.interfaces.calling.abis[0].id > input.interfaces.calling.abis[1].id {
+                true -> {
+                    let first: |policies|::Abi = input.interfaces.calling.abis[0];
+                    input.interfaces.calling.abis[0] = input.interfaces.calling.abis[1];
+                    input.interfaces.calling.abis[1] = first;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+// Only the calling relationship is synthetic. Its ABI key must include
+// the actual application of each schema, even for identical test operands.
+machine add_policy(
+    input: @mutable |canon|::CanonicalPublishInput,
+    index: u64
+)
+    requires index <= 1
+{
+    let declaration: |ssw|::ByteSpan = input.interfaces.schemas[index].declaration;
+    let application: |ssw|::ByteSpan = input.interfaces.schemas[index].application;
     let requirement: |ssw|::ByteSpan = text(input, "Entry::call");
     let operand: |ssw|::ByteSpan = text(input, "T");
-    // Framed FNV-1a of Entry::call, App and the type operand T at ordinal zero.
-    let signature: u64 = 9667183479448375686u64;
-    input.interfaces.calling.operand_count = 1;
-    input.interfaces.calling.operands[0] = |abi_identity|::CallingStaticOperandView {
+    input.interfaces.calling.operand_count = index + 1;
+    input.interfaces.calling.operands[index] = |abi_identity|::CallingStaticOperandView {
         ordinal: 0u32,
         kind: 0u8,
         id_start: operand.start,
         id_len: operand.len
     };
-    input.interfaces.calling.abi_count = 1;
-    input.interfaces.calling.abis[0] = |policies|::Abi {
+    let signature: u64 = match application.start <= input.name_pool.length && application.len <= input.name_pool.length - application.start {
+        true ->
+            |abi_identity|::calling_signature_id_for_application(
+                "Entry::call",
+                @input.name_pool[application.start..application.start + application.len],
+                @input.interfaces.calling.operands[index..index + 1],
+                @input.name_pool[..]
+            ),
+        false -> 0
+    };
+    input.interfaces.calling.abi_count = index + 1;
+    input.interfaces.calling.abis[index] = |policies|::Abi {
         id: signature,
         requirement: requirement,
         application: application,
-        operands: |policies|::Range { first: 0, count: 1 },
+        operands: |policies|::Range { first: index, count: 1 },
         ..
     };
-    input.interfaces.calling.request_count = 1;
-    input.interfaces.calling.requests[0] = |policies|::Request {
+    input.interfaces.calling.request_count = index + 1;
+    input.interfaces.calling.requests[index] = |policies|::Request {
         declaration: declaration,
-        custody: |publication|::custody_package(input.machines[0].package_key),
+        custody: input.interfaces.schemas[index].custody,
         display_name: declaration,
-        instances: |policies|::Range { first: 0, count: 1 },
+        instances: |policies|::Range { first: index, count: 1 },
         ..
     };
-    input.interfaces.calling.instance_count = 1;
-    input.interfaces.calling.instances[0] = |policies|::Instance {
+    input.interfaces.calling.instance_count = index + 1;
+    input.interfaces.calling.instances[index] = |policies|::Instance {
         application: application,
         declaration: 1u32,
         machine_id: 1,
-        signatures: |policies|::Range { first: 0, count: 1 },
+        signatures: |policies|::Range { first: index, count: 1 },
         ..
     };
-    input.interfaces.calling.signature_count = 1;
-    input.interfaces.calling.signatures[0] = signature;
+    input.interfaces.calling.signature_count = index + 1;
+    input.interfaces.calling.signatures[index] = signature;
 }
 public machine text(
     input: @mutable |canon|::CanonicalPublishInput,

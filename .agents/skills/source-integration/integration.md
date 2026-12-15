@@ -71,15 +71,20 @@ operand rule for shifts before assuming both operands need the same type.
 A selected main machine alone cannot authorize a saved application. If
 `--emit-psi` reports no unique checked entry, inspect the program entry rows,
 the selected target and the admitted calling policy together. Keep the
-verifier strict. Use `test_checked_saved_application_targets` to isolate the
-consumer. Its checked source supplies the body and the codec fixture supplies
-only test interfaces. Check the verified prefix through retention and saved
-emission, plus a wrong fingerprint, truncated bytes and an absent target.
-Report this separately from publication using installed declarations.
-The target test now takes both names and digests from installed source
-selection. The service surface and calling policy remain fixtures. On an
-interrupted comparison, confirm the compiler PID has exited before moving
-its stale .omega-occupant. Use the exact test group with --timings. If
+verifier strict. Use `test_checked_saved_application_targets` and
+`test_checked_saved_application_refusals` together to isolate the
+consumer. Its checked source supplies the body. Installed source selection
+supplies target names, digests, applications and service surfaces. Compare
+each surface byte for byte with Rust Psi across all six targets. Exercise
+zero arguments and unsigned returns on Windows and four arguments on macOS.
+Check that missing policy fails before adding the test calling policy. Order
+ABI rows by signature ID and preserve each request’s application and operand
+range. Verify retention and saved emission, wrong fingerprints, truncated
+bytes and absent targets. Report fixture-backed results separately until
+the installed plan produces the policy. On an interrupted comparison, confirm
+the compiler PID has exited before moving its stale .omega-occupant.
+Use the exact test group with --timings. Restore all backend dependencies
+when switching from a diagnostic to the saved emission test. If
 the group is still too broad, keep the changed test body byte-identical
 in a scoped copy, verify that with diff and report the smaller count.
 
