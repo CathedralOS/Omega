@@ -1,0 +1,569 @@
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use front_half_pipeline.omg as driver;
+
+public data FrontHalfTestBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    abstract_program: |abstract_ir|::AbstractOperationProgram;
+    selected_program: |selected_ir|::SelectedInstructionProgram;
+}
+
+public data FrontHalfTestFn = machine(bufs: @mutable FrontHalfTestBufs) crashes? Trap;
+
+public machine with_front_half_bufs<const Test: FrontHalfTestFn>()
+    crashes? Trap
+{
+    mutable bufs: FrontHalfTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait FrontHalfPipelineTests {
+    machine run(
+        bufs: @mutable FrontHalfTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seed_base_header(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    target_arch: u8
+) {
+    input.target_arch = target_arch;
+    input.entry_machine_id = 1u64;
+    input.entry_custody = |abstract_ir|::AdmittedEntryCustodyInput {
+        custody_kind: 1u32,
+        custody_package_id: 0u32,
+        trait_has_package: false,
+        trait_package_id: 0u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 10u32,
+        trait_name_id: 10u32,
+        boundary_kind: 2u64,
+        execution_kind: 1u64,
+        semantic_declaration_hash: 1001u64,
+        machine_identity_hash: 2002u64,
+        callable_identity_hash: 3003u64
+    };
+    input.calling_policy = |abstract_ir|::AdmittedCallingPolicyInput {
+        has_declaration: true,
+        declaration_identifier: 42u64,
+        instance_count: 1u64,
+        declared_default_eligible: true,
+        abi_identifier: 7u64,
+        declaring_application_identifier: 100u64,
+        owner_application_identifier: 100u64,
+        has_owner_filter: false,
+        binding_kind: 0u8,
+        entry_control: 0u8,
+        syscall_immediate: 0u32,
+        settled_count: 1u64,
+        settled_abi_0: 7u64,
+        settled_target_0: (target_arch as u64) + 1u64,
+        settled_owner_0: 100u64,
+        settled_app_0: 700u64,
+        settled_abi_1: 0u64,
+        settled_target_1: 0u64,
+        settled_owner_1: 0u64,
+        settled_app_1: 0u64,
+        policy_instance_count: 0u64,
+        policy_declaring_app_0: 0u64
+    };
+}
+
+machine seed_arithmetic_and_bitwise_program(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    target_arch: u8
+) {
+    seed_base_header(input, target_arch);
+    input.function_count = 1u64;
+    input.block_count = 1u64;
+    input.operation_count = 7u64;
+    input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_count: 2u64,
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64
+    };
+    input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 2u64,
+        structural_param_count: 0u64,
+        operations_start: 0u64,
+        operations_len: 7u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 7u64,
+        terminator_return_kind: 1u8,
+        true_target_block: 0u64,
+        false_target_block: 0u64,
+        edge_scalar_arg_count: 0u64,
+        edge_structural_arg_count: 0u64
+    };
+    input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 8u64,
+        scalar_application_kind: 1u8,
+        carrier_matches_result: true,
+        ..
+    };
+    input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_MUL,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        right_value_id: 2u64,
+        overflow_policy: 0u8,
+        ..
+    };
+    input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 5u64,
+        scalar_application_kind: 1u8,
+        carrier_matches_result: true,
+        ..
+    };
+    input.operations[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_MUL,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 4u64,
+        overflow_policy: 0u8,
+        ..
+    };
+    input.operations[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_BIT_AND,
+        result_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 5u64,
+        has_immediate: true,
+        immediate_magnitude: 255u64,
+        ..
+    };
+    input.operations[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        result_value_id: 7u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        right_value_id: 6u64,
+        overflow_policy: 0u8,
+        ..
+    };
+    input.operations[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+        result_value_id: 7u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 7u64,
+        ..
+    };
+}
+
+machine seed_shifted_alu_and_logical_imm_program(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    target_arch: u8
+) {
+    seed_base_header(input, target_arch);
+    input.function_count = 1u64;
+    input.block_count = 1u64;
+    input.operation_count = 3u64;
+    input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_count: 2u64,
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64
+    };
+    input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 2u64,
+        structural_param_count: 0u64,
+        operations_start: 0u64,
+        operations_len: 3u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 4u64,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SHL,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        has_immediate: true,
+        immediate_magnitude: 3u64,
+        overflow_policy: 0u8,
+        ..
+    };
+    input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        overflow_policy: 0u8,
+        ..
+    };
+    input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_BIT_AND,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        has_immediate: true,
+        immediate_magnitude: 0x00FF_00FF_00FF_00FFu64,
+        ..
+    };
+}
+
+machine seed_control_call_and_storage_program(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    target_arch: u8
+) {
+    seed_base_header(input, target_arch);
+    input.function_count = 1u64;
+    input.block_count = 3u64;
+    input.operation_count = 5u64;
+    input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_count: 3u64,
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 3u64
+    };
+    input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 3u64,
+        structural_param_count: 0u64,
+        operations_start: 0u64,
+        operations_len: 1u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        terminator_value_id: 3u64,
+        terminator_return_kind: 0u8,
+        true_target_block: 2u64,
+        false_target_block: 3u64,
+        edge_scalar_arg_count: 0u64,
+        edge_structural_arg_count: 0u64
+    };
+    input.blocks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        scalar_param_count: 0u64,
+        structural_param_count: 0u64,
+        operations_start: 1u64,
+        operations_len: 2u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u64,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    input.blocks[2u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 3u64,
+        scalar_param_count: 0u64,
+        structural_param_count: 0u64,
+        operations_start: 3u64,
+        operations_len: 2u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 7u64,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CMP_LT,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        right_value_id: 1u64,
+        ..
+    };
+    input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 10u64,
+        call_arg_count: 2u64,
+        call_arg_0: 0u64,
+        call_arg_1: 1u64,
+        ..
+    };
+    input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 20u64,
+        call_arg_count: 2u64,
+        call_arg_0: 4u64,
+        call_arg_1: 2u64,
+        ..
+    };
+    input.operations[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        result_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2u64,
+        storage_required_access: 1u8,
+        storage_actual_access: 2u8,
+        storage_multiplicity: 0u8,
+        storage_place_kind: 0u8,
+        storage_has_unique_decl: true,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 8u8,
+        storage_direct_offset_required: true,
+        storage_path_len: 1u8,
+        storage_path_0: 0u32,
+        ..
+    };
+    input.operations[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        result_value_id: 7u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2u64,
+        storage_required_access: 1u8,
+        storage_actual_access: 2u8,
+        storage_multiplicity: 0u8,
+        storage_place_kind: 0u8,
+        storage_has_unique_decl: true,
+        storage_byte_offset: 8u32,
+        storage_access_bytes: 8u8,
+        storage_direct_offset_required: true,
+        storage_path_len: 1u8,
+        storage_path_0: 1u32,
+        alias_check_active: true,
+        alias_other_path_len: 1u8,
+        alias_other_path_0: 0u32,
+        ..
+    };
+}
+
+public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch64(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(x64_res.admitted);
+    require_ok(x64_res.failed_stage == |driver|::FRONT_HALF_STAGE_NONE);
+    require_ok(x64_res.strength_reductions == 2u64);
+    require_ok(x64_res.redundant_copies_removed == 1u64);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 6u64);
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_SHL_RI));
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_MUL_ADD_SHIFTED));
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_ZEXT_U8));
+
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(arm_res.admitted);
+    require_ok(arm_res.strength_reductions == 2u64);
+    require_ok(arm_res.redundant_copies_removed == 1u64);
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_ZEXT_U8));
+}
+
+public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(arm_res.admitted);
+    require_ok(arm_res.shifted_alu_fusions == 1u64);
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_SHIFTED_ALU_RR));
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_AND_RI));
+    require_ok(bufs.selected_program.instructions[1u64].logical_imm_encoded);
+
+    seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(x64_res.admitted);
+    require_ok(x64_res.shifted_alu_fusions == 0u64);
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_SHL_RI));
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_ADD_RR));
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_AND_RR));
+}
+
+public machine test_positive_control_branch_fusion_calls_and_storage_for_both_targets(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(x64_res.admitted);
+    require_ok(x64_res.branch_fusions == 1u64);
+    require_ok(x64_res.address_mode_folds == 2u64);
+    require_ok(x64_res.slp_lane_matches == 1u64);
+    require_ok(x64_res.published_flag_units >= 1u64);
+    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
+    let x64_call_digest: u64 = bufs.selected_program.instructions[1u64].call_abi_order_digest;
+
+    seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(arm_res.admitted);
+    require_ok(arm_res.branch_fusions == 1u64);
+    require_ok(arm_res.address_mode_folds == 2u64);
+    require_ok(arm_res.slp_lane_matches == 1u64);
+    let arm_call_digest: u64 = bufs.selected_program.instructions[1u64].call_abi_order_digest;
+    require_ok(x64_call_digest != arm_call_digest);
+}
+
+public machine test_negative_invalid_calling_policy_missing_entry_and_target_mismatch(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.entry_machine_id = 99u64;
+    let missing_entry: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!missing_entry.admitted);
+    require_ok(missing_entry.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
+    require_ok(missing_entry.status_code == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
+
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.calling_policy.settled_count = 2u64;
+    bufs.input_program.calling_policy.settled_abi_1 = 7u64;
+    bufs.input_program.calling_policy.settled_target_1 = 1u64;
+    bufs.input_program.calling_policy.settled_owner_1 = 100u64;
+    bufs.input_program.calling_policy.settled_app_1 = 701u64;
+    let bad_policy: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!bad_policy.admitted);
+    require_ok(bad_policy.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
+    require_ok(bad_policy.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    bufs.input_program.functions[0u64].assembly_target_req = |abstract_ir|::TARGET_REQ_X86_64;
+    let target_mismatch: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!target_mismatch.admitted);
+    require_ok(target_mismatch.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
+    require_ok(target_mismatch.status_code == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
+}
+
+public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_offset(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[5u64].operation_kind = 250u8;
+    let bad_op: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!bad_op.admitted);
+    require_ok(bad_op.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
+    require_ok(bad_op.status_code == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[5u64].left_value_id = 60u64;
+    let bad_vreg: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!bad_vreg.admitted);
+    require_ok(bad_vreg.failed_stage == |driver|::FRONT_HALF_STAGE_SELECT);
+    require_ok(bad_vreg.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+
+    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    bufs.input_program.operations[1u64].register_class = 77u8;
+    let bad_reg_class: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!bad_reg_class.admitted);
+    require_ok(bad_reg_class.failed_stage == |driver|::FRONT_HALF_STAGE_SELECT);
+    require_ok(bad_reg_class.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS);
+
+    seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    bufs.input_program.operations[3u64].storage_byte_offset = 300u32;
+    let bad_offset: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!bad_offset.admitted);
+    require_ok(bad_offset.failed_stage == |driver|::FRONT_HALF_STAGE_REWRITE);
+    require_ok(bad_offset.status_code == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
+}
