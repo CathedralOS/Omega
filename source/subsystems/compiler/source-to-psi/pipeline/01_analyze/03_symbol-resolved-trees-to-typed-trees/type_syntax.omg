@@ -1208,9 +1208,36 @@ public machine type_domain_declaration(
     symbol: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition symbol > 0 && (symbol as u64) <= |tside|::MAX_TYPED_SYMBOLS {
-        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0),
-        true -> {
+    // As in declarations/items/domain.rs, check the header before lowering
+    // the target or publishing either the domain or its implicit subject.
+    let status: u8 = |item_rules|::validate_progress_profile_domain(
+        |item_rules|::DomainHeaderRow {
+            classification: match declaration.classification {
+                |decl|::DomainClassification::Absent -> 0u8,
+                |decl|::DomainClassification::ProgressProfile -> 1u8
+            },
+            // Stage 01 refuses alias syntax before producing a DomainDefinition.
+            has_alias: false,
+            predicate_presence: match declaration.requires_facts.count == 0 {
+                true -> 0u8,
+                false -> 1u8
+            },
+            fact_count: declaration.requires_facts.count,
+            has_access_policy: declaration.access_policy.arena_index != 0
+        }
+    );
+    transition {
+        symbol == 0 || (symbol as u64) > |tside|::MAX_TYPED_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0),
+        status != 0u8 ->
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                declaration.name.source_span.span.start,
+                declaration.name.source_span.span.end,
+                status as u32,
+                0
+            ),
+        _ -> {
             let target: u32 = lower_type_reference(tables, resolved, declaration.target_type, typed);
             set_sym_type(typed, symbol, target);
             let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
