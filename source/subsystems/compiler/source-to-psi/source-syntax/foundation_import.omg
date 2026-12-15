@@ -1,0 +1,43 @@
+// source_symbols.rs::recognize_bundled_core_file authenticates source
+// custody before asking bundled_declarations to compare the installed bytes.
+use {bundled_declarations}/bundled_declarations.omg as bundled;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {source_admission}/custody.omg;
+
+public machine is_foundation(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    let path: |custody|::TextSpan = file.path;
+    let root: |custody|::TextSpan = file.package_root;
+    let source: |custody|::TextSpan = file.source;
+    transition {
+        file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.has_package_identity -> false,
+        path.start > bytes.length || path.len > bytes.length - path.start || root.start > bytes.length || root.len > bytes.length - root.start || source.start > bytes.length || source.len > bytes.length - source.start ->
+            false,
+        _ -> relative(@bytes[path.start..path.start + path.len], @bytes[root.start..root.start + root.len], @bytes[source.start..source.start + source.len])
+    }
+    machine relative(
+        path: @[u8],
+        root: @[u8],
+        source: @[u8]
+    ) -> bool {
+        // The installed Build prelude stores {omega}-relative paths with an empty package root.
+        let stripped: |custody|::StripResult = match root.length == 0 {
+            true -> |custody|::strip_path_prefix(path, "language/core"),
+            false -> |custody|::strip_path_prefix(path, root)
+        };
+        transition {
+            stripped.ok && stripped.offset < path.length -> exact(@path[stripped.offset..], source),
+            root.length == 0 -> exact(path, source),
+            _ -> false
+        }
+    }
+    machine exact(
+        relative: @[u8],
+        source: @[u8]
+    ) -> bool {
+        let file: |core_files|::BundledFileResult = |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes());
+        file.found && file.file == |core_files|::BF_CORE_FOUNDATION
+    }
+}

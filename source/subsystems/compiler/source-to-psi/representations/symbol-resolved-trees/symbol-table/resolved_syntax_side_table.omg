@@ -120,6 +120,8 @@ public data ResolvedSyntaxSideTable {
     symbol_kind: [u8; MAX_SYMBOLS];
     symbol_parent: [u32; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
+    module_is_foundation: [bool; MAX_SYMBOLS];
+    first_fixed_core: u32;
     symbol_is_public: [bool; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
     // Authored machine name spans, indexed by symbol rather than interned text.
@@ -646,6 +648,7 @@ public machine insert_symbol_raw(
             resolved.symbol_parent[slot] = parent_symbol;
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
+            resolved.module_is_foundation[slot] = false;
             resolved.symbol_decl_index[slot] = decl_index;
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
@@ -660,7 +663,7 @@ public machine insert_symbol_raw(
 
 // Root declaration indices are zero-based. Seeds must never satisfy a
 // lookup for the first authored domain.
-const NO_ROOT_DECLARATION: u32 = 4294967295u32;
+public const NO_ROOT_DECLARATION: u32 = 4294967295u32;
 
 machine seed_builtin_symbol(
     resolved: @mutable ResolvedSyntaxSideTable,
@@ -674,6 +677,7 @@ machine seed_builtin_symbol(
 public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    resolved.first_fixed_core = SYMBOL_NONE;
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
     resolved.has_file_selection = false;

@@ -61,6 +61,12 @@ machine digest_eq(
     }
 }
 
+// The bundled CoreFoundation bytes from source/library/core/proof/foundation.omg.
+public machine foundation_bytes(
+) -> @[u8] {
+    "// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n"
+}
+
 // Recognize an admitted core source by its package-relative path and exact bundled bytes.
 // Callers must first verify toolchain origin and that the file belongs to no admitted package graph.
 public machine recognize_core_file(

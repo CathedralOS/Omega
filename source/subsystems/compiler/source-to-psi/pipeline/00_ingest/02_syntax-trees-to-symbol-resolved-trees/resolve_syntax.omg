@@ -12,6 +12,7 @@
 //   closed on duplicate declarations, undeclared types, undeclared identifiers,
 //   invalid handles, or table capacity overflow.
 
+use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -321,6 +322,42 @@ public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     |rside|::init_side_table(resolved);
+    seed_core(resolved, 0);
+
+    // FixedCoreDeclaration::ALL reserves one root slot per kernel declaration.
+    // Only an import of the installed foundation makes those slots addressable.
+    machine seed_core(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        index: u64
+    )
+        requires index <= |builtin|::CORE_DECL_COUNT
+        terminates by |builtin|::CORE_DECL_COUNT - index
+    {
+        transition index < |builtin|::CORE_DECL_COUNT && is_ok(resolved) {
+            true -> {
+                let decl: u8 = |builtin|::core_decl_from_ordinal(index);
+                let name: u32 = |rside|::intern_name(@mutable resolved.names, |builtin|::core_decl_name(decl));
+                let symbol: u32 = insert_symbol_raw(
+                    resolved,
+                    |rside|::KIND_MATHEMATICAL_DEFINITION,
+                    ROOT_SYMBOL,
+                    name,
+                    true,
+                    |rside|::NO_ROOT_DECLARATION,
+                    0,
+                    0
+                );
+                match index == 0 {
+                    true -> {
+                        resolved.first_fixed_core = symbol;
+                    },
+                    false -> {}
+                };
+                seed_core(resolved, index + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 machine index_generic_parameters(
@@ -1487,6 +1524,7 @@ machine domain_candidate(
 }
 
 machine imported_type(
+    scope: u32,
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     name: |types|::StaticName,
@@ -1504,7 +1542,11 @@ machine imported_type(
         _ -> {
             let leaf: |ids|::Identifier = tables.type_references.names[at - 1];
             let id: u32 = intern_identifier(source, @tables.type_references.generated_names, leaf, resolved);
-            let found: u32 = exported_type(resolved, owner, id);
+            let found: u32 = match scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == |rside|::KIND_MATHEMATICAL_DEFINITION
+                    && (owner as u64) <= MAX_SYMBOLS && owner > 0 && resolved.module_is_foundation[(owner - 1) as u64] {
+                true -> foundation_member(source, leaf, resolved),
+                false -> exported_type(resolved, owner, id)
+            };
             transition found != SYMBOL_NONE {
                 true -> found,
                 false -> {
@@ -1512,6 +1554,37 @@ machine imported_type(
                     SYMBOL_NONE
                 }
             }
+        }
+    }
+}
+
+// source_symbols/table/lookup.rs selects by admitted file first. Never
+// confer kernel identity on a same-spelled declaration in another file.
+machine foundation_member(
+    source: @[u8],
+    leaf: |ids|::Identifier,
+    resolved: @ResolvedSyntaxSideTable
+) -> u32 {
+    let span: |rel|::SyntaxSpan = leaf.source_span.span;
+    transition {
+        leaf.kind != |ids|::IDENT_KIND_SOURCE_BACKED || span.start >= span.end || span.end > source.length || resolved.first_fixed_core == 0 -> SYMBOL_NONE,
+        _ -> {
+            let decl: u8 = |builtin|::core_decl_from_foundation_member(@source[span.start..span.end]);
+            let ordinal: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(decl);
+            let symbol: u64 = (resolved.first_fixed_core as u64) +| ordinal.ordinal;
+            transition ordinal.found && symbol > 0 && symbol <= resolved.symbol_count as u64 {
+                true -> verify_slot(resolved, symbol - 1),
+                false -> SYMBOL_NONE
+            }
+        }
+    }
+    machine verify_slot(
+        resolved: @ResolvedSyntaxSideTable,
+        slot: u64
+    ) -> u32 {
+        transition slot < MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION {
+            true -> (slot + 1) as u32,
+            false -> SYMBOL_NONE
         }
     }
 }
@@ -1562,7 +1635,7 @@ machine resolve_static_name(
             // The single-file route still defers external names. An admitted
             // file import can only name declarations in its own target file.
             transition resolved.has_file_selection && namespace_mask == NS_TYPE {
-                true -> imported_type(source, tables, static_name, resolved),
+                true -> imported_type(scope_symbol, source, tables, static_name, resolved),
                 false -> SYMBOL_NONE
             }
         },
