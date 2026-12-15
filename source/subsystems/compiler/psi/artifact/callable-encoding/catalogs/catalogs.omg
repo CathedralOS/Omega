@@ -276,6 +276,14 @@ machine read_id(
     }
 }
 
+machine has_space(
+    buf_len: u64,
+    offset: u64,
+    needed: u64
+) -> bool {
+    offset <= buf_len && needed <= buf_len - offset
+}
+
 public machine read_bounded_count(
     buf: @[u8],
     offset: u64,
@@ -292,7 +300,11 @@ public machine read_bounded_count(
                     let remaining: u64 = buf.length - next_off;
                     let count64: u64 = r.value as u64;
                     match min_elem_bytes == 0u64 {
-                        true -> r,
+                        true -> ReadU32 {
+                                code: ERR_COUNT_EXCEEDS_REMAINING,
+                                offset: offset,
+                                value: 0u32
+                            },
                         false ->
                             match count64 > remaining / min_elem_bytes {
                                 true -> ReadU32 {
@@ -309,48 +321,81 @@ public machine read_bounded_count(
     }
 }
 
+machine validate_invocation(
+    row: InvocationRow
+) -> u32 {
+    match row.tag == INVOCATION_PARAMETER {
+        true -> OK,
+        false ->
+            match row.tag == INVOCATION_SERVICE {
+                true ->
+                    match row.target == 0u32 {
+                        true -> ERR_ZERO_IDENTITY,
+                        false -> OK
+                    },
+                false ->
+                    match row.tag == INVOCATION_PROJECTED_PARAMETER {
+                        true -> OK,
+                        false -> ERR_INVALID_TAG
+                    }
+            }
+    }
+}
+
+machine invocation_encoded_len(
+    row: InvocationRow
+) -> u64
+    ensures result <= 9u64
+{
+    match row.tag == INVOCATION_PROJECTED_PARAMETER {
+        true -> 9u64,
+        false -> 5u64
+    }
+}
+
 public machine encode_invocation(
     buf: @mutable [u8],
     offset: u64,
     row: InvocationRow
 ) -> WireCursor {
-    match row.tag == INVOCATION_PARAMETER {
-        true -> {
-            let c0: WireCursor = write_u8(buf, offset, INVOCATION_PARAMETER);
-            match c0.code != OK {
-                true -> c0,
-                false -> write_u32_le(buf, c0.offset, row.target)
-            }
-        },
+    let valid_code: u32 = validate_invocation(row);
+    match valid_code != OK {
+        true -> WireCursor { code: valid_code, offset: offset },
         false ->
-            match row.tag == INVOCATION_SERVICE {
+            match has_space(buf.length, offset, invocation_encoded_len(row)) {
+                false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
                 true ->
-                    match row.target == 0u32 {
-                        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-                        false -> {
-                            let c0: WireCursor = write_u8(buf, offset, INVOCATION_SERVICE);
-                            match c0.code != OK {
-                                true -> c0,
-                                false -> write_id(buf, c0.offset, row.target)
-                            }
-                        }
-                    },
-                false ->
-                    match row.tag == INVOCATION_PROJECTED_PARAMETER {
+                    match row.tag == INVOCATION_PARAMETER {
                         true -> {
-                            let c0: WireCursor = write_u8(buf, offset, INVOCATION_PROJECTED_PARAMETER);
+                            let c0: WireCursor = write_u8(buf, offset, INVOCATION_PARAMETER);
                             match c0.code != OK {
-                                true -> c0,
+                                true -> WireCursor { code: c0.code, offset: offset },
+                                false -> write_u32_le(buf, c0.offset, row.target)
+                            }
+                        },
+                        false ->
+                            match row.tag == INVOCATION_SERVICE {
+                                true -> {
+                                    let c0: WireCursor = write_u8(buf, offset, INVOCATION_SERVICE);
+                                    match c0.code != OK {
+                                        true -> WireCursor { code: c0.code, offset: offset },
+                                        false -> write_id(buf, c0.offset, row.target)
+                                    }
+                                },
                                 false -> {
-                                    let c1: WireCursor = write_u32_le(buf, c0.offset, row.target);
-                                    match c1.code != OK {
-                                        true -> c1,
-                                        false -> write_u32_le(buf, c1.offset, row.segment_count)
+                                    let c0: WireCursor = write_u8(buf, offset, INVOCATION_PROJECTED_PARAMETER);
+                                    match c0.code != OK {
+                                        true -> WireCursor { code: c0.code, offset: offset },
+                                        false -> {
+                                            let c1: WireCursor = write_u32_le(buf, c0.offset, row.target);
+                                            match c1.code != OK {
+                                                true -> WireCursor { code: c1.code, offset: offset },
+                                                false -> write_u32_le(buf, c1.offset, row.segment_count)
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        },
-                        false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
                     }
             }
     }
@@ -434,23 +479,48 @@ public machine decode_invocation(
     }
 }
 
+machine validate_termination(
+    row: TerminationRow
+) -> u32 {
+    match row.tag == TERMINATION_NOT_GUARANTEED || row.tag == TERMINATION_TERMINATES {
+        true -> OK,
+        false -> ERR_INVALID_TAG
+    }
+}
+
+machine termination_encoded_len(
+    row: TerminationRow
+) -> u64
+    ensures result <= 5u64
+{
+    match row.tag == TERMINATION_TERMINATES {
+        true -> 5u64,
+        false -> 1u64
+    }
+}
+
 public machine encode_termination(
     buf: @mutable [u8],
     offset: u64,
     row: TerminationRow
 ) -> WireCursor {
-    match row.tag == TERMINATION_NOT_GUARANTEED {
-        true -> write_u8(buf, offset, TERMINATION_NOT_GUARANTEED),
+    let valid_code: u32 = validate_termination(row);
+    match valid_code != OK {
+        true -> WireCursor { code: valid_code, offset: offset },
         false ->
-            match row.tag == TERMINATION_TERMINATES {
-                true -> {
-                    let c0: WireCursor = write_u8(buf, offset, TERMINATION_TERMINATES);
-                    match c0.code != OK {
-                        true -> c0,
-                        false -> write_u32_le(buf, c0.offset, row.premise_count)
+            match has_space(buf.length, offset, termination_encoded_len(row)) {
+                false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                true ->
+                    match row.tag == TERMINATION_NOT_GUARANTEED {
+                        true -> write_u8(buf, offset, TERMINATION_NOT_GUARANTEED),
+                        false -> {
+                            let c0: WireCursor = write_u8(buf, offset, TERMINATION_TERMINATES);
+                            match c0.code != OK {
+                                true -> WireCursor { code: c0.code, offset: offset },
+                                false -> write_u32_le(buf, c0.offset, row.premise_count)
+                            }
+                        }
                     }
-                },
-                false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
             }
     }
 }
@@ -498,33 +568,47 @@ public machine encode_descriptor_origin(
     offset: u64,
     row: DescriptorOriginRow
 ) -> WireCursor {
-    let c0: WireCursor = write_u32_le(buf, offset, row.application);
-    match c0.code != OK {
-        true -> c0,
-        false -> {
-            let c1: WireCursor = match row.has_conformance {
-                false -> write_u8(buf, c0.offset, 0u8),
-                true -> {
-                    let cb: WireCursor = write_u8(buf, c0.offset, 1u8);
-                    match cb.code != OK {
-                        true -> cb,
-                        false -> write_u32_le(buf, cb.offset, row.conformance)
-                    }
-                }
-            };
-            match c1.code != OK {
-                true -> c1,
-                false ->
-                    match row.has_requirement {
-                        false -> write_u8(buf, c1.offset, 0u8),
+    let conf_bytes: u64 = match row.has_conformance {
+        true -> 5u64,
+        false -> 1u64
+    };
+    let req_bytes: u64 = match row.has_requirement {
+        true -> 5u64,
+        false -> 1u64
+    };
+    let needed: u64 = 4u64 + conf_bytes + req_bytes;
+    match has_space(buf.length, offset, needed) {
+        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        true -> {
+            let c0: WireCursor = write_u32_le(buf, offset, row.application);
+            match c0.code != OK {
+                true -> WireCursor { code: c0.code, offset: offset },
+                false -> {
+                    let c1: WireCursor = match row.has_conformance {
+                        false -> write_u8(buf, c0.offset, 0u8),
                         true -> {
-                            let cb: WireCursor = write_u8(buf, c1.offset, 1u8);
+                            let cb: WireCursor = write_u8(buf, c0.offset, 1u8);
                             match cb.code != OK {
                                 true -> cb,
-                                false -> write_u32_le(buf, cb.offset, row.requirement)
+                                false -> write_u32_le(buf, cb.offset, row.conformance)
                             }
                         }
+                    };
+                    match c1.code != OK {
+                        true -> WireCursor { code: c1.code, offset: offset },
+                        false ->
+                            match row.has_requirement {
+                                false -> write_u8(buf, c1.offset, 0u8),
+                                true -> {
+                                    let cb: WireCursor = write_u8(buf, c1.offset, 1u8);
+                                    match cb.code != OK {
+                                        true -> WireCursor { code: cb.code, offset: offset },
+                                        false -> write_u32_le(buf, cb.offset, row.requirement)
+                                    }
+                                }
+                            }
                     }
+                }
             }
         }
     }
@@ -584,51 +668,96 @@ public machine decode_descriptor_origin(
     }
 }
 
+machine validate_envelope(
+    row: EnvelopeRow
+) -> u32 {
+    match row.has_service_reach && row.service_reach_id == 0u32 {
+        true -> ERR_ZERO_IDENTITY,
+        false -> {
+            let inv_code: u32 = match row.has_invocation {
+                true -> validate_invocation(row.invocation),
+                false -> OK
+            };
+            match inv_code != OK {
+                true -> inv_code,
+                false -> validate_termination(row.termination)
+            }
+        }
+    }
+}
+
+machine envelope_encoded_len(
+    row: EnvelopeRow
+) -> u64
+    ensures result <= 32u64
+{
+    let sr_bytes: u64 = match row.has_service_reach {
+        true -> 8u64,
+        false -> 4u64
+    };
+    let inv_bytes: u64 = match row.has_invocation {
+        true -> 4u64 + invocation_encoded_len(row.invocation),
+        false -> 4u64
+    };
+    let term_bytes: u64 = termination_encoded_len(row.termination);
+    sr_bytes + inv_bytes + 2u64 + term_bytes
+}
+
 public machine encode_envelope(
     buf: @mutable [u8],
     offset: u64,
     row: EnvelopeRow
 ) -> WireCursor {
-    let c0: WireCursor = match row.has_service_reach {
-        false -> write_u32_le(buf, offset, 0u32),
-        true -> {
-            let ca: WireCursor = write_u32_le(buf, offset, 1u32);
-            match ca.code != OK {
-                true -> ca,
-                false -> write_id(buf, ca.offset, row.service_reach_id)
-            }
-        }
-    };
-    match c0.code != OK {
-        true -> c0,
-        false -> {
-            let c1: WireCursor = match row.has_invocation {
-                false -> write_u32_le(buf, c0.offset, 0u32),
+    let valid_code: u32 = validate_envelope(row);
+    match valid_code != OK {
+        true -> WireCursor { code: valid_code, offset: offset },
+        false ->
+            match has_space(buf.length, offset, envelope_encoded_len(row)) {
+                false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
                 true -> {
-                    let ca: WireCursor = write_u32_le(buf, c0.offset, 1u32);
-                    match ca.code != OK {
-                        true -> ca,
-                        false -> encode_invocation(buf, ca.offset, row.invocation)
-                    }
-                }
-            };
-            match c1.code != OK {
-                true -> c1,
-                false -> {
-                    let c2: WireCursor = write_bool(buf, c1.offset, row.suspends);
-                    match c2.code != OK {
-                        true -> c2,
+                    let c0: WireCursor = match row.has_service_reach {
+                        false -> write_u32_le(buf, offset, 0u32),
+                        true -> {
+                            let ca: WireCursor = write_u32_le(buf, offset, 1u32);
+                            match ca.code != OK {
+                                true -> ca,
+                                false -> write_id(buf, ca.offset, row.service_reach_id)
+                            }
+                        }
+                    };
+                    match c0.code != OK {
+                        true -> WireCursor { code: c0.code, offset: offset },
                         false -> {
-                            let c3: WireCursor = write_bool(buf, c2.offset, row.blocks);
-                            match c3.code != OK {
-                                true -> c3,
-                                false -> encode_termination(buf, c3.offset, row.termination)
+                            let c1: WireCursor = match row.has_invocation {
+                                false -> write_u32_le(buf, c0.offset, 0u32),
+                                true -> {
+                                    let ca: WireCursor = write_u32_le(buf, c0.offset, 1u32);
+                                    match ca.code != OK {
+                                        true -> ca,
+                                        false -> encode_invocation(buf, ca.offset, row.invocation)
+                                    }
+                                }
+                            };
+                            match c1.code != OK {
+                                true -> WireCursor { code: c1.code, offset: offset },
+                                false -> {
+                                    let c2: WireCursor = write_bool(buf, c1.offset, row.suspends);
+                                    match c2.code != OK {
+                                        true -> WireCursor { code: c2.code, offset: offset },
+                                        false -> {
+                                            let c3: WireCursor = write_bool(buf, c2.offset, row.blocks);
+                                            match c3.code != OK {
+                                                true -> WireCursor { code: c3.code, offset: offset },
+                                                false -> encode_termination(buf, c3.offset, row.termination)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -725,20 +854,30 @@ public machine encode_single_declaration_envelope_catalog(
     match row.contract_id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: 0u64 },
         false -> {
-            let c0: WireCursor = write_u32_le(buf, 0u64, 0u32);
-            let c1: WireCursor = write_u32_le(buf, c0.offset, 0u32);
-            let c2: WireCursor = write_u32_le(buf, c1.offset, 0u32);
-            let c3: WireCursor = write_u32_le(buf, c2.offset, 0u32);
-            let c4: WireCursor = write_u32_le(buf, c3.offset, 1u32);
-            match c0.code != OK || c1.code != OK || c2.code != OK || c3.code != OK || c4.code != OK {
-                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: 0u64 },
-                false -> {
-                    let c5: WireCursor = write_id(buf, c4.offset, row.contract_id);
-                    match c5.code != OK {
-                        true -> c5,
-                        false -> encode_envelope(buf, c5.offset, row.envelope)
+            let env_code: u32 = validate_envelope(row.envelope);
+            match env_code != OK {
+                true -> WireCursor { code: env_code, offset: 0u64 },
+                false ->
+                    match has_space(buf.length, 0u64, 24u64 + envelope_encoded_len(row.envelope)) {
+                        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: 0u64 },
+                        true -> {
+                            let c0: WireCursor = write_u32_le(buf, 0u64, 0u32);
+                            let c1: WireCursor = write_u32_le(buf, c0.offset, 0u32);
+                            let c2: WireCursor = write_u32_le(buf, c1.offset, 0u32);
+                            let c3: WireCursor = write_u32_le(buf, c2.offset, 0u32);
+                            let c4: WireCursor = write_u32_le(buf, c3.offset, 1u32);
+                            match c0.code != OK || c1.code != OK || c2.code != OK || c3.code != OK || c4.code != OK {
+                                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: 0u64 },
+                                false -> {
+                                    let c5: WireCursor = write_id(buf, c4.offset, row.contract_id);
+                                    match c5.code != OK {
+                                        true -> WireCursor { code: c5.code, offset: 0u64 },
+                                        false -> encode_envelope(buf, c5.offset, row.envelope)
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
             }
         }
     }

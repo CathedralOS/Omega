@@ -241,6 +241,14 @@ public machine read_id(
     }
 }
 
+public machine has_space(
+    buf_len: u64,
+    offset: u64,
+    needed: u64
+) -> bool {
+    offset <= buf_len && needed <= buf_len - offset
+}
+
 public machine read_bounded_count(
     buf: @[u8],
     offset: u64,
@@ -257,7 +265,11 @@ public machine read_bounded_count(
                     let remaining: u64 = buf.length - next_off;
                     let count64: u64 = r.value as u64;
                     match min_elem_bytes == 0u64 {
-                        true -> r,
+                        true -> ReadU32 {
+                                code: ERR_COUNT_EXCEEDS_REMAINING,
+                                offset: offset,
+                                value: 0u32
+                            },
                         false ->
                             match count64 > remaining / min_elem_bytes {
                                 true -> ReadU32 {
@@ -331,24 +343,33 @@ public machine encode_argument_substitution(
     offset: u64,
     row: ArgumentSubstitutionRow
 ) -> WireCursor {
-    let c0: WireCursor = write_u32_le(buf, offset, row.argument_position);
-    match c0.code != OK {
-        true -> c0,
-        false -> {
-            let c1: WireCursor = write_u32_le(buf, c0.offset, row.parameter_position);
-            match c1.code != OK {
-                true -> c1,
-                false ->
-                    match row.has_steps {
-                        false -> write_u8(buf, c1.offset, 0u8),
-                        true -> {
-                            let cb: WireCursor = write_u8(buf, c1.offset, 1u8);
-                            match cb.code != OK {
-                                true -> cb,
-                                false -> write_u32_le(buf, cb.offset, row.step_count)
+    let needed: u64 = match row.has_steps {
+        true -> 13u64,
+        false -> 9u64
+    };
+    match has_space(buf.length, offset, needed) {
+        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        true -> {
+            let c0: WireCursor = write_u32_le(buf, offset, row.argument_position);
+            match c0.code != OK {
+                true -> WireCursor { code: c0.code, offset: offset },
+                false -> {
+                    let c1: WireCursor = write_u32_le(buf, c0.offset, row.parameter_position);
+                    match c1.code != OK {
+                        true -> WireCursor { code: c1.code, offset: offset },
+                        false ->
+                            match row.has_steps {
+                                false -> write_u8(buf, c1.offset, 0u8),
+                                true -> {
+                                    let cb: WireCursor = write_u8(buf, c1.offset, 1u8);
+                                    match cb.code != OK {
+                                        true -> WireCursor { code: cb.code, offset: offset },
+                                        false -> write_u32_le(buf, cb.offset, row.step_count)
+                                    }
+                                }
                             }
-                        }
                     }
+                }
             }
         }
     }
@@ -419,22 +440,31 @@ public machine encode_dependency(
     match row.tag > DEP_STORED || row.access > ACCESS_MUTABLE {
         true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         false -> {
-            let c0: WireCursor = write_u8(buf, offset, row.tag);
-            match c0.code != OK {
-                true -> c0,
-                false -> {
-                    let c1: WireCursor = write_u32_le(buf, c0.offset, row.argument_index);
-                    match c1.code != OK {
-                        true -> c1,
+            let needed: u64 = match row.tag == DEP_REFERENT {
+                true -> 6u64,
+                false -> 10u64
+            };
+            match has_space(buf.length, offset, needed) {
+                false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                true -> {
+                    let c0: WireCursor = write_u8(buf, offset, row.tag);
+                    match c0.code != OK {
+                        true -> WireCursor { code: c0.code, offset: offset },
                         false -> {
-                            let c2: WireCursor = write_u8(buf, c1.offset, row.access);
-                            match c2.code != OK {
-                                true -> c2,
-                                false ->
-                                    match row.tag == DEP_REFERENT {
-                                        true -> c2,
-                                        false -> write_u32_le(buf, c2.offset, row.step_count)
+                            let c1: WireCursor = write_u32_le(buf, c0.offset, row.argument_index);
+                            match c1.code != OK {
+                                true -> WireCursor { code: c1.code, offset: offset },
+                                false -> {
+                                    let c2: WireCursor = write_u8(buf, c1.offset, row.access);
+                                    match c2.code != OK {
+                                        true -> WireCursor { code: c2.code, offset: offset },
+                                        false ->
+                                            match row.tag == DEP_REFERENT {
+                                                true -> c2,
+                                                false -> write_u32_le(buf, c2.offset, row.step_count)
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -527,21 +557,25 @@ public machine encode_structural_parameter(
         false ->
             match row.multiplicity > MULT_ZERO_OR_ONE || row.access > ACCESS_MUTABLE {
                 true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-                false -> {
-                    let c0: WireCursor = write_id(buf, offset, row.slot_id);
-                    let c1: WireCursor = write_u32_le(buf, c0.offset, row.position);
-                    let c2: WireCursor = write_id(buf, c1.offset, row.structural_type_id);
-                    let c3: WireCursor = write_u8(buf, c2.offset, row.multiplicity);
-                    let c4: WireCursor = write_u8(buf, c3.offset, row.access);
-                    let c5: WireCursor = write_u32_le(buf, c4.offset, row.qualification_count);
-                    let c6: WireCursor = write_u32_le(buf, c5.offset, row.projected_qualification_count);
-                    let c7: WireCursor = write_u32_le(buf, c6.offset, row.additional_input_qualification_count);
-                    match c0.code != OK || c1.code != OK || c2.code != OK || c3.code != OK || c4.code != OK || c5.code != OK || c6.code != OK
-                            || c7.code != OK {
-                        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-                        false -> c7
+                false ->
+                    match has_space(buf.length, offset, 26u64) {
+                        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                        true -> {
+                            let c0: WireCursor = write_id(buf, offset, row.slot_id);
+                            let c1: WireCursor = write_u32_le(buf, c0.offset, row.position);
+                            let c2: WireCursor = write_id(buf, c1.offset, row.structural_type_id);
+                            let c3: WireCursor = write_u8(buf, c2.offset, row.multiplicity);
+                            let c4: WireCursor = write_u8(buf, c3.offset, row.access);
+                            let c5: WireCursor = write_u32_le(buf, c4.offset, row.qualification_count);
+                            let c6: WireCursor = write_u32_le(buf, c5.offset, row.projected_qualification_count);
+                            let c7: WireCursor = write_u32_le(buf, c6.offset, row.additional_input_qualification_count);
+                            match c0.code != OK || c1.code != OK || c2.code != OK || c3.code != OK || c4.code != OK || c5.code != OK || c6.code != OK
+                                    || c7.code != OK {
+                                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                                false -> c7
+                            }
+                        }
                     }
-                }
             }
     }
 }
@@ -607,21 +641,32 @@ public machine decode_structural_parameter(
                                                                                         offset: offset,
                                                                                         row: empty_structural_param()
                                                                                     },
-                                                                                false ->
-                                                                                    DecodedStructuralParameter {
-                                                                                        code: OK,
-                                                                                        offset: r7.offset,
-                                                                                        row: StructuralParameterRow {
-                                                                                            slot_id: r0.value,
-                                                                                            position: r1.value,
-                                                                                            structural_type_id: r2.value,
-                                                                                            multiplicity: r3.value,
-                                                                                            access: r4.value,
-                                                                                            qualification_count: r5.value,
-                                                                                            projected_qualification_count: r6.value,
-                                                                                            additional_input_qualification_count: r7.value
-                                                                                        }
+                                                                                false -> {
+                                                                                    let tail_min: u64 = (r5.value as u64) * 4u64 + (r6.value as u64) * MIN_QUAL_ENTRY_BYTES + (r7.value as u64) * MIN_QUAL_ENTRY_BYTES;
+                                                                                    match r7.offset <= buf.length && tail_min <= buf.length - r7.offset {
+                                                                                        false ->
+                                                                                            DecodedStructuralParameter {
+                                                                                                code: ERR_COUNT_EXCEEDS_REMAINING,
+                                                                                                offset: offset,
+                                                                                                row: empty_structural_param()
+                                                                                            },
+                                                                                        true ->
+                                                                                            DecodedStructuralParameter {
+                                                                                                code: OK,
+                                                                                                offset: r7.offset,
+                                                                                                row: StructuralParameterRow {
+                                                                                                    slot_id: r0.value,
+                                                                                                    position: r1.value,
+                                                                                                    structural_type_id: r2.value,
+                                                                                                    multiplicity: r3.value,
+                                                                                                    access: r4.value,
+                                                                                                    qualification_count: r5.value,
+                                                                                                    projected_qualification_count: r6.value,
+                                                                                                    additional_input_qualification_count: r7.value
+                                                                                                }
+                                                                                            }
                                                                                     }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
@@ -646,10 +691,15 @@ public machine encode_result_lifetime(
     offset: u64,
     row: ResultLifetimeRow
 ) -> WireCursor {
-    let c0: WireCursor = write_u32_le(buf, offset, row.input_count);
-    match c0.code != OK {
-        true -> c0,
-        false -> write_u32_le(buf, c0.offset, row.result_count)
+    match has_space(buf.length, offset, 8u64) {
+        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        true -> {
+            let c0: WireCursor = write_u32_le(buf, offset, row.input_count);
+            match c0.code != OK {
+                true -> WireCursor { code: c0.code, offset: offset },
+                false -> write_u32_le(buf, c0.offset, row.result_count)
+            }
+        }
     }
 }
 
@@ -664,11 +714,21 @@ public machine decode_result_lifetime(
             let r1: ReadU32 = read_bounded_count(buf, r0.offset, MIN_LIFETIME_STEPS_BYTES);
             match r1.code != OK {
                 true -> DecodedResultLifetime { code: r1.code, offset: offset, row: empty_result_lifetime() },
-                false -> DecodedResultLifetime {
-                        code: OK,
-                        offset: r1.offset,
-                        row: ResultLifetimeRow { input_count: r0.value, result_count: r1.value }
+                false -> {
+                    let tail_min: u64 = (r0.value as u64) * MIN_LIFETIME_DEP_BYTES + (r1.value as u64) * MIN_LIFETIME_STEPS_BYTES;
+                    match r1.offset <= buf.length && tail_min <= buf.length - r1.offset {
+                        false -> DecodedResultLifetime {
+                                code: ERR_COUNT_EXCEEDS_REMAINING,
+                                offset: offset,
+                                row: empty_result_lifetime()
+                            },
+                        true -> DecodedResultLifetime {
+                                code: OK,
+                                offset: r1.offset,
+                                row: ResultLifetimeRow { input_count: r0.value, result_count: r1.value }
+                            }
                     }
+                }
             }
         }
     }

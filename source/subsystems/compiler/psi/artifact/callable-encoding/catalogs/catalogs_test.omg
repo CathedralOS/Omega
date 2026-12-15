@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -108,4 +107,46 @@ public machine test_origin_and_tight_element_bounds()
     buf[4] = 0u8;
     let d_term: |cat|::DecodedTermination = |cat|::decode_termination(@buf[..], 0u64);
     assert_true(d_term.code == |cat|::ERR_COUNT_EXCEEDS_REMAINING);
+}
+
+public machine test_catalogs_zero_mutation_and_bounded_count_fail_closed()
+    satisfies CallableCatalogTests::run
+    crashes? Trap
+{
+    // min_elem_bytes == 0 must fail closed even for count == 1.
+    mutable cbuf: [u8; 8];
+    cbuf[0] = 1u8;
+    let r_zero_min: |cat|::ReadU32 = |cat|::read_bounded_count(@cbuf[..], 0u64, 0u64);
+    assert_true(r_zero_min.code == |cat|::ERR_COUNT_EXCEEDS_REMAINING && r_zero_min.offset == 0u64);
+
+    // Undersized buffer leaves output untouched and preserves original offset on encode_invocation / encode_envelope / encode_single_declaration_envelope_catalog.
+    mutable guard: [u8; 8] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8, 0xEEu8, 0xFFu8, 0x11u8, 0x22u8];
+    let inv_ovf: |cat|::WireCursor = |cat|::encode_invocation(
+        @mutable guard[..],
+        5u64,
+        |cat|::InvocationRow {
+            tag: |cat|::INVOCATION_PARAMETER,
+            target: 9u32,
+            segment_count: 0u32
+        }
+    );
+    assert_true(inv_ovf.code == |cat|::ERR_BUFFER_TOO_SMALL && inv_ovf.offset == 5u64 && guard[5u64] == 0xFFu8);
+
+    // Invalid nested termination tag fails before writing any catalog header bytes.
+    mutable cat_buf: [u8; 64];
+    cat_buf[0u64] = 0x5Au8;
+    let bad_row: |cat|::DeclarationEnvelopeRow = |cat|::DeclarationEnvelopeRow {
+        contract_id: 7u32,
+        envelope: |cat|::EnvelopeRow {
+            has_service_reach: false,
+            service_reach_id: 0u32,
+            has_invocation: false,
+            invocation: |cat|::empty_invocation(),
+            suspends: false,
+            blocks: false,
+            termination: |cat|::TerminationRow { tag: 99u8, premise_count: 0u32 }
+        }
+    };
+    let bad_enc: |cat|::WireCursor = |cat|::encode_single_declaration_envelope_catalog(@mutable cat_buf[..], bad_row);
+    assert_true(bad_enc.code == |cat|::ERR_INVALID_TAG && bad_enc.offset == 0u64 && cat_buf[0u64] == 0x5Au8);
 }
