@@ -138,21 +138,22 @@ machine test_uninvoked_arguments_need_a_live_name_after_rewind()
     |tokens|::stream_finish(@mutable stream);
     let separator: |input|::ParserCursor = |input|::cursor_advance(@stream, |input|::cursor_new(@stream, 1u32));
     mutable table: |values|::ExpressionTable;
+    mutable static_lists: |static_calls|::Pending;
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 6 } };
     let name: |identifiers|::Identifier = |identifiers|::ident_source_backed(7u32, location);
     let callee: |rel|::PageHandle = |values|::insert(@mutable table, 7u32, location, |values|::ExpressionNode::Name { name: name,.. });
-    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable table, callee) in |static_calls|::Result::Uninvoked);
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Uninvoked);
     check(table.static_count == 1 && table.path_count == 1);
 
     |values|::rewind(@mutable table, saved);
-    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable table, callee) in |static_calls|::Result::Invalid);
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 7u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Invalid);
     check(table.count == 0 && table.static_count == 0 && table.path_count == 0);
     let replacement: |rel|::PageHandle = |values|::insert(@mutable table, 8u32, location, |values|::ExpressionNode::Name { name: name,.. });
     check(replacement.arena_index == callee.arena_index && replacement.generation != callee.generation);
-    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable table, callee) in |static_calls|::Result::Invalid);
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Invalid);
     check(table.count == 1 && table.static_count == 0 && table.path_count == 0);
-    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable table, replacement) in |static_calls|::Result::Uninvoked);
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, separator, 8u32, @mutable static_lists, @mutable table, replacement) in |static_calls|::Result::Uninvoked);
 }
 
 machine test_static_integers_fit_a_full_expression_page()
@@ -174,6 +175,7 @@ machine test_static_integers_fit_a_full_expression_page()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 15u32));
     |tokens|::stream_finish(@mutable stream);
     mutable table: |values|::ExpressionTable;
+    mutable static_lists: |static_calls|::Pending;
     table.count = table.nodes.length;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let result: |static_calls|::Result = |static_calls|::try_parse_static_machine_arguments(
@@ -181,6 +183,7 @@ machine test_static_integers_fit_a_full_expression_page()
         @stream,
         start,
         7u32,
+        @mutable static_lists,
         @mutable table,
         |rel|::PageHandle { .. }
     );
@@ -221,6 +224,7 @@ machine test_evidence_projection_fits_a_full_path_page()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 16u32));
     |tokens|::stream_finish(@mutable stream);
     mutable table: |values|::ExpressionTable;
+    mutable static_lists: |static_calls|::Pending;
     table.path_count = table.path_members.length as u32;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let result: |static_calls|::Result = |static_calls|::try_parse_static_machine_arguments(
@@ -228,6 +232,7 @@ machine test_evidence_projection_fits_a_full_path_page()
         @stream,
         start,
         7u32,
+        @mutable static_lists,
         @mutable table,
         |rel|::PageHandle { .. }
     );
@@ -260,15 +265,21 @@ machine test_nested_static_arguments_respect_the_available_page_tail()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 32u32));
     |tokens|::stream_finish(@mutable stream);
     mutable table: |values|::ExpressionTable;
+    mutable static_lists: |static_calls|::Pending;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+    // Simulate a suspended caller. Neither a refused append nor the
+    // successful retry can consume its pending rows or parent frames.
+    static_lists.count = 2;
+    static_lists.depth = 1;
     table.static_count = 125u32;
     let saved: |values|::ExpressionCheckpoint = |values|::checkpoint(@table);
-    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable table, callee) in |static_calls|::Result::Incomplete);
+    check(|static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable static_lists, @mutable table, callee) in |static_calls|::Result::Incomplete);
+    check(static_lists.count == 2 && static_lists.depth == 1);
     |values|::rewind(@mutable table, saved);
     check(table.static_count == 125 && table.path_count == 0);
     table.static_count = 124u32;
-    match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable table, callee) {
+    match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable static_lists, @mutable table, callee) {
         |static_calls|::Result::Call { items,.. } -> {
             check(items.arguments.start.arena_index == 126 && items.arguments.count == 3);
             check(table.static_count == 128 && table.path_count == 4);
@@ -277,6 +288,7 @@ machine test_nested_static_arguments_respect_the_available_page_tail()
             crash Trap;
         }
     };
+    check(static_lists.count == 2 && static_lists.depth == 1);
     match table.static_arguments[126] {
         |values|::StaticMachineArgument::Name { application,.. } -> {
             check(application.arguments.start.arena_index == 125 && application.arguments.count == 1);
