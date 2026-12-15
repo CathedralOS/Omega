@@ -211,6 +211,23 @@ public machine test_checked_application_batch_and_entry_refusals(
     ) in |application|::Outcome::MissingEntryContract);
     require_ok(buffers.retained.length == 0);
     mutable manifest: [u8; 32];
+    let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        linux.owner,
+        @buffers.workspace.frontend,
+        @mutable buffers.application_workspace.publication,
+        @mutable buffers.retained.bytes[..]
+    );
+    require_ok(published.ok && published.written > 0 && published.written <= buffers.retained.bytes.length);
+    buffers.image_output[0] = 33;
+    require_ok(|application|::emit_saved_application(
+        @buffers.retained.bytes[..published.written],
+        manifest,
+        linux.owner,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::ManifestMismatch);
+    require_ok(buffers.image_output[0] == 33);
     buffers.application_workspace.artifact[0] = 80;
     require_ok(!|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 0, manifest));
     require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
