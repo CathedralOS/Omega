@@ -47,11 +47,11 @@ data Main {
     build_count: i32;
     has_builds: i32;
     // Build and Product file ordinals belong to separate scopes.
-    build_units: [ConstructionBuildSource; 512];
-    build_entries: [i32; 128];
-    build_visited: [i32; 512];
-    build_rows_per_package: [i32; 128];
-    package_roots: [OmegaRelativeSpan; 128];
+    build_units: [ConstructionBuildSource; 2048];
+    build_entries: [i32; 2048];
+    build_visited: [i32; 2048];
+    build_rows_per_package: [i32; 2048];
+    package_roots: [OmegaRelativeSpan; 2048];
     relative_path: [u8; 4096];
     relative_length: i32;
     // Process choices accumulate across independently evaluated package Builds.
@@ -64,10 +64,10 @@ data Main {
     deployment_primitive: OmegaRelativeSpan;
     // Graph activation tracks package visits (0 unvisited, 1 active, 2 done)
     // using an explicit stack so transitive dependency replay detects cycles.
-    package_state: [i32; 128];
-    activation_stack: [i32; 128];
-    activation_edge: [i32; 128];
-    outgoing_count: [i32; 128];
+    package_state: [i32; 2048];
+    activation_stack: [i32; 2048];
+    activation_edge: [i32; 2048];
+    outgoing_count: [i32; 2048];
 }
 
 machine Main::word(@mutable self) -> i32 {
@@ -327,11 +327,11 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
         self.entry_name.start = self.word();
         self.entry_name.end = self.word();
         self.length = self.word();
+        let edges: i32 = self.compiler.parser.sources.dependency_count;
+        let units: i32 = self.compiler.parser.sources.unit_count;
         transition (packages > 0) &&
-            ((packages <= 64) || ((self.has_builds == 1) && (bound.len > 0) && (packages <= 128))) &&
-            (self.compiler.parser.sources.dependency_count <= 256) &&
-            ((self.compiler.parser.sources.unit_count <= 512) ||
-            ((self.has_builds == 1) && (bound.len > 0) && (self.compiler.parser.sources.unit_count < 2048))) {
+            (((packages <= 64) && (edges <= 256) && (units <= 512)) ||
+            ((self.has_builds == 1) && (bound.len > 0) && (packages <= 2048) && (edges <= 4096) && (units < 16384))) {
             true -> build_layout(bound)
             _ -> self.console.exit_process(3)
         }
@@ -344,8 +344,8 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     }
     machine build_count(bound: @[u8], count: i32) {
         self.build_count = count;
-        transition (count > 0) && (count <= 512) &&
-            (self.compiler.parser.sources.unit_count <= 2048 - count) && (self.entry_unit < self.compiler.parser.sources.unit_count) {
+        transition (count > 0) && ((count <= 512) || ((bound.len > 0) && (count <= 2048))) &&
+            (self.compiler.parser.sources.unit_count <= 16384 - count) && (self.entry_unit < self.compiler.parser.sources.unit_count) {
             true -> rows(bound, self.compiler.parser.sources.package_count * 8 + count * 20)
             _ -> self.console.exit_process(3)
         }
@@ -703,7 +703,7 @@ machine Main::valid_builds(@mutable self, source: @[u8]) -> i32 {
 machine Main::checked_application_build(@mutable self, source: @[u8], owner: i32) -> i32 {
     transition (self.compiler.parser.sources.dependency_count == 0) &&
         (self.compiler.parser.sources.packages[owner].role == 0) &&
-        (self.compiler.parser.sources.unit_count < 2048) {
+        (self.compiler.parser.sources.unit_count < 16384) {
         true -> source_file(0, 0)
         _ -> return 0
     }
@@ -956,7 +956,7 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
 }
 
 machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8]) -> i32 {
-    transition (self.compiler.parser.sources.unit_count < 2048) && (self.compiler.parser.sources.packages[owner].role == 0) &&
+    transition (self.compiler.parser.sources.unit_count < 16384) && (self.compiler.parser.sources.packages[owner].role == 0) &&
         (self.read_package_roots(roots) == 1) { true -> clear_count(0) _ -> return 0 }
     machine clear_count(package: i32) {
         transition package < self.compiler.parser.sources.package_count { true -> zero_count(package) _ -> sources(0) }

@@ -229,6 +229,17 @@ def deployments():
             expected = b'\0' + struct.pack('<II', 1, rows[-1][1] + broken_unit.index(b'true'))
         yield name, wire, roots, expected
 
+    # Four Build files leave room for 16,380 Product files. Resolve the
+    # final Product descriptor and keep the original diagnostic coordinate.
+    filler = [(3, f'public const unused_{i}: u8 = 7;'.encode()) for i in range(16376)]
+    names = [f'unused_{i}.omg' for i in range(len(filler))]
+    for name, value in [('full-source-table', b'42'), ('full-source-table-invalid', b'true')]:
+        leaf = b'public machine value()->u8 {' + value + b'}'
+        wire, roots, rows = with_extra(filler + [(1, leaf)], names + ['late.omg'],
+                                       left_source=b'use late.omg; public machine one()->u8 {|late|::value()}')
+        expected = 42 if value == b'42' else b'\0' + struct.pack('<II', 1, rows[-1][1] + leaf.index(value))
+        yield name, wire, roots, expected
+
     # Force the ordinary per-file directory path. Neither extra subject file is
     # a Build import; Product checking still admits all its declarations.
     bulk = [(0, constants(0).encode()), (0, constants(250).encode())]
@@ -836,25 +847,44 @@ def deployments():
 
 
 def deep_packages():
-    # Traverse all 128 packages before following the direct edge from the
-    # application to its last supplier. Both Build stages use that supplier.
-    packages = [('app', 0)] + [(f'p{i}', 0) for i in range(1, 127)] + [('system', 2)]
+    yield from package_chain('deep-packages', 128)
+    yield from package_chain('full-dependency-graph', 2048)
+
+
+def package_chain(case, count):
+    # Traverse the chain before following the application's direct edge to
+    # its last supplier. The full graph also fills all 2,048 Build file slots.
+    packages = [('app', 0)] + [(f'p{i}', 0) for i in range(1, count - 1)] + [('system', 2)]
     last = len(packages) - 1
     roots = b''.join(f'pkg/{name}\0'.encode() for name, _ in packages)
     edges = [(i - 1, i, packages[i][0]) for i in range(1, len(packages))]
     edges.append((0, last, 'system'))
-    files = [(0, 'build.omg', (ROOT / 'source/application/build.omg').read_bytes())]
+    staged = count < 2048
+    imports = b'use {omega}/build/dependency.omg; use main.omg as app; '
+    if staged:
+        imports += b'use {system}/clock.omg; '
+    product = (imports +
+               b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:"app"};'
+               + registration('first', '../p1') + registration('clock_source', '../system') +
+               b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}')
+    root = (ROOT / 'source/application/build.omg').read_bytes() if staged else product
+    files = [(0, 'build.omg', root)]
     for i, (name, _) in enumerate(packages[1:], 1):
         dependency = registration('child', '../' + packages[i + 1][0]) if i < last else b''
+        if not staged:
+            # The chain and direct edge use 2,048 slots. Add 2,045 two-hop
+            # shortcuts and three more from the first three suppliers.
+            for distance, binding in [(2, 'second'), (3, 'third')]:
+                if i + distance <= last and (distance == 2 or i <= 3):
+                    target = packages[i + distance][0]
+                    edges.append((i, i + distance, target))
+                    dependency += registration(binding, '../' + target)
         files.append((i, 'build.omg', b'use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){'
                       b'builder.product=BuildProduct::Package{name:"' + name.encode() + b'"};' + dependency + b'}'))
-    files.append((0, 'product.omg',
-                  b'use {omega}/build/dependency.omg; use main.omg as app; use {system}/clock.omg; '
-                  b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:"app"};'
-                  + registration('first', '../p1') + registration('clock_source', '../system') +
-                  b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}'))
+    if staged:
+        files.append((0, 'product.omg', product))
     main = b'use {system}/clock.omg; public machine entry_start()->u8 { |clock|::value() }'
-    for name, value in [('deep-packages', b'42'), ('deep-packages-invalid', b'true')]:
+    for name, value in [(case, b'42'), (case + '-invalid', b'true')]:
         leaf = b'public machine value()->u8 {' + value + b'}'
         wire, _, _, rows = encode(packages, edges, [(0, main), (last, leaf)], 0, b'entry_start',
                                   paths=['main.omg', 'clock.omg'], build_sources=files,

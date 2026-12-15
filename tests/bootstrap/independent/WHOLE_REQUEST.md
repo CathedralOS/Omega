@@ -569,10 +569,11 @@ source descriptors. The reader accepts at most 2,048 Build files and checks
 every package's selected Build file, including whether a local root prevents
 fallback to the core default. It checks these limits before publishing rows.
 
-The independently matched v2 constructor keeps its own execution limits of
-128 packages, 256 direct dependencies and 2,048 combined Product and Build
-source descriptors. At most 512 describe Build files. The constructor checks
-these limits before loading syntax.
+The v2 constructor admits up to 2,048 packages, 4,096 direct dependencies
+and 16,384 combined source descriptors, including at most 2,048 Build files,
+only after matching the entire request to its independently embedded deployment.
+It checks the counts before loading syntax. Guest requests retain the
+64-package, 256-edge and 512-Build-file limits.
 The temporary Build scope occupies one source descriptor during its
 activation. Original source ordinals, package owners, path spans and byte
 coordinates stay available to the resolver. The per-file directory maps

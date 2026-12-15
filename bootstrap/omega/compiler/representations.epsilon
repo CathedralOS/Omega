@@ -265,17 +265,17 @@ data OmegaSourceUnit {
 }
 
 data OmegaSourceSet {
-    packages: [OmegaSourcePackage; 128];
-    dependencies: [OmegaSourceDependency; 256];
+    packages: [OmegaSourcePackage; 2048];
+    dependencies: [OmegaSourceDependency; 4096];
     // Validated edge ordinals grouped by requester, in packet order.
-    first_dependency: [i32; 128];
-    next_dependency: [i32; 256];
-    units: [OmegaSourceUnit; 2048];
+    first_dependency: [i32; 2048];
+    next_dependency: [i32; 4096];
+    units: [OmegaSourceUnit; 16384];
     package_count: i32;
     dependency_count: i32;
     unit_count: i32;
     demand_active: i32;
-    unit_demanded: [i32; 2048];
+    unit_demanded: [i32; 16384];
 }
 
 data OmegaDeclarationKind {
@@ -1811,7 +1811,7 @@ data OmegaParser {
     build_type_pool_active: i32;
     product_const_pool_active: i32;
     build_file_count: i32;
-    build_file_starts: [OmegaBuildFileStart; 2049];
+    build_file_starts: [OmegaBuildFileStart; 16385];
     unit_first_type_reference: i32;
     unit_first_path_member: i32;
     unit_first_machine_state: i32;
