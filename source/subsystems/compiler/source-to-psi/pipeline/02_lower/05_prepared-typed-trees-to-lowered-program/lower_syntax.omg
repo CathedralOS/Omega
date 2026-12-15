@@ -797,8 +797,11 @@ machine emit_literal(
             true -> {
                 let symbol: u64 = resolved.type_syms[handle - 1] as u64;
                 let ty: u32 = typed.sym_types[slot];
-                let builtin: bool = match symbol > 0 && symbol <= resolved.symbol_kind.length {
-                    true -> resolved.symbol_kind[symbol - 1] == |rside|::KIND_BUILTIN_TYPE,
+                let builtin: bool = match symbol > 0 {
+                    true -> {
+                        let symbol_slot: u64 = symbol - 1;
+                        symbol_slot < resolved.symbol_kind.length && resolved.symbol_kind[symbol_slot] == |rside|::KIND_BUILTIN_TYPE
+                    },
                     false -> false
                 };
                 transition {
