@@ -1920,12 +1920,190 @@ public machine check_word_argument(
             let end: u64 = st.src_end;
             let stop: u64 = st.tok_start;
             st.src_end = st.pkt_len;
+            match index == 0 && st.tok_kind == TK_COMMA {
+                true -> {
+                    st.pos = header / PKT_CAP;
+                    next_tok(st);
+                    ordered_formals(st, header % PKT_CAP, start);
+                },
+                _ -> {}
+            };
             st.pos = header / PKT_CAP;
             next_tok(st);
             word_formal(st, header % PKT_CAP, index, start, stop);
             st.src_end = end;
             st.pos = stop;
             next_tok(st);
+        },
+        _ -> {}
+    };
+}
+
+// Look ahead without reporting a syntax error. check_word_argument
+// restores the cursor before the ordinary argument check.
+machine take_order_token(
+    st: @mutable CompilerState,
+    kind: u64
+) -> bool {
+    transition st.tok_kind == kind {
+        true -> {
+            next_tok(st);
+            true
+        },
+        _ -> false
+    }
+}
+
+// A forward or imported callee has its own namespace. Match its two
+// formal names by source span, then express the order in argument slots.
+machine ordered_formals(
+    st: @mutable CompilerState,
+    clauses: u64,
+    start: u64
+) {
+    let a: u64 = st.tok_start;
+    let al: u64 = st.tok_len;
+    match take_order_token(st, TK_IDENT) && take_order_token(st, TK_COLON) {
+        true -> {
+            let kind: u64 = scalar_type(st);
+            next_tok(st);
+            let unsigned: bool = kind == SCALAR_U8 || kind == SCALAR_U32 || kind == SCALAR_U64;
+            match unsigned && take_order_token(st, TK_COMMA) {
+                true -> {
+                    let b: u64 = st.tok_start;
+                    let bl: u64 = st.tok_len;
+                    let typed: bool = take_order_token(st, TK_IDENT) && take_order_token(st, TK_COLON);
+                    let same: bool = typed && scalar_type(st) == kind;
+                    next_tok(st);
+                    match same && st.tok_kind == TK_RPAREN {
+                        true -> {
+                            st.pos = clauses;
+                            next_tok(st);
+                            next_tok(st);
+                            let first: bool = span_eq(st, a, al, st.tok_start, st.tok_len);
+                            let second: bool = span_eq(st, b, bl, st.tok_start, st.tok_len);
+                            next_tok(st);
+                            let op: u64 = st.tok_kind;
+                            next_tok(st);
+                            let ab: bool = first && span_eq(st, b, bl, st.tok_start, st.tok_len);
+                            let ba: bool = second && span_eq(st, a, al, st.tok_start, st.tok_len);
+                            next_tok(st);
+                            match st.tok_kind == TK_LBRACE && (ab || ba) && op >= TK_LT && op <= TK_GE {
+                                true -> caller_order(st, kind, start, ab == (op == TK_LT || op == TK_LE), op == TK_LT || op == TK_GT),
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+}
+
+// Use only the first call in the body or in the first arm. No local
+// assignment or earlier statement can invalidate the entry comparison.
+machine caller_order(
+    st: @mutable CompilerState,
+    kind: u64,
+    start: u64,
+    forward: bool,
+    strict: bool
+) {
+    let caller: u64 = st.cur_fn;
+    match caller < MAX_MACHINES && (st.low[caller] != 0 || st.active[caller] != 0) {
+        true -> {
+            let body: u64 = st.low[caller];
+            let pos: u64 = match body != 0 {
+                true -> body,
+                _ -> st.active[caller] % PKT_CAP
+            };
+            st.pos = pos;
+            next_tok(st);
+            let guard: bool = span_is(st, st.tok_start, st.tok_len, "transition") || span_is(st, st.tok_start, st.tok_len, "match");
+            match body != 0 && !guard {
+                true -> ordered_actuals(st, kind, start, forward, strict, MAX_VARS, MAX_VARS, false),
+                _ -> {
+                    next_tok(st);
+                    let x: u64 = word_operand(st, kind);
+                    next_tok(st);
+                    let op: u64 = st.tok_kind;
+                    next_tok(st);
+                    let y: u64 = word_operand(st, kind);
+                    next_tok(st);
+                    match x < MAX_VARS && y < MAX_VARS && op >= TK_LT && op <= TK_GE && take_order_token(st, TK_LBRACE) {
+                        true -> {
+                            // The false arm reverses direction and exchanges < with >=.
+                            let negate: bool = guard && tok_is5(st, 102, 97, 108, 115, 101);
+                            let boolean: bool = negate || tok_is4(st, 116, 114, 117, 101);
+                            let ascending: bool = (op == TK_LT || op == TK_LE) != negate;
+                            let known_strict: bool = (op == TK_LT || op == TK_GT) != negate;
+                            let low: u64 = match ascending {
+                                true -> x,
+                                _ -> y
+                            };
+                            let high: u64 = match ascending {
+                                true -> y,
+                                _ -> x
+                            };
+                            match !guard || (boolean && take_order_token(st, TK_IDENT) && take_order_token(st, TK_ARROW)) {
+                                true -> ordered_actuals(st, kind, start, forward, strict, low, high, known_strict),
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            };
+        },
+        _ -> {}
+    };
+}
+
+machine ordered_actuals(
+    st: @mutable CompilerState,
+    kind: u64,
+    start: u64,
+    forward: bool,
+    strict: bool,
+    low: u64,
+    high: u64,
+    known_strict: bool
+) {
+    let local: bool = st.tok_kind == TK_IDENT;
+    let path: bool = local || (take_order_token(st, TK_PIPE) && take_order_token(st, TK_IDENT) && take_order_token(st, TK_PIPE) && take_order_token(
+        st,
+        TK_DCOLON
+    ));
+    match path && take_order_token(st, TK_IDENT) && take_order_token(st, TK_LPAREN) && st.tok_start == start {
+        true -> {
+            let a: u64 = word_operand(st, kind);
+            let first_name: bool = st.tok_kind == TK_IDENT;
+            next_tok(st);
+            // A call result cannot inherit the order of an input to that call.
+            match first_name && st.tok_kind == TK_LPAREN {
+                true -> set_err(st, ERR_CHECKING),
+                _ -> {}
+            };
+            match a < MAX_VARS && take_order_token(st, TK_COMMA) {
+                true -> {
+                    let b: u64 = word_operand(st, kind);
+                    let named: bool = st.tok_kind == TK_IDENT;
+                    next_tok(st);
+                    let pair: bool = match forward {
+                        true -> a == low && b == high,
+                        _ -> b == low && a == high
+                    };
+                    let proved: bool = (a == b && !strict) || (pair && (!strict || known_strict));
+                    match (named && st.tok_kind == TK_LPAREN) || (b < MAX_VARS && st.tok_kind == TK_RPAREN && !proved) {
+                        true -> set_err(st, ERR_CHECKING),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
         },
         _ -> {}
     };
