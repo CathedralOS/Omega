@@ -329,6 +329,8 @@ public data CompilerState {
     direct_arm: bool;
     frame_size: u64;
     cur_fn: u64;
+    // MAX_VARS when the current signature has no plain unsigned rank.
+    rank_slot: u64;
     cur_scope: u64;
     cur_body_addr: u64;
     cur_has_ret: u64;
@@ -2673,12 +2675,98 @@ public machine termination_clause(
                 },
                 tok_is2(st, 98, 121) -> {
                     st.termination[index] = 2;
+                    simple_rank(st);
                 },
                 _ -> set_err(st, ERR_PARSING)
             }
         },
         _ -> set_err(st, ERR_CAPACITY)
     }
+}
+
+// Parameters are the only variables in scope here. For a single-name
+// measure, remember its argument position until this body is complete.
+// Scaled and distance measures still need their own transfer checks.
+machine simple_rank(
+    st: @mutable CompilerState
+) {
+    rank_token(st, PKT_CAP, MAX_OPS);
+    transition {
+        st.tok_kind == TK_LBRACE -> set_err(st, ERR_PARSING),
+        st.tok_kind == TK_IDENT -> {
+            let slot: u64 = find_var(st, st.tok_start, st.tok_len);
+            rank_token(st, PKT_CAP, MAX_OPS);
+            transition {
+                st.tok_kind == TK_ARROW -> set_err(st, ERR_UNSUPPORTED),
+                st.tok_kind != TK_LBRACE && st.tok_kind != TK_IDENT -> {},
+                slot < MAX_VARS -> {
+                    let kind: u64 = st.v_kind[slot];
+                    transition st.v_access[slot] == OWNED && (kind == SCALAR_U8 || kind == SCALAR_U32 || kind == SCALAR_U64) {
+                        true -> {
+                            st.rank_slot = slot;
+                        },
+                        _ -> set_err(st, ERR_CHECKING)
+                    }
+                },
+                _ -> set_err(st, ERR_CHECKING)
+            }
+        },
+        _ -> {}
+    }
+}
+
+// Ignore grouping around a measure or argument. For an argument, stop at
+// the original delimiter even when it is another closing parenthesis.
+machine rank_token(
+    st: @mutable CompilerState,
+    end: u64,
+    fuel: u64
+)
+    terminates by fuel
+{
+    next_tok(st);
+    transition fuel > 0 && st.tok_start < end && (st.tok_kind == TK_LPAREN || st.tok_kind == TK_RPAREN) {
+        true -> rank_token(st, end, fuel - 1),
+        _ -> {}
+    }
+}
+
+// Re-read only a direct self-call's ranked argument. The unsigned
+// measure cannot decrease by adding a literal or subtracting zero.
+// Check the full argument so a prefix alone cannot trigger a refusal.
+public machine rank_argument(
+    st: @mutable CompilerState,
+    start: u64,
+    slot: u64
+)
+    requires slot < MAX_VARS
+{
+    let end: u64 = st.tok_start;
+    st.pos = start;
+    rank_token(st, end, MAX_OPS);
+    match st.tok_kind == TK_IDENT && find_var(st, st.tok_start, st.tok_len) == slot {
+        true -> {
+            rank_token(st, end, MAX_OPS);
+            match st.tok_kind == TK_PLUS || st.tok_kind == TK_MINUS {
+                true -> {
+                    let adding: bool = st.tok_kind == TK_PLUS;
+                    rank_token(st, end, MAX_OPS);
+                    match st.tok_kind == TK_INT && (adding || st.tok_val == 0) {
+                        true -> rank_token(st, end, MAX_OPS),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            match st.tok_start == end {
+                true -> set_err(st, ERR_CHECKING),
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    st.pos = end;
+    next_tok(st);
 }
 
 // Propagate possible ranks only along transfers into a nested helper of

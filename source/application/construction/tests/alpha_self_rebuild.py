@@ -502,6 +502,14 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     cases.extend((250 if row[0] == "uninhabited-result-cycle" else 247, row)
                  for row in fixture_rows(directory / "invocation_cycles"))
     cases.extend((247, row) for row in fixture_rows(directory / "nested_calls") if "cycle" in row[0])
+    # The direct rank check is narrower than general arithmetic descent.
+    direct_ranks = {
+        "u64", "zero", "u32-nested", "two-files", "helper-descent",
+        "different-argument-decreases", "signed-carrier", "equal-self", "zero-step",
+        "wrong-subject", "wrong-view", "stalled-subcycle",
+    }
+    cases.extend((246 if row[0] == "wrong-view" else 247, row)
+                 for row in fixture_rows(directory / "natural_rank_cycles") if row[0] in direct_ranks)
     for refusal, (name, packet, outcome, expected) in cases:
         for compiler in (binary, gen2):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
@@ -511,6 +519,30 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
             else:
                 assert result.returncode == 0 and result.stdout, (name, compiler)
                 assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
+
+    for measure, argument, status in (
+        ("n", "(n)", 247),
+        ("(n)", "n", 247),
+        ("n", "((n) - 0)", 247),
+        ("n", "(n) + (0)", 247),
+        ("n", "n + 1", 247),
+        ("", "n - 1", 250),
+        ("n", "n - (1)", 0),
+    ):
+        source = f"""
+machine main() -> u8 {{ step(3) }}
+machine step(n: u64) -> u8 terminates by {measure} {{
+    transition n > 0 {{ true -> step({argument}), _ -> 42 }}
+}}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        for compiler in (binary, gen2):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+            assert not result.stderr and result.returncode == status, (measure, argument, compiler)
+            if status:
+                assert not result.stdout
+            else:
+                assert run_alpha_native(result.stdout) == (42, b"")
 
     # Both calls return a value. The Rust checker requires a Unit
     # statement here, while Epsilon still accepts this implicit discard.

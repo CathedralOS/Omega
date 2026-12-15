@@ -783,7 +783,9 @@ machine expr_call_push(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 8
 {
-    |acor|::op_push(st, |acor|::OPK_CALL, fn_idx, 0, 0);
+    // Keep each argument start on its own call frame across nested calls.
+    let start: u64 = st.tok_start;
+    |acor|::op_push(st, |acor|::OPK_CALL, fn_idx, 0, start);
     transition {
         _ -> expr_want_val(st, base, fuel - 1)
     }
@@ -1510,6 +1512,13 @@ machine expr_end_call(
         true -> |acor|::bind_argument_result(st, fn_idx, argc),
         _ -> {}
     };
+    match st.cur_fn == fn_idx && argc < |acor|::MAX_VARS && st.rank_slot == argc {
+        true -> {
+            let start: u64 = st.op_c[idx];
+            |acor|::rank_argument(st, start, argc);
+        },
+        _ -> {}
+    };
     |acor|::retain_argument(st, idx, argc, record);
     |acor|::emit_push(st, 0);
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
@@ -1531,6 +1540,7 @@ machine expr_call_next_arg(
 {
     st.op_b[idx] = next_argc;
     |acor|::next_tok(st);
+    st.op_c[idx] = st.tok_start;
     transition {
         _ -> expr_want_val(st, base, fuel - 1)
     }
@@ -3009,6 +3019,7 @@ machine parse_signature(
     st: @mutable |acor|::CompilerState,
     index: u64
 ) -> u64 {
+    st.rank_slot = |acor|::MAX_VARS;
     st.cur_has_ret = 0;
     st.cur_result_slot = 0;
     |acor|::expect(st, |acor|::TK_LPAREN);
