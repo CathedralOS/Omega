@@ -3321,7 +3321,7 @@ machine prepare_proof_subjects(
             let owner: u64 = |tside|::type_data_a(@typed.pool, sort) as u64;
             let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
             transition {
-                !definition(resolved, target) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
+                !definition(resolved, typed, target, sort, owner == first + (|builtin|::CORE_STRICT as u64)) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
                     false,
                 _ ->
                     match tables.expressions.nodes[index - 1] {
@@ -3333,14 +3333,8 @@ machine prepare_proof_subjects(
                                 owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
                                     subjects(tables, resolved, typed, value.generation, target, call, stack, prepared),
                                 owner == first + (|builtin|::CORE_STRICT as u64) && call.machine_arguments.count == 0 -> {
-                                    transition {
-                                        target == 0 || target > typed.sym_types.length -> false,
-                                        typed.sym_types[target -1] != sort -> false,
-                                        _ -> {
-                                            push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
-                                            true
-                                        }
-                                    }
+                                    push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
+                                    true
                                 },
                                 _ -> false
                             }
@@ -3382,14 +3376,17 @@ machine prepare_proof_subjects(
 
     machine definition(
         resolved: @|rside|::ResolvedSyntaxSideTable,
-        target: u64
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: u64,
+        sort: u32,
+        strict: bool
     ) -> bool {
         transition target == 0 {
             true -> false,
             false -> {
                 let slot: u64 = target -1;
-                transition slot < resolved.symbol_kind.length && slot < (resolved.symbol_count as u64) {
-                    true -> resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION,
+                transition slot < resolved.symbol_kind.length && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) {
+                    true -> resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION && (!strict || typed.sym_types[slot] == sort),
                     false -> false
                 }
             }
