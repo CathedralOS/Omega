@@ -708,22 +708,66 @@ public machine test_policy_signature_pages_across_declarations()
         file.roots.tables.generics.type_count = parameters as u32;
         file.roots.clauses.used = clauses as u32;
         file.roots.clauses.fact_count = facts as u32;
-        |machines|::parse_machine_prefix(
-            source,
-            @mutable file.roots.clauses,
-            @mutable file.roots.parameters,
-            @mutable file.roots.tables,
-            @file.tokens,
-            |input|::cursor_advance(@file.tokens, cursor),
-            false,
-            false,
-            false,
-            |ids|::ident_missing(),
-            1u32,
-            @mutable file.roots.members[..],
-            0u32
-        )
+        parse_signature_at_cursor(source, file, cursor)
     }
+}
+
+public machine test_requirement_realizations_share_the_file_page()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let capacity: u64 = file.roots.clauses.realizations.length;
+    // resolve_pipeline_test.omg has 132 machines satisfying the same requirement.
+    transition capacity >= 132 && capacity <= 4294967295 {
+        false -> check(false),
+        true -> {
+            check(realize(@mutable file, capacity - 1) in |machines|::MachineResult::Parsed);
+            check((file.roots.clauses.realization_count as u64) == capacity);
+            check(file.roots.clauses.realizations[capacity - 1].trait_reference.generation == 1);
+            check(realize(@mutable file, capacity) in |machines|::MachineResult::Incomplete);
+            check((file.roots.clauses.realization_count as u64) == capacity);
+        }
+    }
+
+    machine realize(
+        file: @mutable |syntax|::ParsedText,
+        used: u64
+    ) -> |machines|::MachineResult
+        requires used <= 4294967295
+        crashes? Trap
+    {
+        let source: @[u8] = "machine f() satisfies Tests::run {}";
+        |parser|::clear(@mutable file.roots);
+        mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
+        cursor.source_owner = |owner|::owner_retain(@mutable file.roots.tables.text, 1u32, 0u32, file.tokens.source_len);
+        file.roots.clauses.realization_count = used as u32;
+        parse_signature_at_cursor(source, file, cursor)
+    }
+}
+
+machine parse_signature_at_cursor(
+    source: @[u8],
+    file: @mutable |syntax|::ParsedText,
+    cursor: |input|::ParserCursor
+) -> |machines|::MachineResult
+    crashes? Trap
+{
+    |machines|::parse_machine_prefix(
+        source,
+        @mutable file.roots.clauses,
+        @mutable file.roots.parameters,
+        @mutable file.roots.tables,
+        @file.tokens,
+        |input|::cursor_advance(@file.tokens, cursor),
+        false,
+        false,
+        false,
+        |ids|::ident_missing(),
+        1u32,
+        @mutable file.roots.members[..],
+        0u32
+    )
 }
 
 public machine test_domain_carriers_and_indices()
