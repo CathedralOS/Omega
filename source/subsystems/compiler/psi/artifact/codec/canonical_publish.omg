@@ -765,11 +765,11 @@ public machine append_program_entry(
             false -> true,
             true -> {
                 let span: |entry_wire|::ByteSpan = entries[index].target;
-                span.len > 0 && span.start <= pool.length && span.len <= pool.length - span.start && !bytes_equal(
-                    @pool[span.start..span.start + span.len],
-                    name,
-                    0
-                ) && available(entries, pool, name, index + 1)
+                transition {
+                    span.len == 0 || span.start > pool.length || span.len > pool.length - span.start -> false,
+                    bytes_equal(@pool[span.start..span.start + span.len], name, 0) -> false,
+                    _ -> available(entries, pool, name, index + 1)
+                }
             }
         }
     }
