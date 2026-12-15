@@ -1147,6 +1147,7 @@ machine eval_structural_argument_with_access(
                             mutable b: |st|::PlaceBinding = base.binding;
                             b.path = |st|::path_concat_loop(b.path, pr.path, 0u64);
                             b.type_id = pr.type_id;
+                            b.layout.writable = b.layout.writable && acc.value != |tags|::ACCESS_SHARED_BORROW;
                             StructArgRead { status: |codec|::CODEC_OK, binding: b }
                         }
                     }
@@ -3452,7 +3453,7 @@ machine exec_elem_view_read(
                 !indexed.ok -> yield_op(RunEvent::Malformed { code: 196u8 }),
                 source_read.binding.layout.backing_bytes != 0u8 -> {
                     let layout: |st|::ScalarViewLayout = source_read.binding.layout;
-                    let scalar: |st|::ScalarLookupResult = |st|::read_scalar_representation(vm, source_read.binding, indexed.position);
+                    let scalar: |st|::ScalarLookupResult = |st|::read_view_scalar(semantic, vm, source_read.binding, indexed.position);
                     transition {
                         inner_path.path.len != 0u8 || !scalar.found || sres_ty.tag != layout.tag || sres_ty.sub_tag != layout.sub_tag || (sres_ty.tag == |places|::SCALAR_INTEGER && sres_ty.width_bits != scalar.val.width_bits) ->
                             yield_op(RunEvent::Malformed { code: 197u8 }),
@@ -3501,7 +3502,7 @@ machine exec_elem_view_write(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState
 ) -> OpOutcome {
-    let dest_arg: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
+    let dest_arg: StructArgRead = eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_MUTABLE_BORROW);
     let elem_path: PathRead = match dest_arg.status == |codec|::CODEC_OK {
         true -> eval_structural_path(r, semantic, stypes, vm, dest_arg.binding.type_id),
         false -> PathRead {
@@ -3526,7 +3527,7 @@ machine exec_elem_view_write(
     let write_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
     let len_val: |st|::ScalarLookupResult = view_count(vm, len_id.value);
     transition len_id.status == |codec|::CODEC_OK && idx_val.found && write_val.found && len_val.found && len_val.val.lo == dest_arg.binding.len
-            && dest_arg.binding.layout.backing_bytes == 0u8 && dest_arg.binding.offset <= |elem_views|::U64_MAX_EV - dest_arg.binding.len {
+            && dest_arg.binding.offset <= |elem_views|::U64_MAX_EV - dest_arg.binding.len {
         false -> yield_op(RunEvent::Malformed { code: 199u8 }),
         true -> {
             let view_meta: |elem_views|::ElementViewMeta = |elem_views|::ElementViewMeta {
@@ -3546,9 +3547,14 @@ machine exec_elem_view_write(
                 access: |elem_views|::ACCESS_MUTABLE_BORROW
             };
             let indexed: |elem_views|::IndexedResult = |elem_views|::element_view_indexed_position(view_meta, true, idx_val.val.lo);
-            transition indexed.ok {
-                false -> yield_op(RunEvent::Malformed { code: 200u8 }),
-                true ->
+            transition {
+                !indexed.ok -> yield_op(RunEvent::Malformed { code: 200u8 }),
+                dest_arg.binding.layout.backing_bytes != 0u8 ->
+                    match elem_path.path.len == 0u8 && |st|::write_view_scalar(vm, dest_arg.binding, indexed.position, write_val.val) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 202u8 })
+                    },
+                _ ->
                     match elem_path.path.len == 0u8 && dest_arg.binding.kind == |st|::PLACE_BYTES_ARENA {
                         true ->
                             match |st|::write_place_byte_at(vm, dest_arg.binding, idx_val.val.lo, (write_val.val.lo & 255u64) as u8) {
@@ -4288,7 +4294,10 @@ machine scalar_view_layout(
             let width: u64 = |representation|::rep_scalar_width(kind, scalar.width_bits as u64, false);
             transition {
                 decoded.status != |codec|::CODEC_OK || width > 8u64 -> |st|::plain_layout(),
-                _ -> |st|::ScalarViewLayout {
+                _ ->
+                    |st|::ScalarViewLayout {
+                        byte_origin: 0u64,
+                        writable: false,
                         backing_bytes: width as u8,
                         element_bytes: width as u8,
                         tag: scalar.tag,
@@ -4336,6 +4345,7 @@ machine bind_whole_representation(
                     mutable view: |st|::PlaceBinding = whole;
                     view.layout = target;
                     view.layout.backing_bytes = original.backing_bytes;
+                    view.layout.byte_origin = original.byte_origin;
                     view.offset = start.value;
                     view.len = count.value;
                     view.cap = count.value;
@@ -4344,6 +4354,50 @@ machine bind_whole_representation(
                         false -> yield_op(RunEvent::Malformed { code: 145u8 })
                     }
                 }
+            }
+        }
+    }
+}
+
+machine bind_byte_representation(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    destination: u64,
+    source: |st|::PlaceBinding,
+    window: |st|::PlaceBinding,
+    access: u8
+) -> OpOutcome {
+    let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, window.type_id);
+    let width: u64 = target.element_bytes as u64;
+    let source_element: u64 = lookup_elem_target_type(stypes, source.type_id);
+    let original: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, source_element);
+    transition {
+        width == 0u64 || window.len % width != 0u64 -> yield_op(RunEvent::Malformed { code: 142u8 }),
+        source.kind == |st|::PLACE_HOME && (original.tag != |places|::SCALAR_INTEGER || original.sub_tag != |places|::INT_WIRE_UNSIGNED || original.element_bytes != 1u8) ->
+            yield_op(RunEvent::Malformed { code: 142u8 }),
+        // Ordinary byte descriptors keep byte coordinates for the byte operations.
+        width == 1u64 && target.sub_tag == |places|::INT_WIRE_UNSIGNED ->
+            match |st|::frame_set_place(vm, destination, window) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 143u8 })
+            },
+        source.kind != |st|::PLACE_HOME -> yield_op(RunEvent::Unavailable),
+        source.path.len as u64 >= |st|::MAX_PATH_DEPTH -> yield_op(RunEvent::Malformed { code: 142u8 }),
+        _ -> {
+            // The byte origin need not align to a target element. Subsequent
+            // subslices change the element offset relative to this origin.
+            mutable view: |st|::PlaceBinding = window;
+            view.layout = target;
+            view.layout.backing_bytes = 1u8;
+            view.layout.byte_origin = window.offset;
+            view.layout.writable = access == |tags|::ACCESS_MUTABLE_BORROW;
+            view.offset = 0u64;
+            view.len = window.len / width;
+            view.cap = view.len;
+            match |st|::frame_set_place(vm, destination, view) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 143u8 })
             }
         }
     }
@@ -4401,8 +4455,7 @@ machine exec_establish_elem_view(
                             let window: |st|::PlaceLookupResult = |st|::subslice_byte_place(whole, st_v.val.lo, en_v.val.lo);
                             transition {
                                 !window.found -> yield_op(RunEvent::Malformed { code: 142u8 }),
-                                !|st|::frame_set_place(vm, pres_id, window.binding) -> yield_op(RunEvent::Malformed { code: 143u8 }),
-                                _ -> cont_op()
+                                _ -> bind_byte_representation(semantic, stypes, vm, pres_id, sa.binding, window.binding, access)
                             }
                         }
                     }
