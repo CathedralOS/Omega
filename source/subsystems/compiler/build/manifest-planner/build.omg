@@ -18,5 +18,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../planning/product" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../settings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/package-selection-and-generated" }));
     _ = builder.tests.group::<|manifest_test|::ManifestPlannerTests::run>();
 }

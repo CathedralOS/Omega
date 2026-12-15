@@ -4,6 +4,8 @@
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/package_selection/entry_contract_seed.rs`
 // - `source-rust/subsystems/compiler/build/inputs/source/source_imports/files/product_operand.rs`
 
+use {backend_target}/target_profile.omg as targets;
+
 public const SCOPE_PRODUCT: u8 = 0u8;
 public const SCOPE_BUILD: u8 = 1u8;
 
@@ -60,10 +62,12 @@ public data PackageContractCandidate [copy] {
     matches_closure: bool;
 }
 
-public data BindingSlotDescriptor [copy] {
-    is_known_entry_slot: bool;
-    has_physical_contract: bool;
-    contract_kind: u8;
+// Product assembly collects physical contracts in first-use order before
+// resolving suppliers. This inventory neither binds a root nor grants custody.
+public data EntryContractSelection {
+    contracts: [u8; 12];
+    count: u64;
+    mask: u16;
 }
 
 public data SeedPlanOutcome [copy] {
@@ -287,72 +291,66 @@ machine supplier_scan(
     }
 }
 
-// Mirrors `seed_entry_contracts` contract-collection + supplier partitioning in `entry_contract_seed.rs`.
-// `supplier_status_by_contract[c]` holds `SUPPLIER_NONE`, `SUPPLIER_UNIQUE`, or `SUPPLIER_ERR_AMBIGUOUS`.
-public machine collect_and_partition_seed_contracts(
-    has_target_selected_entry: bool,
-    default_contracts: @[u8],
-    default_len: u64,
-    bindings: @[BindingSlotDescriptor],
-    binding_len: u64,
-    allow_non_entry_slots: bool,
-    supplier_status_by_contract: @[u8],
-    out_package_contracts: @mutable [u8],
-    out_toolchain_contracts: @mutable [u8]
-) -> SeedPlanOutcome
-    requires default_len <= default_contracts.length
-    requires binding_len <= bindings.length
-    requires supplier_status_by_contract.length >= 12u64
-{
-    mutable collected: [u8; 16];
-    let after_defaults: u64 = match has_target_selected_entry {
-        true -> append_default_contracts(default_contracts, default_len, 0u64, @mutable collected[..], 0u64, 0u16),
-        _ -> 0u64
-    };
-    let mask_after_defaults: u16 = contract_mask(@collected[..after_defaults]);
-    collect_binding_contracts(
-        bindings,
-        binding_len,
-        0u64,
-        allow_non_entry_slots,
-        @mutable collected[..],
-        after_defaults,
-        mask_after_defaults,
-        supplier_status_by_contract,
-        out_package_contracts,
-        out_toolchain_contracts
-    )
+// Mirrors ProductSourceSelection::seed_handoff. Default main and registered
+// tests receive their target after source assembly, so collect all profiles.
+public machine select_product_entries(
+    implicit_main: bool,
+    has_registered_tests: bool,
+    output: @mutable EntryContractSelection
+) -> u8 {
+    output.count = 0;
+    output.mask = 0;
+    match implicit_main || has_registered_tests {
+        true -> collect_defaults(output, 0),
+        false -> SEED_OK
+    }
+
+    machine collect_defaults(
+        output: @mutable EntryContractSelection,
+        index: u64
+    ) -> u8
+        requires index <= 15
+        terminates by 15 - index
+    {
+        transition index == 15 {
+            true -> SEED_OK,
+            false -> {
+                let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_ALL_ORDER[index]);
+                let status: u8 = select_entry_slot(output, slot, false);
+                transition status == SEED_OK {
+                    true -> collect_defaults(output, index + 1),
+                    false -> status
+                }
+            }
+        }
+    }
 }
 
-machine append_default_contracts(
-    defaults: @[u8],
-    len: u64,
-    idx: u64,
-    collected: @mutable [u8],
-    written: u64,
-    seen_mask: u16
-) -> u64
-    requires len <= defaults.length
-    requires idx <= len
-    requires written <= collected.length
-    ensures result <= collected.length
-    terminates by len - idx
-{
-    transition idx == len {
-        true -> written,
-        false -> {
-            let c: u8 = defaults[idx];
-            let bit: u16 = contract_bit(c);
-            transition bit == 0u16 || (seen_mask & bit) != 0u16 {
-                true -> append_default_contracts(defaults, len, idx + 1u64, collected, written, seen_mask),
-                false -> {
-                    transition written < collected.length {
-                        true -> {
-                            collected[written] = c;
-                            append_default_contracts(defaults, len, idx + 1u64, collected, written + 1u64, seen_mask | bit)
-                        },
-                        false -> written
-                    }
+// A shared library may bind non-entry callback declarations. A purported
+// entry, including an alternate slot, must match the complete target record.
+public machine select_entry_slot(
+    output: @mutable EntryContractSelection,
+    slot: |targets|::EntrySlotInfo,
+    allow_non_entry_slots: bool
+) -> u8 {
+    let package: u8 = slot.physical_contract_package;
+    transition {
+        allow_non_entry_slots && |targets|::entry_slot_eq(slot, |targets|::entry_slot_none()) -> SEED_OK,
+        !|targets|::profile_recognizes_entry_slot(slot.owner, slot) -> SEED_ERR_UNKNOWN_SLOT,
+        package == |targets|::ENTRY_CONTRACT_PKG_NONE -> SEED_OK,
+        _ -> {
+            // Build bits are zero-based. The target catalog reserves tag zero.
+            let kind: u8 = package - 1;
+            let bit: u16 = contract_bit(kind);
+            transition {
+                bit == 0 -> SEED_ERR_UNKNOWN_SLOT,
+                (output.mask & bit) != 0 -> SEED_OK,
+                output.count >= output.contracts.length -> SEED_ERR_CAPACITY,
+                _ -> {
+                    output.contracts[output.count] = kind;
+                    output.count = output.count + 1;
+                    output.mask = output.mask | bit;
+                    SEED_OK
                 }
             }
         }
@@ -381,128 +379,27 @@ machine compute_contract_mask(
     }
 }
 
-machine collect_binding_contracts(
-    bindings: @[BindingSlotDescriptor],
-    binding_len: u64,
-    idx: u64,
-    allow_non_entry_slots: bool,
-    collected: @mutable [u8],
-    written: u64,
-    seen_mask: u16,
-    supplier_status_by_contract: @[u8],
+public machine partition_seed_contracts(
+    selected: @EntryContractSelection,
+    supplier_status_by_contract: @[u8; 12],
     out_package_contracts: @mutable [u8],
     out_toolchain_contracts: @mutable [u8]
-) -> SeedPlanOutcome
-    requires binding_len <= bindings.length
-    requires idx <= binding_len
-    requires written <= collected.length
-    requires supplier_status_by_contract.length >= 12u64
-    terminates by binding_len - idx
-{
-    transition idx == binding_len {
-        true ->
+) -> SeedPlanOutcome {
+    transition {
+        selected.count > selected.contracts.length -> SeedPlanOutcome { status: SEED_ERR_CAPACITY, .. },
+        contract_mask(@selected.contracts[..selected.count]) != selected.mask -> SeedPlanOutcome { status: SEED_ERR_UNKNOWN_SLOT, .. },
+        _ ->
             partition_seeded_contracts(
-                collected,
-                written,
-                0u64,
-                seen_mask,
-                supplier_status_by_contract,
+                @selected.contracts[..],
+                selected.count,
+                0,
+                0,
+                @supplier_status_by_contract[..],
                 out_package_contracts,
-                0u64,
+                0,
                 out_toolchain_contracts,
-                0u64
-            ),
-        false -> {
-            let b: BindingSlotDescriptor = bindings[idx];
-            transition !b.is_known_entry_slot {
-                true -> {
-                    transition allow_non_entry_slots {
-                        true ->
-                            collect_binding_contracts(
-                                bindings,
-                                binding_len,
-                                idx + 1u64,
-                                allow_non_entry_slots,
-                                collected,
-                                written,
-                                seen_mask,
-                                supplier_status_by_contract,
-                                out_package_contracts,
-                                out_toolchain_contracts
-                            ),
-                        false ->
-                            SeedPlanOutcome {
-                                status: SEED_ERR_UNKNOWN_SLOT,
-                                package_seeded_count: 0u64,
-                                toolchain_seeded_count: 0u64,
-                                seen_mask: seen_mask
-                            }
-                    }
-                },
-                false -> {
-                    transition !b.has_physical_contract {
-                        true ->
-                            collect_binding_contracts(
-                                bindings,
-                                binding_len,
-                                idx + 1u64,
-                                allow_non_entry_slots,
-                                collected,
-                                written,
-                                seen_mask,
-                                supplier_status_by_contract,
-                                out_package_contracts,
-                                out_toolchain_contracts
-                            ),
-                        false -> {
-                            let bit: u16 = contract_bit(b.contract_kind);
-                            transition {
-                                bit == 0 -> SeedPlanOutcome { status: SEED_ERR_UNKNOWN_SLOT, seen_mask: seen_mask, .. },
-                                (seen_mask & bit) != 0 ->
-                                    collect_binding_contracts(
-                                        bindings,
-                                        binding_len,
-                                        idx + 1u64,
-                                        allow_non_entry_slots,
-                                        collected,
-                                        written,
-                                        seen_mask,
-                                        supplier_status_by_contract,
-                                        out_package_contracts,
-                                        out_toolchain_contracts
-                                    ),
-                                _ -> {
-                                    transition written == collected.length {
-                                        true ->
-                                            SeedPlanOutcome {
-                                                status: SEED_ERR_CAPACITY,
-                                                package_seeded_count: 0u64,
-                                                toolchain_seeded_count: 0u64,
-                                                seen_mask: seen_mask
-                                            },
-                                        false -> {
-                                            collected[written] = b.contract_kind;
-                                            collect_binding_contracts(
-                                                bindings,
-                                                binding_len,
-                                                idx + 1u64,
-                                                allow_non_entry_slots,
-                                                collected,
-                                                written + 1u64,
-                                                seen_mask | bit,
-                                                supplier_status_by_contract,
-                                                out_package_contracts,
-                                                out_toolchain_contracts
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+                0
+            )
     }
 }
 
@@ -534,7 +431,8 @@ machine partition_seeded_contracts(
         false -> {
             let c: u8 = collected[idx];
             let ci: u64 = c as u64;
-            transition ci >= 12u64 {
+            let bit: u16 = contract_bit(c);
+            transition ci >= 12u64 || (seen_mask & bit) != 0 {
                 true -> SeedPlanOutcome {
                         status: SEED_ERR_UNKNOWN_SLOT,
                         package_seeded_count: pkg_len,
@@ -569,7 +467,7 @@ machine partition_seeded_contracts(
                                                 collected,
                                                 count,
                                                 idx + 1u64,
-                                                seen_mask,
+                                                seen_mask | bit,
                                                 supplier_status_by_contract,
                                                 out_pkg,
                                                 pkg_len + 1u64,
@@ -594,7 +492,7 @@ machine partition_seeded_contracts(
                                                 collected,
                                                 count,
                                                 idx + 1u64,
-                                                seen_mask,
+                                                seen_mask | bit,
                                                 supplier_status_by_contract,
                                                 out_pkg,
                                                 pkg_len,

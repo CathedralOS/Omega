@@ -2,6 +2,8 @@
 // manifest validation and build-planning driver (`manifest_planner.omg`).
 
 use manifest_planner.omg as planner;
+use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
 use {build_planning_product}/checked_product.omg as checked;
 use {backend_target}/target_profile.omg as target_prof;
 use {build_inputs}/dependency_graph.omg as dep_graph;
@@ -118,6 +120,7 @@ public machine test_positive_package_and_application_manifests()
     require_true(validated_plan.path_dependency_count == 1u64);
     require_true(validated_plan.bundled_dependency_count == 1u64);
     require_true(validated_plan.test_group_count == 1u64);
+    require_true(validated_plan.entry_contracts.count == 12 && validated_plan.entry_contracts.mask == 4095);
     require_true(validated_plan.evaluated_settings.proof_index_expansion_terms == 128u64);
     require_true(|opt_sel|::opt_selections_contains(validated_plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
     require_true(validated_plan.optimization_report_request == |settings_opt|::OPT_REPORT_EMIT_HUMAN_TEXT);
@@ -203,6 +206,7 @@ public machine test_default_build_selects_named_file_and_target()
     |planner|::plan_build_manifest(@manifest, "helpers.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK && !plan.default_main_slot.exists && !plan.stage_selection.has_build_root);
     require_true(plan.selected_target_profile == |target_prof|::PROFILE_LINUX_X64);
+    require_true(plan.entry_contracts.count == 0 && plan.entry_contracts.mask == 0);
     |planner|::plan_build_manifest(@manifest, "helpers.omg", "unknown", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
     manifest.free_main_machine_count = 2;
@@ -211,6 +215,9 @@ public machine test_default_build_selects_named_file_and_target()
     manifest.free_main_machine_count = 1;
     |planner|::plan_build_manifest(@manifest, "app.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists);
+    require_true(plan.entry_contracts.count == 12 && plan.entry_contracts.mask == 4095);
+    require_true(plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_LINUX_ARM64);
+    require_true(plan.entry_contracts.contracts[1] == |contracts|::CONTRACT_LINUX_X86_64);
     request.check_only = false;
     manifest.free_main_machine_count = 1u64;
     |planner|::plan_build_manifest(@manifest, "app.omg", "linux_x86_64", request, @mutable plan);
@@ -226,6 +233,7 @@ public machine test_default_build_selects_named_file_and_target()
     require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.owner == |target_prof|::PROFILE_WINDOWS_X64);
     |planner|::plan_build_manifest(@manifest, "app.omg", "unknown", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET && !plan.default_main_slot.exists);
+    require_true(plan.entry_contracts.count == 0 && plan.entry_contracts.mask == 0);
     request.is_successor = true;
     |planner|::plan_build_manifest(@manifest, "app.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_MISSING_BUILD_MACHINE);
@@ -458,6 +466,7 @@ public machine test_target_identity_through_manifest_planning()
     |planner|::plan_build_manifest(@manifest, "build.omg", "cross_platform_cli", |planner|::default_plan_request(), @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK && plan.target_check_plan.checked_mask == (firmware | cli));
     require_true(plan.target_check_plan.realization_targets_mask == cli);
+    require_true(plan.entry_contracts.count == 1 && plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_UEFI_X64);
 
     machine check_profiles(
         input: @|planner|::ParsedBuildManifest,
@@ -501,6 +510,8 @@ public machine test_binding_occurrences_are_target_specific()
     |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK && plan.binding_count == 2);
     require_true(plan.binding_indices[0] == 0 && plan.binding_indices[1] == 2);
+    require_true(plan.entry_contracts.count == 2 && plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_LINUX_X86_64);
+    require_true(plan.entry_contracts.contracts[1] == |contracts|::CONTRACT_UEFI_X64);
     require_true(manifest.authored_bindings[2].implementation_index == 63u32 && manifest.authored_bindings[2].implementation_generation == 5u32);
     |planner|::plan_build_manifest(@manifest, "build.omg", "uefi_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK && plan.binding_count == 1 && plan.binding_indices[0] == 1);
@@ -514,4 +525,42 @@ public machine test_binding_occurrences_are_target_specific()
     require_true(!|planner|::manifest_bind_target(@mutable manifest, "linux_x86_64", "ProgramEntry", 1u32, 1u32));
     |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED && plan.binding_count == 0);
+}
+
+public machine test_product_source_contract_handoff()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_APPLICATION, "physical");
+    // A free main in an explicit Build is not the default main.
+    manifest.free_main_machine_count = 1;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.entry_contracts.count == 0);
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "uefi_x86_64", "PhysicalEntry", 1u32, 1u32));
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "linux_x86_64", "ProgramEntry", 2u32, 1u32));
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.binding_count == 1 && plan.binding_indices[0] == 1);
+    require_true(plan.entry_contracts.count == 2 && plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_UEFI_X64);
+
+    mutable sources: |seed|::EntryContractSeeds;
+    mutable suppliers: [u8; 12];
+    suppliers[0] = |contracts|::SUPPLIER_UNIQUE;
+    mutable bytes: [u8; 65536];
+    let status: u8 = |seed|::seed_entry_contracts(@plan.entry_contracts, @suppliers, 71, 3, @mutable bytes[..], 0, @mutable sources);
+    require_true(status == |contracts|::SEED_OK && sources.file_count == 3);
+    require_true(sources.installed_mask == |contracts|::contract_bit(|contracts|::CONTRACT_LINUX_X86_64));
+    require_true(sources.plan.package_seeded_count == 1 && sources.package_contracts[0] == |contracts|::CONTRACT_UEFI_X64);
+
+    manifest.test_group_count = 1;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.entry_contracts.count == 12 && plan.binding_count == 1);
+    require_true(plan.entry_contracts.contracts[0] == |contracts|::CONTRACT_LINUX_ARM64);
+
+    // Reject a corrupted off-target entry even when tests already selected its contract.
+    manifest.authored_bindings[0].slot.physical_contract_package = |target_prof|::ENTRY_CONTRACT_PKG_LINUX_X64;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_ROOT_SLOT && plan.entry_contracts.count == 0 && plan.binding_count == 0);
 }

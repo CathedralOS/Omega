@@ -22,32 +22,6 @@ public data EntryContractSeeds {
     byte_count: u64;
 }
 
-// Build contract bits start at zero. Target package tags start at one
-// because the target catalog also has a no-physical-contract tag.
-machine collect_defaults(
-    defaults: @mutable [u8; 15],
-    index: u64,
-    count: u64
-) -> u64
-    requires count <= index, index <= 15
-    ensures result <= 15
-    terminates by 15 - index
-{
-    transition index < 15 {
-        false -> count,
-        true -> {
-            let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_ALL_ORDER[index]);
-            transition slot.physical_contract_package == |targets|::ENTRY_CONTRACT_PKG_NONE {
-                true -> collect_defaults(defaults, index + 1, count),
-                false -> {
-                    defaults[count] = slot.physical_contract_package - 1;
-                    collect_defaults(defaults, index + 1, count + 1)
-                }
-            }
-        }
-    }
-}
-
 // The first twelve files are the package entries. The shared calling source
 // belongs to every closure, entry_shapes to all except UEFI, and the remaining
 // six files to UEFI alone. Seed each common dependency exactly once.
@@ -67,9 +41,7 @@ machine required(
 // All spans address the caller's single byte arena. The active prefix is
 // unchanged on failure. first_source_id follows the caller's existing files.
 public machine seed_entry_contracts(
-    has_target_selected_entry: bool,
-    bindings: @[|selection|::BindingSlotDescriptor],
-    allow_non_entry_slots: bool,
+    selected: @|selection|::EntryContractSelection,
     supplier_status_by_contract: @[u8; 12],
     installed_root_id: u64,
     first_source_id: u64,
@@ -80,20 +52,10 @@ public machine seed_entry_contracts(
     output.file_count = 0;
     output.byte_count = byte_count;
     output.installed_mask = 0;
-    mutable defaults: [u8; 15];
-    let default_count: u64 = match has_target_selected_entry {
-        true -> collect_defaults(@mutable defaults, 0, 0),
-        false -> 0
-    };
     mutable toolchain: [u8; 12];
-    let plan: |selection|::SeedPlanOutcome = |selection|::collect_and_partition_seed_contracts(
-        has_target_selected_entry,
-        @defaults[..],
-        default_count,
-        bindings,
-        bindings.length,
-        allow_non_entry_slots,
-        @supplier_status_by_contract[..],
+    let plan: |selection|::SeedPlanOutcome = |selection|::partition_seed_contracts(
+        selected,
+        supplier_status_by_contract,
         @mutable output.package_contracts[..],
         @mutable toolchain[..]
     );

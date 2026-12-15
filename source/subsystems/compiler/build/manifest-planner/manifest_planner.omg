@@ -19,6 +19,7 @@ use {backend_target}/target_profile.omg as target_prof;
 use {build_input_trees}/portable_paths.omg;
 use {build_input_trees}/staged_output_tree.omg as staged_tree;
 use {build_inputs}/dependency_graph.omg as dep_graph;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
 use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
 use {build_inputs_declarations_and_library}/build_library.omg;
 use {build_planning_product}/checked_product.omg as checked_prod;
@@ -189,6 +190,7 @@ public data ValidatedBuildPlan {
     authored_entry: |build_source|::BuildSourceSelection;
     selected_target_profile: u8;
     default_main_slot: |target_prof|::EntrySlotInfo;
+    entry_contracts: |contracts|::EntryContractSelection;
     binding_indices: [u64; MAX_AUTHORED_BINDINGS];
     binding_count: u64;
     target_check_plan: |checked_prod|::TargetCheckPlan;
@@ -484,25 +486,44 @@ public machine manifest_bind_target(
     }
 }
 
+// Source assembly needs every authored slot, even when this invocation will
+// check just one profile. Only the selected profile's occurrences enter the
+// binding index. Neither list establishes that a Build call executed.
+machine select_product_entries(
+    manifest: @ParsedBuildManifest,
+    plan: @mutable ValidatedBuildPlan,
+    profile: u8,
+    implicit_main: bool
+) -> bool {
+    let status: u8 = |contracts|::select_product_entries(implicit_main, manifest.test_group_count > 0, @mutable plan.entry_contracts);
+    status == |contracts|::SEED_OK && select_binding_indices(manifest, plan, profile, 0)
+}
+
 machine select_binding_indices(
     manifest: @ParsedBuildManifest,
     plan: @mutable ValidatedBuildPlan,
+    profile: u8,
     index: u64
-)
+) -> bool
     requires index <= MAX_AUTHORED_BINDINGS
     terminates by MAX_AUTHORED_BINDINGS - index
 {
     transition index < manifest.authored_binding_count && index < MAX_AUTHORED_BINDINGS {
-        false -> {},
+        false -> true,
         true -> {
-            match manifest.authored_bindings[index].slot.owner == plan.selected_target_profile && plan.binding_count < MAX_AUTHORED_BINDINGS {
+            let slot: |target_prof|::EntrySlotInfo = manifest.authored_bindings[index].slot;
+            let status: u8 = |contracts|::select_entry_slot(@mutable plan.entry_contracts, slot, plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY);
+            match slot.owner == profile && plan.binding_count < MAX_AUTHORED_BINDINGS {
                 true -> {
                     plan.binding_indices[plan.binding_count] = index;
                     plan.binding_count = plan.binding_count + 1;
                 },
                 false -> {}
             };
-            select_binding_indices(manifest, plan, index + 1)
+            transition status == |contracts|::SEED_OK {
+                true -> select_binding_indices(manifest, plan, profile, index + 1),
+                false -> false
+            }
         }
     }
 }
@@ -1681,6 +1702,7 @@ machine fail_plan(
     status: u8
 ) {
     out_plan.status = status;
+    out_plan.entry_contracts = |contracts|::EntryContractSelection { .. };
     out_plan.binding_count = 0;
 }
 
@@ -1904,10 +1926,10 @@ public machine plan_build_manifest(
             chosen_profile == |target_prof|::PROFILE_NONE -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
             !|target_prof|::profile_has_native_realization(chosen_profile) -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
             bind_main && !default_slot.exists -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
+            !select_product_entries(manifest, out_plan, chosen_profile, bind_main) -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
             _ -> {
                 out_plan.selected_target_profile = chosen_profile;
                 out_plan.default_main_slot = default_slot;
-                select_binding_indices(manifest, out_plan, 0);
                 let requested_mask: u16 = |checked_prod|::target_profile_bit(chosen_profile);
                 let bound_mask: u16 = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(default_slot.owner);
                 let stage_deployments_mask: u16 = bound_mask | requested_mask;
