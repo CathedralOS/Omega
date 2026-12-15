@@ -874,6 +874,7 @@ mod conformance_storage_tests {
             type_reference_exposure: None,
             admits_contract_policy_operators: false,
             local_types: Default::default(),
+            pending_type_parameters: Vec::new(),
             pending_blocks: Vec::new(),
             block_captures: Vec::new(),
             pending_case_pattern_fields: std::collections::VecDeque::new(),
