@@ -161,7 +161,8 @@ public machine test_type_data_fields_and_const_mismatch()
         value: |decl|::DataField {
             name: make_ident(6u64, 7u64),
             type_reference: make_handle(0u64),
-            is_erased: false
+            is_erased: false,
+            ..
         }
     };
     tables.data_member_count = 1u64;

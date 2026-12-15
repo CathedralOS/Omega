@@ -13,7 +13,16 @@ use statements/control_flow.omg as flow;
 // The compiler uses 165 members in expressions/values.omg alone.
 const DATA_MEMBER_CAPACITY: u64 = 512u64;
 
+// Keep tombstones out of live member and field ranges. A variant can
+// append payload tombstones while its enclosing sum is still open.
+public data RetiredIdentities {
+    values: [u64; DATA_MEMBER_CAPACITY];
+    count: u64;
+}
+
 public data SyntaxTreeTables {
+    retired_members: RetiredIdentities;
+    retired_payload_fields: RetiredIdentities;
     text: |owner|::SyntaxTextOwner;
     generics: |declarations|::GenericParameterPage;
     data_members: [|declarations|::DataMember; DATA_MEMBER_CAPACITY];
@@ -34,6 +43,8 @@ public machine clear(
     |owner|::owner_init(@mutable tables.text);
     tables.generics.type_count = 0;
     tables.generics.lifetime_count = 0;
+    tables.retired_members.count = 0;
+    tables.retired_payload_fields.count = 0;
     tables.data_member_count = 0;
     tables.payload_field_count = 0;
     tables.capability_member_count = 0;

@@ -522,7 +522,7 @@ machine finish_case(
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CasePredicate)
             },
         false -> MemberResult::Parsed {
-                entry: |decl|::DataMember::Variant { name: name, payload: payload },
+                entry: |decl|::DataMember::Variant { name: name, payload: payload, .. },
                 rest: rest
             }
     }
@@ -566,7 +566,7 @@ machine parse_field(
                         |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest as tail } ->
                             FieldResult::Parsed {
-                                field: |decl|::DataField { name: name, type_reference: handle, is_erased: erased },
+                                field: |decl|::DataField { name: name, type_reference: handle, is_erased: erased, .. },
                                 rest: tail
                             }
                     }

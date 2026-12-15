@@ -513,7 +513,7 @@ public machine index_data_definition(
                             false -> {}
                         };
                     },
-                    |decl|::DataMember::Variant { name, payload } -> {
+                    |decl|::DataMember::Variant { name, payload,.. } -> {
                         let variant_name: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
                         match variant_name != 0u32 && is_ok(resolved) {
                             true -> {
@@ -2156,7 +2156,7 @@ public machine resolve_data_types(
                     |decl|::DataMember::Field { value } -> {
                         _ = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, data_sym, resolved);
                     },
-                    |decl|::DataMember::Variant { name, payload } -> {
+                    |decl|::DataMember::Variant { name, payload,.. } -> {
                         resolve_payload_fields(source, tables, signatures, parameters, payload, data_sym, resolved);
                     }
                 };

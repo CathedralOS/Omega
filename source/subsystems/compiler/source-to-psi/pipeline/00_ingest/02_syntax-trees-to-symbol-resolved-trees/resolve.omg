@@ -880,7 +880,7 @@ machine index_data_members(
                             target_unit
                         )
                     },
-                    |syntax_decl|::DataMember::Variant { name, payload } -> {
+                    |syntax_decl|::DataMember::Variant { name, payload,.. } -> {
                         let variant_span: |syntax_spans|::SyntaxSpan = name.source_span.span;
                         let variant_bytes: @[u8] = |unit|::span_bytes(source_text, variant_span);
                         let variant_hash: u64 = |unit|::hash_name_bytes(variant_bytes);

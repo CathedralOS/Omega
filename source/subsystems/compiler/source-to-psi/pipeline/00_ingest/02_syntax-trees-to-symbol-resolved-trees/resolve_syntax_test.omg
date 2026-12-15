@@ -106,7 +106,8 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
         value: |decl|::DataField {
             name: make_ident(6u64, 7u64),
             type_reference: make_handle(0u64),
-            is_erased: false
+            is_erased: false,
+            ..
         }
     };
     tables.data_member_count = 1u64;
