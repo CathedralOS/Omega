@@ -101,7 +101,14 @@ public machine test_single_pass_width_substitution()
         argument_named_symbol: 20u32
     };
 
-    mutable matches: [|width_and_value_substitution|::WidthSubstitutionMatch; 4];
+    mutable matches: [|width_and_value_substitution|::WidthSubstitutionMatch; 2];
+    let incomplete: |width_and_value_substitution|::WidthSubstitutionSummary = |width_and_value_substitution|::collect_width_substitutions_single_pass(
+        @rows[..],
+        @operands[..],
+        @mutable matches[..1]
+    );
+    assert_equal_u32(incomplete.status, |width_and_value_substitution|::WIDTH_STATUS_OUTPUT_FULL);
+    assert_equal_u32(incomplete.matched_count, 0);
     let summary: |width_and_value_substitution|::WidthSubstitutionSummary = |width_and_value_substitution|::collect_width_substitutions_single_pass(
         @rows[..],
         @operands[..],
@@ -113,6 +120,31 @@ public machine test_single_pass_width_substitution()
     assert_equal_u64(matches[0u64].bit_width, 13u64);
     assert_equal_u32(matches[1u64].type_reference_handle, 502u32);
     assert_equal_u64(matches[1u64].bit_width, 32u64);
+
+    operands[1].bit_width = 0;
+    let rejected: |width_and_value_substitution|::WidthSubstitutionSummary = |width_and_value_substitution|::collect_width_substitutions_single_pass(
+        @rows[..],
+        @operands[..],
+        @mutable matches[..]
+    );
+    assert_equal_u32(rejected.status, |width_and_value_substitution|::WIDTH_STATUS_INVALID_WIDTH);
+    assert_equal_u32(rejected.matched_count, 0);
+}
+
+public machine test_width_substitution_skips_default_handles()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let operands: [|width_and_value_substitution|::IntegerWidthOperand; 1] = [|width_and_value_substitution|::IntegerWidthOperand { has_const_type_reference: true, has_valid_positive_width: true, bit_width: 13,.. }];
+    let rows: [|width_and_value_substitution|::IntegerFamilyTypeRow; 1] = [|width_and_value_substitution|::IntegerFamilyTypeRow { type_reference_handle: 500, is_integer_family_generic: true, family_symbol: 1,.. }];
+    mutable matches: [|width_and_value_substitution|::WidthSubstitutionMatch; 1];
+    let summary: |width_and_value_substitution|::WidthSubstitutionSummary = |width_and_value_substitution|::collect_width_substitutions_single_pass(
+        @rows[..],
+        @operands[..],
+        @mutable matches[..]
+    );
+    assert_equal_u32(summary.status, |width_and_value_substitution|::WIDTH_STATUS_OK);
+    assert_equal_u32(summary.matched_count, 0);
 }
 
 // 2. Zero width triggers invalid width refusal during single-pass scan.

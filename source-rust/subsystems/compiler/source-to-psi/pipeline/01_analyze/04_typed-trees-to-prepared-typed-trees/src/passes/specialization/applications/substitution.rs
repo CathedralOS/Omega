@@ -31,72 +31,72 @@ pub(super) fn substitute_widths(
     if type_start >= program.type_reference_table.type_reference_count() {
         return Ok(());
     }
-    let integer_operands: Vec<_> = operands
-        .iter()
-        .filter_map(|operand| {
-            operand
-                .closed_value
-                .as_ref()
-                .and_then(Value::integer_literal)
-                .map(|literal| (operand, literal))
-        })
-        .collect();
-    if integer_operands.is_empty() {
+    if !operands.iter().any(|operand| {
+        operand
+            .closed_value
+            .as_ref()
+            .and_then(Value::integer_literal)
+            .is_some()
+    }) {
         return Ok(());
     }
+
+    // Validate all matched widths before installing symbols or rewriting copied types.
     let table = &program.type_reference_table;
-    let occurrences = table
-        .type_reference_rows_from(type_start)
-        .filter_map(|(handle, node)| {
-            let TypeReferenceNode::Generic {
-                base_symbol,
-                arguments,
-                ..
-            } = node
-            else {
+    let mut substitutions = Vec::new();
+    for (occurrence, node) in table.type_reference_rows_from(type_start) {
+        let TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            ..
+        } = node
+        else {
+            continue;
+        };
+        let &[argument] = table.type_reference_handles(*arguments) else {
+            continue;
+        };
+        let Some(sign) = program.symbols.integer_family(*base_symbol) else {
+            continue;
+        };
+        if !argument.is_valid() {
+            continue;
+        }
+        let argument_symbol = match table.type_reference(argument) {
+            TypeReferenceNode::Named { symbol, .. } => *symbol,
+            _ => SymbolHandle::invalid(),
+        };
+        // Signature copying may already have replaced the parameter with its
+        // const reference. Preserve binding order across both forms.
+        let Some((parameter, literal)) = operands.iter().find_map(|operand| {
+            let copied = matches!(
+                operand.value,
+                StaticMachineBindingValue::Const(actual) if actual == argument
+            );
+            let named = argument_symbol.is_valid() && argument_symbol == operand.parameter;
+            if !copied && !named {
                 return None;
-            };
-            let [argument] = table.type_reference_handles(*arguments) else {
-                return None;
-            };
-            let sign = program.symbols.integer_family(*base_symbol)?;
-            let argument_symbol = match table.type_reference(*argument) {
-                TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
-                _ => None,
-            };
-            let (operand_index, _) =
-                integer_operands
-                    .iter()
-                    .enumerate()
-                    .find(|(_, (operand, _))| {
-                        // Signature copying (`apply_copied_callable_interface`) may have
-                        // already replaced the parameter with this operand's const reference.
-                        matches!(
-                            operand.value,
-                            StaticMachineBindingValue::Const(actual) if actual == *argument
-                        ) || argument_symbol == Some(operand.parameter)
-                    })?;
-            Some((handle, *base_symbol, sign, *argument, operand_index))
-        })
-        .collect::<Vec<_>>();
-    for (occurrence, family, sign, argument, operand_index) in occurrences {
-        let (operand, literal) = integer_operands[operand_index];
-        let letter = match sign {
-            numerics::integer_carrier::IntegerSign::Unsigned => 'u',
-            numerics::integer_carrier::IntegerSign::Signed => 'i',
+            }
+            let literal = operand.closed_value.as_ref()?.integer_literal()?;
+            Some((operand.parameter, literal))
+        }) else {
+            continue;
         };
         let Some(carrier) = literal
             .value_u64()
-            .filter(|width| *width > 0)
             .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
         else {
+            let family_name = program.symbols.name(*base_symbol);
             let width = literal.canonical_spelling();
             return Err(Stop::Rejected(format!(
-                "this application gives `{letter}<{}>` the width {width}: an integer width \
+                "this application gives `{family_name}<{}>` the width {width}: an integer width \
                  is a positive `u64`",
-                program.symbols.name(operand.parameter),
+                program.symbols.name(parameter),
             )));
         };
+        substitutions.push((occurrence, *base_symbol, argument, carrier));
+    }
+    for (occurrence, family, argument, carrier) in substitutions {
         let replacement = program
             .fixed_integer_reference(carrier)
             .map_err(Stop::Defect)?;
