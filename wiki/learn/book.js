@@ -12,7 +12,7 @@
 // 3. Scrollspy: marks the current chapter on the rail.
 
 const staves = [...document.querySelectorAll(".staff-grid")];
-const STACKED = "(max-width: 1100px)"; // matches the responsive breakpoint in styles.css
+const STACKED = "(max-width: 1380px)"; // matches the responsive breakpoint in styles.css
 const NS = "http://www.w3.org/2000/svg";
 
 function resetStaff(grid) {

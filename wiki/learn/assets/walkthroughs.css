@@ -60,16 +60,22 @@
 .walk-controls button:not([data-action="play"]) { font-size: 1.4rem; line-height: 1; }
 .walk-controls button:hover { background: var(--clay-deep); color: var(--paper); }
 .walk-controls :focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
-.walk-body { display: grid; grid-template-columns: minmax(0, 47fr) minmax(0, 53fr); }
+/* Size the code from its longest line. When both panes no longer fit,
+   move the diagram below the code before scrolling the source. */
+.walk-body { display: flex; flex-wrap: wrap; }
 .walk-code {
+  flex: 1 1 max-content;
+  min-width: 47%;
+  max-width: 100%;
+  overflow-x: auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 1.3rem 0;
   background: var(--card);
-  font: 600 clamp(0.76rem, 0.96vw, 0.92rem)/1.6 var(--mono);
+  font: 500 clamp(0.75rem, 0.88vw, 0.82rem)/1.65 var(--mono);
 }
-.walk-line { display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 1ch; padding: 0 0.8rem 0 0.35rem; }
+.walk-line { min-width: max-content; display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 1ch; padding: 0 0.8rem 0 0.35rem; }
 .walk-line::before {
   content: attr(data-n);
   padding-right: 0.72ch;
@@ -78,7 +84,7 @@
   font-weight: 400;
   border-right: 1px solid currentColor;
 }
-.walk-line span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.walk-line span { white-space: pre; }
 .walk-line.gap { margin-top: 0.55em; }
 .walk-line.current {
   background: var(--sage-wash);
@@ -86,6 +92,9 @@
 }
 .walk-line.current::before { color: var(--clay-deep); font-weight: 600; }
 .walk-visual {
+  flex: 3 1 21rem;
+  max-width: max(53%, 38rem);
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -110,7 +119,7 @@
   background: #fbf6ec;
   border: 1px solid #bdad95;
   border-radius: 7px;
-  padding: 0.18rem 0.45rem 0.32rem;
+  padding: 0.18rem 0.25rem 0.32rem;
   flex: 1;
   min-width: 0;
   max-width: 11rem;
@@ -165,21 +174,18 @@
 .walk-caption strong { display: block; font-size: 1.19rem; line-height: 1.28; }
 .walk-caption p { font-size: 1.02rem; line-height: 1.36; color: var(--ink-soft); margin: 0.35rem 0.6rem 0; }
 @media (max-width: 1050px) {
-  .walk-body { grid-template-columns: minmax(0, 1fr); }
   /* Keep the relevant lines stationary above the graph on narrow screens.
      The complete source and numbered notes follow the walkthrough. */
   .walk-line.context { display: none; }
-  .walk-line span { white-space: normal; }
   .walk-line.gap { margin-top: 0.22em; }
-  .walk-code { font-size: 0.82rem; padding: 0.75rem 0; }
-  .walk-visual { width: 100%; max-width: 38rem; margin: auto; }
+  .walk-code { flex-basis: 100%; padding: 0.75rem 0; }
 }
 @media (max-width: 540px) {
   .walk header { padding: 0.72rem; gap: 0.5rem; }
   .walk-controls { width: 100%; gap: 0.24rem; }
   .walk-controls label { flex: 1; min-width: 0; font-size: 0.74rem; }
   .walk-controls input { min-width: 0; width: 100%; margin: 0; }
-  .walk-code { font-size: 0.74rem; line-height: 1.48; }
+  .walk-code { line-height: 1.5; }
   .walk-visual { padding: 0.42rem; }
   .walk-board { padding: 0.5rem 0.24rem; }
   .walk-fields { gap: 0.18rem; font-size: 0.71rem; }

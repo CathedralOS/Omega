@@ -817,7 +817,7 @@ machine has_room(values: @|vec|::Vec<u32>) -> bool reaches none {
           head: ["What you know", "What the caller does"],
           rows: [
             ["The required space fits", "For an allocator with a proved allocation operation, establish that a suitably aligned block fits before the call."],
-            ["The request might fail", "Try the allocation. Match the returned outcome and choose a recovery path. A separate free-space check is optional."],
+            ["The request might fail", "Try the allocation. Match the returned outcome and choose a recovery path. You can skip checking available space first."],
             ["Only the current chunk matters", "Process it and reuse a fixed buffer. The input chapter does this with four bytes."],
           ],
         },
@@ -987,18 +987,18 @@ machine timestamp() -> u64 reaches Clock {
     standfirst: "A worker runs a piece of a program. When it needs input, it may have to wait. When several workers can make progress, the program must also decide which data each one can change.",
     staves: [
       {
-        title: "Reading a call that can wait",
+        title: "Blocking, suspension and termination",
         figure: {
           kind: "table",
-          head: ["Contract", "What the caller allows"],
+          head: ["Contract", "What can happen"],
           rows: [
-            ["`blocks?`", "The call may keep its worker occupied while waiting. A console read can do this."],
-            ["`suspends?`", "The current operation may pause so its worker can run other work. A borrowed buffer still needs to stay valid."],
-            ["`terminates?`", "The operation may continue indefinitely. This says nothing about how it waits."],
+            ["`blocks?`", "The call may occupy its worker while waiting."],
+            ["`suspends?`", "The call may pause to let its worker run other tasks."],
+            ["`terminates?`", "The call may run forever, even if it never waits."],
           ],
         },
         notes: [
-          { text: "The question mark means “may”. A blocking call needs an acknowledgement at the call site too. Look for `blocks?` before `Console::read_line` in the final project." },
+          { text: "In the final project, the caller writes `blocks?` before `Console::read_line` to acknowledge that the read may block. If input is ready, the call can return immediately." },
           { text: "A data processor can keep working on earlier input while another worker waits for more. It needs separate space for the next read if the earlier buffer is still borrowed." },
         ],
       },
