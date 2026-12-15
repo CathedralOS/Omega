@@ -131,13 +131,13 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     funcs[5].body_call_count = 1;
     funcs[5].body_call_targets[0] = 60;
 
-    let idx: |bsp|::MachineIndex = |bsp|::build_machine_index(@funcs, 6);
+    let idx: |bsp|::MachineIndex = |bsp|::build_machine_index(@funcs[0u64..6u64]);
     require_true(|bsp|::lookup_machine_function(@idx, 10) == 2);
     require_true(|bsp|::lookup_machine_function(@idx, 20) == 1);
     require_true(|bsp|::lookup_machine_function(@idx, 30) == 0);
     require_true(|bsp|::lookup_machine_function(@idx, 99) == 6);
 
-    let res: |bsp|::BottomUpOrderResult = |bsp|::compute_bottom_up_order(@funcs, 6);
+    let res: |bsp|::BottomUpOrderResult = |bsp|::compute_bottom_up_order(@funcs[0u64..6u64]);
     require_true(res.function_count == 6);
     // Direct call counts: fn 2 (machine 10) called twice, fn 1 once, fn 3 twice, fn 4 once, fn 5 once.
     require_true(res.call_counts[0] == 0 && res.call_counts[1] == 1 && res.call_counts[2] == 2);
@@ -149,6 +149,88 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     require_true(res.order[0] == 2);
     require_true(res.order[4] == 0);
     require_true(res.order[5] == 5);
+
+    // 20-function chain above the old MAX_FUNCTIONS = 16 cap with dirty scratch reuse:
+    // fn 0 (id 100) -> fn 1 (id 101) -> ... -> fn 19 (id 119, leaf).
+    mutable wide_funcs: [|bsp|::FunctionCallGraphRow; 20];
+    fill_wide_chain(@mutable wide_funcs[..], 0u64);
+    mutable entries: [|bsp|::MachineIndexEntry; 20];
+    mutable edge_offsets: [u64; 21];
+    mutable edge_targets: [u64; 32];
+    mutable has_self_loop: [bool; 20];
+    mutable discovery_index: [u64; 20];
+    mutable lowlink: [u64; 20];
+    mutable on_stack: [bool; 20];
+    mutable tarjan_stack: [u64; 20];
+    mutable dfs_stack: [|bsp|::TarjanDfsFrame; 20];
+    mutable order: [u64; 20];
+    mutable in_cycle: [bool; 20];
+    mutable call_counts: [u64; 20];
+    // Dirty scratch must be cleared on entry.
+    in_cycle[19u64] = true;
+    call_counts[19u64] = 77u64;
+    has_self_loop[0u64] = true;
+
+    let wide_summary: |bsp|::BottomUpOrderSliceSummary = |bsp|::compute_bottom_up_order_into(
+        @wide_funcs[..],
+        @mutable entries[..],
+        @mutable edge_offsets[..],
+        @mutable edge_targets[..],
+        @mutable has_self_loop[..],
+        @mutable discovery_index[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_stack[..],
+        @mutable order[..],
+        @mutable in_cycle[..],
+        @mutable call_counts[..]
+    );
+    require_true(!wide_summary.overflow && wide_summary.function_count == 20u64);
+    // Leaf fn 19 emitted first, root fn 0 emitted last; no cycles; fn 19 called once.
+    require_true(order[0u64] == 19u64 && order[19u64] == 0u64 && !in_cycle[0u64] && !in_cycle[19u64] && call_counts[19u64] == 1u64);
+
+    // Undersized edge_offsets fails closed with overflow = true.
+    mutable tiny_offsets: [u64; 4];
+    let ovf_summary: |bsp|::BottomUpOrderSliceSummary = |bsp|::compute_bottom_up_order_into(
+        @wide_funcs[..],
+        @mutable entries[..],
+        @mutable tiny_offsets[..],
+        @mutable edge_targets[..],
+        @mutable has_self_loop[..],
+        @mutable discovery_index[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable dfs_stack[..],
+        @mutable order[..],
+        @mutable in_cycle[..],
+        @mutable call_counts[..]
+    );
+    require_true(ovf_summary.overflow && ovf_summary.function_count == 0u64);
+
+    machine fill_wide_chain(
+        rows: @mutable [|bsp|::FunctionCallGraphRow],
+        i: u64
+    )
+        requires i <= rows.length && rows.length <= 20u64
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> {},
+            true -> {
+                rows[i].machine_id = 100u64 + i;
+                match i + 1u64 < rows.length {
+                    true -> {
+                        rows[i].body_call_count = 1u64;
+                        rows[i].body_call_targets[0u64] = 101u64 + i;
+                    },
+                    false -> {}
+                };
+                fill_wide_chain(rows, i + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_baseline_simd_candidate_and_gate()
@@ -270,6 +352,44 @@ public machine test_split_call_site_provenance()
     unclaimed_tail_exit.work_count = 1;
     unclaimed_tail_exit.work[0] = |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99, work_units: 2 };
     require_true(!|bsp|::split_call_site_provenance(@unclaimed_tail_exit).valid);
+
+    // 10-edge slice test above the old MAX_EDGES = 8 cap via split_call_site_provenance_into.
+    let wide_edges: [u64; 10] = [10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 99u64];
+    let wide_work: [|bsp|::WorkSettlementRow; 2] = [
+        |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99u64, work_units: 3u64 },
+        |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 18u64, work_units: 2u64 }
+    ];
+    mutable out_edges: [u64; 10];
+    mutable out_entry_work: [|bsp|::WorkSettlementRow; 2];
+    mutable out_tail_work: [|bsp|::WorkSettlementRow; 2];
+    let wide_split: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+        7u64,
+        true,
+        99u64,
+        @wide_edges[..],
+        0u64,
+        @wide_work[..],
+        @mutable out_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    );
+    require_true(wide_split.valid && !wide_split.overflow && wide_split.has_entry && wide_split.entry_edge_count == 9u64
+        && wide_split.entry_work_count == 1u64 && wide_split.tail_exit_work_count == 1u64 && out_edges[8u64] == 18u64);
+
+    // Undersized output edge slice fails closed with overflow = true.
+    mutable tiny_edges: [u64; 4];
+    let ovf_split: |bsp|::SplitCallProvenanceSliceSummary = |bsp|::split_call_site_provenance_into(
+        7u64,
+        true,
+        99u64,
+        @wide_edges[..],
+        0u64,
+        @wide_work[..],
+        @mutable tiny_edges[..],
+        @mutable out_entry_work[..],
+        @mutable out_tail_work[..]
+    );
+    require_true(!ovf_split.valid && ovf_split.overflow);
 }
 
 public machine test_cfg_cleanup_edge_transfer_and_threading()
