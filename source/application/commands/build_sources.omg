@@ -1,0 +1,128 @@
+// The command owns the original parse (source 0, generation 1). Only the
+// additional selected files need fresh syntax pages. Keep the full selection
+// intact for name resolution and checking.
+use {compiler_build}/compiler_build.omg as build;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {compiler_source_to_psi}/source-syntax/parse_source_batch.omg as batch;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+
+const FILE_CAPACITY: u64 = 1 + |prelude|::PRELUDE_UNIT_COUNT;
+
+public data Workspace {
+    pool: [u8; 1048576];
+    source_length: u64;
+    files: [|custody|::SourceFile; FILE_CAPACITY];
+    selection: |sources|::SourceSelection;
+    prepared: |prelude|::PreparedSources;
+    additional: [|batch|::ParsedSource; |prelude|::PRELUDE_UNIT_COUNT];
+}
+
+machine copy_into(
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
+)
+    requires source.length <= destination.length
+    requires index <= source.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        true -> {
+            destination[index] = source[index];
+            copy_into(destination, source, index + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine retain(
+    source: @[u8],
+    workspace: @mutable Workspace
+) -> bool {
+    workspace.source_length = 0;
+    workspace.prepared = |prelude|::PreparedSources { .. };
+    transition source.length == 0 || source.length > workspace.pool.length {
+        true -> false,
+        false -> {
+            copy_into(@mutable workspace.pool[..], source, 0);
+            workspace.source_length = source.length;
+            true
+        }
+    }
+}
+
+// A failed batch publishes no pages, including on a reused project.
+public machine prepare(
+    plan: @|planner|::ValidatedBuildPlan,
+    logical_path: @[u8],
+    workspace: @mutable Workspace
+) -> |batch|::BatchResult
+    crashes? Trap
+{
+    workspace.prepared = |prelude|::PreparedSources { .. };
+    let length: u64 = workspace.source_length;
+    transition {
+        plan.status != |planner|::PLAN_OK || !plan.stage_selection.has_build_root || plan.authored_entry.source_id != 0 -> |batch|::BatchResult::InvalidSource,
+        length == 0 || length > workspace.pool.length || logical_path.length == 0 -> |batch|::BatchResult::InvalidSource,
+        logical_path.length > workspace.pool.length - length -> |batch|::BatchResult::PageCapacity,
+        _ -> {
+            let used: u64 = length + logical_path.length;
+            copy_into(@mutable workspace.pool[length..used], logical_path, 0);
+            workspace.files[0] = |custody|::SourceFile {
+                path: |custody|::TextSpan { start: length, len: logical_path.length },
+                source: |custody|::TextSpan { start: 0, len: length },
+                origin: |custody|::SOURCE_ORIGIN_USER,
+                dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                ..
+            };
+            workspace.selection.kind = |sources|::SEL_EXPLICIT;
+            workspace.selection.flag_len = 1;
+            workspace.selection.flags[0] = true;
+            let prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
+                plan,
+                @mutable workspace.files[..],
+                1,
+                @mutable workspace.pool[..],
+                used,
+                @mutable workspace.selection
+            );
+            let count: u64 = prepared.file_count;
+            let byte_count: u64 = prepared.byte_count;
+            transition {
+                prepared.units.status == |prelude|::PRELUDE_CAPACITY -> |batch|::BatchResult::PageCapacity,
+                prepared.units.status != |prelude|::PRELUDE_OK || count == 0 || count > workspace.files.length || byte_count > workspace.pool.length ->
+                    |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    mutable pending: |sources|::SourceSelection;
+                    pending.kind = |sources|::SEL_EXPLICIT;
+                    pending.flag_len = count;
+                    pending.flags = workspace.selection.flags;
+                    pending.flags[0] = false;
+                    let parsed: |batch|::BatchResult = |batch|::parse_selected(
+                        @workspace.files[..count],
+                        @workspace.pool[..byte_count],
+                        @pending,
+                        2u32,
+                        @mutable workspace.additional[..]
+                    );
+                    transition parsed {
+                        |batch|::BatchResult::Complete { count as added } -> {
+                            transition added == count - 1 {
+                                false -> |batch|::BatchResult::InvalidSource,
+                                true -> {
+                                    workspace.prepared = prepared;
+                                    |batch|::BatchResult::Complete { count: count }
+                                }
+                            }
+                        },
+                        _ -> parsed
+                    }
+                }
+            }
+        }
+    }
+}

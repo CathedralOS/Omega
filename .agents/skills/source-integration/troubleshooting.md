@@ -1,0 +1,120 @@
+# Troubleshooting source integration
+
+## Scoped builds
+
+For scoped builds, start from the exact worker revision and apply only the
+intended dependency or probe omissions to that copy. Never copy old source
+files to restore a scope. Compare the staged tree with the worker before
+compiling. Check every changed hunk against the intended omissions, retain
+new dependencies, and confirm edited implementations are identical with
+`cmp`. Record the source commit used to generate the scope separately from
+its eventual merge commit. If a call signature fails, compare the caller
+and callee against the same checkout before editing either. See the
+[resolver mismatch investigation](https://github.com/CathedralOS/Omega/pull/16944).
+
+When scoping manifests, confirm a free Build declaration in each candidate.
+Include generic declarations such as `source/library/system/build.omg`.
+Keep `source/application/commands/build_command.omg` as implementation source.
+The [shared planner preflight](https://github.com/CathedralOS/Omega/pull/16958)
+caught its former name `build.omg` being replaced by a filename-only filter.
+
+Check implementation imports even when every manifest in a package is
+unchanged. Compare `git diff -U0 <last-scoped-revision> HEAD -- source`
+for added `use {package}/...` lines. Match each reachable import against
+the consumer's staged direct dependencies. Restore all missing edges from
+the current checkout together. In [the hosted entry check](https://github.com/CathedralOS/Omega/pull/17024),
+lowering started importing `stage05_typing_types` and checking imported
+`stage06_effects`. Both were already declared in the full manifests and
+absent from the previous scope.
+
+## Repeated failures
+
+For a repeated call-contract refusal, keep the predicate and callee fixed.
+Compare direct parameters, aliases and slices. Slice one operand at a time
+and check which obligation fails. Keep an unguarded twin that must refuse.
+See the [hosted output path investigation](https://github.com/CathedralOS/Omega/pull/16895).
+
+At the first failure record the owning boundary, missing fact and a minimal
+control. At the third occurrence revisit the architecture before retrying.
+Check whether the producer can express the required fact at all. Retain a
+regression test when resolved and update the inventory with the evidence.
+
+For explicit Build refusals compare a direct file, an authored Build selecting
+a renamed machine and a twin missing the third `Build::bind` argument. Check
+the stage that refused each one. A later publication error can conceal an
+accepted malformed binding. A profile mask cannot select a machine.
+
+For a missing prepared domain theory on `Run`, reduce the application to
+`size_of::<|run|::Run<Workspace in Other::Storage, Workspace>>()`. Keep
+the workspace fixed. Compare a domain owned by Workspace and a generic
+`domain<T> T::Placement` against the unrelated owner. Check the consumer
+with the correct domain and retain any remaining diagnostic issue separately.
+See the [rewrite workspace controls](https://github.com/CathedralOS/Omega/pull/16958).
+
+For target binding failures, vary only the slot on the same target. Compare
+`linux_x86_64::ProgramEntry` with the unqualified owner and with
+`linux_x86_64::PhysicalEntry`. Check planning diagnostics on both commands
+and the absence of an executable. An eventual nonzero exit alone cannot
+distinguish invalid slot rejection from an unrelated later failure.
+For multiple bindings, use the same machine name in two files. Verify
+the exact slot and symbol returned for each occurrence and require empty
+results after any subsequent refusal. See [driver settlement](https://github.com/CathedralOS/Omega/pull/16981).
+
+When moving a guard out of nested transitions, move the complete expression
+including both the branch and transition delimiters. Check parameter commas
+and each forwarding call, including final arguments without a trailing comma.
+Run `omega source format` on the batch and inspect `git diff -w` before
+compiling. Formatting can hide a changed branch under indentation churn.
+
+After an interrupted compile, a busy build directory can reflect an abandoned
+`.omega-occupant`. Compare the recorded root, host and PID with the stopped
+job. Only move that exact marker aside after confirming the local process
+exited and the marker still belongs to it. Preserve live or uncertain locks.
+Retry just the affected packages and keep completed comparisons.
+
+If a package exhausts memory before printing a test plan, compare its
+direct consumer with the full facade under the same memory limit. Filtering
+test groups can still load the entire dependency graph. Trace broad
+`Build::dependency` edges through implementation and test imports and check
+their history. In [host requests](https://github.com/CathedralOS/Omega/pull/17007),
+the checked-request test and publisher moved out in 74f9ad7ff97 while
+the dependency on the whole Psi package remained. Vary one edge, preserve
+the registered groups, then rerun the unfiltered package and its consumer.
+
+For a recursion refusal outside a terminal position, inspect the recursive
+call's enclosing expression and any trailing semicolon. In the Build
+collectors, `append(...) && scan(...)` failed even with a decreasing index.
+Branch on the append result and return the recursive call directly from
+the success arm. A final `fill(...);` in a test helper also leaves an
+implicit return after the call. Check the collector package before starting
+the full source driver and retain both exact-capacity and overflow cases.
+
+When a source selection diagnostic says "without direct dependency
+authority", read the selected declaration after the requester in the
+diagnostic. Check the package that owns each accessed field, including
+fields reached through another package's type. In the [prelude catalog
+check](https://github.com/CathedralOS/Omega/pull/17077), accessing
+`SourceFile.source_id.index` needed a direct dependency on source-text
+for `SourceId::index` alongside custody for `SourceFile`. Keep the access
+unchanged and rerun the smallest consumer with that edge restored.
+
+For a second range addition that fails with "operands' bounds exceed the
+carrier", reduce it to immutable slices. In [Build prelude assembly](https://github.com/CathedralOS/Omega/pull/17094),
+guarding `length <= capacity - start` proved `start + length` for a direct
+offset. With `start = offset + path.length` the same guard failed, even
+without intervening writes and with the operands reversed. Pass each start
+to one checked append operation. Check the start and remaining space there,
+then form the slice and return its end. Confirm an unguarded twin still fails
+and test refused capacity with the original selection unchanged.
+
+When trimming a temporary parser manifest, retain whole dependency
+statements. A nested `Build::dependency(builder, ...from_source(...))`
+needs both closing parentheses. A standalone `from_source(...)` needs one.
+Matching only the path line lost a delimiter in the prelude probe, and a
+global suffix edit broke the bundled system declaration. Require a successful
+`omega source format` before starting the probe.
+
+Batch independent Omega comparisons alongside Rust work. Serialize Clippy
+and Rust tests sharing a target directory so a blocked process does not spend
+its test timeout waiting for the build lock. Check the lock message and
+compiler progress separately before treating a timeout as a test failure.
