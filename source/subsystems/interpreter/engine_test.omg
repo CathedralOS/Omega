@@ -933,12 +933,62 @@ public machine test_byte_read_rejects_invalid_result_types(
 machine write_byte_field_target(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    tag: u8
+    tag: u8,
+    field_id: u64
 ) {
     _ = |wire|::write_u8(writer, buffer, tag);
     _ = |wire|::write_id(writer, buffer, 2u64);
     _ = |wire|::write_u32(writer, buffer, 0u32);
-    _ = |wire|::write_id(writer, buffer, 77u64);
+    _ = |wire|::write_id(writer, buffer, field_id);
+}
+
+// Store a shared view in field 77, then measure the selected field.
+machine run_byte_field_length(
+    bufs: @mutable EngineTestBufs,
+    bytes: @[u8],
+    measured_field: u64
+) -> |eng|::RunEvent
+    requires bytes.length <= 3u64
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 470u64, 1u64, 20u64, bytes);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 471u64, 2u64, 21u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 472u64);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 100u8, 77u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 473u64, 1u64, scalar_u64_type());
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 59u8, measured_field);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 925u64);
+    require_ok(writer.offset <= 4096u64);
+    register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
+    run_module(bufs, writer.offset, 0u64, 0u64)
+}
+
+public machine test_byte_field_length_requires_stored_field(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    let bytes: [u8; 3] = "abc";
+    require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[..], 77u64)));
+    require_ok(bufs.vm.scalar_vals[0u64].lo == 3u64);
+    require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[0u64..0u64], 77u64)));
+    require_ok(bufs.vm.scalar_vals[0u64].lo == 0u64);
+    require_ok(is_malformed(run_byte_field_length(bufs, @bytes[0u64..0u64], 78u64)));
+    let result: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 1u64);
+    require_ok(!result.found);
 }
 
 // Store a literal in field 77, replace one byte at index 1 and read it back.
@@ -971,14 +1021,14 @@ machine run_byte_field_access(
         true -> write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 463u64, 6u64, scalar_u8_type()),
         false -> write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 463u64)
     };
-    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 58u8);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 58u8, 77u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 970u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 464u64, 2u64, length_type);
-    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 59u8);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 59u8, 77u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 465u64, 3u64, scalar_u64_type(), 1u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 466u64, 4u64, value_type, 254u64, 0u64);
@@ -986,14 +1036,14 @@ machine run_byte_field_access(
         true -> write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 467u64, 6u64, scalar_u8_type()),
         false -> write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 467u64)
     };
-    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 60u8);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 60u8, 77u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 971u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 468u64, 5u64, read_type);
-    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 86u8);
+    write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 86u8, 77u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 972u64);

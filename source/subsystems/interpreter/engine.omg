@@ -3091,11 +3091,7 @@ machine exec_struct_byte_field_length(
             let prefix_path: |st|::PathKey = |st|::path_concat_loop(src_lookup.binding.path, path_read.path, 0u64);
             let field_path: |st|::PathKey = |st|::path_append(prefix_path, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, field_id.value));
             let field_lookup: |st|::PlaceLookupResult = |st|::byte_field_get(vm, src_lookup.binding.root_id, field_path);
-            let field_len: u64 = match field_lookup.found {
-                true -> field_lookup.binding.len,
-                false -> 0u64
-            };
-            match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(field_len)) {
+            match field_lookup.found && |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(field_lookup.binding.len)) {
                 true -> cont_op(),
                 false -> yield_op(RunEvent::Malformed { code: 185u8 })
             }
