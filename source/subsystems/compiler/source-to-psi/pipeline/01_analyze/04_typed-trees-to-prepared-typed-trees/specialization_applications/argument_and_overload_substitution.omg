@@ -56,67 +56,65 @@ public data OverloadSelectionResult [copy] {
 machine find_selection_index(
     selections: @[RequirementSelectionSpec],
     target_symbol: u32,
-    cursor: u64
+    selection_index: u64
 ) -> u64
-    requires selections.length <= 4096u64
-    requires cursor <= selections.length
-    terminates by selections.length - cursor
+    requires selection_index <= selections.length
+    terminates by selections.length - selection_index
 {
-    transition cursor == selections.length {
-        true -> 18446744073709551615u64,
-        false -> {
-            transition selections[cursor].placeholder_symbol == target_symbol {
-                true -> cursor,
-                false -> find_selection_index(selections, target_symbol, cursor + 1u64)
-            }
-        }
+    transition {
+        target_symbol == 0 || selection_index == selections.length -> selections.length,
+        selections[selection_index].placeholder_symbol == target_symbol -> selection_index,
+        _ -> find_selection_index(selections, target_symbol, selection_index + 1)
     }
 }
 
 machine match_requirement_calls_loop(
     calls: @[BodyCallTarget],
     selections: @[RequirementSelectionSpec],
-    cursor: u64,
+    call_index: u64,
     matches_out: @mutable [RequirementDispatchMatch],
     match_count: u64
 ) -> u64
-    requires calls.length <= 4096u64
-    requires selections.length <= 4096u64
-    requires matches_out.length <= 1048576u64
-    requires cursor <= calls.length
-    requires match_count <= matches_out.length
-    terminates by calls.length - cursor
+    requires selections.length <= 4294967295u64
+    requires match_count <= call_index, call_index <= calls.length
+    terminates by calls.length - call_index
 {
-    transition cursor == calls.length {
-        true -> match_count,
-        false -> {
-            let c: BodyCallTarget = calls[cursor];
-            let idx: u64 = find_selection_index(selections, c.target_symbol, 0u64);
-            transition idx < selections.length && match_count < matches_out.length {
-                false -> match_requirement_calls_loop(calls, selections, cursor + 1u64, matches_out, match_count),
+    transition call_index < calls.length {
+        false -> match_count,
+        true -> {
+            let call: BodyCallTarget = calls[call_index];
+            let selection_index: u64 = find_selection_index(selections, call.target_symbol, 0);
+            transition selection_index < selections.length {
+                false -> match_requirement_calls_loop(calls, selections, call_index + 1, matches_out, match_count),
                 true -> {
-                    matches_out[match_count] = RequirementDispatchMatch { call_handle: c.call_handle, selection_index: idx as u32 };
-                    match_requirement_calls_loop(calls, selections, cursor + 1u64, matches_out, match_count + 1u64)
+                    match match_count < matches_out.length {
+                        true -> {
+                            matches_out[match_count] = RequirementDispatchMatch {
+                                call_handle: call.call_handle,
+                                selection_index: selection_index as u32
+                            };
+                        },
+                        false -> {}
+                    };
+                    match_requirement_calls_loop(calls, selections, call_index + 1, matches_out, match_count + 1)
                 }
             }
         }
     }
 }
 
-// Mirrors `select_requirements`: records `(call_handle, selection_index)` pairs
-// without cloning full dispatch payloads during the scan.
+// Mirror select_requirements over the caller's body slice. Return the full
+// match count even if only a prefix fits, so the caller can size a retry.
 public machine plan_requirement_dispatch_selections(
     calls: @[BodyCallTarget],
     selections: @[RequirementSelectionSpec],
     matches_out: @mutable [RequirementDispatchMatch]
 ) -> u64
-    requires calls.length <= 4096u64
-    requires selections.length <= 4096u64
-    requires matches_out.length <= 1048576u64
+    requires selections.length <= 4294967295u64
 {
-    transition selections.length == 0u64 {
-        true -> 0u64,
-        false -> match_requirement_calls_loop(calls, selections, 0u64, matches_out, 0u64)
+    transition selections.length == 0 {
+        true -> 0,
+        false -> match_requirement_calls_loop(calls, selections, 0, matches_out, 0)
     }
 }
 
