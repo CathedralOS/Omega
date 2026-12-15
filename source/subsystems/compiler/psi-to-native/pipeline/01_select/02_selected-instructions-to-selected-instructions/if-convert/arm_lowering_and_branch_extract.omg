@@ -168,15 +168,20 @@ public machine extract_conditional_branch(
         direct_operand_vreg: 0u32
     };
     let direct_op_ok: bool = desc.operand_count == 1u8 && desc.operand_0_is_use && !desc.operand_0_has_fixed_view && !desc.operand_0_has_tied_to;
+    let flag_op_ok: bool = desc.operand_count == 0u8;
     match desc.branch_kind {
         1u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_NE,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_NE,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         2u8 -> {
             match direct_op_ok {
@@ -193,13 +198,17 @@ public machine extract_conditional_branch(
             }
         },
         3u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_EQ,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_EQ,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         4u8 -> {
             match direct_op_ok {
@@ -216,76 +225,108 @@ public machine extract_conditional_branch(
             }
         },
         5u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_LO,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_LO,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         6u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_LT,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_LT,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         7u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_HS,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_HS,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         8u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_GE,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_GE,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         9u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_LS,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_LS,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         10u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_LE,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_LE,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         11u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_HI,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_HI,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         12u8 ->
-            ExtractedBranch {
-                matched: true,
-                select_condition: |ic|::COND_GT,
-                true_target: desc.primary_target,
-                false_target: desc.secondary_target,
-                has_direct_operand: false,
-                direct_operand_vreg: 0u32
+            match flag_op_ok {
+                true ->
+                    ExtractedBranch {
+                        matched: true,
+                        select_condition: |ic|::COND_GT,
+                        true_target: desc.primary_target,
+                        false_target: desc.secondary_target,
+                        has_direct_operand: false,
+                        direct_operand_vreg: 0u32
+                    },
+                false -> none_res
             },
         _ -> none_res
     }
