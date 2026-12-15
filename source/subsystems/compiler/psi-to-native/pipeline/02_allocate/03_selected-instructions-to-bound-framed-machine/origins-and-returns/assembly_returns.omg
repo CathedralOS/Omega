@@ -377,8 +377,8 @@ machine validate_writes_loop(
             },
         true -> {
             let inst: PhysicalAsmInst = phys_insts[write_index];
-            let footprint_ok: bool = inst.is_plain_write_encoded && inst.unit_defs_mask == permit_write_units_mask && inst.unit_clobbers_mask == 0u64
-                && inst.unit_uses_mask == 0u64;
+            let footprint_ok: bool = inst.control == CONTROL_FALLTHROUGH && inst.is_plain_write_encoded && inst.unit_defs_mask == permit_write_units_mask
+                && inst.unit_clobbers_mask == 0u64 && inst.unit_uses_mask == 0u64;
             match footprint_ok {
                 false -> ASM_ERR_BAD_WRITE_FOOTPRINT,
                 true -> {
@@ -456,7 +456,7 @@ public machine validate_assembly_return(
             match spec.has_assembly_return {
                 false -> ASM_OK,
                 true ->
-                    match spec.permit_found {
+                    match spec.permit_found && spec.permit_write_units_mask != 0u64 {
                         false -> ASM_ERR_MISSING_VIEW,
                         true -> {
                             let proto_index: u64 = find_protocol_by_machine(protocols, protocol_count, spec.machine_id);
@@ -464,7 +464,7 @@ public machine validate_assembly_return(
                                 false -> ASM_ERR_MISSING_PROTOCOL,
                                 true -> {
                                     let proto: FunctionProtocolMeta = protocols[proto_index];
-                                    match proto.frame_size_bytes == 0u64 {
+                                    match proto.frame_size_bytes == 0u64 && proto.slot_count == 0u64 && proto.probe_touches == 0u64 {
                                         false -> ASM_ERR_NONZERO_FRAME,
                                         true ->
                                             match spec.block_count == 1u64 {
@@ -537,12 +537,16 @@ machine scan_hardware_entry_insts(
             },
         true -> {
             let inst: PhysicalAsmInst = phys_insts[inst_index];
-            match inst.control == CONTROL_RETURN_STACK || inst.control == CONTROL_RETURN_INDIRECT {
-                true -> ASM_ERR_HW_ORDINARY_RETURN,
-                false -> {
-                    let next_stop: bool = saw_stop || inst.control == CONTROL_PRIVILEGED_STOP;
-                    scan_hardware_entry_insts(phys_insts, count, inst_index + 1u64, next_stop)
-                }
+            match inst.control > CONTROL_OTHER {
+                true -> ASM_ERR_BAD_RETURN_TERMINAL,
+                false ->
+                    match inst.control == CONTROL_RETURN_STACK || inst.control == CONTROL_RETURN_INDIRECT {
+                        true -> ASM_ERR_HW_ORDINARY_RETURN,
+                        false -> {
+                            let next_stop: bool = saw_stop || inst.control == CONTROL_PRIVILEGED_STOP;
+                            scan_hardware_entry_insts(phys_insts, count, inst_index + 1u64, next_stop)
+                        }
+                    }
             }
         }
     }

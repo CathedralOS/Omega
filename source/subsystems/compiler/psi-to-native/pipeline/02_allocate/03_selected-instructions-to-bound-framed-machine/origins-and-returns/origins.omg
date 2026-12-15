@@ -55,6 +55,7 @@ public const ERR_IMAGE_NO_RESULT_OPERAND: u64 = 10u64;
 public const ERR_IMAGE_UNREADABLE_REG: u64 = 11u64;
 public const ERR_IMAGE_DUPLICATE_OWNER: u64 = 12u64;
 public const ERR_CAPACITY_EXCEEDED: u64 = 13u64;
+public const ERR_UNKNOWN_SETTLEMENT_KIND: u64 = 14u64;
 
 // ---------------------------------------------------------------------------
 // Selected instruction roster (instruction_roster/mod.rs)
@@ -290,6 +291,11 @@ machine populate_dense_index(
     }
 }
 
+data RosterFillResult [copy] {
+    count: u64;
+    ok: bool;
+}
+
 machine fill_block_body_rows(
     block_index: u64,
     block_id: u64,
@@ -299,12 +305,12 @@ machine fill_block_body_rows(
     instructions: @[SelectedInstRecord],
     rows: @mutable [RosterRow],
     write_pos: u64
-) -> u64
+) -> RosterFillResult
     requires offset <= inst_count
     requires inst_start <= instructions.length
     requires inst_count <= instructions.length - inst_start
     requires write_pos <= rows.length
-    ensures result <= rows.length
+    ensures result.count <= rows.length
     terminates by inst_count - offset
 {
     match offset < inst_count {
@@ -323,10 +329,10 @@ machine fill_block_body_rows(
                     };
                     fill_block_body_rows(block_index, block_id, inst_start, inst_count, offset + 1u64, instructions, rows, write_pos + 1u64)
                 },
-                false -> write_pos
+                false -> RosterFillResult { count: write_pos, ok: false }
             }
         },
-        false -> write_pos
+        false -> RosterFillResult { count: write_pos, ok: true }
     }
 }
 
@@ -337,52 +343,56 @@ machine fill_roster_blocks(
     instructions: @[SelectedInstRecord],
     rows: @mutable [RosterRow],
     write_pos: u64
-) -> u64
+) -> RosterFillResult
     requires block_count <=
     blocks.length
     requires block_index <= block_count
     requires write_pos <= rows.length
-    ensures result <= rows.length
+    ensures result.count <= rows.length
     terminates by block_count - block_index
 {
     match block_index < block_count {
         true -> {
             let blk: SelectedBlockMeta = blocks[block_index];
-            let next_pos: u64 = match blk.inst_start <= instructions.length {
+            let body_res: RosterFillResult = match blk.inst_start <= instructions.length {
                 true ->
                     match blk.inst_count <= instructions.length - blk.inst_start {
                         true -> fill_block_body_rows(block_index, blk.block_id, blk.inst_start, blk.inst_count, 0u64, instructions, rows, write_pos),
-                        false -> write_pos
+                        false -> RosterFillResult { count: write_pos, ok: false }
                     },
-                false -> write_pos
+                false -> RosterFillResult { count: write_pos, ok: false }
             };
-            let after_term: u64 = match blk.terminator_inst_index < instructions.length {
-                true ->
-                    match next_pos < rows.length {
-                        true -> {
-                            let term_inst: SelectedInstRecord = instructions[blk.terminator_inst_index];
-                            rows[next_pos] = RosterRow {
-                                block_index: block_index,
-                                block_id: blk.block_id,
-                                instruction_index: blk.terminator_inst_index,
-                                instruction_id: term_inst.id,
-                                is_terminator: true,
-                                block_order: next_pos
-                            };
-                            next_pos + 1u64
-                        },
-                        false -> next_pos
-                    },
-                false -> next_pos
-            };
-            fill_roster_blocks(blocks, block_count, block_index + 1u64, instructions, rows, after_term)
+            match !body_res.ok {
+                true -> RosterFillResult { count: body_res.count, ok: false },
+                false ->
+                    match blk.terminator_inst_index < instructions.length {
+                        false -> RosterFillResult { count: body_res.count, ok: false },
+                        true ->
+                            match body_res.count < rows.length {
+                                false -> RosterFillResult { count: body_res.count, ok: false },
+                                true -> {
+                                    let term_inst: SelectedInstRecord = instructions[blk.terminator_inst_index];
+                                    rows[body_res.count] = RosterRow {
+                                        block_index: block_index,
+                                        block_id: blk.block_id,
+                                        instruction_index: blk.terminator_inst_index,
+                                        instruction_id: term_inst.id,
+                                        is_terminator: true,
+                                        block_order: body_res.count
+                                    };
+                                    fill_roster_blocks(blocks, block_count, block_index + 1u64, instructions, rows, body_res.count + 1u64)
+                                }
+                            }
+                    }
+            }
         },
-        false -> write_pos
+        false -> RosterFillResult { count: write_pos, ok: true }
     }
 }
 
 // Builds a stable sorted roster preserving block order for duplicate ids,
 // and populates `dense` for O(1) lookups whenever all ids fit in `dense.length`.
+// Fails closed with an empty disabled roster if any block span is out of bounds or `rows` overflows.
 public machine build_instruction_roster(
     blocks: @[SelectedBlockMeta],
     block_count: u64,
@@ -394,14 +404,19 @@ public machine build_instruction_roster(
     blocks.length
     ensures result.row_count <= rows.length
 {
-    let count: u64 = fill_roster_blocks(blocks, block_count, 0u64, instructions, rows, 0u64);
-    sort_roster_heapsort(rows, count);
+    let filled: RosterFillResult = fill_roster_blocks(blocks, block_count, 0u64, instructions, rows, 0u64);
     let _zeroed: u64 = zero_dense_index(dense, 0u64);
-    let dense_ok: bool = populate_dense_index(rows, count, dense, 0u64);
-    RosterBuildResult {
-        row_count: count,
-        dense_enabled: dense_ok,
-        dense_limit: dense.length
+    match !filled.ok {
+        true -> RosterBuildResult { row_count: 0u64, dense_enabled: false, dense_limit: 0u64 },
+        false -> {
+            sort_roster_heapsort(rows, filled.count);
+            let dense_ok: bool = populate_dense_index(rows, filled.count, dense, 0u64);
+            RosterBuildResult {
+                row_count: filled.count,
+                dense_enabled: dense_ok,
+                dense_limit: dense.length
+            }
+        }
     }
 }
 
@@ -1003,30 +1018,37 @@ machine capture_boundary_settlements_step(
                                                 }
                                             }
                                         },
-                                        false -> {
-                                            out[settlement_index] = CapturedBoundarySettlement {
-                                                block_id: loc.block_id,
-                                                anchor_inst_id: inst.id,
-                                                kind: loc.kind,
-                                                has_read_decl: false,
-                                                read_decl_type_id: 0u64
-                                            };
-                                            capture_boundary_settlements_step(
-                                                blocks,
-                                                block_count,
-                                                instructions,
-                                                prov_ops,
-                                                prov_vals,
-                                                prov_edges,
-                                                has_structural_contract,
-                                                structural_decls,
-                                                structural_decl_count,
-                                                settlements,
-                                                settlement_count,
-                                                settlement_index + 1u64,
-                                                out
-                                            )
-                                        }
+                                        false ->
+                                            match loc.kind == SETTLEMENT_CLAIM_COMPLETION {
+                                                false -> BoundaryCaptureResult {
+                                                        error_code: ERR_UNKNOWN_SETTLEMENT_KIND,
+                                                        count: settlement_index
+                                                    },
+                                                true -> {
+                                                    out[settlement_index] = CapturedBoundarySettlement {
+                                                        block_id: loc.block_id,
+                                                        anchor_inst_id: inst.id,
+                                                        kind: loc.kind,
+                                                        has_read_decl: false,
+                                                        read_decl_type_id: 0u64
+                                                    };
+                                                    capture_boundary_settlements_step(
+                                                        blocks,
+                                                        block_count,
+                                                        instructions,
+                                                        prov_ops,
+                                                        prov_vals,
+                                                        prov_edges,
+                                                        has_structural_contract,
+                                                        structural_decls,
+                                                        structural_decl_count,
+                                                        settlements,
+                                                        settlement_count,
+                                                        settlement_index + 1u64,
+                                                        out
+                                                    )
+                                                }
+                                            }
                                     }
                             }
                         }
