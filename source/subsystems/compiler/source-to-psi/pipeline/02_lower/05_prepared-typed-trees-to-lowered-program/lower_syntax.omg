@@ -1178,16 +1178,19 @@ machine expand_row(
             };
             push_work_ext(stack, finish, row.value, empty, join, result, program);
             push_work(stack, WORK_EXPR_EXPAND, row.value, 0, program);
+            // A two-way Boolean decision already owns the subject. Route
+            // its operands to the selected arms without a value join.
+            let direct: bool = first && |rows|::boolean_decision(tables, expression, @row);
             match !last {
                 true -> {
                     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, selected, 0, program);
                     let base: u32 = program.block_count;
                     reserve_tests(program, row.count);
-                    schedule_tests(@row, row.count, base, selected, missed, stack, program);
+                    schedule_tests(@row, row.count, base, selected, missed, direct, stack, program);
                 },
                 false -> {}
             };
-            match first {
+            match first && !direct {
                 true -> schedule_captures(tables, expression, subjects.count, stack, program),
                 false -> {}
             }
@@ -1244,6 +1247,7 @@ machine schedule_tests(
     base: u32,
     selected: u32,
     missed: u32,
+    direct: bool,
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 )
@@ -1259,7 +1263,11 @@ machine schedule_tests(
                 |rows|::Selector::Predicate { condition } -> push_work_ext(stack, WORK_CONDITION, condition, empty, selected, missed, program),
                 |rows|::Selector::Boolean { subject, tag,.. } -> {
                     let edges: |s5_cond|::DecisionArms = |s5_cond|::decision_arms(tag == 2, selected, missed);
-                    push_work_ext(stack, WORK_BRANCH, subject, empty, edges.on_true, edges.on_false, program);
+                    let action: u8 = match direct {
+                        true -> WORK_CONDITION,
+                        false -> WORK_BRANCH
+                    };
+                    push_work_ext(stack, action, subject, empty, edges.on_true, edges.on_false, program);
                 },
                 |rows|::Selector::Variant { subject, head,.. } -> push_work_ext(stack, WORK_BRANCH, subject, head, selected, missed, program),
                 |rows|::Selector::Compare { subject, expected } -> {
@@ -1272,7 +1280,7 @@ machine schedule_tests(
                 true -> {
                     let entry: u32 = ((base as u64) + (remaining - 1)) as u32;
                     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, entry, 0, program);
-                    schedule_tests(row, remaining - 1, base, entry, missed, stack, program)
+                    schedule_tests(row, remaining - 1, base, entry, missed, false, stack, program)
                 }
             }
         }
