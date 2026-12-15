@@ -256,38 +256,59 @@ pub(crate) fn quotient_or_remainder_implication(
 /// mathematical operands throughout and a provably nonzero closed divisor.
 /// Formation of the dividend is checked independently, as for reflexivity.
 pub(crate) fn reconstruction(proposition: &Proposition) -> Result<bool, KernelError> {
-    let Proposition::IntegerMathEqual(left, right) = proposition else {
+    let Some(parts) = reconstruction_parts(proposition) else {
         return Ok(false);
     };
-    Ok(reconstructs(left, right)? || reconstructs(right, left)?)
+    Ok(eval_closed(parts.divisor)?.is_some_and(|value| !value.is_zero()))
 }
 
-fn reconstructs(
-    dividend: &IntegerMathTerm,
-    expression: &IntegerMathTerm,
-) -> Result<bool, KernelError> {
-    let IntegerMathTerm::Add(left, right) = expression else {
-        return Ok(false);
+pub(crate) struct Reconstruction<'term> {
+    pub dividend: &'term IntegerMathTerm,
+    pub divisor: &'term IntegerMathTerm,
+    pub dividend_first: bool,
+    pub remainder_first: bool,
+    pub divisor_first: bool,
+}
+
+/// Preserve the written orientation for elaboration. The caller separately
+/// checks the divisor before using this shape as evidence.
+pub(crate) fn reconstruction_parts(proposition: &Proposition) -> Option<Reconstruction<'_>> {
+    let Proposition::IntegerMathEqual(left, right) = proposition else {
+        return None;
     };
-    for (product, remainder) in [(left, right), (right, left)] {
-        let IntegerMathTerm::Remainder(subject, divisor) = remainder.as_ref() else {
+    for (dividend, expression, dividend_first) in [(left, right, true), (right, left, false)] {
+        let IntegerMathTerm::Add(first, second) = expression else {
             continue;
         };
-        let IntegerMathTerm::Multiply(first, second) = product.as_ref() else {
-            continue;
-        };
-        if subject.as_ref() != dividend {
-            continue;
-        }
-        for (quotient, multiplier) in [(first, second), (second, first)] {
-            if let IntegerMathTerm::Quotient(numerator, denominator) = quotient.as_ref()
-                && numerator == subject
-                && denominator == divisor
-                && multiplier == divisor
+        for (product, remainder, remainder_first) in [(first, second, false), (second, first, true)]
+        {
+            let IntegerMathTerm::Remainder(subject, divisor) = remainder.as_ref() else {
+                continue;
+            };
+            let IntegerMathTerm::Multiply(factor, other) = product.as_ref() else {
+                continue;
+            };
+            if subject.as_ref() != dividend {
+                continue;
+            }
+            for (quotient, multiplier, divisor_first) in
+                [(factor, other, false), (other, factor, true)]
             {
-                return Ok(eval_closed(divisor)?.is_some_and(|value| !value.is_zero()));
+                if let IntegerMathTerm::Quotient(numerator, denominator) = quotient.as_ref()
+                    && numerator == subject
+                    && denominator == divisor
+                    && multiplier == divisor
+                {
+                    return Some(Reconstruction {
+                        dividend,
+                        divisor,
+                        dividend_first,
+                        remainder_first,
+                        divisor_first,
+                    });
+                }
             }
         }
     }
-    Ok(false)
+    None
 }

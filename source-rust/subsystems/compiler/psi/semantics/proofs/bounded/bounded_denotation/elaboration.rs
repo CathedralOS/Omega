@@ -1033,6 +1033,11 @@ impl<'a> Elaboration<'a> {
                 if let Some(ev) = self.denotation.closed_inhabitant(d)? {
                     return Ok(ev);
                 }
+                if *j == crate::PrimitiveJudgment::ClosedIntegerRelation
+                    && let Some(parts) = crate::kernel::reconstruction_parts(&proof.conclusion)
+                {
+                    return self.denotation.quotient_reconstruction(parts);
+                }
                 // An open word decision holds for every admissible input. Bind
                 // the theorem's exact subjects and their carrier evidence in
                 // the decision before applying it at these subjects. A
@@ -2019,5 +2024,50 @@ mod elaboration_term_table_tests {
                 shift_amount: 3,
             }) if term == shallow_term
         ));
+    }
+}
+
+impl Denotation {
+    // The division theorem has the order (quotient * divisor) + remainder = dividend.
+    // Transport it to the exact input syntax without introducing a decision axiom.
+    fn quotient_reconstruction(
+        &mut self,
+        parts: crate::kernel::Reconstruction<'_>,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (core, order, multiplication, _, division) = self.integer_div_laws()?;
+        let integer = self.constant(core.int);
+        let dividend = self.math_term(parts.dividend)?;
+        let divisor = self.math_term(parts.divisor)?;
+        let law = self.constant(division.int_quot_rem_eq);
+        let mut proof = self.arena.apply_binary(law, dividend, divisor);
+        let quotient = self.int_quot_terms(dividend, divisor)?;
+        let remainder = self.int_rem_terms(dividend, divisor)?;
+        let mut product = self.binary_terms(BinaryOp::Mul, quotient, divisor)?;
+        let mut sum = self.binary_terms(BinaryOp::Add, product, remainder)?;
+        if parts.divisor_first {
+            let commutativity = self.constant(multiplication.int_mul_comm);
+            let swap = self.arena.apply_binary(commutativity, divisor, quotient);
+            let reversed = self.binary_terms(BinaryOp::Mul, divisor, quotient)?;
+            let reordered = self.binary_terms(BinaryOp::Add, reversed, remainder)?;
+            let add = self.constant(core.int_add);
+            let unchanged = self.refl(integer, remainder);
+            let (_, transport) = self.source_binary_congruence(
+                integer, add, reordered, reversed, remainder, product, swap, remainder, unchanged,
+            )?;
+            proof = self.transitivity(integer, reordered, sum, dividend, transport, proof);
+            product = reversed;
+            sum = reordered;
+        }
+        if parts.remainder_first {
+            let commutativity = self.constant(order.int_add_comm);
+            let swap = self.arena.apply_binary(commutativity, remainder, product);
+            let reordered = self.binary_terms(BinaryOp::Add, remainder, product)?;
+            proof = self.transitivity(integer, reordered, sum, dividend, swap, proof);
+            sum = reordered;
+        }
+        if parts.dividend_first {
+            proof = self.symmetry(integer, sum, dividend, proof);
+        }
+        Ok(proof)
     }
 }

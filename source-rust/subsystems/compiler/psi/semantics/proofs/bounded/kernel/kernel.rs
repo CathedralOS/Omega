@@ -18,6 +18,7 @@ pub use terminal_psi::PrimitiveJudgment;
 #[path = "additive_comparison/additive_comparison.rs"]
 mod additive_comparison;
 mod quotient_remainder;
+pub(crate) use quotient_remainder::{Reconstruction, reconstruction_parts};
 mod saturating_cancellation;
 pub use additive_comparison::{MAX_GUARDED_WORD_GUARDS, MAX_GUARDED_WORD_INPUTS};
 #[path = "bitwise_relation/bitwise_relation.rs"]
