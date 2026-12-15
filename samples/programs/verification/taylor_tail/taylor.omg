@@ -10,7 +10,7 @@ public data Enclosure {
 
 // The first ratio after the cubic term is factor / (4 * divisor).
 // Each new term adds divisor to the factorial multiplier.
-machine bottom(
+public machine bottom(
     depth: |nat|::Nat,
     factor: |nat|::Nat,
     divisor: |nat|::Nat,
@@ -25,7 +25,7 @@ machine bottom(
     }
 }
 
-machine tail(
+public machine tail(
     depth: |nat|::Nat,
     factor: |nat|::Nat,
     divisor: |nat|::Nat,
@@ -43,7 +43,7 @@ machine tail(
     }
 }
 
-machine slack(
+public machine slack(
     depth: |nat|::Nat,
     factor: |nat|::Nat,
     divisor: |nat|::Nat,
@@ -62,7 +62,7 @@ machine slack(
 }
 
 // bottom = twice the tail plus a nonnegative remainder.
-machine bound(
+public machine bound(
     depth: |nat|::Nat,
     factor: |nat|::Nat,
     divisor: |nat|::Nat,
@@ -122,7 +122,7 @@ public machine positive_bottom(
     }
 }
 
-machine combine(
+public machine combine(
     lower: |nat|::Nat,
     upper: |nat|::Nat,
     width: |nat|::Nat,
@@ -164,7 +164,7 @@ public let Width(factor: |nat|::Nat, lower: |nat|::Nat, upper: |nat|::Nat): |pro
     |nat|::add(lower, |nat|::mul(|nat|::mul(factor, factor), factor))
 );
 
-machine scaled_upper(
+public machine scaled_upper(
     divisor: |nat|::Nat,
     factor: |nat|::Nat,
     gap: |nat|::Nat,
@@ -176,7 +176,7 @@ machine scaled_upper(
     |nat|::mul(upper, |nat|::add(|nat|::add(product, product), product))
 }
 
-machine extended_with_slack(
+public machine extended_with_slack(
     divisor: |nat|::Nat,
     factor: |nat|::Nat,
     gap: |nat|::Nat,
@@ -193,7 +193,7 @@ machine extended_with_slack(
 
 // Split makes the initial multiplier (divisor + 3 * gap) + 3 * factor
 // equal to 4 * divisor. Later multipliers grow by divisor.
-machine first_ratio(
+public machine first_ratio(
     divisor: |nat|::Nat,
     factor: |nat|::Nat,
     gap: |nat|::Nat
