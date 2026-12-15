@@ -649,3 +649,37 @@ public machine test_record_and_case_defaults_follow_the_declaration()
     let no_case: @[u8] = "data Choice { case Empty; } machine f() -> Choice { Choice { .. } }";
     require_ok(|envelope|::parse_through_check_text(no_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
+
+public machine test_application_checks_arithmetic_even_after_a_tail_value()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    check("machine main() { let x: u64 = 40; let answer: u64 = x + 2; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let answer: u64 = 6u64 * 7u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine calc(x: u64) -> u64 { x +% 2 } machine main() {}", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine calc(x: u64) -> u64 { x + 2 } machine main() {}", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let n: u8 = 255u8 + 1u8; } machine other() -> u64 { 1u64 }", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
+
+    machine check(
+        source: @[u8],
+        expected: bool,
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        match |envelope|::parse_through_check_text(source, workspace) {
+            |envelope|::ParseThroughCheckResult::Complete -> {
+                let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+                require_ok(result.ok == expected);
+                require_ok((result.written > 0) == expected);
+            },
+            |envelope|::ParseThroughCheckResult::CheckRefused { .. } -> require_ok(!expected),
+            _ -> require_ok(false)
+        };
+    }
+}
