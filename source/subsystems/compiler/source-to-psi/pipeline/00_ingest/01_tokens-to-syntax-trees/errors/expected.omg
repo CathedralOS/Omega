@@ -72,6 +72,12 @@ public data ConformanceError [copy] {
 }
 
 public data TraitError [copy] {
+    case RefinementParents;
+    case RefinementHeader;
+    case RefinementRequirement;
+    case RefinementInvariant;
+    case RefinementQualifier;
+    case RefinementSignature;
     case QualifiedRequirement;
     case MissingReach(owner: |spans|::SyntaxSpan, method: |spans|::SyntaxSpan);
     case Invariant;
@@ -1113,6 +1119,16 @@ public machine error_message(
         },
         Reason::Trait { issue } -> {
             transition issue {
+                TraitError::RefinementParents ->
+                    |src|::append_bytes(out, 0, "a transparent refinement declares its base with `= Base`; the `:` parent list belongs to ordinary traits"),
+                TraitError::RefinementHeader ->
+                    |src|::append_bytes(out, 0, "a transparent refinement takes no `requires` clauses; bounds on its parameters belong to the base trait"),
+                TraitError::RefinementRequirement ->
+                    |src|::append_bytes(out, 0, "a refinement narrows its base contract; it cannot add `requires` requirements"),
+                TraitError::RefinementInvariant -> |src|::append_bytes(out, 0, "the `invariant` clause is retired: a refinement narrows operational axes only"),
+                TraitError::RefinementQualifier -> |src|::append_bytes(out, 0, "a refinement clause qualifies its requirement with the base trait name"),
+                TraitError::RefinementSignature ->
+                    |src|::append_bytes(out, 0, "a refinement clause names an existing base requirement; it declares no parameters, generics, or result"),
                 TraitError::QualifiedRequirement ->
                     |src|::append_bytes(
                         out,
@@ -1332,6 +1348,15 @@ machine clause_message(
         |clauses|::Issue::NamedRequires -> |src|::append_bytes(out, 0, "named requires evidence is retired; supply a theorem parameter or constrained data"),
         |clauses|::Issue::MissingFactSeparator -> |src|::append_bytes(out, 0, "`in` range proof facts require a range separator"),
         |clauses|::Issue::MissingFactTerminator -> |src|::append_bytes(out, 0, "expected proof fact terminator"),
+        |clauses|::Issue::WildcardGuarantee -> |src|::append_bytes(out, 0, "a refinement postcondition names one exact base requirement"),
+        |clauses|::Issue::RefinementBound ->
+            |src|::append_bytes(out, 0, "`reaches <= Bound` is only allowed on an installation row; a refinement narrows the declared reach set"),
+        |clauses|::Issue::RefinementReaches -> |src|::append_bytes(out, 0, "duplicate `reaches` clause on a refinement member"),
+        |clauses|::Issue::RefinementSuspends -> |src|::append_bytes(out, 0, "duplicate `suspends` clause on a refinement member"),
+        |clauses|::Issue::RefinementBlocks -> |src|::append_bytes(out, 0, "duplicate `blocks` clause on a refinement member"),
+        |clauses|::Issue::RefinementTerminates -> |src|::append_bytes(out, 0, "duplicate `terminates?` clause on a refinement member"),
+        |clauses|::Issue::RefinementBareTermination ->
+            |src|::append_bytes(out, 0, "bare `terminates` is retired: termination is the uniform default — write `terminates?` to opt out"),
         |clauses|::Issue::DuplicateTermination -> |src|::append_bytes(out, 0, "duplicate `terminates?` operational clause"),
         |clauses|::Issue::DuplicateBlock -> |src|::append_bytes(out, 0, "duplicate `blocks` operational clause"),
         |clauses|::Issue::DuplicateSuspend -> |src|::append_bytes(out, 0, "duplicate `suspends` operational clause"),

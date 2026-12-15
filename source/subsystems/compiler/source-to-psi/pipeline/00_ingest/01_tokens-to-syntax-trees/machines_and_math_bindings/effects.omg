@@ -12,6 +12,12 @@ use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_types_and_cast_entries}/arguments.omg as args;
 use facts.omg;
 
+public data Clause [copy] {
+    case Reaches;
+    case Invokes;
+    case Refinement;
+}
+
 public data Pending {
     reaches: |args|::HandleList;
     invokes: |args|::HandleList;
@@ -56,11 +62,11 @@ public machine parse(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable Pending,
-    invokes: bool
+    clause: Clause
 ) -> Result {
     transition {
         pending.reaches.argument_count > pending.reaches.arguments.length -> Result::Incomplete,
-        invokes -> members(source, stream, cursor, generation, table, @mutable pending.invokes, true, 1),
+        clause in Clause::Invokes -> members(source, stream, cursor, generation, table, @mutable pending.invokes, clause, 1),
         _ -> {
             let bound: bool = |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS_EQUAL;
             let none: bool = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "none");
@@ -68,7 +74,7 @@ public machine parse(
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
             };
-            let boundary: bool = |facts|::clause_boundary(source, stream, first);
+            let boundary: bool = |facts|::clause_boundary(source, stream, first, clause in Clause::Refinement);
             let count: u32 = pending.reaches.argument_count as u32;
             let status: u32 = |checks|::validate_reaches_clause_transition(pending.bound, count, bound, none, boundary, boundary);
             pending.explicit = true;
@@ -88,7 +94,7 @@ public machine parse(
                 _ -> {
                     pending.bound = bound;
                     let capacity: u64 = pending.reaches.arguments.length;
-                    members(source, stream, first, generation, table, @mutable pending.reaches, false, capacity)
+                    members(source, stream, first, generation, table, @mutable pending.reaches, clause, capacity)
                 }
             }
         }
@@ -102,7 +108,7 @@ machine members(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable |args|::HandleList,
-    invokes: bool,
+    clause: Clause,
     remaining: u64
 ) -> Result
     terminates by remaining
@@ -111,7 +117,7 @@ machine members(
     let replacement: u32 = |checks|::classify_retired_operational_reach(|text|::spelling(source, head));
     transition {
         remaining == 0 -> Result::Incomplete,
-        !invokes && replacement != |checks|::RETIRED_REACH_NONE ->
+        !(clause in Clause::Invokes) && replacement != |checks|::RETIRED_REACH_NONE ->
             Result::Invalid {
                 issue: Issue::Retired { name: head, replacement: replacement },
                 site: |input|::cursor_advance(stream, cursor)
@@ -123,16 +129,16 @@ machine members(
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     transition {
                         rest.pos <= cursor.pos || !|args|::push_argument(pending, handle) -> Result::Incomplete,
-                        invokes -> Result::Parsed { kind: |syntax|::ClauseKind::Invokes, rest: rest },
+                        clause in Clause::Invokes -> Result::Parsed { kind: |syntax|::ClauseKind::Invokes, rest: rest },
                         _ -> {
                             let code: u8 = |input|::cursor_code(stream, rest);
                             let next: |input|::ParserCursor = match code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PLUS {
                                 true -> |input|::cursor_advance(stream, rest),
                                 false -> rest
                             };
-                            transition |facts|::clause_boundary(source, stream, next) {
+                            transition |facts|::clause_boundary(source, stream, next, clause in Clause::Refinement) {
                                 true -> Result::Parsed { kind: |syntax|::ClauseKind::Reaches, rest: next },
-                                false -> members(source, stream, next, generation, table, pending, false, remaining - 1)
+                                false -> members(source, stream, next, generation, table, pending, clause, remaining - 1)
                             }
                         }
                     }

@@ -85,6 +85,7 @@ data FactOwner [copy] {
     case Domain;
     case DefaultDomain;
     case Machine;
+    case Refinement;
     case Capability;
 }
 
@@ -121,6 +122,7 @@ machine boundary_at(
 ) -> bool {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
+        owner in FactOwner::Refinement -> cursor.pos < cursor.end && clause_boundary(source, stream, cursor, true),
         cursor.pos >= cursor.end -> true,
         owner in FactOwner::Domain -> domain_boundary(source, stream, cursor, false),
         owner in FactOwner::DefaultDomain -> code == |input|::PUNCT_LEFT_BRACE || starts_requirement(source, stream, cursor),
@@ -128,23 +130,28 @@ machine boundary_at(
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
             cursor.end <= stream.kinds.length && |rules|::capability_contract_terminator(@stream.kinds[cursor.pos..cursor.end], word)
         },
-        _ -> item_keyword(code) || clause_boundary(source, stream, cursor)
+        _ -> item_keyword(code) || clause_boundary(source, stream, cursor, false)
     }
 }
 
 public machine clause_boundary(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor
+    cursor: |input|::ParserCursor,
+    refinement: bool
 ) -> bool {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
-        code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON -> true,
+        code == |input|::PUNCT_SEMICOLON -> true,
+        refinement && code == |input|::PUNCT_RIGHT_BRACE -> true,
+        !refinement && code == |input|::PUNCT_LEFT_BRACE -> true,
         !|tokens|::compact_is_identifier_for_parser(code) -> false,
         _ -> {
             let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
             transition {
-                word == |effects|::CLAUSE_WORD_REQUIRES || word == |effects|::CLAUSE_WORD_ENSURES || word == |effects|::CLAUSE_WORD_SATISFIES -> true,
+                word == |effects|::CLAUSE_WORD_REQUIRES || word == |effects|::CLAUSE_WORD_ENSURES -> true,
+                word == |effects|::CLAUSE_WORD_SATISFIES -> !refinement,
+                refinement && word == |effects|::CLAUSE_WORD_STACK -> false,
                 word == |effects|::CLAUSE_WORD_STACK -> {
                     let size: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
                     let number: u8 = |input|::cursor_code(stream, size);
@@ -231,6 +238,7 @@ public machine parse_machine_facts(
     label: |input|::OptionalLabel,
     kind: |syntax|::ClauseKind,
     generation: u32,
+    refinement: bool,
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
@@ -246,6 +254,7 @@ public machine parse_machine_facts(
         required && cursor.pos >= cursor.end -> Result::MissingTerminator,
         required && code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Incomplete,
         !required && boundary_at(FactOwner::Machine, source, stream, cursor) -> Result::Parsed { rest: cursor },
+        refinement -> parse_fact_list(FactOwner::Refinement, source, stream, cursor, generation, page, table, capacity),
         _ -> parse_fact_list(FactOwner::Machine, source, stream, cursor, generation, page, table, capacity)
     }
 }
