@@ -118,7 +118,7 @@ machine arrival_storage_names_and_forwarding_test()
     mutable behind: [|arrival|::BlockPlacePair; 4] = [zero_pair, zero_pair, zero_pair, zero_pair];
 
     // Entry block fast path (no incoming edges -> 1 item)
-    let entry_count: u64 = |arrival|::collect_storage_names(
+    let entry_res: |arrival|::CollectStorageNamesResult = |arrival|::collect_storage_names(
         @places[..],
         @forwards[..],
         @edges[..],
@@ -128,10 +128,10 @@ machine arrival_storage_names_and_forwarding_test()
         @mutable behind[..],
         16u64
     );
-    assert_true(entry_count == 1u64 && behind[0u64].block_id == 1u64 && behind[0u64].place_id == 100u64);
+    assert_true(entry_res.ok && entry_res.count == 1u64 && behind[0u64].block_id == 1u64 && behind[0u64].place_id == 100u64);
 
     // Block 2 walks back through forwarded block parameter 200 -> sorted [(1, 100), (2, 200)]
-    let block2_count: u64 = |arrival|::collect_storage_names(
+    let block2_res: |arrival|::CollectStorageNamesResult = |arrival|::collect_storage_names(
         @places[..],
         @forwards[..],
         @edges[..],
@@ -141,12 +141,37 @@ machine arrival_storage_names_and_forwarding_test()
         @mutable behind[..],
         16u64
     );
-    assert_true(block2_count == 2u64);
+    assert_true(block2_res.ok && block2_res.count == 2u64);
     assert_true(behind[0u64].block_id == 1u64 && behind[0u64].place_id == 100u64);
     assert_true(behind[1u64].block_id == 2u64 && behind[1u64].place_id == 200u64);
-    assert_true(|arrival|::storage_names_contains(@behind[..], block2_count, 1u64, 100u64));
-    assert_true(|arrival|::storage_names_contains(@behind[..], block2_count, 2u64, 200u64));
-    assert_true(!|arrival|::storage_names_contains(@behind[..], block2_count, 2u64, 100u64));
+    assert_true(|arrival|::storage_names_contains(@behind[..], block2_res.count, 1u64, 100u64));
+    assert_true(|arrival|::storage_names_contains(@behind[..], block2_res.count, 2u64, 200u64));
+    assert_true(!|arrival|::storage_names_contains(@behind[..], block2_res.count, 2u64, 100u64));
+
+    // Negative twins: unknown access ceiling fails closed; undersized behind or exhausted fuel fails closed.
+    assert_true(!|arrival|::access_admits_referent(|arrival|::ACCESS_SHARED, 99u8));
+    let short_behind: |arrival|::CollectStorageNamesResult = |arrival|::collect_storage_names(
+        @places[..],
+        @forwards[..],
+        @edges[..],
+        2u64,
+        200u64,
+        @mutable pending[..],
+        @mutable behind[0u64..1u64],
+        16u64
+    );
+    assert_true(!short_behind.ok);
+    let low_fuel: |arrival|::CollectStorageNamesResult = |arrival|::collect_storage_names(
+        @places[..],
+        @forwards[..],
+        @edges[..],
+        2u64,
+        200u64,
+        @mutable pending[..],
+        @mutable behind[..],
+        1u64
+    );
+    assert_true(!low_fuel.ok);
 }
 
 machine calling_storage_extents_and_slots_test()
@@ -260,6 +285,26 @@ machine calling_storage_extents_and_slots_test()
     mutable visits: [u64; 1] = [0u64];
     let has_slots: u8 = |calling|::callback_storage_has_slots(@types[..], @fields[..], 1u64, @mutable slot_stack[..], @mutable visits[..], 3u64);
     assert_true(has_slots == |calling|::SLOT_TRUE);
+
+    // Negative twins: unknown shape_kind (>= 6) and zero-length OOB field_start fail closed with SLOT_ERR_MISSING.
+    let bad_types: [|calling|::ForeignTypeRow; 2] = [
+        |calling|::ForeignTypeRow {
+            type_id: 10u64,
+            shape_kind: 99u8,
+            field_start: 0u64,
+            field_len: 0u64,
+            ..
+        },
+        |calling|::ForeignTypeRow {
+            type_id: 11u64,
+            shape_kind: |calling|::CALL_SHAPE_RECORD,
+            field_start: 99u64,
+            field_len: 0u64,
+            ..
+        }
+    ];
+    assert_true(|calling|::callback_storage_has_slots(@bad_types[..], @fields[..], 10u64, @mutable slot_stack[..], @mutable visits[..], 3u64) == |calling|::SLOT_ERR_MISSING);
+    assert_true(|calling|::callback_storage_has_slots(@bad_types[..], @fields[..], 11u64, @mutable slot_stack[..], @mutable visits[..], 3u64) == |calling|::SLOT_ERR_MISSING);
 }
 
 data CallbackChain {
