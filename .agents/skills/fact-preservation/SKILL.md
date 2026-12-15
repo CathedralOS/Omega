@@ -44,23 +44,30 @@ When the checker and the final instruction disagree, find the first differing pa
 | --- | --- | --- |
 | The endpoints agree | Make the relevant function reachable. Inspect the original selected plan, each normalization, structural rewrites, optimization, allocation, register homes and the encoder's input. Delete a fact at just one intermediate step and restore it later. The audit must fail. | `cross_stage_accounting_rejects_transient_losses_even_when_allocation_restores_the_fact` |
 | Two exact operations share a register | Match both typed SSA definitions, operators and operands. Keep each accepted proof identity separately. Change a type or reuse one proof twice. | `mut_2_duplicate_exact_defs` |
+| Fewer exact facts are classified as preserved | Compare the old and new reports on the same base. Check whether a folded instruction left its exact token as provenance. Compare the actual emitted arithmetic with the independent result. Remove a proof identity and make sure the audit still rejects the loss. | `tier4_native_fact_transport_closure_gate`, `mut_2_duplicate_exact_defs` |
 | A field read looks like an old value after a call | Distinguish the captured SSA value from a fresh load. Verify place, field, type and the absence of intervening effects before capture. Try using the initializer for the load after the write. | `mut_3_mutating_write_and_call` |
 | A loop increment uses a different register and a literal | Check the incoming edge and typed binding. Resolve simultaneous arguments once. At joins check every predecessor. Match the literal to the source operation and change the increment in the control. | `tier4_native_fact_transport_packet_checksum_loop`, `a_forwarded_cursor_must_use_the_same_argument_and_increment` |
 | A graph helper succeeds but the default optimizer keeps an extension | Check whether the pass receives the selected table on this function. Compare an untouched function with one whose definitions, register IDs or block IDs can change. | `selected_value_ranges_seed_aegraph_and_without_selected_drops_them`, `baseline_graph_uses_selected_ranges_only_when_the_word_fits` |
 | A bound reaches the optimizer but has no effect | Follow the call result, canonical copy and graph class separately. Check the actual operand of the first use. A full-word copy preserves all bits. An extension establishes a new value. Try 255, 256 and a bound only on the extension result. Compare the optimized callers and execute both. | `baseline_graph_uses_selected_ranges_only_when_the_word_fits`, `tier4_native_fact_transport_returned_range` |
+| A caller proves a bound but the helper receives a full word | Enumerate checked sites independently. Match each selected call or tail call by caller, operation, target, argument slot, scalar type, source value and ABI register. Read the actual normalized word. Join inputs only for a closed entry. Test a missing or repeated site, a missing range and a third path passing 256. Assert the parameter range before comparing optimized work. | `private_ranges_require_every_distinct_site_and_argument`, `tier4_native_fact_transport_private_range` |
 | One target still emits the work | Inspect the selected instruction before graph construction. A shift may already be part of another operand. Compare known zeros and ones for fused and separate forms, including an overlapping bit and both directions of right shift. Verify both binaries. | `fused_shifted_operands_keep_the_same_known_bits` |
 
 Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fact_transport/) for end-to-end cases and [the object verifier](../../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/) for focused mutations. To replay a case, substitute its test-name fragment in the relevant command.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
+timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_corpus_and_telemetry::tier4_native_fact_transport_closure_gate -- --exact --nocapture </dev/null
 timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_packet_checksum_loop -- --nocapture </dev/null
 timeout 1200 mbx test --locked -p published-object-verification --lib a_forwarded_cursor_must_use_the_same_argument_and_increment </dev/null
 timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions --lib selected_value_ranges_seed_aegraph_and_without_selected_drops_them </dev/null
 timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions --lib baseline_graph_uses_selected_ranges_only_when_the_word_fits </dev/null
 timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions --lib fused_shifted_operands_keep_the_same_known_bits </dev/null
 timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_returned_range -- --nocapture </dev/null
+timeout 1200 mbx test --locked -p target-operations-to-selected-instructions --lib private_ranges_require_every_distinct_site_and_argument </dev/null
+timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_private_range -- --nocapture </dev/null
 ```
+
+If a larger debug probe overflows a libtest worker, check that the CLI and an isolated run with `RUST_MIN_STACK=8388608` agree. For a confirmed stack-size issue use the scoped worker pattern in the checksum test. Rerun the suite without the override.
 
 ## Measure three outcomes separately
 

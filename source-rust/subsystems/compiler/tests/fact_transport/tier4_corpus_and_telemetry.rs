@@ -294,8 +294,34 @@ fn tier4_native_fact_transport_closure_gate_range_sweep() {
 
 #[test]
 fn tier4_native_fact_transport_returned_range() {
-    let (bundle, retained) =
-        verify_live_workload("returned_range", &fact_probe_manifest("returned_range"));
+    check_range_program("returned_range", ("mix", None), &[("control", None)]);
+}
+
+#[test]
+fn tier4_native_fact_transport_private_range() {
+    // Like the packet checksum, this multi-machine program needs the
+    // compiler worker's stack while building debug representations.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            check_range_program(
+                "private_range",
+                ("byte_merge", Some(255)),
+                &[("wide_merge", Some(256)), ("extra_merge", Some(256))],
+            )
+        })
+        .expect("spawn private range compiler worker")
+        .join()
+        .expect("private range compiler worker failed");
+}
+
+// For private callees check parameter zero at selection independently
+// of the optimized instruction count. The return-only probe has no
+// corresponding entry bound.
+type RangeProbe<'a> = (&'a str, Option<i128>);
+
+fn check_range_program(name: &str, bounded: RangeProbe<'_>, controls: &[RangeProbe<'_>]) {
+    let (bundle, retained) = verify_live_workload(name, &fact_probe_manifest(name));
     let arm = emit_retained_native_body_for_audit(
         bundle.psi.clone(),
         TargetProfile::LinuxArm64,
@@ -304,11 +330,11 @@ fn tier4_native_fact_transport_returned_range() {
     // On Arm64 the shift is already part of the AND. An x64-only
     // comparison would miss loss of the range on that combined operation.
     for body in [&retained, &arm] {
-        assert_return_range_reduces_work(&bundle, body);
+        assert_range_reduces_work(&bundle, body, bounded, controls);
     }
 
     let (exit, stdout, stderr) =
-        run_psi_artifact(&bundle.psi, false).expect("execute the two return bounds in Psi");
+        run_psi_artifact(&bundle.psi, false).expect("execute the range probes in Psi");
     assert_eq!(exit, 0);
     assert!(stdout.is_empty() && stderr.is_empty());
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -318,36 +344,65 @@ fn tier4_native_fact_transport_returned_range() {
     );
 }
 
-fn assert_return_range_reduces_work(
+fn assert_range_reduces_work(
     bundle: &ProjectBuildBundle,
     retained: &RetainedNativeAuditBody,
+    bounded_probe: RangeProbe<'_>,
+    controls: &[RangeProbe<'_>],
 ) {
     let module = bundle.psi.semantic_module();
     let root = retained.archive.root().expect("retained return-range body");
-    let work = |name: &str| {
+    let work = |(name, entry_max): RangeProbe<'_>| {
         let machine = module
             .machines
             .iter()
             .find(|candidate| machine_has_name(module, candidate, name))
-            .unwrap_or_else(|| panic!("missing caller {name}"));
+            .unwrap_or_else(|| panic!("missing machine {name}"));
+        if let Some(max) = entry_max {
+            use operation_evidence::provenance::ValueDefinitionSite;
+            let plan = &root.selection.selected;
+            let selected = plan.function(machine.id).expect("selected range probe");
+            let entry = selected
+                .virtual_registers
+                .iter()
+                .find(|register| {
+                    register.origin.is_entry_defined()
+                        && register.definition_site
+                            == Some(ValueDefinitionSite::FunctionParameter(0))
+                })
+                .expect("first incoming range parameter");
+            let range = plan
+                .contracts
+                .selected_value_ranges(machine.id)
+                .and_then(|ranges| ranges.register_range(entry.id))
+                .unwrap_or_else(|| panic!("no entry range for {name}"));
+            assert_eq!(
+                (range.min, range.max),
+                (0, max),
+                "{name} on {:?}",
+                plan.target
+            );
+        }
         root.selection
             .optimized
             .function(machine.id)
-            .unwrap_or_else(|| panic!("missing optimized caller {name}"))
+            .unwrap_or_else(|| panic!("missing optimized machine {name}"))
             .blocks
             .iter()
             .map(|block| block.instructions.len())
             .sum::<usize>()
     };
-    // The wider callee can set bit eight. Only the first caller can
-    // discard the intersection. Compare the twins without fixing a layout.
-    let bounded = work("mix");
-    let wider = work("control");
-    assert!(
-        bounded < wider,
-        "expected less work after the byte return on {:?}, mix={bounded}, control={wider}",
-        root.selection.optimized.target
-    );
+    let bounded = work(bounded_probe);
+    for &probe in controls {
+        let wider = work(probe);
+        assert!(
+            bounded < wider,
+            "expected less work on {:?}, {}={bounded}, {}={wider}",
+            root.selection.optimized.target,
+            bounded_probe.0,
+            probe.0
+        );
+    }
 }
 
 fn verify_live_workload(

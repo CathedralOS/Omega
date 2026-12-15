@@ -13,6 +13,7 @@ This ledger records individual native code experiments. The [transport inventory
 | 5 | A store to bytes 0–7 of a record preserves bytes 8–15. Writing 6 over 10 in the same field must give XOR 12. | Local load elimination keeps one single-definition base and disjoint byte spans. The existing cleanup transfers work. | `sibling` fell from 5 / 15 to 4 / 11. `same_field` retained both loads at 5 / 16. | [Round-robin jobs](../../samples/programs/systems/round_robin_jobs/main.omg) updates worker fields and moves owned tickets. |
 | 6 | The loop passes `word` unchanged. Shifting it on the back edge changes the result for 56 over two iterations from 0 to 4. | Scalar loop motion checks the inputs, preheader, flag uses and register pressure. | The `invariant` loop fell from 8 / 28 to 5 / 18 per taken iteration. `varying` retained 9 / 31. | [Byte pattern search](../../samples/programs/text/byte_pattern_search/main.omg) changes the slice as it walks. |
 | [7](https://github.com/CathedralOS/Omega/pull/17561) | A return value at most 255 has no bits in common with `salt << 8`. At `(256, 1)` the wider callee gives 257 instead of 1. | Selection → stable register copy → graph result class → known bits. | The bounded caller fell from 8 instructions / 27 bytes to 5 / 17. The control stayed at 8 / 27. | `heat_grid` returned 45. |
+| [8](https://github.com/CathedralOS/Omega/pull/17634) | Every direct caller passes 7 or a return at most 255. A wider return or a third path passing 256 keeps bit eight live. | Selection joins all checked sites at the matching private parameter. The graph uses the resulting range. | `byte_merge` fell from 5 instructions / 14 bytes to 2 / 4. Both controls stayed at 5 / 14. | `heat_grid` returned 45. |
 
 ## Run 1. Guarded masks
 
@@ -109,11 +110,52 @@ All runs used fresh Linux x86-64 build directories, the same dev binaries and al
 
 The first run is inconclusive. In the last run the combined stages took longer in 10 of 12 pairs. Median elapsed process time increased by 43 ms. Median process CPU time (user plus system) went from 3.837 to 3.850 s, with six pairs faster and six slower. Selection and several earlier stages also moved, so the timings cannot isolate the cost of the new graph logic. Count this as a measured compile-time cost on the fixture. The shorter machine code establishes no runtime speedup on its own.
 
-### What to check next
+### The move to a private machine
 
 Two follow-up probes on Linux x86-64 used the same patch on `791c8930bb9`. Adding an XOR with a field at offset 8 kept the improvement. Moving the expression into a nested machine exposed a different case. Each caller passed 7 when `word < 10` and the callee result otherwise. Both helpers required only `salt <= 255` and kept the shift, AND and XOR. Explicitly requiring `value <= 255` in the first helper and `value <= 256` in the control reduced only the first helper from 5 instructions / 14 bytes to 2 / 4. All three validators passed and both variants executed successfully.
 
-Can a private machine safely infer the common bound from every incoming transition? Start with those two edges and add one reachable edge passing 256. First establish that the caller set is complete and each edge proves the bound. Keep the operation for an unknown caller or an incompatible edge. An inferred entry bound must never become an unchecked public precondition.
+The two incoming edges and a third, wider edge became the controls in run 8.
+
+## Run 8. A bound across private calls
+
+[The test](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/private_range/main.omg) moves the expression from run 7 into three nested machines. All three require `salt <= 255`. None requires a bound on `value`. In `mix` the two tail calls pass 7 or a return bounded by 255. In `control` the return can reach 256. In `extra` a third call passes 256 when the input is 10. With salt 1 the last two must return 257 at words 256 and 10 respectively.
+
+### The first lost bound
+
+On the original compiler the two selected argument words in `mix` had intervals [7, 7] and [0, 255]. Both occupied the first argument register. At the helper's entry the same parameter had the full unsigned 64-bit interval. All three helpers retained the intersection. The live audit already accounted for all 80 records. It could not detect this missed use of a caller fact.
+
+[Selection](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/construction/caller_ranges.rs) now counts the resolved direct sites in the prepared Psi invocation summary. Each selected call must match a distinct checked site by caller, operation and target. For each parameter, match the scalar argument's position, value and type to one complete register use in the expected ABI view. Use the already normalized, single-definition range. Take the smallest interval containing every input and intersect it with the existing entry range. Read the original tables before publishing any changes so a cycle cannot supply its own proof.
+
+External entries, indirect targets, incomplete site sets, missing arguments and unknown ranges cannot justify the join. The checker contract is unchanged. The live regression checks the selected upper bounds of 255, 256 and 256 independently of how many instructions survive optimization. The unit regression removes and duplicates sites and deletes an input proof.
+
+### Measured result
+
+Both dev compilers used `ee163c3066d` and the same fixture. Follow the tail jumps to find each helper and count instructions through the return. Stage counters count compiler instructions for the whole fixture. A compiler instruction may emit multiple CPU instructions.
+
+| Linux target | Bounded helper, instructions / bytes | Each control | Selected | Optimized through encoded | Emitted body bytes | Image bytes |
+| --- | --- | --- | ---: | --- | --- | --- |
+| x86-64 | 5 / 14 → 2 / 4 | 5 / 14 | 161 | 126 → 124 | 528 → 528 | 4,664 → 4,664 |
+| Arm64 | 3 / 12 → 2 / 8 | 3 / 12 | 158 | 123 → 122 | 484 → 480 | 4,644 → 4,640 |
+
+The bounded helper became a move and a return. The x86-64 shift, AND and XOR disappeared. Alignment padding absorbed ten bytes. Arm64 lost its shifted AND and XOR. Both controls retained identical bytes on each architecture.
+
+All three validators passed for the original and changed compilers on Linux x86-64, Linux Arm64, Windows x86-64 and macOS Arm64. The registered x86-64 test agreed with Psi. The Linux programs ran locally on x86-64 and under QEMU on Arm64. Windows and macOS were emission checks only.
+
+A separate temporary entry swept `word = index >> 8` and `salt = index & 255` for indices 66,047 through zero. For each pair, `mix` must equal `salt`. For odd salts, only `control(256, salt)` and `extra(10, salt)` must set bit eight. Otherwise both controls must equal `salt`. Both Linux targets passed all 66,048 pairs.
+
+[Heat grid](../../samples/programs/collections/heat_grid/main.omg) passes a bounded maximum between nested machines. It also passes a mutable grid. That structural argument keeps the program outside the scalar-only join. It returned 45 and the entire image was byte-identical.
+
+### A change in the audit totals
+
+The [duplicate additions](../../source-rust/subsystems/compiler/tests/fixtures/fact_transport/tier3/duplicate_exact_defs/main.omg) call the helper once with 3,000 and 23. The old x86-64 helper calculated the sums and difference with three LEAs and a return (16 bytes). The new one returns 5,023 with a move and a return (6 bytes). Both executables returned success and passed the three validators. The independent baseline audit counted 29 preserved and 17 provenance records. With the arithmetic gone, three exact tokens remain only as provenance. The 46 inputs still balance. This is why a falling preserved count requires checking both the recorded dispositions and the actual code.
+
+### Compilation cost
+
+Six fresh Linux x86-64 pairs alternated the first compiler on CPUs 1 and 2 after the test suites finished. Median selection cost went from 14.41 to 14.51 ms and optimization from 17.61 to 15.96 ms. Combined stage medians went from 32.22 to 30.26 ms. The paired median difference was −1.86 ms with the baseline first and −3.49 ms with the patch first. Process medians were 2.45 and 2.37 seconds. The candidate was faster in four of six pairs. The first pair took over 3.8 seconds for both builds. Treat the timing difference as inconclusive. No application runtime speedup was measured.
+
+### What to check next
+
+In a separate probe insert a private `forward(value, salt)` between `mix` and `byte_merge`. Give it only the precondition on salt. On Linux x86-64 the shifted intersection returned. The direct join reads one snapshot, so a bound established at `forward` cannot yet reach the next entry. Check the identity of the forwarded word. Include a second caller passing 256, an argument swap and a cycle with no independent bound.
 
 ## Live fact accounting
 
@@ -124,15 +166,16 @@ These counts come from the Linux x86-64 [fact transport tests](../../source-rust
 | Workload | Preserved | Translated | Retained as provenance | Unresolved | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `combined_boundaries` | 38 | 0 | 42 | 0 | 80 |
-| `duplicate_exact_defs` | 29 | 0 | 17 | 0 | 46 |
+| `duplicate_exact_defs` | 26 | 0 | 20 | 0 | 46 |
 | `generics_heavy` | 240 | 36 | 437 | 0 | 713 |
 | `fact_probes` | 66 | 0 | 31 | 0 | 97 |
 | `range_sweep` | 112 | 0 | 84 | 0 | 196 |
 | `segmented_packet_checksum` | 57 | 1 | 28 | 0 | 86 |
 | `returned_range` | 33 | 0 | 21 | 0 | 54 |
-| **Total** | **575** | **37** | **660** | **0** | **1,272** |
+| `private_range` | 45 | 0 | 35 | 0 | 80 |
+| **Total** | **617** | **37** | **698** | **0** | **1,352** |
 
-The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These seven workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These eight workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -143,7 +186,7 @@ The live native tests require complete accounting even in a normal test run. For
 
 ## Reproduction
 
-From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6 or `case_name=returned_range` for run 7. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
+From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7 or `case_name=private_range` for run 8. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
