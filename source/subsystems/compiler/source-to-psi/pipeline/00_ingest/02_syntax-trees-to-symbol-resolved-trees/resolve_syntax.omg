@@ -16,6 +16,7 @@ use spelled_integers.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/builtin_function.omg as functions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -667,7 +668,7 @@ public machine index_data_definition(
                                 match data_sym > 0 && (data_sym as u64) <= MAX_SYMBOLS {
                                     true -> {
                                         let owner: u32 = resolved.symbol_name[(data_sym - 1) as u64];
-                                        let prior: u32 = domain_candidate(resolved, variant_name, owner, true, false, SYMBOL_NONE, resolved.domain_count);
+                                        let prior: u32 = attached_domain(resolved, variant_name, owner, resolved.domain_count);
                                         match prior != SYMBOL_NONE {
                                             true ->
                                                 record_refusal(
@@ -1549,13 +1550,12 @@ machine select_membership(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let at: u64 = path.start.arena_index as u64;
-    let last: u64 = match path.count == 2 {
-        true -> at + 1,
+    let last: u64 = match path.count > 0 {
+        true -> at + ((path.count - 1u32) as u64),
         false -> at
     };
     transition {
-        path.count > 2 -> SYMBOL_NONE,
-        at == 0 || path.count == 0 || at > tables.expressions.path_members.length || last == 0 || last >(tables.expressions.path_count as u64) || last > tables.expressions.path_members.length -> {
+        at == 0 || path.count == 0 || at > tables.expressions.path_members.length || last < at || last == 0 || last >(tables.expressions.path_count as u64) || last > tables.expressions.path_members.length -> {
             record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE);
             SYMBOL_NONE
         },
@@ -1582,23 +1582,27 @@ machine select_membership(
                         true -> resolved.symbol_kind[(owner - 1) as u64],
                         false -> |rside|::KIND_ROOT
                     };
-                    let carrier: bool = kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_TRAIT || |rside|::find_child_by_name_and_kind(
-                        resolved,
-                        resolved.active_module,
-                        owner_name,
-                        |rside|::KIND_MACHINE
-                    ) != SYMBOL_NONE;
+                    let carrier: bool = scoped && (kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_TRAIT
+                        || |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, owner_name, |rside|::KIND_MACHINE) != SYMBOL_NONE);
                     let variant: u32 = membership_variant(resolved, owner, leaf, MAX_WALK_DEPTH);
-                    let first: u32 = domain_candidate(resolved, leaf, owner_name, scoped, carrier, SYMBOL_NONE, resolved.domain_count);
+                    let domains: DomainMembership = membership_domain_lookup(
+                        source,
+                        @tables.expressions.path_members[at - 1..last],
+                        resolved,
+                        leaf,
+                        carrier,
+                        SYMBOL_NONE,
+                        resolved.domain_count
+                    );
                     transition {
-                        first == SYMBOL_NONE -> variant,
+                        domains.symbol == SYMBOL_NONE -> variant,
                         variant != SYMBOL_NONE && kind == |rside|::KIND_DATA -> {
-                            record_refusal(resolved, REFUSAL_AMBIGUOUS_MEMBERSHIP, left.start, right.end, first, variant);
+                            record_refusal(resolved, REFUSAL_AMBIGUOUS_MEMBERSHIP, left.start, right.end, domains.symbol, variant);
                             SYMBOL_NONE
                         },
                         // Multiple domains need the subject's type to disambiguate.
-                        domain_candidate(resolved, leaf, owner_name, scoped, carrier, first, resolved.domain_count) != SYMBOL_NONE -> SYMBOL_NONE,
-                        _ -> first
+                        domains.multiple -> SYMBOL_NONE,
+                        _ -> domains.symbol
                     }
                 }
             }
@@ -1606,27 +1610,154 @@ machine select_membership(
     }
 }
 
-// A bare spelling can reach any domain with this leaf. Only a visible
-// carrier can qualify a generic declaration. Fixed carriers match exactly.
-machine domain_candidate(
+// Match the source-backed components against the declaration's interned
+// spelling. The carrier can be omitted, but no intervening parent can be.
+machine refinement_path_matches(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    spelling: @[u8],
+    remaining: u64,
+    end: u64
+) -> bool
+    requires remaining <= members.length && end <= spelling.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> single_carrier(@spelling[..end], 0),
+        _ -> {
+            let member: |ids|::Identifier = members[remaining - 1];
+            let left: u64 = member.source_span.span.start;
+            let right: u64 = member.source_span.span.end;
+            transition member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && left < right && right <= source.length {
+                false -> false,
+                true -> {
+                    let length: u64 = right - left;
+                    transition length <= end {
+                        false -> false,
+                        true -> {
+                            let start: u64 = end - length;
+                            transition {
+                                !|keywords|::lexeme_equals(@source[left..right], @spelling[start..end]) -> false,
+                                start == 0 -> remaining == 1,
+                                start <= 2 || spelling[start - 2] != 58u8 || spelling[start - 1] != 58u8 -> false,
+                                _ -> refinement_path_matches(source, members, spelling, remaining - 1, start - 2)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine single_carrier(
+        prefix: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= prefix.length
+        terminates by prefix.length - offset
+    {
+        transition {
+            offset == prefix.length -> true,
+            prefix[offset] == 58u8 -> false,
+            _ -> single_carrier(prefix, offset + 1)
+        }
+    }
+}
+
+machine domain_name_reaches(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    transition {
+        symbol == SYMBOL_NONE || symbol > resolved.symbol_count || (symbol as u64) > MAX_SYMBOLS -> false,
+        _ -> {
+            let slot: u64 = (symbol - 1) as u64;
+            let name: u32 = resolved.symbol_name[slot];
+            transition resolved.symbol_parent[slot] == resolved.active_module && name > 0 && name <= resolved.names.count {
+                false -> false,
+                true -> {
+                    let index: u64 = (name - 1) as u64;
+                    transition index < MAX_NAMES {
+                        false -> false,
+                        true -> {
+                            let start: u64 = resolved.names.starts[index] as u64;
+                            let length: u64 = resolved.names.lengths[index] as u64;
+                            let end: u64 = start + length;
+                            transition start <= end && end <= resolved.names.bytes.length {
+                                false -> false,
+                                true -> {
+                                    let spelling: @[u8] = @resolved.names.bytes[start..end];
+                                    refinement_path_matches(source, members, spelling, members.length, spelling.length)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data DomainMembership [copy] {
+    symbol: u32;
+    multiple: bool;
+}
+
+// Like membership_domain_lookup, stop on the second distinct declaration.
+// A competing case still needs the first domain for its diagnostic.
+machine membership_domain_lookup(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    resolved: @ResolvedSyntaxSideTable,
+    leaf: u32,
+    carrier: bool,
+    first: u32,
+    remaining: u64
+) -> DomainMembership
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= MAX_SYMBOLS && leaf != 0 {
+        false -> DomainMembership { symbol: first, .. },
+        true -> {
+            let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+            let matches: bool = item.leaf_name == leaf && item.symbol != first && (members.length == 1 || (item.generic && carrier) || domain_name_reaches(
+                source,
+                members,
+                resolved,
+                item.symbol
+            ));
+            transition {
+                matches && first != SYMBOL_NONE -> DomainMembership { symbol: first, multiple: true },
+                _ -> {
+                    let selected: u32 = match matches {
+                        true -> item.symbol,
+                        false -> first
+                    };
+                    membership_domain_lookup(source, members, resolved, leaf, carrier, selected, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// Variant collisions and carrier constraints ask for the fixed owner only.
+machine attached_domain(
     resolved: @ResolvedSyntaxSideTable,
     leaf: u32,
     owner: u32,
-    scoped: bool,
-    carrier: bool,
-    skip: u32,
     remaining: u64
 ) -> u32
     terminates by remaining
 {
-    transition remaining > 0 && remaining <= MAX_SYMBOLS && leaf != 0 {
+    transition remaining > 0 && remaining <= MAX_SYMBOLS && leaf != 0 && owner != 0 {
         false -> SYMBOL_NONE,
         true -> {
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
-            let exact: bool = owner != 0 && item.owner_name == owner;
-            transition item.symbol != skip && item.leaf_name == leaf && (!scoped || exact || (carrier && item.generic)) {
+            transition item.leaf_name == leaf && item.owner_name == owner {
                 true -> item.symbol,
-                false -> domain_candidate(resolved, leaf, owner, scoped, carrier, skip, remaining - 1)
+                false -> attached_domain(resolved, leaf, owner, remaining - 1)
             }
         }
     }
@@ -2810,7 +2941,7 @@ machine enqueue_domain_constraints(
                 let leaf: u32 = simple_static_name(source, tables, constraint.name, resolved);
                 let carrier: u32 = lookup_lexical(resolved, scope_symbol, owner, NS_TYPE);
                 let visible: bool = carrier > 0 && (carrier as u64) <= MAX_SYMBOLS && resolved.symbol_parent[(carrier - 1) as u64] == resolved.active_module;
-                match visible && domain_candidate(resolved, leaf, owner, true, false, SYMBOL_NONE, resolved.domain_count) != SYMBOL_NONE {
+                match visible && attached_domain(resolved, leaf, owner, resolved.domain_count) != SYMBOL_NONE {
                     true -> {},
                     false -> {
                         _ = resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN, resolved);
