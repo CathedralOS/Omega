@@ -319,7 +319,7 @@ machine scan_dst_consumed_symbolically(
                     transition (inst.kind == LATER_INST_CALL_LIKE) {
                         true -> !any_later_uses_tracked(rest_insts, inst_index, inst_count, tracked_scratch, tracked_len),
                         false -> {
-                            transition (inst.kind == LATER_INST_COPY_I64 && inst.operand_count == 2u8 && tracked_contains(
+                            transition (inst.kind == LATER_INST_COPY_I64 && inst.operand_count == 2u8 && !inst.op0_is_def && inst.op1_is_def && tracked_contains(
                                     tracked_scratch,
                                     tracked_len,
                                     inst.op0_vreg,
@@ -374,7 +374,7 @@ machine scan_dst_consumed_symbolically(
                                     }
                                 },
                                 false -> {
-                                    transition (inst.kind == LATER_INST_STORE64_LOCAL) {
+                                    transition (inst.kind == LATER_INST_STORE64_LOCAL && inst.operand_count == 1u8 && !inst.op0_is_def) {
                                         true -> {
                                             let uses_tracked: bool = tracked_contains(tracked_scratch, tracked_len, inst.op0_vreg, 0u64);
                                             let slot_ext: bool = flag_at(slot_read_externally, inst.direct_local_slot);
@@ -407,7 +407,8 @@ machine scan_dst_consumed_symbolically(
                                             }
                                         },
                                         false -> {
-                                            transition (inst.kind == LATER_INST_STORE_GENERIC) {
+                                            transition (inst.kind == LATER_INST_STORE_GENERIC && inst.operand_count == 2u8 && !inst.op0_is_def
+                                                    && !inst.op1_is_def) {
                                                 true -> {
                                                     let addr_tracked: bool = tracked_contains(tracked_scratch, tracked_len, inst.op0_vreg, 0u64);
                                                     transition addr_tracked {
