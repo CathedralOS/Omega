@@ -271,7 +271,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     pub(crate) fn name_until(self, rest: Self) -> Identifier {
-        Identifier::source_backed(self.source_owner, self.source_span_until(rest))
+        self.identifier_at(self.source_span_until(rest))
+    }
+
+    pub(crate) fn identifier_at(self, location: SourceSpan) -> Identifier {
+        debug_assert_eq!(location.source_id, self.source_id);
+        Identifier::source_backed(self.source_owner, location)
     }
 
     /// A parsed path needs a normalized spelling only when trivia separates

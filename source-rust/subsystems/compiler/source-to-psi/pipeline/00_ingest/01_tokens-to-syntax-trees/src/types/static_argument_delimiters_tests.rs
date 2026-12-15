@@ -46,6 +46,54 @@ fn a_right_shift_in_a_static_argument_needs_parentheses() {
 }
 
 #[test]
+fn parenthesized_static_applications_keep_their_display_spelling() {
+    for (written, expected) in [
+        ("Selector::<Width>", "Selector::<Width>"),
+        (
+            "|wire|::Selector::<Width>::Value",
+            "|wire|::Selector::<Width>::Value",
+        ),
+        (
+            "Selector /* gap */ ::<Pair<Width,Height>,0x0A_u8>::Value",
+            "Selector::<Pair<Width, Height>, 0xa>::Value",
+        ),
+        (
+            "Selector::<'scope,Width>::Field::<Height>",
+            "Selector::<'scope, Width>::Field::<Height>",
+        ),
+        ("Selector::<@u8>", "Selector::<<structural type>>"),
+        (
+            "Selector::<0x1_0000_0000_0000_00AA>",
+            "Selector::<0x100000000000000aa>",
+        ),
+    ] {
+        let source: std::sync::Arc<str> =
+            format!("data Packet = Layout<({written})>; use wire.omg;").into();
+        let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
+        let syntax = crate::parse_syntax_trees(&tokens).unwrap();
+        let Some(Item::TypeAlias(alias)) = syntax.root_items().next() else {
+            panic!("expected Packet alias");
+        };
+        let types = &syntax.type_references;
+        let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(alias.expansion)
+        else {
+            panic!("expected Layout application");
+        };
+        let [argument] = types.type_reference_handles(*arguments) else {
+            panic!("expected one argument");
+        };
+        let name = types.type_reference(*argument).as_named().unwrap();
+        let span = name.source_span().span;
+        let original = &source[span.start..span.end];
+        assert_eq!(original, written);
+        assert_eq!(name.as_str(&syntax), expected);
+        if written == expected {
+            assert!(std::ptr::eq(name.as_str(&syntax), original));
+        }
+    }
+}
+
+#[test]
 fn parenthesized_static_names_keep_paths_and_inner_spans() {
     let source: std::sync::Arc<str> = "data Packet = Layout<(Limit), ((Limits /* gap */ ::Size)), (|wire|::Width), (Limits.maximum)>; use wire.omg;".into();
     let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();

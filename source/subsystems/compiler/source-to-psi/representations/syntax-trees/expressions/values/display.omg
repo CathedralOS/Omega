@@ -1,0 +1,319 @@
+// expressions/values/display.rs. An applied name in a static type argument
+// keeps the displayed arguments and selected members. Borrow its expression
+// span until the first difference requires a normalized spelling.
+use expressions/values.omg;
+use identifiers.omg as ids;
+use relocation.omg as spans;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+
+// The root and the 128 parent lists admitted by static_calls.omg::Pending.
+// Only pending argument ranges and the selected member survive a descent.
+data PendingList [copy] {
+    next: u32;
+    count: u32;
+    member: u32;
+    comma: bool;
+}
+
+data Spelling {
+    pending: [PendingList; 129];
+    depth: u64;
+    location: |spans|::SyntaxSourceSpan;
+    matched: u64;
+    owned: bool;
+}
+
+public machine display_identifier(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    handle: |spans|::PageHandle,
+    arena: @mutable |ids|::IdentifierTextArena
+) -> |ids|::Identifier {
+    let slot: u64 = handle.arena_index as u64;
+    transition slot > 0 && slot <= table.count && slot <= table.nodes.length && slot <= table.spans.length {
+        false -> |ids|::ident_missing(),
+        true -> {
+            transition table.nodes[slot - 1] {
+                |values|::ExpressionNode::Name { members, application,.. } -> {
+                    let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
+                    let location: |spans|::SyntaxSourceSpan = table.spans[slot - 1];
+                    mutable spelling: Spelling = Spelling { location: location, matched: location.span.start, .. };
+                    let base: u64 = arena.owned_len;
+                    transition {
+                        location.span.start >= location.span.end || location.span.end > source.length -> |ids|::ident_missing(),
+                        !write_item(source, table, arena, @mutable spelling, root) || !write_path_parts(source, table, arena, @mutable spelling, 2 * (table.static_count as u64) + 2) -> {
+                            arena.owned_len = base;
+                            |ids|::ident_missing()
+                        },
+                        !spelling.owned && spelling.matched == location.span.end -> |ids|::ident_source_backed(handle.generation, location),
+                        !spelling.owned && location.span.start <= spelling.matched && spelling.matched <= source.length ->
+                            |ids|::ident_new_owned(arena, @source[location.span.start..spelling.matched], location),
+                        spelling.owned && arena.owned_len > base ->
+                            |ids|::Identifier {
+                                kind: |ids|::IDENT_KIND_OWNED,
+                                source_span: location,
+                                owned_start: base,
+                                owned_len: arena.owned_len - base,
+                                ..
+                            },
+                        _ -> |ids|::ident_missing()
+                    }
+                },
+                _ -> |ids|::ident_missing()
+            }
+        }
+    }
+}
+
+machine append(
+    source: @[u8],
+    arena: @mutable |ids|::IdentifierTextArena,
+    spelling: @mutable Spelling,
+    fragment: @[u8]
+) -> bool {
+    let start: u64 = spelling.location.span.start;
+    let end: u64 = spelling.location.span.end;
+    let position: u64 = spelling.matched;
+    transition {
+        spelling.owned -> |ids|::ident_new_owned(arena, fragment, spelling.location).kind == |ids|::IDENT_KIND_OWNED,
+        start > position || position > end || end > source.length -> false,
+        fragment.length <= end - position && matches(@source[position..end], fragment, 0) -> {
+            spelling.matched = position + fragment.length;
+            true
+        },
+        _ -> {
+            spelling.owned = true;
+            |ids|::ident_new_owned_with_suffix(arena, @source[start..position], fragment, spelling.location).kind == |ids|::IDENT_KIND_OWNED
+        }
+    }
+
+    machine matches(
+        text: @[u8],
+        fragment: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= fragment.length
+        terminates by fragment.length - index
+    {
+        transition {
+            index == fragment.length -> true,
+            index >= text.length || text[index] != fragment[index] -> false,
+            _ -> matches(text, fragment, index + 1)
+        }
+    }
+}
+
+machine write_identifier(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    arena: @mutable |ids|::IdentifierTextArena,
+    spelling: @mutable Spelling,
+    identifier: |ids|::Identifier
+) -> bool {
+    let location: |spans|::SyntaxSpan = identifier.source_span.span;
+    let start: u64 = identifier.owned_start;
+    let length: u64 = identifier.owned_len;
+    transition {
+        identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && location.start < location.end && location.end <= source.length ->
+            append(source, arena, spelling, @source[location.start..location.end]),
+        identifier.kind == |ids|::IDENT_KIND_OWNED && start <= table.path_text.owned_len && table.path_text.owned_len <= table.path_text.owned_bytes.length && length <= table.path_text.owned_len - start ->
+            append(source, arena, spelling, @table.path_text.owned_bytes[start..start + length]),
+        _ -> false
+    }
+}
+
+machine write_identifiers(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    arena: @mutable |ids|::IdentifierTextArena,
+    spelling: @mutable Spelling,
+    span: |spans|::PageHandleSpan,
+    lifetimes: bool
+) -> bool {
+    let first: u64 = span.start.arena_index as u64;
+    let count: u64 = span.count as u64;
+    transition {
+        count == 0 -> true,
+        first == 0 -> false,
+        _ -> {
+            let start: u64 = first - 1;
+            let end: u64 = start + count;
+            transition {
+                lifetimes && end <= (table.lifetime_count as u64) && end <= table.lifetimes.length ->
+                    write_list(source, table, arena, spelling, @table.lifetimes[start..end], true, 0),
+                !lifetimes && end <= (table.path_count as u64) && end <= table.path_members.length ->
+                    write_list(source, table, arena, spelling, @table.path_members[start..end], false, 0),
+                _ -> false
+            }
+        }
+    }
+
+    machine write_list(
+        source: @[u8],
+        table: @|values|::ExpressionTable,
+        arena: @mutable |ids|::IdentifierTextArena,
+        spelling: @mutable Spelling,
+        items: @[|ids|::Identifier],
+        lifetimes: bool,
+        index: u64
+    ) -> bool
+        requires index <= items.length
+        terminates by items.length - index
+    {
+        let separator: @[u8] = match lifetimes {
+            true -> ", ",
+            false -> "::"
+        };
+        transition {
+            index == items.length -> true,
+            index > 0 && !append(source, arena, spelling, separator) -> false,
+            lifetimes && !append(source, arena, spelling, "'") -> false,
+            !write_identifier(source, table, arena, spelling, items[index]) -> false,
+            _ -> write_list(source, table, arena, spelling, items, lifetimes, index + 1)
+        }
+    }
+}
+
+// Only the root and its selected members open with ::<. A nested argument
+// uses <. Its parent stays on the stack until the list closes.
+machine write_item(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    arena: @mutable |ids|::IdentifierTextArena,
+    spelling: @mutable Spelling,
+    item: |values|::StaticMachineArgument
+) -> bool {
+    transition item {
+        |values|::StaticMachineArgument::TypeReference { .. } -> append(source, arena, spelling, "<structural type>"),
+        |values|::StaticMachineArgument::ConstLiteral { value, digits } -> write_integer(source, arena, spelling, value, digits),
+        |values|::StaticMachineArgument::EvidenceProjection { term, member } ->
+            write_identifier(source, table, arena, spelling, term) && append(source, arena, spelling, ".") && write_identifier(
+                source,
+                table,
+                arena,
+                spelling,
+                member
+            ),
+        |values|::StaticMachineArgument::Name { path, application } -> {
+            let depth: u64 = spelling.depth;
+            let lifetimes: |spans|::PageHandleSpan = application.lifetime_arguments;
+            let opener: @[u8] = match depth == 0 {
+                true -> "::<",
+                false -> "<"
+            };
+            transition {
+                path.count == 0 || !write_identifiers(source, table, arena, spelling, path, false) -> false,
+                !|values|::has_application(application) -> true,
+                depth >= spelling.pending.length || !append(source, arena, spelling, opener) -> false,
+                !write_identifiers(source, table, arena, spelling, lifetimes, true) -> false,
+                _ -> {
+                    spelling.pending[depth] = PendingList {
+                        next: application.arguments.start.arena_index,
+                        count: application.arguments.count,
+                        member: application.member.arena_index,
+                        comma: lifetimes.count > 0
+                    };
+                    spelling.depth = depth + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Each published argument can be visited once and close at most one list.
+machine write_path_parts(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    arena: @mutable |ids|::IdentifierTextArena,
+    spelling: @mutable Spelling,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let depth: u64 = spelling.depth;
+    transition {
+        depth == 0 -> true,
+        depth > spelling.pending.length || remaining == 0 -> false,
+        _ -> {
+            let list: PendingList = spelling.pending[depth - 1];
+            let slot: u64 = match list.count == 0 {
+                true -> list.member as u64,
+                false -> list.next as u64
+            };
+            let accepted: bool = match list.count == 0 {
+                true -> {
+                    spelling.depth = depth - 1;
+                    append(source, arena, spelling, ">") && (slot == 0 || append(source, arena, spelling, "::"))
+                },
+                false -> {
+                    spelling.pending[depth - 1].next = list.next +| 1u32;
+                    spelling.pending[depth - 1].count = list.count - 1u32;
+                    spelling.pending[depth - 1].comma = true;
+                    slot > 0 && (!list.comma || append(source, arena, spelling, ", "))
+                }
+            };
+            transition {
+                !accepted || slot >(table.static_count as u64) || slot > table.static_arguments.length -> false,
+                slot > 0 && !write_item(source, table, arena, spelling, table.static_arguments[slot - 1]) -> false,
+                _ -> write_path_parts(source, table, arena, spelling, remaining - 1)
+            }
+        }
+    }
+}
+
+machine write_integer(
+    source: @[u8],
+    arena: @mutable |ids|::IdentifierTextArena,
+    spelling: @mutable Spelling,
+    value: |numbers|::IntegerLiteral,
+    digits: |spans|::SyntaxSpan
+) -> bool {
+    transition {
+        !value.is_large -> {
+            mutable buffer: [u8; |numbers|::INLINE_INTEGER_CAPACITY];
+            let length: u64 = |numbers|::int_lit_inline_spelling(value, @mutable buffer);
+            length > 0 && length <= buffer.length && append(source, arena, spelling, @buffer[..length])
+        },
+        digits.start >= digits.end || digits.end > source.length -> false,
+        _ -> {
+            let raw: @[u8] = @source[digits.start..digits.end];
+            let parsed: |numbers|::IntegerDigits = |numbers|::int_lit_digits(value.negative, value.radix, raw);
+            transition {
+                !parsed.ok || parsed.significant_start >= raw.length -> false,
+                value.negative && !append(source, arena, spelling, "-") -> false,
+                value.radix == |numbers|::RADIX_HEXADECIMAL && !append(source, arena, spelling, "0x") -> false,
+                value.radix == |numbers|::RADIX_BINARY && !append(source, arena, spelling, "0b") -> false,
+                value.radix == |numbers|::RADIX_OCTAL && !append(source, arena, spelling, "0o") -> false,
+                _ -> write_digits(source, arena, spelling, raw, parsed.significant_start)
+            }
+        }
+    }
+
+    machine write_digits(
+        source: @[u8],
+        arena: @mutable |ids|::IdentifierTextArena,
+        spelling: @mutable Spelling,
+        raw: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= raw.length
+        terminates by raw.length - index
+    {
+        transition index == raw.length {
+            true -> true,
+            false -> {
+                let digit: u8 = raw[index];
+                mutable lower: [u8; 1];
+                lower[0] = match digit >= 65 && digit <= 70 {
+                    true -> digit + 32u8,
+                    false -> digit
+                };
+                transition digit == 95 || append(source, arena, spelling, @lower[..]) {
+                    true -> write_digits(source, arena, spelling, raw, index + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}

@@ -10,6 +10,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/expressions/values/display.omg;
 use {source_parser_expressions}/parse.omg as expressions;
 use {source_parser_expressions}/static_calls.omg as generic;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -461,6 +462,7 @@ machine after_qualified_argument_head(
 data ArgumentResult [copy] {
     case Value;
     case Name(rest: |input|::ParserCursor);
+    case Applied(handle: |spans|::PageHandle, rest: |input|::ParserCursor);
     case Rejected;
 }
 
@@ -480,7 +482,7 @@ machine classify_argument(
                     transition table.nodes[index - 1] {
                         |values|::ExpressionNode::Name { application,.. } -> {
                             transition |values|::has_application(application) {
-                                true -> ArgumentResult::Rejected,
+                                true -> ArgumentResult::Applied { handle: handle, rest: rest },
                                 false -> ArgumentResult::Name { rest: rest }
                             }
                         },
@@ -490,6 +492,43 @@ machine classify_argument(
             }
         },
         _ -> ArgumentResult::Rejected
+    }
+}
+
+// Like Rust, retain the complete displayed application as one named
+// argument. Its expression owns the qualifier and the argument lists.
+machine applied_argument_name(
+    source: @[u8],
+    tables: @mutable |trees|::SyntaxTreeTables,
+    handle: |spans|::PageHandle,
+    cursor: |input|::ParserCursor,
+    rest: |input|::ParserCursor
+) -> Step {
+    let slot: u64 = tables.type_references.used;
+    transition slot < tables.type_references.names.length {
+        false -> Step::Stop { result: TypeResult::Incomplete },
+        true -> {
+            let identifier: |ids|::Identifier = |display|::display_identifier(
+                source,
+                @tables.expressions,
+                handle,
+                @mutable tables.type_references.generated_names
+            );
+            transition identifier.kind == |ids|::IDENT_KIND_MISSING {
+                true -> Step::Stop { result: TypeResult::Incomplete },
+                false -> {
+                    tables.type_references.names[slot] = identifier;
+                    tables.type_references.used = slot + 1;
+                    let path: |spans|::PageHandleSpan = |values|::appended_span(slot as u32, handle.generation, 1);
+                    mutable after: |input|::ParserCursor = rest;
+                    after.constant_position = cursor.constant_position;
+                    Step::Emit {
+                        node: |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: path,.. } },
+                        rest: after
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1501,6 +1540,15 @@ machine finish_expression(
                                 _ -> {
                                     transition classify_argument(stream, @tables.expressions, result) {
                                         ArgumentResult::Value -> static_argument_expression(probe.cursor, result),
+                                        ArgumentResult::Applied { handle, rest } -> {
+                                            transition required {
+                                                true -> applied_argument_name(source, tables, handle, probe.cursor, rest),
+                                                false -> {
+                                                    rewind_probe(stack, tables, probe);
+                                                    enter_type(source, stream, probe.cursor, generation, tables, probe.first, false)
+                                                }
+                                            }
+                                        },
                                         ArgumentResult::Name { rest } -> {
                                             rewind_probe(stack, tables, probe);
                                             transition required {
