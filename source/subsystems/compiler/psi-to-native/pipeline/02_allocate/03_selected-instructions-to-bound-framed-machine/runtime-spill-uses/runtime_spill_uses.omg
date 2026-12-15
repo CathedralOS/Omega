@@ -205,8 +205,8 @@ machine scan_single_inst_loop(
                         },
                         false -> {
                             // ACCESS_USE_DEF
-                            match defined && !op.is_primary_def && !op.has_tied_to && !op.is_early_clobber && op.matches_victim_class && !op.is_established_store
-                                    && !op.has_invalid_tied_def && !inst_has_redef {
+                            match op.access == ACCESS_USE_DEF && defined && !op.is_primary_def && !op.has_tied_to && !op.is_early_clobber && op.matches_victim_class
+                                    && !op.is_established_store && !op.has_invalid_tied_def && !inst_has_redef {
                                 false ->
                                     InstScanSummary {
                                         verdict: SCAN_UNSUPPORTED_USE,

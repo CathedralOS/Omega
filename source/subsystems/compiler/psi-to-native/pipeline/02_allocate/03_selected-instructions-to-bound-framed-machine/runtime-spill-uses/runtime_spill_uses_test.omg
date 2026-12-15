@@ -763,3 +763,201 @@ public machine test_unit_effects_deferral_and_spill_constraints()
     );
     require_ok(plan_bad.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
 }
+
+public machine test_runtime_spill_uses_fail_closed_guards()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. Failed build_block_dominance leaves ws.block_count == 0 so require_dominated_uses refuses
+    //    with DOM_STATUS_SOURCE_MISMATCH instead of seeing stale function_index/block_count.
+    mutable ws: |dom|::BlockDominanceWorkspace;
+    let bad_blocks: [|dom|::DomBlockSuccs; 2] = [
+        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 1u32, succ1: 0u32 },
+        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 99u32, succ1: 0u32 }
+    ];
+    require_ok(|dom|::build_block_dominance(7u64, 0u64, 2u64, @bad_blocks[..], @mutable ws) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    let check_uses: [u64; 1] = [1u64];
+    require_ok(|dom|::require_dominated_uses(@ws, 7u64, 2u64, 0u64, @check_uses[..]) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+
+    // 2. Unknown OperandEvent.access (99u8) refuses instead of matching ACCESS_USE_DEF.
+    let bad_access_op: [|u|::OperandEvent; 1] = [|u|::OperandEvent { inst_idx: 1u64, operand_idx: 0u16, access: 99u8, matches_victim_class: true, is_primary_def: false, is_established_store: false, is_valid_established_store_kind: false, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
+    require_ok(|u|::scan_instruction_victim_operands(@bad_access_op[..], true).verdict == |u|::SCAN_UNSUPPORTED_USE);
+
+    // 3. snapshot_copy_source_use rejects non-SNAP_KIND_COPY_BYTES instruction and truncated 5-operand slice.
+    let snap_ops: [|scp|::SpillInstOperand; 5] = [
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 1u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 2u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 2u16,
+            virtual_register: 3u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 3u16,
+            virtual_register: 4u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 4u16,
+            virtual_register: 5u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        }
+    ];
+    let wrong_copy_kind: [|scp|::SpillBlockInst; 2] = [
+        |scp|::SpillBlockInst {
+            inst_id: 1u32,
+            kind: |scp|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 16u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 2u32,
+            operands_len: 1u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 2u32,
+            kind: |scp|::SNAP_KIND_OTHER,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 0u32,
+            operands_len: 5u32
+        }
+    ];
+    mutable steps: u64 = 0u64;
+    require_ok(|scp|::snapshot_copy_source_use(@wrong_copy_kind[..], @snap_ops[..], 1u64, 1u32, 0u32, 16u32, @mutable steps, 64u64).status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+    let truncated_copy: [|scp|::SpillBlockInst; 1] = [|scp|::SpillBlockInst { inst_id: 2u32, kind: |scp|::SNAP_KIND_COPY_BYTES, constraint_key: 0u32, byte_offset: 0u32, slot_id: 0u32, imm_u64: 0u64, edge_count: 0u8, edge0: 0u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64, operands_start: 0u32, operands_len: 5u32 }];
+    require_ok(|scp|::snapshot_copy_source_use(@truncated_copy[..], @snap_ops[0u64..3u64], 0u64, 1u32, 0u32, 16u32, @mutable steps, 64u64).status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+
+    // 4. case_payload_address_corresponds rejects non-SNAP_KIND_LOAD instruction.
+    let load_ops: [|scp|::SpillInstOperand; 2] = [
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 10u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 11u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        }
+    ];
+    let bad_load_insts: [|scp|::SpillBlockInst; 1] = [|scp|::SpillBlockInst { inst_id: 5u32, kind: |scp|::SNAP_KIND_OTHER, constraint_key: 0u32, byte_offset: 0u32, slot_id: 0u32, imm_u64: 0u64, edge_count: 1u8, edge0: 42u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64, operands_start: 0u32, operands_len: 2u32 }];
+    let load_accs: [|scp|::CaseMemoryAccess; 1] = [|scp|::CaseMemoryAccess { inst_id: 5u32, origin_edge: 42u64, is_read_place: true, place_id: 7u32, byte_offset: 8u32, byte_count: 8u32 }];
+    let borrowed_src: |scp|::CaseDispatchSourceSpec = |scp|::CaseDispatchSourceSpec {
+        source_kind: |scp|::CASE_SRC_BORROWED,
+        has_place: true,
+        place_id: 7u32,
+        local_slot_id: 0u32,
+        local_slot_found: false,
+        borrowed_pointer: 10u32,
+        byte_size: 16u32
+    };
+    let no_fc: |scp|::FrameAddressConstraintSpec = |scp|::FrameAddressConstraintSpec {
+        valid: false,
+        constraint_key: 0u32,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64
+    };
+    require_ok(!|scp|::case_payload_address_corresponds(@bad_load_insts[..], @load_ops[..], @load_accs[..], 0u64, borrowed_src, no_fc, 42u64, 8u32, 8u32, 8u32));
+
+    // 5. preserve_or_defer_live_units rejects unknown position_kind and zeroes defer_count when uses fail.
+    let blocks: [|uec|::UnitBlockLiveness; 1] = [|uec|::UnitBlockLiveness { inst_start: 0u32, inst_len: 2u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 1u64, term_live_out_mask: 0u64 }];
+    let u_insts: [|uec|::UnitInstLiveness; 2] = [
+        |uec|::UnitInstLiveness {
+            inst_id: 1u32,
+            unit_live_in_mask: 1u64,
+            unit_live_out_mask: 1u64,
+            touches_victim_reg: true
+        },
+        |uec|::UnitInstLiveness {
+            inst_id: 2u32,
+            unit_live_in_mask: 1u64,
+            unit_live_out_mask: 0u64,
+            touches_victim_reg: false
+        }
+    ];
+    let bad_pos_def: [|uec|::UnitDefSpec; 1] = [|uec|::UnitDefSpec { block_index: 0u64, position_kind: 99u8, inst_index: 0u64, register: 7u32 }];
+    let defer_def: [|uec|::UnitDefSpec; 1] = [|uec|::UnitDefSpec { block_index: 0u64, position_kind: |uec|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
+    let bad_use: [|uec|::UnitUseSite; 1] = [|uec|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
+    mutable defers: [|uec|::DeferredDefUpdate; 2] = [
+        |uec|::DeferredDefUpdate {
+            def_ordinal: 0u64,
+            deferred_inst_id: 0u32,
+            anchor_index: 0u64
+        },
+        |uec|::DeferredDefUpdate {
+            def_ordinal: 0u64,
+            deferred_inst_id: 0u32,
+            anchor_index: 0u64
+        }
+    ];
+    mutable defer_count: u64 = 0u64;
+    require_ok(|uec|::preserve_or_defer_live_units(
+        true,
+        @blocks[..],
+        @u_insts[..],
+        @bad_pos_def[..],
+        @bad_use[..],
+        1u64,
+        1u64,
+        @mutable defers[..],
+        @mutable defer_count
+    ) == |uec|::UNIT_STATUS_SOURCE_MISMATCH && defer_count == 0u64);
+    require_ok(|uec|::preserve_or_defer_live_units(
+        true,
+        @blocks[..],
+        @u_insts[..],
+        @defer_def[..],
+        @bad_use[..],
+        1u64,
+        1u64,
+        @mutable defers[..],
+        @mutable defer_count
+    ) == |uec|::UNIT_STATUS_UNSUPPORTED_USE && defer_count == 0u64);
+
+    // 6. Unknown transfer_kind returns zero descriptor and unknown arch refuses in derive_spill_access_plan.
+    let unk_desc: |uec|::SpillSlotDescriptor = |uec|::spill_slot_descriptor(99u8);
+    require_ok(unk_desc.byte_size == 0u32 && unk_desc.alignment == 0u16);
+    let bad_arch_plan: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        99u8,
+        |uec|::SPILL_WIDTH_WORD,
+        0u16,
+        false,
+        0u16,
+        false,
+        true,
+        false,
+        false,
+        4u64,
+        0u64,
+        4u64,
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        1u64,
+        1u64
+    );
+    require_ok(bad_arch_plan.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+}

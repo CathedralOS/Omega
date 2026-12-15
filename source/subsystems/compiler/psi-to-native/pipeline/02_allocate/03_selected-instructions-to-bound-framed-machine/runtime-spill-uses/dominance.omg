@@ -410,7 +410,7 @@ machine idom_fixpoint_loop(
     post_len: u64,
     ws: @mutable BlockDominanceWorkspace,
     passes_left: u64
-)
+) -> bool
     requires post_len <= 64u64
     terminates by passes_left
 {
@@ -420,10 +420,10 @@ machine idom_fixpoint_loop(
             idom_rpo_pass_loop(entry_block, post_len, ws, @mutable changed, 0u64);
             match changed {
                 true -> idom_fixpoint_loop(entry_block, post_len, ws, passes_left - 1u64),
-                _ -> {}
+                _ -> true
             }
         },
-        _ -> {}
+        _ -> false
     }
 }
 
@@ -464,7 +464,7 @@ machine euler_number_dom_tree_loop(
     walk_len: @mutable u64,
     counter: @mutable u32,
     steps_left: u64
-)
+) -> bool
     terminates by steps_left
 {
     transition steps_left > 0u64 && $walk_len > 0u64 && $walk_len <= 64u64 {
@@ -483,27 +483,25 @@ machine euler_number_dom_tree_loop(
                             ws.walk_block[$walk_len] = next_child_u32;
                             ws.walk_cursor[$walk_len] = ws.first_child[child];
                             $walk_len = $walk_len + 1u64;
+                            euler_number_dom_tree_loop(ws, walk_len, counter, steps_left - 1u64)
                         },
-                        _ -> {
-                            $walk_len = 0u64;
-                        }
-                    };
-                    euler_number_dom_tree_loop(ws, walk_len, counter, steps_left - 1u64)
+                        _ -> false
+                    }
                 },
                 _ -> {
                     match b < 64u64 && $counter < 1000000u32 {
                         true -> {
                             $counter = $counter + 1u32;
                             ws.exit[b] = $counter;
+                            $walk_len = $walk_len - 1u64;
+                            euler_number_dom_tree_loop(ws, walk_len, counter, steps_left - 1u64)
                         },
-                        _ -> {}
-                    };
-                    $walk_len = $walk_len - 1u64;
-                    euler_number_dom_tree_loop(ws, walk_len, counter, steps_left - 1u64)
+                        _ -> false
+                    }
                 }
             }
         },
-        _ -> {}
+        _ -> $walk_len == 0u64
     }
 }
 
@@ -515,12 +513,12 @@ public machine build_block_dominance(
     blocks: @[DomBlockSuccs],
     ws: @mutable BlockDominanceWorkspace
 ) -> u8 {
+    ws.function_index = 0u64;
+    ws.block_count = 0u64;
+    ws.postorder_len = 0u64;
     match block_count == 0u64 || block_count > DOM_MAX_BLOCKS || block_count > blocks.length || entry_block >= block_count {
         true -> DOM_STATUS_SOURCE_MISMATCH,
         _ -> {
-            ws.function_index = function_index;
-            ws.block_count = block_count;
-            ws.postorder_len = 0u64;
             init_dom_arrays_loop(ws, 0u64);
             match block_count == 1u64 {
                 true ->
@@ -529,6 +527,8 @@ public machine build_block_dominance(
                         _ -> {
                             ws.enter[0u64] = 0u32;
                             ws.exit[0u64] = 1u32;
+                            ws.function_index = function_index;
+                            ws.block_count = block_count;
                             DOM_STATUS_OK
                         }
                     },
@@ -560,15 +560,25 @@ public machine build_block_dominance(
                                             );
                                             shift_pred_offsets_down_loop(@mutable ws.pred_offsets[..], block_count);
                                             ws.immediate[entry_block] = entry_block as u32;
-                                            idom_fixpoint_loop(entry_block, post_len, ws, 64u64);
-                                            build_dom_children_loop(entry_block, post_len, ws, 0u64);
-                                            ws.enter[entry_block] = 0u32;
-                                            ws.walk_block[0u64] = entry_block as u32;
-                                            ws.walk_cursor[0u64] = ws.first_child[entry_block];
-                                            mutable euler_len: u64 = 1u64;
-                                            mutable counter: u32 = 0u32;
-                                            euler_number_dom_tree_loop(ws, @mutable euler_len, @mutable counter, 256u64);
-                                            DOM_STATUS_OK
+                                            match !idom_fixpoint_loop(entry_block, post_len, ws, 64u64) {
+                                                true -> DOM_STATUS_SOURCE_MISMATCH,
+                                                _ -> {
+                                                    build_dom_children_loop(entry_block, post_len, ws, 0u64);
+                                                    ws.enter[entry_block] = 0u32;
+                                                    ws.walk_block[0u64] = entry_block as u32;
+                                                    ws.walk_cursor[0u64] = ws.first_child[entry_block];
+                                                    mutable euler_len: u64 = 1u64;
+                                                    mutable counter: u32 = 0u32;
+                                                    match !euler_number_dom_tree_loop(ws, @mutable euler_len, @mutable counter, 256u64) {
+                                                        true -> DOM_STATUS_SOURCE_MISMATCH,
+                                                        _ -> {
+                                                            ws.function_index = function_index;
+                                                            ws.block_count = block_count;
+                                                            DOM_STATUS_OK
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
