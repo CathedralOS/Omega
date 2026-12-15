@@ -15,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -89,28 +88,41 @@ machine test_retained_handler_catalog_and_guard_matching()
     let guard_missing: |ib|::HandlerRow = mk_row(9u64, 1u64, 0u64, false, 128u64, 16u64);
     let missing: |ib|::GuardMatchResult = |ib|::measure_guard(@catalog[..], 3u64, guard_missing);
     assert_true(missing.status == |ib|::ERR_MISSING_HANDLER);
+
+    // Unsorted catalog rejected with ERR_INVALID_MEASUREMENT.
+    let unsorted_catalog: [|ib|::HandlerRow; 2] = [
+        mk_row(5u64, 2u64, 1u64, false, 256u64, 16u64),
+        mk_row(2u64, 9u64, 0u64, false, 128u64, 16u64)
+    ];
+    assert_true(|ib|::measure_guard(@unsorted_catalog[..], 2u64, guard_ok).status == |ib|::ERR_INVALID_MEASUREMENT);
 }
 
-// 2. Catalog rejects arrival-composed rows, non-power-of-two alignments, and duplicate keys;
-//    fixed-activation binding dedup preserves first-seen order.
+// 2. Catalog rejects arrival-composed rows, non-power-of-two alignments, and duplicate keys
+//    without mutating out_rows; fixed-activation binding dedup preserves first-seen order
+//    and fails closed on length mismatch or capacity overflow.
 machine test_catalog_rejections_and_fixed_activation_dedup()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
 {
-    let with_arrival: [|ib|::HandlerRow; 1] = [mk_row(1u64, 1u64, 0u64, true, 128u64, 16u64)];
+    let with_arrival: [|ib|::HandlerRow; 2] = [
+        mk_row(1u64, 1u64, 0u64, false, 128u64, 16u64),
+        mk_row(2u64, 1u64, 0u64, true, 128u64, 16u64)
+    ];
     let bad_align: [|ib|::HandlerRow; 1] = [mk_row(1u64, 1u64, 0u64, false, 128u64, 24u64)];
     let dup_keys: [|ib|::HandlerRow; 2] = [
         mk_row(3u64, 4u64, 1u64, false, 128u64, 16u64),
         mk_row(3u64, 4u64, 1u64, false, 256u64, 16u64)
     ];
     mutable scratch: [|ib|::HandlerRow; 2] = [
-        mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64),
-        mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64)
+        mk_row(77u64, 0u64, 0u64, false, 0u64, 16u64),
+        mk_row(88u64, 0u64, 0u64, false, 0u64, 16u64)
     ];
 
     assert_true(|ib|::build_retained_handler_measurements(@with_arrival[..], @mutable scratch[..]).status == |ib|::ERR_INVALID_MEASUREMENT);
+    assert_true(scratch[0u64].installation_machine == 77u64 && scratch[1u64].installation_machine == 88u64);
     assert_true(|ib|::build_retained_handler_measurements(@bad_align[..], @mutable scratch[..]).status == |ib|::ERR_INVALID_MEASUREMENT);
     assert_true(|ib|::build_retained_handler_measurements(@dup_keys[..], @mutable scratch[..]).status == |ib|::ERR_DUPLICATE_HANDLER);
+    assert_true(scratch[0u64].installation_machine == 77u64 && scratch[1u64].installation_machine == 88u64);
 
     let has_fixed: [bool; 5] = [true, false, true, true, true];
     let binding_ids: [u64; 5] = [40u64, 99u64, 20u64, 40u64, 30u64];
@@ -118,6 +130,12 @@ machine test_catalog_rejections_and_fixed_activation_dedup()
     let n: u64 = |ib|::dedup_fixed_activation_bindings(@has_fixed[..], @binding_ids[..], @mutable deduped[..]);
     assert_true(n == 3u64);
     assert_true(deduped[0u64] == 40u64 && deduped[1u64] == 20u64 && deduped[2u64] == 30u64);
+
+    // Mismatched lengths and insufficient capacity fail closed without mutating out_bindings.
+    mutable small_out: [u64; 2] = [111u64, 222u64];
+    assert_true(|ib|::dedup_fixed_activation_bindings(@has_fixed[0u64..4u64], @binding_ids[..], @mutable small_out[..]) == |ib|::U64_MAX);
+    assert_true(|ib|::dedup_fixed_activation_bindings(@has_fixed[..], @binding_ids[..], @mutable small_out[..]) == |ib|::U64_MAX);
+    assert_true(small_out[0u64] == 111u64 && small_out[1u64] == 222u64);
 }
 
 // 3. Measuring an installed handler with closed fault-exclusion analysis (relative branch
@@ -210,6 +228,40 @@ machine test_measure_installed_handler_and_fault_exclusion()
     assert_true(measured.alignment == 32u64);
     assert_true(measured.has_fault_premises);
     assert_true(measured.row.fault_exclusion_id == 888u64);
+
+    // Non-power-of-two body_alignment or internal_alignment must fail closed.
+    let bad_align_req: |ih|::InstalledHandlerRequest = |ih|::InstalledHandlerRequest {
+        has_execution_domain: true,
+        has_placement_index: true,
+        placement_index: 2u64,
+        identity_matches_thunk: true,
+        execution_matches_body: true,
+        facts_match_body: true,
+        cpu_matches_body: true,
+        has_arrival_bridge: true,
+        has_finite_body_bytes: true,
+        body_bytes: 512u64,
+        bridge_bytes: 64u64,
+        call_stack_bias: 8u64,
+        body_alignment: 24u64,
+        internal_alignment: 32u64,
+        installation_machine: 7u64,
+        operation: 3u64,
+        psi_id: 11u64,
+        target_id: 1u64,
+        entry_machine: 20u64,
+        physical_program_identity: 888u64
+    };
+    let bad_measured: |ih|::MeasuredHandlerResult = |ih|::measure_installed_handler(
+        bad_align_req,
+        fault_spec,
+        @selected_machines[..],
+        @physical_machines[..],
+        @insts[..],
+        @mutable sc_sel[..],
+        @mutable sc_phy[..]
+    );
+    assert_true(bad_measured.status == |ih|::ERR_MISMATCH);
 }
 
 // 4. Fault-exclusion rejections: dynamic call, out-of-closure static callee,
