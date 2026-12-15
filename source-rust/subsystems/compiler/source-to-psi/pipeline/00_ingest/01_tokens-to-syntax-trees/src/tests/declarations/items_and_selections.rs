@@ -1226,7 +1226,7 @@ fn proposition_declarations_reject_retired_brace_evidence_with_migration_guidanc
 fn parses_a_trait_relation_family_from_its_mathematical_type() {
     let source = r#"
         use {omega}/language/core/proof/foundation.omg as proof;
-        trait Reflexive<C, R: C -> C -> |proof|::Type> {
+        trait Reflexive<Carrier, Relation: Carrier -> Carrier -> |proof|::Type> {
         }
     "#;
     let parsed = crate::tests::parse_source(source);
@@ -1241,11 +1241,67 @@ fn parses_a_trait_relation_family_from_its_mathematical_type() {
         contract: Some(contract),
     } = &parameters[1].kind
     else {
-        panic!("R should be a relation family");
+        panic!("expected a relation family");
     };
-    assert_eq!(contract.name.as_str(&parsed), "R");
+    assert_eq!(contract.name.as_str(&parsed), "Relation");
     assert_eq!(parsed.items.state_parameters(contract.parameters).len(), 2);
     assert!(contract.result.is_valid());
+}
+
+#[test]
+fn relation_family_ordinals_include_named_domains() {
+    let parsed = crate::tests::parse_source(
+        "trait Ordered<Element, Compare: Element -> (pivot: Element) -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Element -> Sort> {}",
+    );
+    let declaration = crate::tests::root_trait(&parsed, "Ordered");
+    let parameters = parsed.items.type_parameters(declaration.type_parameters);
+    let syntax_trees::item::TypeParameterKind::Proposition {
+        contract: Some(contract),
+    } = &parameters[1].kind
+    else {
+        panic!("expected Compare");
+    };
+    let domains = parsed.items.state_parameters(contract.parameters);
+    assert_eq!(domains.len(), 11);
+    for (position, handle) in domains.iter().enumerate() {
+        let name = &parsed.items.state_parameter(*handle).name;
+        if position == 1 {
+            assert!(name.is_source_backed());
+            assert_eq!(name.as_str(&parsed), "pivot");
+        } else {
+            assert_eq!(name.as_str(&parsed), format!("Compare#{position}"));
+            assert_eq!(name.source_span(), contract.name.source_span());
+        }
+    }
+}
+
+#[test]
+fn relation_family_failure_leaves_parameter_slots_available() {
+    let source_id = source_text::SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let malformed = Lexer::new("trait Ordered<Element, Compare: Element -> Family(value)> {}")
+        .tokenize()
+        .unwrap();
+    let error =
+        crate::parse_into(&mut trees, source_id, &malformed).expect_err("invalid result sort");
+    crate::tests::expect_error(&error, "must end in its result sort");
+    let valid = Lexer::new("trait Ordered<Element, Compare: Element -> Sort> {}")
+        .tokenize()
+        .unwrap();
+    crate::parse_into(&mut trees, source_id, &valid).unwrap();
+    let declaration = crate::tests::root_trait(&trees, "Ordered");
+    let parameters = trees.items.type_parameters(declaration.type_parameters);
+    let syntax_trees::item::TypeParameterKind::Proposition {
+        contract: Some(contract),
+    } = &parameters[1].kind
+    else {
+        panic!("expected Compare");
+    };
+    assert_eq!(contract.parameters.start().arena_index(), 1);
+    assert_eq!(
+        trees.items.state_parameters(contract.parameters)[0].arena_index(),
+        1
+    );
 }
 
 #[test]

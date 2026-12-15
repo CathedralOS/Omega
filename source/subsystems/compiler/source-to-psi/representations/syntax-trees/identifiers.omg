@@ -20,7 +20,7 @@ public data Identifier [copy] {
 
 public data IdentifierTextArena {
     owned_len: u64;
-    owned_bytes: [u8; 1024];
+    owned_bytes: [u8; IDENT_TEXT_CAP];
 }
 
 public machine ident_text_arena_init(
@@ -30,7 +30,7 @@ public machine ident_text_arena_init(
 }
 
 machine copy_text(
-    destination: @mutable [u8; 1024],
+    destination: @mutable [u8; IDENT_TEXT_CAP],
     base: u64,
     source: @[u8],
     byte_index: u64
@@ -92,20 +92,37 @@ public machine ident_new_owned(
     text: @[u8],
     source_span: |rel|::SyntaxSourceSpan
 ) -> Identifier {
+    ident_new_owned_with_suffix(arena, text, "", source_span)
+}
+
+// Reserve both fragments before copying so a short arena retains its cursor.
+public machine ident_new_owned_with_suffix(
+    arena: @mutable IdentifierTextArena,
+    prefix: @[u8],
+    suffix: @[u8],
+    source_span: |rel|::SyntaxSourceSpan
+) -> Identifier {
     let base: u64 = arena.owned_len;
-    match base <= IDENT_TEXT_CAP && text.length <= IDENT_TEXT_CAP - base {
-        true -> {
-            copy_text(@mutable arena.owned_bytes, base, text, 0u64);
-            arena.owned_len = base + text.length;
-            Identifier {
-                kind: IDENT_KIND_OWNED,
-                owned_start: base,
-                owned_len: text.length,
-                source_span: source_span,
-                ..
+    transition {
+        base > IDENT_TEXT_CAP || prefix.length > IDENT_TEXT_CAP - base -> ident_missing(),
+        _ -> {
+            let suffix_start: u64 = base + prefix.length;
+            transition suffix_start <= IDENT_TEXT_CAP && suffix.length <= IDENT_TEXT_CAP - suffix_start {
+                false -> ident_missing(),
+                true -> {
+                    copy_text(@mutable arena.owned_bytes, base, prefix, 0);
+                    copy_text(@mutable arena.owned_bytes, suffix_start, suffix, 0);
+                    arena.owned_len = suffix_start + suffix.length;
+                    Identifier {
+                        kind: IDENT_KIND_OWNED,
+                        owned_start: base,
+                        owned_len: prefix.length + suffix.length,
+                        source_span: source_span,
+                        ..
+                    }
+                }
             }
-        },
-        _ -> ident_missing()
+        }
     }
 }
 
