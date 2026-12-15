@@ -169,6 +169,56 @@ machine test_exact_forward_storage_projection_and_local_expiry()
     require_true(p_ok.kind == |ra|::STORAGE_BORROWED && p_ok.exact && p_ok.path_len == 4);
     let p_over: |ra|::ReturnedStorage = |ra|::project_storage(base_st, 5, @suffix_arr);
     require_true(p_over.kind == |ra|::STORAGE_OPAQUE && !p_over.exact);
+
+    // 6. Unknown storage kind degrades to STORAGE_OPAQUE and non-exact.
+    mutable unknown_st: |ra|::ReturnedStorage;
+    unknown_st.kind = 99u8;
+    unknown_st.exact = true;
+    let p_unk: |ra|::ReturnedStorage = |ra|::project_storage(unknown_st, 0, @suffix_arr);
+    require_true(p_unk.kind == |ra|::STORAGE_OPAQUE && !p_unk.exact);
+
+    // 7. Oversized summary/call counts fail closed in substitute_summary.
+    mutable sum_over: |ra|::ReturnInputs;
+    sum_over.exact = true;
+    sum_over.parameter_count = |ra|::MAX_FORMALS + 1u64;
+    let sub_bad_sum: |ra|::ReturnedActuals = |ra|::substitute_summary(true, @sum_over, @c1);
+    require_true(sub_bad_sum.opaque && !sub_bad_sum.exact && sub_bad_sum.value_count == 0u64);
+
+    mutable call_over: |ra|::AddressCall = c1;
+    call_over.scalar_count = |ra|::MAX_FORMALS + 1u64;
+    mutable sum_ok: |ra|::ReturnInputs;
+    sum_ok.exact = true;
+    sum_ok.parameter_count = 1u64;
+    sum_ok.parameters[0u64] = 0u64;
+    let sub_bad_call: |ra|::ReturnedActuals = |ra|::substitute_summary(true, @sum_ok, @call_over);
+    require_true(sub_bad_call.opaque && !sub_bad_call.exact && sub_bad_call.value_count == 0u64);
+
+    // 8. Oversized catalog.body_count or incoming_count fails closed to opaque.
+    mutable cat_over: |ra|::BodyCatalog = catalog;
+    cat_over.body_count = |ra|::MAX_MACHINES + 1u64;
+    mutable fresh_sources: |ra|::ReturnSources;
+    let r_cat_over: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable fresh_sources, @cat_over, @c1);
+    require_true(r_cat_over.opaque && !r_cat_over.exact);
+
+    mutable cat_inc: |ra|::BodyCatalog;
+    cat_inc.body_count = 1u64;
+    cat_inc.bodies[0u64].machine_id = 77u64;
+    cat_inc.bodies[0u64].formal_count = 1u64;
+    cat_inc.bodies[0u64].formals[0u64] = 1u64;
+    cat_inc.bodies[0u64].result_count = 1u64;
+    cat_inc.bodies[0u64].results[0u64] = 2u64;
+    cat_inc.bodies[0u64].def_count = 2u64;
+    cat_inc.bodies[0u64].definitions[0u64].value_id = 1u64;
+    cat_inc.bodies[0u64].definitions[0u64].kind = |ra|::DEF_PARAMETER;
+    cat_inc.bodies[0u64].definitions[1u64].value_id = 2u64;
+    cat_inc.bodies[0u64].definitions[1u64].kind = |ra|::DEF_INCOMING;
+    cat_inc.bodies[0u64].definitions[1u64].incoming_count = |ra|::MAX_INCOMING + 1u64;
+    mutable c_inc: |ra|::AddressCall;
+    c_inc.callee_id = 77u64;
+    c_inc.scalar_count = 1u64;
+    c_inc.scalars[0u64] = 5u64;
+    let r_inc: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable fresh_sources, @cat_inc, @c_inc);
+    require_true(r_inc.opaque && !r_inc.exact);
 }
 
 machine insert_return_summaries_reverse_step(

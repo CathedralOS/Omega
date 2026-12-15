@@ -362,6 +362,21 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     assert_true(!|residence_decomposition|::path_starts_with(path_over, path_max));
     assert_true(!|residence_decomposition|::path_starts_with(path_over, path_over));
 
+    // Oversized path_length or unsorted delegated_paths fails closed in decomposition and delegated cleanup.
+    mutable decomp_over: |residence_decomposition|::DecompositionState;
+    |residence_decomposition|::decomposition_reset(@mutable decomp_over);
+    |residence_decomposition|::decomposition_protect(@mutable decomp_over, true, path_over);
+    assert_true(decomp_over.kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_ROOT);
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_over));
+    mutable decomp_unk: |residence_decomposition|::DecompositionState = decomposition;
+    decomp_unk.kind = 99u8;
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at(@decomp_unk, path_sibling));
+    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field(@delegated_paths[..], path_over));
+    mutable unsorted_delegated: [|residence_decomposition|::CanonicalPath; 2];
+    unsorted_delegated[0u64] = path_field_two;
+    unsorted_delegated[1u64] = path_field_one_nested;
+    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field(@unsorted_delegated[..], path_field_one_child));
+
     // Missing inline path fails closed to whole-root protection.
     |residence_decomposition|::decomposition_protect(@mutable decomposition, false, path_sibling);
     assert_true(decomposition.kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_ROOT);
@@ -386,6 +401,11 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     assert_true(residence_vacant.live_count == 2u64);
     assert_true(|residence_decomposition|::residence_is_live_at(@residence_vacant, position_early));
     assert_true(!|residence_decomposition|::residence_is_live_at(@residence_vacant, position_outside));
+
+    mutable residence_corrupt: |residence_decomposition|::ResidenceRecord = residence_vacant;
+    residence_corrupt.live_count = |residence_decomposition|::MAX_LIVE_POSITIONS + 1u64;
+    assert_true(!|residence_decomposition|::residence_insert_position(@mutable residence_corrupt, position_outside));
+    assert_true(!|residence_decomposition|::residence_is_live_at(@residence_corrupt, position_early));
 
     mutable residences: [|residence_decomposition|::ResidenceRecord; 1];
     residences[0u64] = residence_vacant;
@@ -463,6 +483,9 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     );
     assert_true(fenced_no_module.outcome == |residence_decomposition|::FENCED_OUTCOME_MALFORMED_NO_MODULE);
 
+    let fenced_unknown: |residence_decomposition|::FencedCallResult = |residence_decomposition|::classify_fenced_call(99u8, true, false, 0u8, window_live);
+    assert_true(fenced_unknown.outcome == |residence_decomposition|::FENCED_OUTCOME_MALFORMED_NO_MODULE && fenced_unknown.place_id == 11u64);
+
     let fenced_init: |residence_decomposition|::FencedCallResult = |residence_decomposition|::classify_fenced_call(
         |residence_decomposition|::FENCE_REACH_FENCED,
         true,
@@ -495,6 +518,11 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     assert_true(backing_table.entries[0u64].places[0u64] == 8u64);
     assert_true(backing_table.entries[0u64].places[1u64] == 15u64);
     assert_true(!|residence_decomposition|::reference_backing_lookup(@backing_table, position_outside).found);
+
+    mutable backing_corrupt: |residence_decomposition|::ReferenceBackingTable = backing_table;
+    backing_corrupt.entry_count = |residence_decomposition|::MAX_BACKING_ENTRIES + 1u64;
+    assert_true(!|residence_decomposition|::reference_backing_record(@mutable backing_corrupt, position_outside, 1u64));
+    assert_true(!|residence_decomposition|::reference_backing_lookup(@backing_corrupt, position_early).found);
 
     // Stable accessor lookup and custody requirement.
     mutable accessor_rows: [|residence_decomposition|::AccessViewOperationRow; 3];
@@ -567,4 +595,12 @@ public machine test_flat_sorted_residences_pinned_lookup()
     assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 10u64, 5u64));
     assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 20u64, 5u64));
     assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 15u64, 2u64));
+
+    // Unsorted residence table still finds pinned entries via linear fallback.
+    mutable unsorted_residences: [|residence_decomposition|::ResidenceRecord; 3];
+    unsorted_residences[0u64] = record_place20_a;
+    unsorted_residences[1u64] = record_place10;
+    unsorted_residences[2u64] = record_place20_b;
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@unsorted_residences[..], 10u64, 2u64));
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@unsorted_residences[..], 20u64, 5u64));
 }
