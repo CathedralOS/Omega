@@ -838,7 +838,13 @@ machine build(builder: @mutable BuildPlan) {
             Default::default(),
         )
         .unwrap();
-        assert!(products_2.select(host).is_ok());
+        let first = products_1.select(host).unwrap();
+        let restored = products_2.select(host).unwrap();
+        assert_eq!(first.package_inputs(), restored.package_inputs());
+        assert!(
+            first.source().parsed.files == restored.source().parsed.files,
+            "restoring a bundled dependency changed the application's source map"
+        );
     }
 
     #[test]
