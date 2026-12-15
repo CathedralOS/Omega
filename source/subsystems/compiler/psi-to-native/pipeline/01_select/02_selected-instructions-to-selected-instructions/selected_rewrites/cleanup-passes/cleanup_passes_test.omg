@@ -669,3 +669,98 @@ public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
     );
     require_true(!ovf.changed && ovf.sanitizers_inserted == 0u64);
 }
+
+public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_const_gpr()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+{
+    // 1. Entry parameter overwritten by PackedMaterializeZero (without caller setting is_multi_def)
+    //    must NOT be treated as already_sanitized or lowered to RAW.
+    mutable f_ambig_vec: |cb|::TblFunction;
+    f_ambig_vec.entry_block_index = 0u64;
+    f_ambig_vec.block_count = 2u64;
+    f_ambig_vec.vreg_count = 4u64;
+    f_ambig_vec.vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    f_ambig_vec.vregs[1u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    f_ambig_vec.blocks[0u64].instruction_count = 1u64;
+    f_ambig_vec.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 1u32,
+        kind_tag: |cb|::INST_PACKED_MATERIALIZE_ZERO,
+        immediate_value: 0u64,
+        operand_0: 1u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 1u32
+    };
+    f_ambig_vec.blocks[1u64].instruction_count = 1u64;
+    f_ambig_vec.blocks[1u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 2u32,
+        kind_tag: |cb|::INST_PACKED_TBL_U8X16,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 1u32,
+        operand_2: 2u32,
+        has_def: true,
+        def_vreg: 2u32
+    };
+    let r_ambig_vec: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable f_ambig_vec, 100u32, 4u32);
+    require_true(!r_ambig_vec.changed && r_ambig_vec.sanitizers_inserted == 0u64);
+    require_true(f_ambig_vec.blocks[1u64].instructions[0u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16);
+
+    // 2. GPR defined twice by MaterializeI64 (one invalid 0x20, one valid 0x01) without is_multi_def
+    //    must NOT mark PackedFromGpr64Zext as already_sanitized; it must insert a real sanitizer instead.
+    mutable f_ambig_gpr: |cb|::TblFunction;
+    f_ambig_gpr.entry_block_index = 0u64;
+    f_ambig_gpr.block_count = 2u64;
+    f_ambig_gpr.vreg_count = 5u64;
+    f_ambig_gpr.vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    f_ambig_gpr.blocks[0u64].instruction_count = 2u64;
+    f_ambig_gpr.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 10u32,
+        kind_tag: |cb|::INST_MATERIALIZE_I64,
+        immediate_value: 0x2020202020202020u64,
+        operand_0: 1u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 1u32
+    };
+    f_ambig_gpr.blocks[0u64].instructions[1u64] = |cb|::TblInstruction {
+        instruction_id: 11u32,
+        kind_tag: |cb|::INST_MATERIALIZE_I64,
+        immediate_value: 0x0101010101010101u64,
+        operand_0: 1u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 1u32
+    };
+    f_ambig_gpr.blocks[1u64].instruction_count = 2u64;
+    f_ambig_gpr.blocks[1u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 12u32,
+        kind_tag: |cb|::INST_PACKED_FROM_GPR64_ZEXT,
+        immediate_value: 0u64,
+        operand_0: 1u32,
+        operand_1: 2u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 2u32
+    };
+    f_ambig_gpr.blocks[1u64].instructions[1u64] = |cb|::TblInstruction {
+        instruction_id: 13u32,
+        kind_tag: |cb|::INST_PACKED_TBL_U8X16,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 2u32,
+        operand_2: 3u32,
+        has_def: true,
+        def_vreg: 3u32
+    };
+    let r_ambig_gpr: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable f_ambig_gpr, 200u32, 5u32);
+    require_true(r_ambig_gpr.changed && r_ambig_gpr.sanitizers_inserted == 1u64);
+    require_true(f_ambig_gpr.blocks[1u64].instruction_count == 3u64);
+    require_true(f_ambig_gpr.blocks[1u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16);
+    require_true(f_ambig_gpr.blocks[1u64].instructions[2u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW);
+    require_true(f_ambig_gpr.blocks[1u64].instructions[2u64].operand_1 == 5u32);
+}
