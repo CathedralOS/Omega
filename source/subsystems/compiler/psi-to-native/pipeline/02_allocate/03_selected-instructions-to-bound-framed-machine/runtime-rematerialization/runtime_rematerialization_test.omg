@@ -1444,3 +1444,284 @@ public machine test_runtime_rematerialization_fail_closed_guards()
     );
     assert_true(r_dup_def.status == |adm|::ERR_SOURCE_MISMATCH);
 }
+
+public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed()
+    satisfies Stage03RuntimeRematerializationTests::run
+    crashes? Trap
+{
+    let reg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
+        id: 0u64,
+        origin_kind: |adm|::ORIGIN_INST_RESULT,
+        def_inst: 0u64,
+        def_operand: 0u64,
+        source_value: 10u64,
+        place: 0u64,
+        byte_offset: 0u64,
+        reg_class: 1u64,
+        scalar_kind: |adm|::SCALAR_INT_64,
+        has_def_site: true,
+        def_site_valid_for_value: true,
+        has_entry_fixed_view: false
+    };
+    let oob_block_insts: [|adm|::SelectedInstInfo; 3] = [
+        mk_plain_inst(0u64, 0u64, |adm|::CLASS_MATERIALIZE_I64, false, 0u64, 10u64, 0u64, 1u64),
+        mk_plain_inst(1u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 1u64, 1u64),
+        mk_plain_inst(2u64, 5u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 2u64, 1u64)
+    ];
+    let ops3: [|adm|::SelectedOperandInfo; 3] = [
+        mk_op(0u64, 0u64, |adm|::ACCESS_DEF, false, 0u64, false, 0u64),
+        mk_op(0u64, 0u64, |adm|::ACCESS_USE, false, 0u64, false, 0u64),
+        mk_op(0u64, 0u64, |adm|::ACCESS_DEF, false, 0u64, false, 0u64)
+    ];
+    let term_starts: [u64; 1] = [0u64];
+    let term_lens: [u64; 1] = [0u64];
+    let empty_accesses: [|adm|::MemoryAccessInfo; 1] = [|adm|::MemoryAccessInfo { inst_id: 0u64, role: 0u64, origin_kind: 0u64, origin_id: 0u64, place: 0u64, slot_id: 0u64, byte_offset: 0u64, byte_count: 0u64 }];
+    let oob_succs: [|adm|::SuccessorBindingInfo; 1] = [|adm|::SuccessorBindingInfo { block_index: 5u64, kind: |adm|::SUCC_REG_VALUE, argument_vreg: 0u64, parameter_vreg: 1u64, semantic_value: 10u64, scalar_kind: |adm|::SCALAR_INT_64 }];
+    let ok_offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let empty_u64: [u64; 1] = [0u64];
+    let ok_meta: |adm|::BatchAdmitMeta = |adm|::BatchAdmitMeta {
+        base_scan: 2u64,
+        budget_limit: 50u64,
+        first_instruction: 10u64,
+        first_register: 10u64,
+        max_inst: 3u64,
+        op_write_count: 0u64
+    };
+    let dom: [bool; 1] = [true];
+    mutable use_blocks: [u64; 2] = [0u64, 0u64];
+
+    // 1. Instruction with block_index >= block_count fails closed with ERR_SOURCE_MISMATCH
+    // instead of letting an unaccounted def/use slip past scan_blocks_step.
+    let r_oob_inst: |adm|::AdmissionResult = |adm|::admit_candidate(
+        reg,
+        @oob_block_insts[..],
+        @ops3[..],
+        @term_starts[..],
+        @term_lens[..],
+        @ops3[0u64..0u64],
+        @oob_succs[0u64..0u64],
+        @empty_accesses[0u64..0u64],
+        @ok_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        ok_meta,
+        pure_const_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(r_oob_inst.status == |adm|::ERR_SOURCE_MISMATCH);
+
+    // 2. Successor binding with block_index >= block_count fails closed with ERR_SOURCE_MISMATCH.
+    let r_oob_succ: |adm|::AdmissionResult = |adm|::admit_candidate(
+        reg,
+        @oob_block_insts[0u64..2u64],
+        @ops3[0u64..2u64],
+        @term_starts[..],
+        @term_lens[..],
+        @ops3[0u64..0u64],
+        @oob_succs[..],
+        @empty_accesses[0u64..0u64],
+        @ok_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        ok_meta,
+        pure_const_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(r_oob_succ.status == |adm|::ERR_SOURCE_MISMATCH);
+
+    // 3. Corrupted op_write_indices entry >= accesses.length fails closed on CLASS_LOCAL_FRAME_ADDRESS.
+    let local_vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
+        id: 0u64,
+        origin_kind: |adm|::ORIGIN_ABI_TRANSPORT,
+        def_inst: 0u64,
+        def_operand: 0u64,
+        source_value: 0u64,
+        place: 7u64,
+        byte_offset: 0u64,
+        reg_class: 1u64,
+        scalar_kind: |adm|::SCALAR_INT_64,
+        has_def_site: false,
+        def_site_valid_for_value: true,
+        has_entry_fixed_view: false
+    };
+    let local_insts: [|adm|::SelectedInstInfo; 3] = [
+        |adm|::SelectedInstInfo {
+            id: 0u64,
+            block_index: 0u64,
+            remat_class: |adm|::CLASS_LOCAL_FRAME_ADDRESS,
+            is_store: false,
+            store_byte_offset: 0u64,
+            store_byte_size: 0u64,
+            frame_slot_id: 1u64,
+            frame_slot_is_local: true,
+            frame_slot_is_structural_op: true,
+            frame_slot_op: 50u64,
+            frame_slot_place: 7u64,
+            frame_slot_alignment: 8u64,
+            frame_byte_offset: 0u64,
+            constraint_key: 20u64,
+            matches_row_effects: true,
+            operand_start: 0u64,
+            operand_len: 1u64
+        },
+        |adm|::SelectedInstInfo {
+            id: 1u64,
+            block_index: 0u64,
+            remat_class: |adm|::CLASS_NONE,
+            is_store: true,
+            store_byte_offset: 0u64,
+            store_byte_size: 8u64,
+            frame_slot_id: 0u64,
+            frame_slot_is_local: false,
+            frame_slot_is_structural_op: false,
+            frame_slot_op: 0u64,
+            frame_slot_place: 0u64,
+            frame_slot_alignment: 0u64,
+            frame_byte_offset: 0u64,
+            constraint_key: 99u64,
+            matches_row_effects: true,
+            operand_start: 1u64,
+            operand_len: 1u64
+        },
+        mk_plain_inst(2u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 2u64, 1u64)
+    ];
+    let local_ops: [|adm|::SelectedOperandInfo; 3] = [
+        mk_op(0u64, 0u64, |adm|::ACCESS_DEF, false, 0u64, false, 0u64),
+        mk_op(0u64, 0u64, |adm|::ACCESS_USE, false, 0u64, false, 0u64),
+        mk_op(0u64, 0u64, |adm|::ACCESS_USE, false, 0u64, false, 0u64)
+    ];
+    let local_acc: [|adm|::MemoryAccessInfo; 2] = [
+        |adm|::MemoryAccessInfo {
+            inst_id: 0u64,
+            role: |adm|::MEM_ROLE_ADDRESS_LOCAL,
+            origin_kind: |adm|::MEM_ORIGIN_OPERATION,
+            origin_id: 50u64,
+            place: 7u64,
+            slot_id: 1u64,
+            byte_offset: 0u64,
+            byte_count: 8u64
+        },
+        |adm|::MemoryAccessInfo {
+            inst_id: 1u64,
+            role: |adm|::MEM_ROLE_WRITE_PLACE,
+            origin_kind: |adm|::MEM_ORIGIN_OPERATION,
+            origin_id: 50u64,
+            place: 7u64,
+            slot_id: 1u64,
+            byte_offset: 0u64,
+            byte_count: 8u64
+        }
+    ];
+    let local_offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
+    let local_inst_acc: [u64; 2] = [0u64, 1u64];
+    let bad_op_writes: [u64; 2] = [1u64, 99u64];
+    let bad_write_meta: |adm|::BatchAdmitMeta = |adm|::BatchAdmitMeta {
+        base_scan: 2u64,
+        budget_limit: 50u64,
+        first_instruction: 10u64,
+        first_register: 10u64,
+        max_inst: 3u64,
+        op_write_count: 2u64
+    };
+    let r_bad_wi: |adm|::AdmissionResult = |adm|::admit_candidate(
+        local_vreg,
+        @local_insts[..],
+        @local_ops[..],
+        @term_starts[..],
+        @term_lens[..],
+        @local_ops[0u64..0u64],
+        @oob_succs[0u64..0u64],
+        @local_acc[..],
+        @local_offsets[..],
+        @local_inst_acc[..],
+        @bad_op_writes[..],
+        bad_write_meta,
+        frame_addr_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        true,
+        @mutable use_blocks[..]
+    );
+    assert_true(r_bad_wi.status == |adm|::ERR_UNSUPPORTED_VALUE);
+
+    // 4. Non-identity vregs[vid].id != vid is rejected in rematerialize_local_batch_with_headroom.
+    let mismatched_vregs: [|adm|::VirtualRegInfo; 2] = [
+        |adm|::VirtualRegInfo {
+            id: 1u64,
+            origin_kind: |adm|::ORIGIN_ABI_TRANSPORT,
+            def_inst: 0u64,
+            def_operand: 0u64,
+            source_value: 0u64,
+            place: 7u64,
+            byte_offset: 0u64,
+            reg_class: 1u64,
+            scalar_kind: |adm|::SCALAR_INT_64,
+            has_def_site: false,
+            def_site_valid_for_value: true,
+            has_entry_fixed_view: false
+        },
+        local_vreg
+    ];
+    let prim_cands: [u64; 2] = [0u64, 1u64];
+    let good_op_writes: [u64; 1] = [1u64];
+    let good_meta: |adm|::BatchAdmitMeta = |adm|::BatchAdmitMeta {
+        base_scan: 2u64,
+        budget_limit: 50u64,
+        first_instruction: 10u64,
+        first_register: 10u64,
+        max_inst: 3u64,
+        op_write_count: 1u64
+    };
+    mutable batch_ops: [|adm|::SelectedOperandInfo; 3] = local_ops;
+    mutable by_reg_slot: [u64; 2] = [0u64, 0u64];
+    mutable by_reg_admitted: [bool; 2] = [false, false];
+    mutable admitted_inits: [u64; 2] = [0u64, 0u64];
+    mutable affected_blocks: [bool; 1] = [false];
+    let empty_copy: |rw|::EmittedCopy = |rw|::EmittedCopy {
+        block_index: 0u64,
+        before_inst_id: 0u64,
+        is_end_of_block: false,
+        new_inst_id: 0u64,
+        new_vreg_id: 0u64,
+        source_vreg_id: 0u64
+    };
+    mutable copies: [|rw|::EmittedCopy; 4] = [empty_copy, empty_copy, empty_copy, empty_copy];
+    let batch_res: |rw|::BatchRewriteSummary = |rw|::rematerialize_local_batch_with_headroom(
+        @mismatched_vregs[..],
+        @prim_cands[..],
+        @prim_cands[0u64..0u64],
+        0u64,
+        @local_insts[..],
+        @mutable batch_ops[..],
+        @term_starts[..],
+        @term_lens[..],
+        @local_ops[0u64..0u64],
+        @oob_succs[0u64..0u64],
+        @local_acc[..],
+        @local_offsets[..],
+        @local_inst_acc[..],
+        @good_op_writes[..],
+        good_meta,
+        frame_addr_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        true,
+        @mutable by_reg_slot[..],
+        @mutable by_reg_admitted[..],
+        @mutable admitted_inits[..],
+        @mutable affected_blocks[..],
+        @mutable use_blocks[..],
+        @mutable copies[..]
+    );
+    assert_true(!batch_res.applied && batch_res.total_admitted == 0u64 && batch_ops[2u64].vreg == 0u64);
+}

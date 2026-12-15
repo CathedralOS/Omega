@@ -907,7 +907,7 @@ machine admit_batch_list_step(
             let next_st: BatchAdmitState = match can_try {
                 false -> st,
                 true ->
-                    match by_reg_admitted[vid] {
+                    match by_reg_admitted[vid] || vregs[vid].id != vid {
                         true -> st,
                         false -> {
                             let res: |adm|::AdmissionResult = |adm|::admit_candidate(
@@ -1036,7 +1036,7 @@ machine rewrite_batch_ops_step(
                         false -> st,
                         true -> {
                             let slot: u64 = by_reg_slot[op.vreg];
-                            let is_init: bool = slot < admitted_initializers.length && admitted_initializers[slot] == inst.id;
+                            let is_init: bool = slot < admitted_initializers.length && admitted_initializers[slot] == inst.id && op.operand == 0u64;
                             match is_init {
                                 true ->
                                     BatchRewriteState {
