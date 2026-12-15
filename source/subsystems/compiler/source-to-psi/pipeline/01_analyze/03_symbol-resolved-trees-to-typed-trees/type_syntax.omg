@@ -741,6 +741,86 @@ machine lower_static_type(
     }
 }
 
+machine lower_extent(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    length: |types|::FixedArrayLength,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> |tside|::FixedArrayLength {
+    transition length {
+        |types|::FixedArrayLength::Literal { value } -> |tside|::FixedArrayLength::Literal { value: value },
+        |types|::FixedArrayLength::ConstParameter { name } -> {
+            let id: u64 = handle.arena_index as u64;
+            let symbol: u32 = match id > 0 && id <= resolved.type_syms.length {
+                true -> resolved.type_syms[id - 1],
+                false -> |rside|::SYMBOL_NONE
+            };
+            let kind: u8 = lookup_symbol_kind(resolved, symbol);
+            transition kind == |rside|::KIND_CONSTANT || kind == |rside|::KIND_GENERIC_PARAM {
+                true -> |tside|::FixedArrayLength::ConstParameter { symbol: symbol },
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, name.source_span.span.start, name.source_span.span.end, 0, 0);
+                    |tside|::FixedArrayLength::Missing
+                }
+            }
+        },
+        |types|::FixedArrayLength::Expression { type_reference } -> {
+            let id: u64 = type_reference.arena_index as u64;
+            transition id > 0 && type_reference.generation == handle.generation && id <= tables.type_references.count && id <= tables.type_references.nodes.length
+                    && tables.type_references.nodes[id - 1] in |types|::TypeReferenceNode::ConstExpression {
+                true -> |tside|::FixedArrayLength::Expression {
+                        module: resolved.active_module,
+                        type_reference: type_reference
+                    },
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+                    |tside|::FixedArrayLength::Missing
+                }
+            }
+        }
+    }
+}
+
+// types/type_reference/direct.rs::check_fixed_array_extent_carriers.
+// A referenced constant may be declared after the array. Check its
+// declared type once the batch has indexed every signature.
+public machine check_array_extents(
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let limit: u64 = typed.pool.length_count as u64;
+    transition limit <= typed.pool.lengths.length {
+        true -> check_extent(typed, 0, limit),
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+    }
+
+    machine check_extent(
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= |tside|::MAX_TYPES
+        terminates by limit - slot
+    {
+        transition slot < limit && |tside|::is_ok(typed) {
+            true -> {
+                match typed.pool.lengths[slot] {
+                    |tside|::FixedArrayLength::ConstParameter { symbol } -> {
+                        let carrier: u32 = get_sym_type(typed, symbol);
+                        match |tside|::is_int_type(@typed.pool, carrier) {
+                            true -> {},
+                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, 0, 0, 0, carrier)
+                        };
+                    },
+                    _ -> {}
+                };
+                check_extent(typed, slot + 1, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
 // Lowers a `TypeReferenceNode` tree into `typed.pool` and caches the resulting
 // `TypeId` in `typed.type_ref_types[slot]`.
 public machine lower_type_reference(
@@ -931,29 +1011,8 @@ public machine lower_type_reference(
                                                     },
                                                     |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
                                                         let elem_ty: u32 = get_type_ref_type(typed, element_type);
-                                                        let len_val: u32 = match length {
-                                                            |types|::FixedArrayLength::Literal { value } ->
-                                                                match value <= 4294967295u64 {
-                                                                    true -> value as u32,
-                                                                    false -> 4294967295u32
-                                                                },
-                                                            _ -> {
-                                                                let extent_sym: u32 = resolved.type_syms[slot];
-                                                                let extent_kind: u8 = lookup_symbol_kind(resolved, extent_sym);
-                                                                _ = |ref_arith|::classify_fixed_array_extent_symbol_lookup(
-                                                                    extent_sym != |rside|::SYMBOL_NONE,
-                                                                    map_symbol_kind_to_type_ref_kind(extent_kind)
-                                                                );
-                                                                0u32
-                                                            }
-                                                        };
-                                                        let arr_ty: u32 = |tside|::intern_type(
-                                                            @mutable typed.pool,
-                                                            |tside|::TY_KIND_ARRAY,
-                                                            elem_ty,
-                                                            len_val,
-                                                            0u32
-                                                        );
+                                                        let extent: |tside|::FixedArrayLength = lower_extent(tables, resolved, work.handle, length, typed);
+                                                        let arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, elem_ty, extent);
                                                         match arr_ty == |tside|::TYPE_NONE {
                                                             true -> {
                                                                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
@@ -1216,6 +1275,7 @@ public machine type_data_definition(
     transition !|tside|::is_ok(typed) || data_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
+            bind_const_parameters(tables, resolved, data_sym, definition.generics.type_parameters, 0, typed);
             let data_ty: u32 = get_sym_type(typed, data_sym);
             let members_span: |rel|::PageHandleSpan = definition.members;
             transition members_span.count == 0u32 || members_span.start.arena_index == 0u32 {
@@ -2396,7 +2456,7 @@ machine unify_array_elements(
                                 },
                                 false -> elem_ty
                             };
-                            |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, canonical_elem, elements.count, 0u32)
+                            |tside|::intern_array(@mutable typed.pool, canonical_elem, |tside|::FixedArrayLength::Literal { value: elements.count as u64 })
                         },
                         false -> |tside|::TYPE_NONE
                     }

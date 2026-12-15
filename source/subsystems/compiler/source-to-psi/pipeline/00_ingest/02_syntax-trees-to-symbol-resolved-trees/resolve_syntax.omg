@@ -2743,7 +2743,9 @@ machine drain_worklist(
                                                             0u32,
                                                             0u32
                                                         ),
-                                                    false -> {}
+                                                    false -> {
+                                                        resolved.type_syms[slot] = found;
+                                                    }
                                                 };
                                             },
                                             false -> {}
@@ -3103,6 +3105,16 @@ public machine resolve_data_types(
                 data_sym,
                 SYMBOL_NONE
             );
+        },
+        false -> {}
+    };
+    let binders: |rel|::PageHandleSpan = definition.generics.type_parameters;
+    match binders.count > 0 && is_ok(resolved) {
+        true -> {
+            mutable stack: WorkStack;
+            stack.len = 0;
+            enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, data_sym, @mutable stack, resolved);
+            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
         },
         false -> {}
     };
