@@ -129,60 +129,71 @@ machine project_slice_loop(
                         first_projected_depth: first_depth
                     },
                 false -> {
-                    transition (entry.kind == |gp|::KIND_GITLINK) {
+                    transition (entry.kind < |gp|::KIND_TREE || entry.kind > |gp|::KIND_GITLINK) {
                         true ->
                             ProjectionResult {
-                                err: |gp|::ERR_SUBMODULE_UNSUPPORTED,
+                                err: |gp|::ERR_UNSUPPORTED_ENTRY,
                                 projected_count: projected,
                                 entries_scanned: scanned + 1u64,
                                 first_projected_depth: first_depth
                             },
                         false -> {
-                            transition (prefix.len <= entry.path.len && entry.path.len <= 32u64) {
-                                true -> {
-                                    let depth: u64 = count_slashes_from_loop(@entry.path.bytes, prefix.len, entry.path.len, 0u64);
-                                    transition (depth > max_depth) {
-                                        true ->
-                                            ProjectionResult {
-                                                err: |gp|::ERR_TOO_DEEP,
-                                                projected_count: projected,
-                                                entries_scanned: scanned + 1u64,
-                                                first_projected_depth: first_depth
-                                            },
-                                        false -> {
-                                            transition (projected + 1u64 > max_entries) {
+                            transition (entry.kind == |gp|::KIND_GITLINK) {
+                                true ->
+                                    ProjectionResult {
+                                        err: |gp|::ERR_SUBMODULE_UNSUPPORTED,
+                                        projected_count: projected,
+                                        entries_scanned: scanned + 1u64,
+                                        first_projected_depth: first_depth
+                                    },
+                                false -> {
+                                    transition (prefix.len <= entry.path.len && entry.path.len <= 32u64) {
+                                        true -> {
+                                            let depth: u64 = count_slashes_from_loop(@entry.path.bytes, prefix.len, entry.path.len, 0u64);
+                                            transition (depth > max_depth) {
                                                 true ->
                                                     ProjectionResult {
-                                                        err: |gp|::ERR_TOO_MANY_FILES,
+                                                        err: |gp|::ERR_TOO_DEEP,
                                                         projected_count: projected,
                                                         entries_scanned: scanned + 1u64,
                                                         first_projected_depth: first_depth
                                                     },
                                                 false -> {
-                                                    let next_first_depth: u64 = pick_first_depth(projected, first_depth, depth);
-                                                    project_slice_loop(
-                                                        entries,
-                                                        idx + 1u64,
-                                                        total_len,
-                                                        prefix,
-                                                        max_entries,
-                                                        max_depth,
-                                                        projected + 1u64,
-                                                        scanned + 1u64,
-                                                        next_first_depth
-                                                    )
+                                                    transition (projected + 1u64 > max_entries) {
+                                                        true ->
+                                                            ProjectionResult {
+                                                                err: |gp|::ERR_TOO_MANY_FILES,
+                                                                projected_count: projected,
+                                                                entries_scanned: scanned + 1u64,
+                                                                first_projected_depth: first_depth
+                                                            },
+                                                        false -> {
+                                                            let next_first_depth: u64 = pick_first_depth(projected, first_depth, depth);
+                                                            project_slice_loop(
+                                                                entries,
+                                                                idx + 1u64,
+                                                                total_len,
+                                                                prefix,
+                                                                max_entries,
+                                                                max_depth,
+                                                                projected + 1u64,
+                                                                scanned + 1u64,
+                                                                next_first_depth
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
-                                        }
+                                        },
+                                        false ->
+                                            ProjectionResult {
+                                                err: |gp|::ERR_TRAVERSAL_COMPONENT,
+                                                projected_count: projected,
+                                                entries_scanned: scanned + 1u64,
+                                                first_projected_depth: first_depth
+                                            }
                                     }
-                                },
-                                false ->
-                                    ProjectionResult {
-                                        err: |gp|::ERR_TRAVERSAL_COMPONENT,
-                                        projected_count: projected,
-                                        entries_scanned: scanned + 1u64,
-                                        first_projected_depth: first_depth
-                                    }
+                                }
                             }
                         }
                     }
@@ -203,14 +214,41 @@ machine pick_first_depth(
     }
 }
 
-machine clamp16(
-    v: u64
-) -> u64
-    ensures result <= 16u64
+machine entries_strictly_sorted_step(
+    entries: @[|gp|::GitEntryRow; 16],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 16u64
+    requires idx >= 1u64
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (v <= 16u64) {
-        true -> v,
-        false -> 16u64
+    transition idx < count && idx < 16u64 {
+        false -> true,
+        true -> {
+            transition entries[idx].path.len <= 32u64 && |gp|::cmp_git_path(entries[idx - 1u64].path, entries[idx].path) == 0u64 {
+                false -> false,
+                true -> entries_strictly_sorted_step(entries, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine entries_strictly_sorted(
+    entries: @[|gp|::GitEntryRow; 16],
+    count: u64
+) -> bool
+    requires count <= 16u64
+{
+    transition count == 0u64 {
+        true -> true,
+        false -> {
+            transition entries[0u64].path.len <= 32u64 {
+                false -> false,
+                true -> entries_strictly_sorted_step(entries, count, 1u64)
+            }
+        }
     }
 }
 
@@ -221,37 +259,67 @@ public machine project_member_subtree(
     max_entries: u64,
     max_depth: u64
 ) -> ProjectionResult {
-    let bounded: u64 = clamp16(count);
-    match bounded == 0u64 {
+    transition count > 16u64 {
         true -> ProjectionResult {
-                err: |gp|::GIT_OK,
+                err: |gp|::ERR_TOO_MANY_FILES,
                 projected_count: 0u64,
                 entries_scanned: 0u64,
                 first_projected_depth: 0u64
             },
         false -> {
-            let start: u64 = match member_prefix.len == 0u64 || |gp|::cmp_git_path(entries[0u64].path, member_prefix) != 0u64 {
-                true -> 0u64,
-                false -> {
-                    let last_index: u64 = bounded - 1u64;
-                    match |gp|::cmp_git_path(entries[last_index].path, member_prefix) == 0u64 {
-                        true -> bounded,
-                        false ->
-                            match last_index <= 1u64 {
-                                true -> 1u64,
-                                false -> partition_point_loop(entries, 1u64, last_index, member_prefix)
-                            }
-                    }
-                }
-            };
-            transition (start <= bounded) {
-                true -> project_slice_loop(entries, start, bounded, member_prefix, max_entries, max_depth, 0u64, 0u64, 0u64),
-                false -> ProjectionResult {
-                        err: |gp|::GIT_OK,
+            transition member_prefix.len > 32u64 {
+                true -> ProjectionResult {
+                        err: |gp|::ERR_TRAVERSAL_COMPONENT,
                         projected_count: 0u64,
                         entries_scanned: 0u64,
                         first_projected_depth: 0u64
+                    },
+                false -> {
+                    transition !entries_strictly_sorted(entries, count) {
+                        true -> ProjectionResult {
+                                err: |gp|::ERR_DUPLICATE_PATH,
+                                projected_count: 0u64,
+                                entries_scanned: 0u64,
+                                first_projected_depth: 0u64
+                            },
+                        false -> {
+                            match count == 0u64 {
+                                true -> ProjectionResult {
+                                        err: |gp|::GIT_OK,
+                                        projected_count: 0u64,
+                                        entries_scanned: 0u64,
+                                        first_projected_depth: 0u64
+                                    },
+                                false -> {
+                                    let start: u64 = match member_prefix.len == 0u64 || |gp|::cmp_git_path(entries[0u64].path, member_prefix) != 0u64 {
+                                        true -> 0u64,
+                                        false -> {
+                                            let last_index: u64 = count - 1u64;
+                                            match |gp|::cmp_git_path(entries[last_index].path, member_prefix) == 0u64 {
+                                                true -> count,
+                                                false ->
+                                                    match last_index <= 1u64 {
+                                                        true -> 1u64,
+                                                        false -> partition_point_loop(entries, 1u64, last_index, member_prefix)
+                                                    }
+                                            }
+                                        }
+                                    };
+                                    transition (start <= count) {
+                                        true -> project_slice_loop(entries, start, count, member_prefix, max_entries, max_depth, 0u64, 0u64, 0u64),
+                                        false ->
+                                            ProjectionResult {
+                                                err: |gp|::GIT_OK,
+                                                projected_count: 0u64,
+                                                entries_scanned: 0u64,
+                                                first_projected_depth: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
             }
         }
     }

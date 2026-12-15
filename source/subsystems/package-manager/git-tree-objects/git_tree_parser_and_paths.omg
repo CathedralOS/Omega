@@ -371,17 +371,6 @@ machine clamp32(
     }
 }
 
-machine clamp16_u64(
-    v: u64
-) -> u64
-    ensures result <= 16u64
-{
-    transition (v <= 16u64) {
-        true -> v,
-        false -> 16u64
-    }
-}
-
 machine sort_calls_for(
     sorted: bool,
     count: u64
@@ -568,14 +557,18 @@ public machine validate_git_symlink_target(
     link: GitPath32,
     target: GitPath32
 ) -> u64 {
-    transition (target.len == 0u64 || target.len > 32u64 || target.bytes[0u64] == 47u8 || has_byte_loop(@target.bytes, 0u8, 0u64, target.len)) {
+    transition (link.len == 0u64 || link.len > 32u64 || target.len == 0u64 || target.len > 32u64 || target.bytes[0u64] == 47u8 || has_byte_loop(
+            @target.bytes,
+            0u8,
+            0u64,
+            target.len
+        )) {
         true -> ERR_EMPTY_OR_EDGE_SLASH,
         false -> {
             transition (has_byte_loop(@target.bytes, 92u8, 0u64, target.len)) {
                 true -> ERR_BACKSLASH,
                 false -> {
-                    let link_len: u64 = clamp32(link.len);
-                    let start_depth: u64 = count_slashes_loop(@link.bytes, 0u64, link_len, 0u64);
+                    let start_depth: u64 = count_slashes_loop(@link.bytes, 0u64, link.len, 0u64);
                     validate_symlink_loop(@target.bytes, 0u64, target.len, start_depth)
                 }
             }
@@ -628,6 +621,27 @@ public machine cmp_git_path(
     cmp_git_path_loop(@a.bytes, a.len, @b.bytes, b.len, 0u64)
 }
 
+machine has_prior_git_path(
+    rows: @[GitEntryRow; 16],
+    cur: u64,
+    limit: u64,
+    target: GitPath32
+) -> bool
+    requires cur <= limit
+    requires limit <= 16u64
+    terminates by limit - cur
+{
+    transition cur == limit {
+        true -> false,
+        false -> {
+            transition cmp_git_path(rows[cur].path, target) == 1u64 {
+                true -> true,
+                false -> has_prior_git_path(rows, cur + 1u64, limit, target)
+            }
+        }
+    }
+}
+
 machine ingest_entries_loop(
     rows: @[GitEntryRow; 16],
     idx: u64,
@@ -656,10 +670,10 @@ machine ingest_entries_loop(
             },
         false -> {
             let row: GitEntryRow = rows[idx];
-            transition (whole_tree && row.kind == KIND_GITLINK) {
+            transition (row.kind < KIND_TREE || row.kind > KIND_GITLINK) {
                 true ->
                     TreeIngestResult {
-                        err: ERR_SUBMODULE_UNSUPPORTED,
+                        err: ERR_UNSUPPORTED_ENTRY,
                         entry_count: idx,
                         total_blob_bytes: blob_bytes,
                         already_sorted: sorted,
@@ -668,11 +682,10 @@ machine ingest_entries_loop(
                         empty_arc_allocs: 0u64
                     },
                 false -> {
-                    let perr: u64 = validate_git_path(row.path, max_depth);
-                    transition (perr != GIT_OK) {
+                    transition (whole_tree && row.kind == KIND_GITLINK) {
                         true ->
                             TreeIngestResult {
-                                err: perr,
+                                err: ERR_SUBMODULE_UNSUPPORTED,
                                 entry_count: idx,
                                 total_blob_bytes: blob_bytes,
                                 already_sorted: sorted,
@@ -681,10 +694,11 @@ machine ingest_entries_loop(
                                 empty_arc_allocs: 0u64
                             },
                         false -> {
-                            transition (idx + 1u64 > max_entries) {
+                            let perr: u64 = validate_git_path(row.path, max_depth);
+                            transition (perr != GIT_OK) {
                                 true ->
                                     TreeIngestResult {
-                                        err: ERR_TOO_MANY_FILES,
+                                        err: perr,
                                         entry_count: idx,
                                         total_blob_bytes: blob_bytes,
                                         already_sorted: sorted,
@@ -693,11 +707,10 @@ machine ingest_entries_loop(
                                         empty_arc_allocs: 0u64
                                     },
                                 false -> {
-                                    let add_size: u64 = blob_add_size(whole_tree, row.kind, row.size);
-                                    transition (add_size > max_bytes || blob_bytes > max_bytes - add_size) {
+                                    transition has_prior_git_path(rows, 0u64, idx, row.path) {
                                         true ->
                                             TreeIngestResult {
-                                                err: ERR_TOO_MANY_BYTES,
+                                                err: ERR_DUPLICATE_PATH,
                                                 entry_count: idx,
                                                 total_blob_bytes: blob_bytes,
                                                 already_sorted: sorted,
@@ -706,18 +719,47 @@ machine ingest_entries_loop(
                                                 empty_arc_allocs: 0u64
                                             },
                                         false -> {
-                                            let next_sorted: bool = check_next_sorted(rows, idx, sorted, row.path);
-                                            ingest_entries_loop(
-                                                rows,
-                                                idx + 1u64,
-                                                count,
-                                                max_entries,
-                                                max_bytes,
-                                                max_depth,
-                                                whole_tree,
-                                                blob_bytes + add_size,
-                                                next_sorted
-                                            )
+                                            transition (idx + 1u64 > max_entries) {
+                                                true ->
+                                                    TreeIngestResult {
+                                                        err: ERR_TOO_MANY_FILES,
+                                                        entry_count: idx,
+                                                        total_blob_bytes: blob_bytes,
+                                                        already_sorted: sorted,
+                                                        sort_calls: 0u64,
+                                                        header_vec_allocs: 0u64,
+                                                        empty_arc_allocs: 0u64
+                                                    },
+                                                false -> {
+                                                    let add_size: u64 = blob_add_size(whole_tree, row.kind, row.size);
+                                                    transition (add_size > max_bytes || blob_bytes > max_bytes - add_size) {
+                                                        true ->
+                                                            TreeIngestResult {
+                                                                err: ERR_TOO_MANY_BYTES,
+                                                                entry_count: idx,
+                                                                total_blob_bytes: blob_bytes,
+                                                                already_sorted: sorted,
+                                                                sort_calls: 0u64,
+                                                                header_vec_allocs: 0u64,
+                                                                empty_arc_allocs: 0u64
+                                                            },
+                                                        false -> {
+                                                            let next_sorted: bool = check_next_sorted(rows, idx, sorted, row.path);
+                                                            ingest_entries_loop(
+                                                                rows,
+                                                                idx + 1u64,
+                                                                count,
+                                                                max_entries,
+                                                                max_bytes,
+                                                                max_depth,
+                                                                whole_tree,
+                                                                blob_bytes + add_size,
+                                                                next_sorted
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -738,8 +780,19 @@ public machine ingest_git_tree_entries(
     max_depth: u64,
     whole_tree: bool
 ) -> TreeIngestResult {
-    let bounded: u64 = clamp16_u64(count);
-    ingest_entries_loop(rows, 0u64, bounded, max_entries, max_bytes, max_depth, whole_tree, 0u64, true)
+    transition count > 16u64 {
+        true ->
+            TreeIngestResult {
+                err: ERR_TOO_MANY_FILES,
+                entry_count: 0u64,
+                total_blob_bytes: 0u64,
+                already_sorted: false,
+                sort_calls: 0u64,
+                header_vec_allocs: 0u64,
+                empty_arc_allocs: 0u64
+            },
+        false -> ingest_entries_loop(rows, 0u64, count, max_entries, max_bytes, max_depth, whole_tree, 0u64, true)
+    }
 }
 
 // 1:1 mirror of `tree.rs::UniqueByteSliceSet`: hash-prefiltered inline-16-to-open-addressed
