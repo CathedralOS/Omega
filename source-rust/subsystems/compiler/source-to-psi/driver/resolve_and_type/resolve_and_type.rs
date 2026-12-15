@@ -203,6 +203,9 @@ impl ResolveAndTypeRequest {
     ) -> Result<SourceTypingCheckpoint, Vec<Diagnostic>> {
         let demand_completed = !matches!(self.body_demand, BodyDemandRequest::Default);
         let body_demand = std::mem::take(&mut self.body_demand);
+        if matches!(body_demand, BodyDemandRequest::ProductDemand { .. }) {
+            core_store::release_declaration_bases();
+        }
         let context = SourceContext {
             bindings: self.top_level_bindings.clone(),
             declaration_scope: self.selection_authority.clone(),
@@ -1368,9 +1371,12 @@ fn try_prepare_via_prechecked_base(
     // have a longer unselected tail. Rebind to it before extending the base.
     let started = timings.is_enabled().then(std::time::Instant::now);
     let base_sources_arc = Arc::new(base_sources);
-    if let Some(loaded) =
-        core_store::load_prechecked_base_by_key(base_key, &base_sources_arc, will_retain)
-    {
+    if let Some(loaded) = core_store::load_prechecked_base_by_key(
+        base_key,
+        &base_sources_arc,
+        will_retain,
+        declarations_only,
+    ) {
         let mut pre_checks = loaded.pending_pre_checks;
         let rejoined = pre_checks.iter_mut().all(|pending| {
             pending
@@ -1471,7 +1477,13 @@ fn try_prepare_via_prechecked_base(
         return Ok(None);
     }
     let projected = base_typing.into_prechecked_projection()?;
-    core_store::retain_prechecked_projection(base_key, &projected, &original_checks, will_retain);
+    core_store::retain_prechecked_projection(
+        base_key,
+        &projected,
+        &original_checks,
+        will_retain,
+        declarations_only,
+    );
     let typing = projected.activate(
         Arc::clone(&activation_sources),
         Arc::clone(sources),
