@@ -1694,9 +1694,9 @@ data OmegaParser {
     pending_boundary_keyword: OmegaRelativeSpan;
     members: [OmegaRelativeSpan; 32768];
     uses: [OmegaUseSyntax; 4096];
-    data_items: [OmegaDataSyntax; 4096];
+    data_items: [OmegaDataSyntax; 8192];
     type_alias_count: i32;
-    type_aliases: [OmegaTypeAliasSyntax; 4096];
+    type_aliases: [OmegaTypeAliasSyntax; 8192];
     requirements: [OmegaRequirementSyntax; 16384];
     // Build lookup retains signatures from earlier files. Each free
     // machine has at least one state, even with its body deferred.
@@ -1745,12 +1745,12 @@ data OmegaParser {
     struct_literal_pending_head: i32;
     struct_literal_pending_tail: i32;
     suspended_continuation: i32;
-    data_members: [OmegaDataMemberSyntax; 16384];
-    data_fields: [OmegaDataFieldSyntax; 16384];
+    data_members: [OmegaDataMemberSyntax; 32768];
+    data_fields: [OmegaDataFieldSyntax; 32768];
     // Every machine parameter and payload field owns at least one type row.
     // Their sparse backing tables cover the same pooled Build row interval.
     data_payload_fields: [OmegaDataFieldSyntax; 131072];
-    data_cases: [OmegaDataCaseSyntax; 16384];
+    data_cases: [OmegaDataCaseSyntax; 32768];
     type_domains: [OmegaTypeDomainSyntax; 16384];
     // A Build can retain distinct, source-anchored type rows across files.
     type_references: [OmegaTypeReferenceSyntax; 131072];
@@ -1818,6 +1818,8 @@ data OmegaParser {
     unit_first_type_reference: i32;
     unit_first_path_member: i32;
     unit_first_machine_state: i32;
+    unit_first_data_declaration: i32;
+    unit_first_data_member: i32;
     cursor: i32;
     item_start: i32;
     first_member: i32;
