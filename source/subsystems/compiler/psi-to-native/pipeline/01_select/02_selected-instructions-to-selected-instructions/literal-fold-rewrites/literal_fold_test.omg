@@ -314,3 +314,119 @@ public machine test_sorted_lower_id_settlement_shift_and_usage(
     let u: |ar|::FoldUsageResult = |ar|::compute_function_fold_steps(10u64, 20u64, 5u64, 4u64, 2u64);
     require_true(u.ok && u.validation_steps == 151u64);
 }
+
+public machine test_literal_fold_fail_closed_and_not_equal_parity(
+    bufs: @mutable TestBufs
+)
+    satisfies LiteralFoldTests::run
+    crashes? Trap
+{
+    // 1. MaterializeBooleanNotEqual is an equality-sensing reader (parity with predicates.rs).
+    require_true(|pp|::equality_sensing_reader(|pp|::KIND_MAT_BOOL_NE));
+
+    // 2. swapped_unit_readers_equality_only rejects unit_mask == 0 and clears dirty visited scratch.
+    bufs.insts[0u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_OTHER,
+        uses_unit_mask: 0u64,
+        kills_unit_mask: 1u64
+    };
+    bufs.insts[1u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_MAT_BOOL_NE,
+        uses_unit_mask: 1u64,
+        kills_unit_mask: 0u64
+    };
+    bufs.insts[2u64] = |pp|::CfgInst {
+        kind: |pp|::KIND_BRANCH_LT,
+        uses_unit_mask: 1u64,
+        kills_unit_mask: 0u64
+    };
+    bufs.blocks[0u64] = |pp|::CfgBlock {
+        insts_start: 0u32,
+        insts_len: 2u32,
+        succs_start: 0u32,
+        succs_len: 1u32
+    };
+    bufs.blocks[1u64] = |pp|::CfgBlock {
+        insts_start: 2u32,
+        insts_len: 1u32,
+        succs_start: 1u32,
+        succs_len: 0u32
+    };
+    bufs.succs[0u64] = 1u32;
+
+    // Zero unit_mask fails closed.
+    require_true(!|pp|::swapped_unit_readers_equality_only(
+        @bufs.blocks[0u64..2u64],
+        @bufs.insts[0u64..3u64],
+        @bufs.succs[0u64..1u64],
+        0u64,
+        0u64,
+        0u64,
+        @mutable bufs.visited[0u64..2u64],
+        @mutable bufs.frontier[..]
+    ));
+
+    // Dirty visited[1] = true must be cleared so block 1's KIND_BRANCH_LT is NOT skipped!
+    bufs.visited[0u64] = true;
+    bufs.visited[1u64] = true;
+    require_true(!|pp|::swapped_unit_readers_equality_only(
+        @bufs.blocks[0u64..2u64],
+        @bufs.insts[0u64..3u64],
+        @bufs.succs[0u64..1u64],
+        0u64,
+        0u64,
+        1u64,
+        @mutable bufs.visited[0u64..2u64],
+        @mutable bufs.frontier[..]
+    ));
+
+    // 3. Unknown access tag disqualifies register; build_reg_use_summaries clears stale summaries scratch.
+    bufs.summaries[0u64].disqualified = true;
+    bufs.summaries[0u64].defs = 99u32;
+    bufs.sum_ops[0u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 0u32,
+        operand: 0u16,
+        vreg: 0u32,
+        access: |pp|::ACCESS_DEF
+    };
+    bufs.sum_ops[1u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 2u32,
+        operand: 0u16,
+        vreg: 0u32,
+        access: |pp|::ACCESS_USE
+    };
+    bufs.sum_ops[2u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 0u32,
+        operand: 0u16,
+        vreg: 1u32,
+        access: |pp|::ACCESS_DEF
+    };
+    bufs.sum_ops[3u64] = |ar|::SummaryOperand {
+        block_index: 0u32,
+        in_block_body: true,
+        inst_index: 1u32,
+        operand: 0u16,
+        vreg: 1u32,
+        access: 99u8
+    };
+    _ = |ar|::build_reg_use_summaries(@bufs.sum_ops[0u64..4u64], @bufs.edge_regs[0u64..0u64], @mutable bufs.summaries[..]);
+    require_true(|ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32).found);
+    require_true(!|ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 1u32).found);
+
+    // 4. Unsorted or duplicate removed arrays fail closed in lower_id_sorted and shift_settlement_index.
+    bufs.removed[0u64] = 5u32;
+    bufs.removed[1u64] = 2u32;
+    require_true(!|ar|::lower_id_sorted(10u32, @bufs.removed[0u64..2u64]).ok);
+    require_true(!|ar|::shift_settlement_index(10u32, @bufs.removed[0u64..2u64]).ok);
+
+    bufs.removed[0u64] = 5u32;
+    bufs.removed[1u64] = 5u32;
+    require_true(!|ar|::lower_id_sorted(10u32, @bufs.removed[0u64..2u64]).ok);
+    require_true(!|ar|::shift_settlement_index(10u32, @bufs.removed[0u64..2u64]).ok);
+}

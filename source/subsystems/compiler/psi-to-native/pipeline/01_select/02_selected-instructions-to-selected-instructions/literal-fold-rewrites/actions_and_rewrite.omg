@@ -49,6 +49,30 @@ machine saturate_inc_u32(
     }
 }
 
+machine clear_summaries_loop(
+    summaries: @mutable [RegUseSummary],
+    idx: u64
+)
+    requires idx <= summaries.length
+    terminates by summaries.length - idx
+{
+    transition idx < summaries.length {
+        false -> {},
+        true -> {
+            summaries[idx] = RegUseSummary {
+                defs: 0u32,
+                has_use: false,
+                use_block: 0u32,
+                use_in_body: false,
+                use_inst_index: 0u32,
+                use_operand: 0u16,
+                disqualified: false
+            };
+            clear_summaries_loop(summaries, idx + 1u64)
+        }
+    }
+}
+
 machine accumulate_summaries_loop(
     operands: @[SummaryOperand],
     op_index: u64,
@@ -74,12 +98,8 @@ machine accumulate_summaries_loop(
                             accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                         },
                         _ -> {
-                            transition op.access == |pp|::ACCESS_USE_DEF {
+                            transition op.access == |pp|::ACCESS_USE {
                                 true -> {
-                                    summaries[reg_idx].disqualified = true;
-                                    accumulate_summaries_loop(operands, op_index + 1u64, summaries)
-                                },
-                                _ -> {
                                     transition cur.has_use {
                                         true -> {
                                             summaries[reg_idx].disqualified = true;
@@ -94,6 +114,11 @@ machine accumulate_summaries_loop(
                                             accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                                         }
                                     }
+                                },
+                                _ -> {
+                                    // Both ACCESS_USE_DEF and any unknown access tag fail closed.
+                                    summaries[reg_idx].disqualified = true;
+                                    accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                                 }
                             }
                         }
@@ -132,6 +157,7 @@ public machine build_reg_use_summaries(
     edge_regs: @[u32],
     summaries: @mutable [RegUseSummary]
 ) -> u8 {
+    clear_summaries_loop(summaries, 0u64);
     _ = accumulate_summaries_loop(operands, 0u64, summaries);
     disqualify_edge_regs_loop(edge_regs, 0u64, summaries)
 }
@@ -157,6 +183,32 @@ public machine sole_use(
                     }
             }
         }
+    }
+}
+
+machine is_strictly_sorted_u32_loop(
+    values: @[u32],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= values.length
+    terminates by values.length - idx
+{
+    transition idx < values.length {
+        false -> true,
+        true ->
+            match values[idx - 1u64] < values[idx] {
+                false -> false,
+                true -> is_strictly_sorted_u32_loop(values, idx + 1u64)
+            }
+    }
+}
+
+machine is_strictly_sorted_u32(
+    values: @[u32]
+) -> bool {
+    match values.length > 1u64 {
+        true -> is_strictly_sorted_u32_loop(values, 1u64),
+        false -> true
     }
 }
 
@@ -200,13 +252,18 @@ public machine lower_id_sorted(
     id: u32,
     removed_sorted: @[u32]
 ) -> LowerIdResult {
-    let pos: u64 = partition_point_u32(removed_sorted, id);
-    let hit_removed: bool = pos < removed_sorted.length && removed_sorted[pos] == id;
-    transition hit_removed || pos >(id as u64) {
+    transition !is_strictly_sorted_u32(removed_sorted) {
         true -> LowerIdResult { ok: false, value: 0u32 },
         _ -> {
-            let shift: u32 = pos as u32;
-            LowerIdResult { ok: true, value: id - shift }
+            let pos: u64 = partition_point_u32(removed_sorted, id);
+            let hit_removed: bool = pos < removed_sorted.length && removed_sorted[pos] == id;
+            transition hit_removed || pos >(id as u64) {
+                true -> LowerIdResult { ok: false, value: 0u32 },
+                _ -> {
+                    let shift: u32 = pos as u32;
+                    LowerIdResult { ok: true, value: id - shift }
+                }
+            }
         }
     }
 }
@@ -215,12 +272,17 @@ public machine shift_settlement_index(
     instruction_index: u32,
     removed_positions_sorted: @[u32]
 ) -> LowerIdResult {
-    let pos: u64 = partition_point_u32(removed_positions_sorted, instruction_index);
-    transition pos >(instruction_index as u64) {
+    transition !is_strictly_sorted_u32(removed_positions_sorted) {
         true -> LowerIdResult { ok: false, value: 0u32 },
         _ -> {
-            let shift: u32 = pos as u32;
-            LowerIdResult { ok: true, value: instruction_index - shift }
+            let pos: u64 = partition_point_u32(removed_positions_sorted, instruction_index);
+            transition pos >(instruction_index as u64) {
+                true -> LowerIdResult { ok: false, value: 0u32 },
+                _ -> {
+                    let shift: u32 = pos as u32;
+                    LowerIdResult { ok: true, value: instruction_index - shift }
+                }
+            }
         }
     }
 }

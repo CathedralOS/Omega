@@ -6,6 +6,7 @@ public const KIND_BRANCH_NONZERO: u8 = 2u8;
 public const KIND_BRANCH_ZERO: u8 = 3u8;
 public const KIND_BRANCH_LT: u8 = 4u8;
 public const KIND_MAT_I64: u8 = 5u8;
+public const KIND_MAT_BOOL_NE: u8 = 6u8;
 
 public const ACCESS_USE: u8 = 0u8;
 public const ACCESS_DEF: u8 = 1u8;
@@ -34,12 +35,29 @@ public data CfgBlock [copy] {
 public machine equality_sensing_reader(
     kind: u8
 ) -> bool {
-    kind == KIND_MAT_BOOL_EQ || kind == KIND_BRANCH_NONZERO || kind == KIND_BRANCH_ZERO
+    kind == KIND_MAT_BOOL_EQ || kind == KIND_MAT_BOOL_NE || kind == KIND_BRANCH_NONZERO || kind == KIND_BRANCH_ZERO
 }
 
 data BlockScanResult [copy] {
     ok: bool;
     killed: bool;
+}
+
+machine clear_visited_slice(
+    visited: @mutable [bool],
+    limit_count: u64,
+    idx: u64
+)
+    requires limit_count <= visited.length && idx <= limit_count
+    terminates by limit_count - idx
+{
+    transition idx < limit_count {
+        false -> {},
+        true -> {
+            visited[idx] = false;
+            clear_visited_slice(visited, limit_count, idx + 1u64)
+        }
+    }
 }
 
 machine scan_block_for_equality_readers(
@@ -193,7 +211,7 @@ public machine swapped_unit_readers_equality_only(
     frontier: @mutable [u32]
 ) -> bool {
     let vis_cap: u64 = visited.length;
-    transition block_index >= blocks.length || vis_cap < blocks.length || vis_cap > 1048576u64 || frontier.length > 1048576u64 {
+    transition unit_mask == 0u64 || block_index >= blocks.length || vis_cap < blocks.length || vis_cap > 1048576u64 || frontier.length > 1048576u64 {
         true -> false,
         _ -> {
             let b: CfgBlock = blocks[block_index];
@@ -216,6 +234,7 @@ public machine swapped_unit_readers_equality_only(
                                     transition first_res.killed {
                                         true -> true,
                                         _ -> {
+                                            clear_visited_slice(visited, blocks.length, 0u64);
                                             let pushed_res: PushSuccsResult = push_succs_dfs(succs, s_start, s_end, visited, frontier, 0u64);
                                             transition pushed_res.overflow || pushed_res.len > vis_cap {
                                                 true -> false,
