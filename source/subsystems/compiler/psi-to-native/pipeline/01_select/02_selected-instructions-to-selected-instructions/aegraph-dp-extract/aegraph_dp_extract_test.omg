@@ -2760,7 +2760,7 @@ public machine test_trial_copy_chain_matcher_and_eight_site_pairs(
     // 2. Mirrors `chain.rs::second_choices_use_spare_slots_in_numeric_order` (#18085):
     mutable chains: |doc|::TrialChainSet = |doc|::trial_chains_empty();
     mutable out_keys: [|doc|::TrialChainRegion; 8];
-    require_true(|doc|::trial_chains_extended_keys(@chains, @mutable out_keys) == 0u64);
+    require_true(|doc|::trial_chains_extended_keys(@chains, @mutable out_keys[..]) == 0u64);
 
     // Block 0 is always ignored.
     |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: 1u64, block_id: 0u64, start: 1u64, key_digest: 10u64 });
@@ -2794,17 +2794,21 @@ public machine test_trial_copy_chain_matcher_and_eight_site_pairs(
     |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: machines7[6u64], block_id: 3u64, start: 0u64, key_digest: 13u64 });
 
     mutable primary_keys: [|doc|::TrialChainRegion; 8];
-    let p_len: u64 = |doc|::trial_chains_primary_keys(@chains, @mutable primary_keys);
+    let p_len: u64 = |doc|::trial_chains_primary_keys(@chains, @mutable primary_keys[..]);
     require_true(p_len == 7u64 && primary_keys[0u64].machine_id == 1u64 && primary_keys[0u64].block_id == 3u64 && primary_keys[6u64].machine_id == 10u64);
 
-    let ext_len: u64 = |doc|::trial_chains_extended_keys(@chains, @mutable out_keys);
+    let ext_len: u64 = |doc|::trial_chains_extended_keys(@chains, @mutable out_keys[..]);
     // 7 primary keys + 1 spare slot filled by machine 1's second region (block 4)!
     require_true(ext_len == 8u64 && out_keys[7u64].machine_id == 1u64 && out_keys[7u64].block_id == 4u64 && out_keys[7u64].key_digest == 14u64);
 
+    // Narrower output slice (3 slots) caps cleanly at slice length.
+    mutable short_keys: [|doc|::TrialChainRegion; 3];
+    require_true(|doc|::trial_chains_primary_keys(@chains, @mutable short_keys[..]) == 3u64 && short_keys[2u64].machine_id == 3u64);
+
     // Adding an 8th distinct machine (5) fills all 8 primary slots -> spare == 0 -> extended() returns 0!
     |doc|::trial_chains_consider(@mutable chains, |doc|::TrialChainRegion { machine_id: 5u64, block_id: 1u64, start: 0u64, key_digest: 51u64 });
-    require_true(|doc|::trial_chains_primary_keys(@chains, @mutable primary_keys) == 8u64);
-    require_true(|doc|::trial_chains_extended_keys(@chains, @mutable out_keys) == 0u64);
+    require_true(|doc|::trial_chains_primary_keys(@chains, @mutable primary_keys[..]) == 8u64);
+    require_true(|doc|::trial_chains_extended_keys(@chains, @mutable out_keys[..]) == 0u64);
 
     bufs.dag_oracle_ws.selected_node_for_class[0u64] = 0u32;
     require_true(bufs.dag_oracle_ws.selected_node_for_class[0u64] == 0u32);
