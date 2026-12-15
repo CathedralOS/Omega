@@ -128,6 +128,8 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_mathematical_definition(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Constant { declaration } ->
                     |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
+                |parser|::Root::Trait { declaration } ->
+                    resolve_requirements(source, roots, members, declaration, sym, 0, resolved),
                 |parser|::Root::Conformance { declaration } ->
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Machine { declaration } -> {
@@ -149,6 +151,51 @@ machine resolve_roots(
             resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, toolchain, resolved)
         },
         false -> {}
+    }
+
+    // Each requirement is a state of its own trait. The signature page
+    // slot identifies overloads independently of spelling or local arity.
+    machine resolve_requirements(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        members: @[|syntax_ids|::Identifier],
+        declaration: |machine_decl|::TraitDefinition,
+        owner: u32,
+        offset: u32,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    )
+        requires offset <= declaration.machines.count
+        terminates by declaration.machines.count - offset
+    {
+        transition offset < declaration.machines.count && |rside|::is_ok(resolved) {
+            false -> {},
+            true -> {
+                let at: u64 = (declaration.machines.start.arena_index as u64) + (offset as u64);
+                transition at > 0 && at <= roots.signatures.items.length && at <= (roots.signatures.used as u64) {
+                    false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                    true -> {
+                        let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, (at - 1) as u32, |rside|::KIND_STATE);
+                        transition symbol != |rside|::SYMBOL_NONE {
+                            false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                            true -> {
+                                |stage02_resolve|::resolve_machine_body(
+                                    source,
+                                    @roots.tables,
+                                    @roots.signatures,
+                                    @roots.parameters,
+                                    @roots.clauses,
+                                    members,
+                                    roots.signatures.items[at - 1],
+                                    symbol,
+                                    resolved
+                                );
+                                resolve_requirements(source, roots, members, declaration, owner, offset + 1, resolved)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
