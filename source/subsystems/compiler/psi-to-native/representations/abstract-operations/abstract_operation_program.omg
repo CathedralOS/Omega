@@ -58,6 +58,7 @@ public const ADMIT_TERM_RETURN_VALUE: u8 = 1u8;
 public const ADMIT_TERM_RETURN_UNIT: u8 = 2u8;
 public const ADMIT_TERM_JUMP: u8 = 3u8;
 public const ADMIT_TERM_BRANCH: u8 = 4u8;
+public const ADMIT_TERM_CRASH: u8 = 5u8;
 
 // Stage 00 admission refusal codes (0 = admitted).
 public const ADMIT_OK: u32 = 0u32;

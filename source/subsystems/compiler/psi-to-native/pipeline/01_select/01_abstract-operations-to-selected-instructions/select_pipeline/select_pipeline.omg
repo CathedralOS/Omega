@@ -1325,12 +1325,18 @@ machine select_block_terminator(
                             TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
                         },
                         false ->
-                            match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+                            match term_kind == |abstract_ir|::ADMIT_TERM_CRASH {
+                                true -> {
+                                    out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
+                                    TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
+                                },
                                 false ->
-                                    TerminatorSelectOutcome {
-                                        status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, block_index),
-                                        final_len: 0u64
-                                    },
+                                    match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+                                        false ->
+                                            TerminatorSelectOutcome {
+                                                status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, block_index),
+                                                final_len: 0u64
+                                            },
                                 true ->
                                     match term.value_id < MAX_TRACKED_VREGS && state.defined[term.value_id] {
                                         false ->
@@ -1421,6 +1427,7 @@ machine select_block_terminator(
                                                 }
                                             }
                                         }
+                                    }
                                     }
                             }
                     }

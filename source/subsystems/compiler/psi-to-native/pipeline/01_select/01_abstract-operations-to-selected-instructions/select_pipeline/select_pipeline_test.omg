@@ -340,4 +340,20 @@ public machine test_select_zext_and_sext_widths(
     require_ok(bad == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
+public machine test_select_crash_terminator(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH,
+        ..
+    };
+    let ok: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(ok == |selected_ir|::SELECT_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_CRASH);
+}
+
 

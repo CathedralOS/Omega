@@ -437,7 +437,14 @@ machine check_terminator_valid(
                                         false -> false
                                     }
                                 },
-                                false -> false
+                                false ->
+                                    match term_kind == |abstract_ir|::ADMIT_TERM_CRASH {
+                                        true ->
+                                            block_input.terminator_value_id == 0u64 && block_input.true_target_block == 0u64
+                                                && block_input.false_target_block == 0u64 && block_input.edge_scalar_arg_count == 0u64
+                                                && block_input.edge_structural_arg_count == 0u64,
+                                        false -> false
+                                    }
                             }
                     }
             }

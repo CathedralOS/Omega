@@ -70,6 +70,7 @@ public const SEL_TERM_JUMP: u8 = 3u8;
 public const SEL_TERM_COND_BRANCH: u8 = 4u8;
 public const SEL_TERM_FUSED_CMP_BRANCH: u8 = 5u8;
 public const SEL_TERM_TEST_BIT_BRANCH: u8 = 6u8;
+public const SEL_TERM_CRASH: u8 = 7u8;
 
 // Stage 01 selection refusal codes (0 = admitted).
 public const SELECT_OK: u32 = 0u32;

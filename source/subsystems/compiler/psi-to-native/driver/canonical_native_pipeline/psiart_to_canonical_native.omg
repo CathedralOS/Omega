@@ -793,7 +793,9 @@ machine translate_blocks(
                                         false -> {}
                                     };
                                 },
-                                _ -> {}
+                                |scalar_body|::ScalarExit::Crash { .. } -> {
+                                    term_kind = |abstract_ir|::ADMIT_TERM_CRASH;
+                                }
                             };
                             let final_extra: u64 = extra_copy_ops;
                             transition term_kind == 0u8 || post_op_cursor > 64u64 || final_extra > 64u64 - post_op_cursor || final_extra > 64u64 - op_count {
