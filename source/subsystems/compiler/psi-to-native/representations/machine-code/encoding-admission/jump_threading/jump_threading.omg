@@ -155,8 +155,7 @@ machine init_states(
     blocks.length - idx
 {
     match idx < blocks.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let b: BlockTrampolineRow = blocks[idx];
             match b.is_trampoline {
@@ -308,27 +307,23 @@ machine write_back_trail(
     terminates by len - idx
 {
     match idx < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             let node: u64 = trail[idx];
             match node < state_kind.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     state_kind[node] = kind;
                 }
             };
             match node < exit_block.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     exit_block[node] = block_id;
                 }
             };
             match node < exit_offset.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     exit_offset[node] = offset;
                 }
@@ -349,21 +344,19 @@ machine compress_all(
 )
     requires idx <= count
     requires count <= state_kind.length
+    requires count < 0xffffffffffffffffu64
     terminates by count - idx
 {
     match idx < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             match state_kind[idx] == STATE_FORWARD {
-                false -> {
-                },
+                false -> {},
                 true -> {
-                    let out: WalkOutcome = walk_chain(idx, state_kind, state_next, @exit_block[..], @exit_offset[..], trail, 0u64, count +% 1u64);
+                    let out: WalkOutcome = walk_chain(idx, state_kind, state_next, @exit_block[..], @exit_offset[..], trail, 0u64, count + 1u64);
                     let tlen: u64 = out.trail_len;
                     match tlen <= trail.length {
-                        false -> {
-                        },
+                        false -> {},
                         true -> {
                             write_back_trail(@trail[..], tlen, 0u64, out.kind, out.block_id, out.offset, state_kind, exit_block, exit_offset);
                         }
@@ -391,8 +384,7 @@ machine finalize_exits(
     terminates by count - idx
 {
     match idx < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             out_exits[idx] = match state_kind[idx] == STATE_END {
                 true -> TrampolineExit {
@@ -419,40 +411,21 @@ public machine resolve_trampoline_exits(
     out_exits: @mutable [TrampolineExit]
 ) -> u32 {
     let n: u64 = blocks.length;
-    match n <= state_kind.length {
+    match n < 0xffffffffffffffffu64 && n <= state_kind.length && n <= state_next.length && n <= exit_block.length && n <= exit_offset.length && n <= trail.length
+            && n <= out_exits.length {
         false -> ERR_CAPACITY_EXCEEDED,
         true ->
-            match n <= state_next.length {
-                false -> ERR_CAPACITY_EXCEEDED,
-                true ->
-                    match n <= exit_block.length {
-                        false -> ERR_CAPACITY_EXCEEDED,
-                        true ->
-                            match n <= exit_offset.length {
-                                false -> ERR_CAPACITY_EXCEEDED,
-                                true ->
-                                    match n <= trail.length {
-                                        false -> ERR_CAPACITY_EXCEEDED,
-                                        true ->
-                                            match n <= out_exits.length {
-                                                false -> ERR_CAPACITY_EXCEEDED,
-                                                true ->
-                                                    match !has_any_trampoline(blocks, 0u64) {
-                                                        true -> {
-                                                            fill_identity_exits(blocks, 0u64, out_exits);
-                                                            OK
-                                                        },
-                                                        false -> {
-                                                            init_states(blocks, 0u64, state_kind, state_next, exit_block, exit_offset);
-                                                            compress_all(n, 0u64, state_kind, @state_next[..], exit_block, exit_offset, trail);
-                                                            finalize_exits(n, 0u64, @state_kind[..], @exit_block[..], @exit_offset[..], out_exits);
-                                                            OK
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+            match !has_any_trampoline(blocks, 0u64) {
+                true -> {
+                    fill_identity_exits(blocks, 0u64, out_exits);
+                    OK
+                },
+                false -> {
+                    init_states(blocks, 0u64, state_kind, state_next, exit_block, exit_offset);
+                    compress_all(n, 0u64, state_kind, @state_next[..], exit_block, exit_offset, trail);
+                    finalize_exits(n, 0u64, @state_kind[..], @exit_block[..], @exit_offset[..], out_exits);
+                    OK
+                }
             }
     }
 }
@@ -470,8 +443,7 @@ machine fill_identity_exits(
     blocks.length - idx
 {
     match idx < blocks.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             out_exits[idx] = TrampolineExit {
                 has_exit: true,
@@ -483,13 +455,20 @@ machine fill_identity_exits(
     }
 }
 
+machine is_valid_branch_kind(
+    branch_kind: u8
+) -> bool {
+    branch_kind == BRANCH_NONE || branch_kind == BRANCH_JUMP || branch_kind == BRANCH_CONDITIONAL
+}
+
 machine row_unchanged(
     a: BranchRow,
     b: BranchRow
 ) -> bool {
-    a.instruction_id == b.instruction_id && a.alternative_key == b.alternative_key && a.offset == b.offset && a.branch_kind == b.branch_kind && a.source_block == b.source_block
-        && a.target_block == b.target_block && a.target_offset == b.target_offset && a.fallthrough_block == b.fallthrough_block && a.fallthrough_offset == b.fallthrough_offset
-        && a.byte_displacement == b.byte_displacement && a.decoded_target_offset == b.decoded_target_offset
+    a.instruction_id == b.instruction_id && a.alternative_key == b.alternative_key && a.offset == b.offset && a.reference_offset == b.reference_offset
+        && a.branch_kind == b.branch_kind && a.source_block == b.source_block && a.target_block == b.target_block && a.target_offset == b.target_offset
+        && a.fallthrough_block == b.fallthrough_block && a.fallthrough_offset == b.fallthrough_offset && a.byte_displacement == b.byte_displacement
+        && a.decoded_target_offset == b.decoded_target_offset
 }
 
 // Mirrors zero-clone check_row in jump_threading.rs: compares scalar identity
@@ -500,8 +479,9 @@ public machine check_redirected_row(
     dest_block: u32,
     dest_offset: u64
 ) -> u32 {
-    match source.instruction_id != row.instruction_id || source.alternative_key != row.alternative_key || source.offset != row.offset || source.branch_kind != row.branch_kind
-            || source.source_block != row.source_block || source.fallthrough_block != row.fallthrough_block || source.fallthrough_offset != row.fallthrough_offset {
+    match !is_valid_branch_kind(source.branch_kind) || source.branch_kind == BRANCH_NONE || source.instruction_id != row.instruction_id || source.alternative_key != row.alternative_key
+            || source.offset != row.offset || source.reference_offset != row.reference_offset || source.branch_kind != row.branch_kind || source.source_block != row.source_block
+            || source.fallthrough_block != row.fallthrough_block || source.fallthrough_offset != row.fallthrough_offset {
         true -> ERR_ARTIFACT_MISMATCH,
         false ->
             match source.offset > 0xffffffffffffffffu64 - source.reference_offset {
@@ -593,6 +573,7 @@ machine validate_rows_loop(
     blocks.length <= exits.length
     requires before_rows.length == after_rows.length
     requires idx <= before_rows.length
+    requires usage.rule_evaluations <= idx && usage.candidates <= idx && usage.commits <= idx && usage.validation_steps <= idx
     terminates by before_rows.length - idx
 {
     match idx < before_rows.length {
@@ -600,45 +581,49 @@ machine validate_rows_loop(
         true -> {
             let src: BranchRow = before_rows[idx];
             let dst: BranchRow = after_rows[idx];
-            match src.branch_kind == BRANCH_NONE {
-                true ->
-                    match row_unchanged(src, dst) {
-                        false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: usage },
-                        true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, usage)
-                    },
-                false -> {
-                    let u_eval: WorkUsage = WorkUsage {
-                        iterations: usage.iterations,
-                        rule_evaluations: usage.rule_evaluations +% 1u64,
-                        candidates: usage.candidates,
-                        commits: usage.commits,
-                        validation_steps: usage.validation_steps
-                    };
-                    let ex: TrampolineExit = lookup_exit(blocks, exits, src.target_block);
-                    match !ex.has_exit || ex.block_id == src.target_block || !src.reaches_rel8 {
+            match !is_valid_branch_kind(src.branch_kind) || !is_valid_branch_kind(dst.branch_kind) {
+                true -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: usage },
+                false ->
+                    match src.branch_kind == BRANCH_NONE {
                         true ->
                             match row_unchanged(src, dst) {
-                                false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
-                                true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
+                                false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: usage },
+                                true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, usage)
                             },
                         false -> {
-                            let rc: u32 = check_redirected_row(src, dst, ex.block_id, ex.offset);
-                            match rc != OK {
-                                true -> ValidateThreadingResult { code: rc, usage: u_eval },
+                            let u_eval: WorkUsage = WorkUsage {
+                                iterations: usage.iterations,
+                                rule_evaluations: usage.rule_evaluations + 1u64,
+                                candidates: usage.candidates,
+                                commits: usage.commits,
+                                validation_steps: usage.validation_steps
+                            };
+                            let ex: TrampolineExit = lookup_exit(blocks, exits, src.target_block);
+                            match !ex.has_exit || ex.block_id == src.target_block || !src.reaches_rel8 {
+                                true ->
+                                    match row_unchanged(src, dst) {
+                                        false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
+                                        true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
+                                    },
                                 false -> {
-                                    let u_next: WorkUsage = WorkUsage {
-                                        iterations: u_eval.iterations,
-                                        rule_evaluations: u_eval.rule_evaluations,
-                                        candidates: u_eval.candidates +% 1u64,
-                                        commits: u_eval.commits +% 1u64,
-                                        validation_steps: u_eval.validation_steps +% 1u64
-                                    };
-                                    validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_next)
+                                    let rc: u32 = check_redirected_row(src, dst, ex.block_id, ex.offset);
+                                    match rc != OK {
+                                        true -> ValidateThreadingResult { code: rc, usage: u_eval },
+                                        false -> {
+                                            let u_next: WorkUsage = WorkUsage {
+                                                iterations: u_eval.iterations,
+                                                rule_evaluations: u_eval.rule_evaluations,
+                                                candidates: u_eval.candidates + 1u64,
+                                                commits: u_eval.commits + 1u64,
+                                                validation_steps: u_eval.validation_steps + 1u64
+                                            };
+                                            validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_next)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
             }
         }
     }
