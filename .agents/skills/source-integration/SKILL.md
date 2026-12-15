@@ -246,3 +246,12 @@ Branch on the append result and return the recursive call directly from
 the success arm. A final `fill(...);` in a test helper also leaves an
 implicit return after the call. Check the collector package before starting
 the full source driver and retain both exact-capacity and overflow cases.
+
+When a source selection diagnostic says "without direct dependency
+authority", read the selected declaration after the requester in the
+diagnostic. Check the package that owns each accessed field, including
+fields reached through another package's type. In the [prelude catalog
+check](https://github.com/CathedralOS/Omega/pull/17077), accessing
+`SourceFile.source_id.index` needed a direct dependency on source-text
+for `SourceId::index` alongside custody for `SourceFile`. Keep the access
+unchanged and rerun the smallest consumer with that edge restored.
