@@ -256,6 +256,13 @@ public machine test_build_demand_follows_resolved_machine_bodies()
     // a later round can complete the earlier declaration.
     let unused: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { 5u32 } public machine g() -> u32 { early() } machine unused() -> u32 { missing() }";
     check(inspect(unused, 55, true, true) in Result::Typed);
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g() }public machine unused(x: Missing) -> u32 { 0u32 } public machine g() -> u32 { 2u32 }",
+        55,
+        true,
+        true
+    ) in Result::Typed);
+    check(inspect("use other.omg as src; machine f() -> u32 { |src|::g() }public machine g() -> Missing { missing() }", 55, true, true) in Result::ImportedResolutionError);
     check(inspect(unused, 55, true, false) in Result::ImportedResolutionError);
     check(inspect(
         "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { missing() } public machine g() -> u32 { early() }",

@@ -144,7 +144,6 @@ public data MachineBody [copy] {
     case Complete;
     case Deferred;
     case Requested;
-    case Resuming;
 }
 
 public machine body_deferred(

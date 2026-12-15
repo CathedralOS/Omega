@@ -102,7 +102,7 @@ machine index_roots(
                     };
                     |natural_ranking|::check_supply(source, roots, @declaration, machine_sym, installed, resolved);
                     match resolved.demand_imported_bodies && module_scope != |rside|::ROOT_SYMBOL && !(origin in PageOrigin::BuildNamespace) && !(origin in PageOrigin::PreludeModule)
-                            && !declaration.bodyless && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
+                            && (!declaration.bodyless || declaration.boundary) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
                         true -> {
                             resolved.machine_bodies[(machine_sym - 1) as u64] = |rside|::MachineBody::Deferred;
                         },
@@ -206,17 +206,22 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Machine { declaration } -> {
                     |stage02_resolve|::resolve_machine_attachment(source, members, declaration, sym, toolchain, resolved);
-                    |stage02_resolve|::resolve_machine_body(
-                        source,
-                        @roots.tables,
-                        @roots.signatures,
-                        @roots.parameters,
-                        @roots.clauses,
-                        members,
-                        declaration,
-                        sym,
-                        resolved
-                    );
+                    match |rside|::body_deferred(resolved, sym) {
+                        true -> {},
+                        false -> {
+                            |stage02_resolve|::resolve_machine_body(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.parameters,
+                                @roots.clauses,
+                                members,
+                                declaration,
+                                sym,
+                                resolved
+                            );
+                        }
+                    };
                 },
                 _ -> {}
             };
@@ -662,7 +667,9 @@ public machine resolve_imported_with_entry(
                         match item {
                             |parser|::Root::Machine { declaration } -> {
                                 resolved.outstanding_bodies = resolved.outstanding_bodies - 1;
-                                resolved.machine_bodies[id - 1] = |rside|::MachineBody::Resuming;
+                                // Mark before descending so a recursive reference
+                                // cannot request this declaration again.
+                                resolved.machine_bodies[id - 1] = |rside|::MachineBody::Complete;
                                 |stage02_resolve|::resolve_machine_body(
                                     source,
                                     @roots.tables,
@@ -674,7 +681,6 @@ public machine resolve_imported_with_entry(
                                     symbols[index],
                                     resolved
                                 );
-                                resolved.machine_bodies[id - 1] = |rside|::MachineBody::Complete;
                             },
                             _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, symbols[index], 0)
                         };

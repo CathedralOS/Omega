@@ -4194,31 +4194,11 @@ machine resolve_single_machine_body(
     clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
-    mode: |rside|::MachineBody,
-    resolved: @mutable ResolvedSyntaxSideTable
-) {
-    match mode {
-        |rside|::MachineBody::Resuming -> {},
-        _ -> resolve_machine_header(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved)
-    };
-    transition mode in |rside|::MachineBody::Complete || mode in |rside|::MachineBody::Resuming {
-        true -> resolve_statements(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved),
-        false -> {}
-    }
-}
-
-machine resolve_statements(
-    source: @[u8],
-    tables: @|trees|::SyntaxTreeTables,
-    signatures: @|machines|::MachinePage,
-    parameters: @|machines|::ParameterPage,
-    clauses: @|machines|::ClausePage,
-    declaration: |machines|::Machine,
-    machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     mutable stack: WorkStack;
     stack.len = 0u64;
+    resolve_machine_header(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
     // names/bodies/statements.rs resolves ranking expressions in entry
     // scope. The range is a single expression with two child bounds.
     |declarations|::resolve_ranking_view(source, tables, declaration.ranking_view, machine_sym, resolved);
@@ -4390,15 +4370,11 @@ public machine resolve_machine_body(
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    let mode: |rside|::MachineBody = match machine_sym > 0 && (machine_sym as u64) <= MAX_SYMBOLS {
-        true -> resolved.machine_bodies[(machine_sym - 1) as u64],
-        false -> |rside|::MachineBody::Complete
-    };
-    resolve_single_machine_body(source, tables, signatures, parameters, clauses, declaration, machine_sym, mode, resolved);
+    resolve_single_machine_body(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
     mutable work: MachineWorkStack;
     work.len = 0u64;
     push_nested_machine_span(tables, declaration.nested_machines, machine_sym, @mutable work, resolved);
-    drain_nested_bodies(source, tables, signatures, parameters, clauses, members, @mutable work, WORKLIST_FUEL, mode, resolved);
+    drain_nested_bodies(source, tables, signatures, parameters, clauses, members, @mutable work, WORKLIST_FUEL, resolved);
 
     machine drain_nested_bodies(
         source: @[u8],
@@ -4409,7 +4385,6 @@ public machine resolve_machine_body(
         members: @[|ids|::Identifier],
         work: @mutable MachineWorkStack,
         fuel: u64,
-        mode: |rside|::MachineBody,
         resolved: @mutable ResolvedSyntaxSideTable
     )
         terminates by fuel
@@ -4430,9 +4405,9 @@ public machine resolve_machine_body(
                                 let nested_sym: u32 = find_direct_child_in_namespace(resolved, item.parent_symbol, name_id, NS_VALUE);
                                 transition nested_sym != SYMBOL_NONE {
                                     true -> {
-                                        resolve_single_machine_body(source, tables, signatures, parameters, clauses, nested, nested_sym, mode, resolved);
+                                        resolve_single_machine_body(source, tables, signatures, parameters, clauses, nested, nested_sym, resolved);
                                         push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved);
-                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, fuel - 1u64, mode, resolved)
+                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, fuel - 1u64, resolved)
                                     },
                                     false ->
                                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.source_span.span.start, leaf.source_span.span.end, 0u32, 0u32)

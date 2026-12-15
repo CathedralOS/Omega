@@ -125,7 +125,10 @@ machine type_signatures(
                 },
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
+                    match |rside|::body_deferred(resolved, machine_sym) {
+                        true -> {},
+                        false -> |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed)
+                    };
                 },
                 _ -> {}
             };
