@@ -406,7 +406,24 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
     check(file.roots.tables.expressions.spans[2].span.start == 73 && file.roots.tables.expressions.spans[2].span.end == 91);
     check(|syntax|::parse_text("machine process_batch() { match encode::<Entry> { _ -> record } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 1 && file.roots.tables.expressions.subjects[0].subject.arena_index == 1);
-    check(|syntax|::parse_text("machine process_batch() { Record::<Entry> { .. } }", @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine process_batch() { Record::<Entry> { .. } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 1 && file.roots.tables.expressions.static_count == 2);
+    match file.roots.tables.expressions.nodes[0] {
+        |values|::ExpressionNode::StructLiteral { value } -> {
+            check(value.zero_omitted_fields && value.fields.count == 0);
+            check(value.application_type.arena_index == 1 && file.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::ConstructorCarrier);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |syntax|::parse_text("machine process_batch() { Record::<Entry> { bad: } }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 49 && error.end == 50),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.type_references.count == 0);
     match |syntax|::parse_text("machine process_batch() { (encode::<Entry>)() }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == 26 && error.end == 45);
