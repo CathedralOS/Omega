@@ -1,6 +1,8 @@
+use descriptor_io_and_process.omg as proc;
 use host_imports_dispatch.omg as hid;
 use native_provider_original_homes.omg as npoh;
 use native_provider_shapes.omg as nps;
+use topology_and_wasm_intrinsics.omg as topo;
 
 public trait InterpreterHostImportsExtraTests {
     machine run()
@@ -525,4 +527,153 @@ public machine test_host_imports_dispatch_fail_closed()
         @probes[..]
     );
     require_true(bad_post.status == |hid|::DISPATCH_STATUS_ERR_ADAPTER_FAILED && bad_post.failed_adapter == |hid|::ADAPTER_CLOCK);
+}
+
+public machine test_linux_topology_allowlist_and_fd_slots()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // Exact sysfs CPU topology paths accepted.
+    require_true(|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/online"));
+    require_true(|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/cpu0/topology/thread_siblings_list"));
+    require_true(|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/cpu65535/topology/thread_siblings_list"));
+
+    // Non-allowlisted, traversal, malformed digit, and extra-suffix paths rejected.
+    require_true(!|topo|::is_allowed_linux_cpu_topology_path(""));
+    require_true(!|topo|::is_allowed_linux_cpu_topology_path("/etc/passwd"));
+    require_true(!|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/offline"));
+    require_true(!|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/online/extra"));
+    require_true(!|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/cpu/topology/thread_siblings_list"));
+    require_true(!|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/cpu1a/topology/thread_siblings_list"));
+    require_true(!|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/cpu123456/topology/thread_siblings_list"));
+    require_true(!|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/cpu0/topology/core_siblings_list"));
+
+    // Synthetic FD slot table lifecycle: open, read, close, and lowest-slot reuse.
+    mutable slots: [|topo|::LinuxTopologySlot; 4];
+    let bad_flags: |topo|::LinuxTopologyOpenResult = |topo|::linux_topology_open_slot(@mutable slots[..], 4u64, 0i64, "/sys/devices/system/cpu/online", 5u64);
+    require_true(!bad_flags.succeeded && bad_flags.file_descriptor == -1i32);
+
+    let first: |topo|::LinuxTopologyOpenResult = |topo|::linux_topology_open_slot(
+        @mutable slots[..],
+        4u64,
+        |topo|::LINUX_O_RDONLY_CLOEXEC,
+        "/sys/devices/system/cpu/online",
+        5000u64
+    );
+    let second: |topo|::LinuxTopologyOpenResult = |topo|::linux_topology_open_slot(
+        @mutable slots[..],
+        4u64,
+        |topo|::LINUX_O_RDONLY_CLOEXEC,
+        "/sys/devices/system/cpu/cpu0/topology/thread_siblings_list",
+        4u64
+    );
+    require_true(first.succeeded && second.succeeded && first.file_descriptor != second.file_descriptor);
+
+    // Reads cap at LINUX_TOPOLOGY_READ_BYTES (4096) and advance offset cleanly.
+    let r1: |topo|::LinuxTopologyReadResult = |topo|::linux_topology_read_slot(@mutable slots[..], 4u64, first.file_descriptor, 8192u64);
+    let r2: |topo|::LinuxTopologyReadResult = |topo|::linux_topology_read_slot(@mutable slots[..], 4u64, first.file_descriptor, 8192u64);
+    let r3: |topo|::LinuxTopologyReadResult = |topo|::linux_topology_read_slot(@mutable slots[..], 4u64, first.file_descriptor, 8192u64);
+    require_true(r1.is_valid && r1.start_offset == 0u64 && r1.bytes_read == 4096u64);
+    require_true(r2.is_valid && r2.start_offset == 4096u64 && r2.bytes_read == 904u64);
+    require_true(r3.is_valid && r3.start_offset == 5000u64 && r3.bytes_read == 0u64);
+
+    // Close frees the slot, second close returns -1, next open reuses first FD.
+    require_true(|topo|::linux_topology_close_slot(@mutable slots[..], 4u64, first.file_descriptor) == 0i32);
+    require_true(|topo|::linux_topology_close_slot(@mutable slots[..], 4u64, first.file_descriptor) == -1i32);
+    require_true(|topo|::linux_topology_close_slot(@mutable slots[..], 4u64, 0i32) == -1i32);
+    let reused: |topo|::LinuxTopologyOpenResult = |topo|::linux_topology_open_slot(
+        @mutable slots[..],
+        4u64,
+        |topo|::LINUX_O_RDONLY_CLOEXEC,
+        "/sys/devices/system/cpu/cpu1/topology/thread_siblings_list",
+        4u64
+    );
+    require_true(reused.succeeded && reused.file_descriptor == first.file_descriptor);
+
+    // Windows logical processor info capacity clamp.
+    require_true(|topo|::compute_windows_logical_processor_info_capacity(256u32, 1024u64) == 256u64);
+    require_true(|topo|::compute_windows_logical_processor_info_capacity(2048u32, 1024u64) == 1024u64);
+}
+
+public machine test_hosted_process_identity_getpid_admission()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // Windows PE msvcrt.dll::_getpid () -> i32 admits on matching host.
+    require_true(|proc|::admit_hosted_process_identity_import(
+        |proc|::HOST_PROC_TARGET_WINDOWS_X64,
+        |proc|::HOST_PROC_LOCATOR_PE_BY_NAME,
+        "msvcrt.dll",
+        "_getpid",
+        0u64,
+        0u64,
+        0u64,
+        |proc|::HOST_PROC_RESULT_I32,
+        true,
+        false
+    ) == |proc|::HOSTED_PID_ADMITTED);
+
+    // macOS Mach-O /usr/lib/libSystem.B.dylib::_getpid () -> Unit admits on matching host.
+    require_true(|proc|::admit_hosted_process_identity_import(
+        |proc|::HOST_PROC_TARGET_MACOS_ARM64,
+        |proc|::HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/usr/lib/libSystem.B.dylib",
+        "_getpid",
+        0u64,
+        0u64,
+        0u64,
+        |proc|::HOST_PROC_RESULT_UNIT,
+        true,
+        false
+    ) == |proc|::HOSTED_PID_ADMITTED);
+
+    // Negative twins: host mismatch, contained execution, non-empty params, wrong library.
+    require_true(|proc|::admit_hosted_process_identity_import(
+        |proc|::HOST_PROC_TARGET_WINDOWS_ARM64,
+        |proc|::HOST_PROC_LOCATOR_PE_BY_NAME,
+        "msvcrt.dll",
+        "_getpid",
+        0u64,
+        0u64,
+        0u64,
+        |proc|::HOST_PROC_RESULT_I32,
+        false,
+        false
+    ) == |proc|::HOSTED_PID_HOST_MISMATCH);
+    require_true(|proc|::admit_hosted_process_identity_import(
+        |proc|::HOST_PROC_TARGET_WINDOWS_X64,
+        |proc|::HOST_PROC_LOCATOR_PE_BY_NAME,
+        "msvcrt.dll",
+        "_getpid",
+        0u64,
+        0u64,
+        0u64,
+        |proc|::HOST_PROC_RESULT_I32,
+        true,
+        true
+    ) == |proc|::HOSTED_PID_CONTAINED_REFUSED);
+    require_true(|proc|::admit_hosted_process_identity_import(
+        |proc|::HOST_PROC_TARGET_MACOS_X64,
+        |proc|::HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/usr/lib/libSystem.B.dylib",
+        "_getpid",
+        1u64,
+        0u64,
+        1u64,
+        |proc|::HOST_PROC_RESULT_I32,
+        true,
+        false
+    ) == |proc|::HOSTED_PID_INVALID_SIGNATURE);
+    require_true(|proc|::admit_hosted_process_identity_import(
+        |proc|::HOST_PROC_TARGET_WINDOWS_X64,
+        |proc|::HOST_PROC_LOCATOR_PE_BY_NAME,
+        "kernel32.dll",
+        "_getpid",
+        0u64,
+        0u64,
+        0u64,
+        |proc|::HOST_PROC_RESULT_I32,
+        true,
+        false
+    ) == |proc|::HOSTED_PID_NOT_MATCHED);
 }
