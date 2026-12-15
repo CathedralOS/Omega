@@ -513,6 +513,48 @@ machine use(left: u8, right: u8) {}
 }
 
 #[test]
+fn returned_representation_views_keep_their_backing_for_subslicing() {
+    for program in [
+        r#"
+        machine halves(words: @[u32]) -> @[u16] requires words.length == 2u64 {
+            words as @[u16]
+        }
+        machine build_entry(words: @[u32]) requires words.length == 2u64 {
+            let converted: @[u16] = halves(words);
+            match converted.length == 4u64 {
+                true -> {
+                    let tail: @[u16] = @converted[2u64..4u64];
+                    consume(tail[1u64]);
+                },
+                false -> {}
+            }
+        }
+        machine consume(value: u16) {}
+        "#,
+        r#"
+        machine octets(words: @[u32]) -> @[u8] requires words.length == 1u64 {
+            let halves: @[u16] = words as @[u16];
+            halves as @[u8]
+        }
+        machine build_entry() {
+            let words: [u32; 2] = [1u32, 2u32];
+            let converted: @[u8] = octets(@words[1u64..2u64]);
+            match converted.length == 4u64 {
+                true -> {
+                    let tail: @[u8] = @converted[2u64..4u64];
+                    consume(tail[0u64]);
+                },
+                false -> {}
+            }
+        }
+        machine consume(value: u8) {}
+        "#,
+    ] {
+        assert_eq!(verdict(program), "accepted", "{program}");
+    }
+}
+
+#[test]
 fn shared_subslices_keep_the_backing_across_representation_changes() {
     for program in [
         r#"
