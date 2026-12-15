@@ -288,6 +288,15 @@ public machine test_saved_psi_to_elf64_and_pe64_x86_64(
     require_true(buffers.image_output[517u64] == 185u8 && read_u32_le(@buffers.image_output[..], 518u64) == 23u32);
     require_true(buffers.image_output[526u64] == 72u8 && buffers.image_output[527u64] == 137u8 && buffers.image_output[528u64] == 208u8); // mov rax, rdx
     require_true(buffers.image_output[529u64] == 195u8); // ret
+    buffers.image_output[0u64] = 199u8;
+    let short_pe: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+        @buffers.artifact_bytes[0u64..artifact_length],
+        load_limits,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.image_output[0u64..1023u64]
+    );
+    require_true(short_pe.status == |compiler|::COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL && short_pe.image_byte_length == 0u64 && buffers.image_output[0u64] == 199u8);
 }
 
 public machine test_saved_psi_to_elf64_and_macho_arm64(
@@ -1249,6 +1258,16 @@ public machine test_saved_psi_six_targets_and_register_recycling(
     require_true(read_u32_le(@buffers.image_output[..], 512u64) == 3531604192u32); // movz x0, #7
     require_true(read_u32_le(@buffers.image_output[..], 516u64) == 3531605089u32); // movz x1, #35
     require_true(read_u32_le(@buffers.image_output[..], 520u64) == 2332098562u32); // add x2, x0, x1
+    require_true(pe_arm64.image_byte_length == 1024u64);
+    buffers.image_output[0u64] = 199u8;
+    let short_pe: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+        @buffers.artifact_bytes[0u64..pub_arm64.written],
+        load_limits,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.image_output[0u64..1023u64]
+    );
+    require_true(short_pe.status == |compiler|::COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL && short_pe.image_byte_length == 0u64 && buffers.image_output[0u64] == 199u8);
     require_true(read_u32_le(@buffers.image_output[..], 528u64) == 3596551104u32); // ret (0xD65F03C0)
 
     // 3. 20-operation sequential chain exceeds every physical register pool

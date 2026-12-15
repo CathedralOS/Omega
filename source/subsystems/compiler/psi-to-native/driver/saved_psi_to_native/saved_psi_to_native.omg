@@ -6168,7 +6168,11 @@ public machine compile_saved_psi_to_native_executable(
                 };
                 let emitted: |pe_emit|::PeEmitResult = |pe_emit|::emit_pe_container(pe_spec, text_slice, empty_slice, empty_slice, empty_slice, image_output);
                 transition emitted.ok {
-                    false -> failed_image(COMPILE_ERR_IMAGE_EMISSION_FAILED, selected_profile),
+                    false ->
+                        match emitted.output_too_small {
+                            true -> failed_image(COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL, selected_profile),
+                            false -> failed_image(COMPILE_ERR_IMAGE_EMISSION_FAILED, selected_profile)
+                        },
                     true ->
                         CompiledNativeImage {
                             status: COMPILE_OK,
