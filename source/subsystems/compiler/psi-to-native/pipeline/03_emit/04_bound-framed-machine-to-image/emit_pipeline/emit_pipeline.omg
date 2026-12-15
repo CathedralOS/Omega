@@ -1048,29 +1048,62 @@ machine append_x86_mem_modrm_disp32(
 ) -> u64
     requires reg_field < 16u8 && base_reg < 16u8
 {
-    let modrm: u8 = 128u8 | ((reg_field & 7u8) << 3u8) | (base_reg & 7u8);
-    let needs_sib: bool = (base_reg & 7u8) == 4u8;
-    match needs_sib {
-        true -> {
-            let seq: [u8; 6] = [
-                modrm,
-                36u8,
-                (disp & 255u32) as u8,
-                ((disp >> 8u32) & 255u32) as u8,
-                ((disp >> 16u32) & 255u32) as u8,
-                ((disp >> 24u32) & 255u32) as u8
-            ];
-            append_text_slice(@seq[..], 6u64, text_len, @mutable workspace.text_bytes)
+    let reg_low: u8 = reg_field & 7u8;
+    let base_low: u8 = base_reg & 7u8;
+    let needs_sib: bool = base_low == 4u8;
+    match {
+        disp == 0u32 && base_low != 5u8 -> {
+            let modrm: u8 = (reg_low << 3u8) | base_low;
+            match needs_sib {
+                true -> {
+                    let seq: [u8; 2] = [modrm, 36u8];
+                    append_text_slice(@seq[..], 2u64, text_len, @mutable workspace.text_bytes)
+                },
+                false -> {
+                    let seq: [u8; 1] = [modrm];
+                    append_text_slice(@seq[..], 1u64, text_len, @mutable workspace.text_bytes)
+                }
+            }
         },
-        false -> {
-            let seq: [u8; 5] = [
-                modrm,
-                (disp & 255u32) as u8,
-                ((disp >> 8u32) & 255u32) as u8,
-                ((disp >> 16u32) & 255u32) as u8,
-                ((disp >> 24u32) & 255u32) as u8
-            ];
-            append_text_slice(@seq[..], 5u64, text_len, @mutable workspace.text_bytes)
+        disp <= 127u32 -> {
+            let modrm: u8 = 64u8 | (reg_low << 3u8) | base_low;
+            let disp8: u8 = (disp & 255u32) as u8;
+            match needs_sib {
+                true -> {
+                    let seq: [u8; 3] = [modrm, 36u8, disp8];
+                    append_text_slice(@seq[..], 3u64, text_len, @mutable workspace.text_bytes)
+                },
+                false -> {
+                    let seq: [u8; 2] = [modrm, disp8];
+                    append_text_slice(@seq[..], 2u64, text_len, @mutable workspace.text_bytes)
+                }
+            }
+        },
+        _ -> {
+            let modrm: u8 = 128u8 | (reg_low << 3u8) | base_low;
+            match needs_sib {
+                true -> {
+                    let seq: [u8; 6] = [
+                        modrm,
+                        36u8,
+                        (disp & 255u32) as u8,
+                        ((disp >> 8u32) & 255u32) as u8,
+                        ((disp >> 16u32) & 255u32) as u8,
+                        ((disp >> 24u32) & 255u32) as u8
+                    ];
+                    append_text_slice(@seq[..], 6u64, text_len, @mutable workspace.text_bytes)
+                },
+                false -> {
+                    let seq: [u8; 5] = [
+                        modrm,
+                        (disp & 255u32) as u8,
+                        ((disp >> 8u32) & 255u32) as u8,
+                        ((disp >> 16u32) & 255u32) as u8,
+                        ((disp >> 24u32) & 255u32) as u8
+                    ];
+                    append_text_slice(@seq[..], 5u64, text_len, @mutable workspace.text_bytes)
+                }
+            }
         }
     }
 }
