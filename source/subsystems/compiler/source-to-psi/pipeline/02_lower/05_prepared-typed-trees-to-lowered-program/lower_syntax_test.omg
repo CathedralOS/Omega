@@ -476,18 +476,8 @@ public machine test_lower_diamond_match_policy_and_field_writes()
         members: |rel|::PageHandleSpan { .. },
         application: |exprs|::StaticSymbolApplication { .. }
     };
-    prepared.expr_const[3] = |pside|::ConstValue {
-        kind: |pside|::CONST_UINT,
-        u64_val: 10u64,
-        i64_val: 0i64,
-        bool_val: false
-    };
-    prepared.expr_const[4] = |pside|::ConstValue {
-        kind: |pside|::CONST_UINT,
-        u64_val: 20u64,
-        i64_val: 0i64,
-        bool_val: false
-    };
+    prepared.expr_const[3] = |pside|::const_uint(10u64);
+    prepared.expr_const[4] = |pside|::const_uint(20u64);
 
     // Expr 5: Match flag { true -> 10u64, false -> 20u64 }
     tables.expressions.subjects[0] = |exprs|::MatchSubjectCapture {
@@ -537,12 +527,7 @@ public machine test_lower_diamond_match_policy_and_field_writes()
         members: |rel|::PageHandleSpan { .. },
         application: |exprs|::StaticSymbolApplication { .. }
     };
-    prepared.expr_const[8] = |pside|::ConstValue {
-        kind: |pside|::CONST_UINT,
-        u64_val: 2u64,
-        i64_val: 0i64,
-        bool_val: false
-    };
+    prepared.expr_const[8] = |pside|::const_uint(2u64);
     tables.expressions.nodes[9] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(5u64),
@@ -743,12 +728,7 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
         members: |rel|::PageHandleSpan { .. },
         application: |exprs|::StaticSymbolApplication { .. }
     };
-    prepared.expr_const[2] = |pside|::ConstValue {
-        kind: |pside|::CONST_UINT,
-        u64_val: 7u64,
-        i64_val: 0i64,
-        bool_val: false
-    };
+    prepared.expr_const[2] = |pside|::const_uint(7u64);
     tables_shared.expressions.count = 3u64;
     tables_shared.statements.statements[0] = |flow|::StatementNode::Assignment {
         value: |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) }

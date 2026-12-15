@@ -19,6 +19,7 @@ public const CONST_NONE: u8 = 0u8;
 public const CONST_UINT: u8 = 1u8;
 public const CONST_INT: u8 = 2u8;
 public const CONST_BOOL: u8 = 3u8;
+public const CONST_CASE: u8 = 4u8;
 
 // Constant evaluation cycle-tracking states.
 public const CONST_STATE_UNVISITED: u8 = 0u8;
@@ -53,6 +54,8 @@ public const PREP_REFUSAL_UNSUPPORTED_MEASURE: u8 = 15u8;
 
 public data ConstValue [copy] {
     kind: u8;
+    // A nullary constructor retains its declaration, independent of layout.
+    case_symbol: u32;
     u64_val: u64;
     i64_val: i64;
     bool_val: bool;
@@ -180,6 +183,7 @@ public machine const_none(
 ) -> ConstValue {
     ConstValue {
         kind: CONST_NONE,
+        case_symbol: 0,
         u64_val: 0u64,
         i64_val: 0i64,
         bool_val: false
@@ -191,6 +195,7 @@ public machine const_uint(
 ) -> ConstValue {
     ConstValue {
         kind: CONST_UINT,
+        case_symbol: 0,
         u64_val: value,
         i64_val: 0i64,
         bool_val: false
@@ -202,6 +207,7 @@ public machine const_int(
 ) -> ConstValue {
     ConstValue {
         kind: CONST_INT,
+        case_symbol: 0,
         u64_val: 0u64,
         i64_val: value,
         bool_val: false
@@ -213,10 +219,17 @@ public machine const_bool(
 ) -> ConstValue {
     ConstValue {
         kind: CONST_BOOL,
+        case_symbol: 0,
         u64_val: 0u64,
         i64_val: 0i64,
         bool_val: value
     }
+}
+
+public machine const_case(
+    symbol: u32
+) -> ConstValue {
+    ConstValue { kind: CONST_CASE, case_symbol: symbol, .. }
 }
 
 public machine is_ok(

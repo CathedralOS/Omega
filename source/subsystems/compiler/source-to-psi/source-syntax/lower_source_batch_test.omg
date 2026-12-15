@@ -126,6 +126,22 @@ machine lower_pair(
     )
 }
 
+public machine test_constants_keep_the_selected_nullary_case()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Target { case Host; case Device; } const first: Target = Target::Device; const next: Target = first; machine get() -> Target { next }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let value: |ir|::LoweredInst = work.lowered.insts[0];
+    check(value.op == |ir|::OP_CASE_INIT && value.arg_b == 0);
+    let device: u32 = work.resolved.expr_syms[0];
+    check(device != 0 && value.imm_u64 == (device as u64));
+    check(|types|::case_matches_subject(@work.typed, device, value.type_id));
+    let invalid: @[u8] = "data Target { case Device(id: u64); } const broken: Target = Target::Device; machine main() {}";
+    check(!(|envelope|::parse_through_check_text(invalid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_wide_integer_literals_retain_both_words()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
