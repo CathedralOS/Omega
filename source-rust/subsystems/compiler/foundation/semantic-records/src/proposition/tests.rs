@@ -911,6 +911,36 @@ fn exact_rem_is_truncating_and_rejects_undefined_quotients() {
 }
 
 #[test]
+fn wide_division_policies_distinguish_the_signed_endpoints() {
+    use bignum::BigInt;
+
+    type Operation =
+        fn(IntegerType, ScalarTerm, ScalarTerm) -> Result<ScalarTerm, PropositionError>;
+    let signed = IntegerType::new(IntegerSign::Signed, 129).unwrap();
+    let minimum = BigInt::from_u64(1).shl_bits(128).negate();
+    let dividend = ScalarTerm::integer_literal(signed, minimum.clone()).unwrap();
+    let minus_one = ScalarTerm::integer(signed, IntegerValue::Signed(-1)).unwrap();
+    let zero = ScalarTerm::integer(signed, IntegerValue::Signed(0)).unwrap();
+    for (operation, expected) in [
+        (ScalarTerm::wrapping_integer_divide as Operation, minimum),
+        (
+            ScalarTerm::saturating_integer_divide,
+            BigInt::from_u128(u128::MAX),
+        ),
+        (ScalarTerm::wrapping_integer_remainder, BigInt::from_u64(0)),
+        (
+            ScalarTerm::saturating_integer_remainder,
+            BigInt::from_u64(0),
+        ),
+    ] {
+        let defined = operation(signed, dividend.clone(), minus_one.clone()).unwrap();
+        assert_eq!(defined.integer_big(), Some((signed, expected)));
+        let undefined = operation(signed, dividend.clone(), zero.clone()).unwrap();
+        assert_eq!(undefined.integer_big(), None);
+    }
+}
+
+#[test]
 fn wrapping_div_reduces_the_signed_minimum_quotient_overflow() {
     let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
     assert_eq!(

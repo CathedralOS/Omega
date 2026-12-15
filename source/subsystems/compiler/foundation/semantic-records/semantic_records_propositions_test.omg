@@ -359,11 +359,11 @@ public machine test_exact_wide_sums_and_differences_compose(
     let positive: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @power[..]);
     let larger: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @adjacent[..]);
     let one: u16 = push_compact(buffers, unsigned, |integer_types|::int_val_u(1u64));
-    let sum: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, unsigned, positive, one);
+    let sum: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, unsigned, positive, one);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, sum, larger, true);
-    let difference: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, sum, positive);
+    let difference: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, sum, positive);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, difference, one, true);
-    let restored: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, sum, difference);
+    let restored: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, sum, difference);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, restored, positive, true);
     require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 6u64);
     require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, sum, @buffers.scalars_a, larger, @mutable buffers.expr_scratch));
@@ -371,7 +371,7 @@ public machine test_exact_wide_sums_and_differences_compose(
     require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
 }
 
-machine push_exact(
+machine push_integer_binary(
     buffers: @mutable PropositionsTestBufs,
     kind: u8,
     carrier: |integer_types|::IntegerType,
@@ -400,14 +400,14 @@ public machine test_exact_wide_carry_borrow_and_compact_overflow(
     let two_words: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, maximum, maximum);
     let power: [u64; 3] = [0u64, 0u64, 1u64];
     let next_pair: u16 = push_limbs(@mutable buffers.scalars_a, carrier, false, @power[..]);
-    let promoted: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, word, one);
+    let promoted: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, word, one);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, promoted, next_word, true);
-    let carried: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, one, two_words);
+    let carried: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, one, two_words);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, carried, next_pair, true);
-    let borrowed: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, carried, one);
+    let borrowed: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, carried, one);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, borrowed, two_words, true);
-    let overflow: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, carried, carried);
-    let underflow: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, one, carried);
+    let overflow: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, carried, carried);
+    let underflow: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, one, carried);
     check_unknown(buffers, carrier, overflow);
     check_unknown(buffers, carrier, underflow);
 }
@@ -424,22 +424,22 @@ public machine test_exact_wide_signed_cancellation_and_minimum(
     let positive: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 1u64, 0u64);
     let negative: u16 = push_wide(@mutable buffers.scalars_a, carrier, true, 1u64, 0u64);
     let minimum: u16 = push_wide(@mutable buffers.scalars_a, carrier, true, 2u64, 0u64);
-    let cancelled: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, negative, positive);
+    let cancelled: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, negative, positive);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, cancelled, zero, true);
-    let doubled: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, negative, positive);
+    let doubled: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, negative, positive);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, doubled, minimum, true);
-    let reversed: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, zero, positive);
+    let reversed: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, zero, positive);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, reversed, negative, true);
-    let overflow: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, zero, doubled);
+    let overflow: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, zero, doubled);
     check_unknown(buffers, carrier, overflow);
     // An invalid intermediate cannot become valid through later cancellation.
-    let invalid: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, overflow, negative);
+    let invalid: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, overflow, negative);
     check_unknown(buffers, carrier, invalid);
     let half: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 0u64, 0x8000000000000000u64);
     let compact_minimum: u16 = push_compact(buffers, carrier, |integer_types|::int_val_s(-9223372036854775808i64));
-    let below_zero: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, zero, half);
+    let below_zero: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, carrier, zero, half);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, below_zero, compact_minimum, true);
-    let promoted: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, below_zero, compact_minimum);
+    let promoted: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, below_zero, compact_minimum);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, promoted, negative, true);
 }
 
@@ -536,7 +536,7 @@ public machine test_conversions_switch_storage_and_feed_arithmetic(
     let round_trip: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EXACT_CAST, wider, word, promoted);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, word, round_trip, maximum, true);
     let zero: u16 = push_compact(buffers, wider, |integer_types|::int_val_s(0i64));
-    let negative: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, wider, zero, promoted);
+    let negative: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, wider, zero, promoted);
     let unbounded: |integer_types|::IntegerType = |integer_types|::int_type_unbounded(|integer_carrier|::SIGN_SIGNED);
     let lifted: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_WIDEN, wider, unbounded, negative);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unbounded, lifted, negative, true);
@@ -562,13 +562,13 @@ public machine test_exact_wide_products_accumulate_cross_limb_carries(
     // (2^128 - 1)^2 = 2^256 - 2^129 + 1.
     let square: [u64; 4] = [1u64, 0u64, 0xfffffffffffffffeu64, maximum];
     let expected: u16 = push_limbs(@mutable buffers.scalars_a, carrier, false, @square[..]);
-    let product: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, factor, factor);
+    let product: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, factor, factor);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, product, expected, true);
     let two: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(2u64));
-    let overflow: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, two, product);
+    let overflow: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, two, product);
     check_unknown(buffers, carrier, overflow);
     let word: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(maximum));
-    let word_square: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, word, word);
+    let word_square: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, word, word);
     let pair: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 0xfffffffffffffffeu64, 1u64);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, word_square, pair, true);
     require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 4u64);
@@ -588,14 +588,14 @@ public machine test_exact_wide_products_check_signed_range_before_cancellation(
     let negative: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64 << 36u64, 0u64);
     let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
     let minimum: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @power[..]);
-    let product: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, negative, positive);
+    let product: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, negative, positive);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, product, minimum, true);
-    let opposite: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, negative, negative);
+    let opposite: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, negative, negative);
     check_unknown(buffers, signed, opposite);
     let zero: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(0i64));
-    let cancelled: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, product, zero);
+    let cancelled: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, product, zero);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, cancelled, zero, true);
-    let invalid: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, opposite, zero);
+    let invalid: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, signed, opposite, zero);
     check_unknown(buffers, signed, invalid);
 }
 
@@ -653,16 +653,16 @@ public machine test_exact_wide_division_preserves_the_dividend_sign_on_remainder
     let expected: u16 = push_limbs(@mutable buffers.scalars_a, carrier, true, @whole[..]);
     let opposite: u16 = push_limbs(@mutable buffers.scalars_a, carrier, false, @whole[..]);
     let residual: u16 = push_wide(@mutable buffers.scalars_a, carrier, true, 1u64, 7u64);
-    let quotient: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, dividend, positive);
-    let remainder: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, dividend, positive);
+    let quotient: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, dividend, positive);
+    let remainder: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, dividend, positive);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, quotient, expected, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, remainder, residual, true);
-    let reversed: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, dividend, negative);
-    let unchanged: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, dividend, negative);
+    let reversed: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, dividend, negative);
+    let unchanged: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, dividend, negative);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, reversed, opposite, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, unchanged, residual, true);
-    let product: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, quotient, positive);
-    let restored: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, product, remainder);
+    let product: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, quotient, positive);
+    let restored: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, product, remainder);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, restored, dividend, true);
     require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 11u64);
     require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, quotient, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
@@ -681,10 +681,10 @@ public machine test_exact_wide_remainder_requires_a_defined_quotient(
     let minimum: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @power[..]);
     let minus_one: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(-1i64));
     let zero: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(0i64));
-    let overflow: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, signed, minimum, minus_one);
-    let undefined: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, signed, minimum, minus_one);
-    let division_by_zero: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, signed, minimum, zero);
-    let remainder_by_zero: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, signed, minimum, zero);
+    let overflow: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, signed, minimum, minus_one);
+    let undefined: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, signed, minimum, minus_one);
+    let division_by_zero: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, signed, minimum, zero);
+    let remainder_by_zero: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, signed, minimum, zero);
     check_unknown(buffers, signed, overflow);
     check_unknown(buffers, signed, undefined);
     check_unknown(buffers, signed, division_by_zero);
@@ -694,8 +694,8 @@ public machine test_exact_wide_remainder_requires_a_defined_quotient(
     let lifted: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_WIDEN, signed, unbounded, minimum);
     let divisor: u16 = push_compact(buffers, unbounded, |integer_types|::int_val_s(-1i64));
     let expected: u16 = push_limbs(@mutable buffers.scalars_a, unbounded, false, @power[..]);
-    let quotient: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, unbounded, lifted, divisor);
-    let remainder: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, unbounded, lifted, divisor);
+    let quotient: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, unbounded, lifted, divisor);
+    let remainder: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, unbounded, lifted, divisor);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unbounded, quotient, expected, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unbounded, remainder, zero, true);
 }
@@ -715,14 +715,41 @@ public machine test_exact_wide_division_retains_the_shift_carry(
     let whole: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(0xfffffffffffffffeu64));
     let residual: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(9u64));
     let zero: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(0u64));
-    let quotient: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, dividend, divisor);
-    let remainder: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, dividend, divisor);
+    let quotient: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, dividend, divisor);
+    let remainder: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, dividend, divisor);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, quotient, whole, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, remainder, residual, true);
-    let smaller: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, divisor, dividend);
-    let unchanged: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, divisor, dividend);
+    let smaller: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_DIVIDE, carrier, divisor, dividend);
+    let unchanged: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER, carrier, divisor, dividend);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, smaller, zero, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, unchanged, divisor, true);
+}
+
+public machine test_wide_division_policies_distinguish_the_signed_endpoints(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 129u16).value;
+    let power: [u64; 3] = [0u64, 0u64, 1u64];
+    let minimum: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @power[..]);
+    let maximum: u16 = push_wide(@mutable buffers.scalars_a, signed, false, 0xffffffffffffffffu64, 0xffffffffffffffffu64);
+    let minus_one: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(-1i64));
+    let zero: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(0i64));
+    let wrapped: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_DIVIDE, signed, minimum, minus_one);
+    let clamped: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_SATURATING_DIVIDE, signed, minimum, minus_one);
+    let wrapping_remainder: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_REMAINDER, signed, minimum, minus_one);
+    let saturating_remainder: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_SATURATING_REMAINDER, signed, minimum, minus_one);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, wrapped, minimum, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, clamped, maximum, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, wrapping_remainder, zero, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, saturating_remainder, zero, true);
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 8u64);
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, wrapped, @buffers.scalars_a, minimum, @mutable buffers.expr_scratch));
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, clamped, @buffers.scalars_a, maximum, @mutable buffers.expr_scratch));
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, saturating_remainder, @buffers.scalars_a, zero, @mutable buffers.expr_scratch));
 }
 
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(
@@ -822,9 +849,9 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     // Evaluation has independent scratch. A full literal pool must not
     // prevent a wide result being consumed, or cause a partial rewrite.
     let one: u16 = push_compact(buffers, unsigned, |integer_types|::int_val_u(1u64));
-    let difference: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, maximum, adjacent);
+    let difference: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, maximum, adjacent);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, difference, one, true);
-    let sum: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, unsigned, adjacent, difference);
+    let sum: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, unsigned, adjacent, difference);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, sum, maximum, true);
     require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 4u64);
     let index: u64 = require_index(sum as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
@@ -832,7 +859,7 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     require_true(buffers.scalars_a.limb_len == |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, sum, maximum, true);
     // The sum and product each use 64 words of evaluation storage.
-    let product: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, unsigned, sum, one);
+    let product: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, unsigned, sum, one);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, product, maximum, true);
 
     machine fill_maximum(
