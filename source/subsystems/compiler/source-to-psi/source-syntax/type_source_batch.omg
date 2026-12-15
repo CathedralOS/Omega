@@ -89,18 +89,8 @@ machine type_signatures(
                     |stage03_type|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
                 },
                 |parser|::Root::Measure { declaration } -> {
-                    // Keep the declaration visible until typed ranking views are supported.
-                    _ = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
-                    let first: u64 = declaration.name.start.arena_index as u64;
-                    let count: u64 = declaration.name.count as u64;
-                    let end: u64 = first + count;
-                    match first > 0 && count > 0 && end >= 2 && end - 2 < (roots.tables.expressions.path_count as u64) && end - 2 < roots.tables.expressions.path_members.length {
-                        true -> {
-                            let leaf: |rel|::SyntaxSpan = roots.tables.expressions.path_members[end - 2].source_span.span;
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, leaf.start, leaf.end, 0, 0);
-                        },
-                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
-                    };
+                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
+                    |stage03_type|::type_measure_signature(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
                 },
                 |parser|::Root::Proposition { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_PROPOSITION, typed);
@@ -180,6 +170,8 @@ machine type_bodies(
                     let const_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
                     |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, const_sym, typed);
                 },
+                |parser|::Root::Measure { declaration } ->
+                    |stage03_type|::type_measure_body(source, @roots.tables, resolved, @roots.parameters, declaration, typed),
                 |parser|::Root::Domain { declaration } ->
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Machine { declaration } -> {
@@ -250,6 +242,7 @@ public data TypedPage {
     static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
+    member_fields: [u32; |tside|::MAX_EXPR_TYPES];
     call_targets: [u32; |tside|::MAX_EXPR_TYPES];
     membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
     fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
@@ -308,6 +301,7 @@ public machine save_page(
     page.static_types = typed.static_types;
     page.type_ref_types = typed.type_ref_types;
     page.expr_types = typed.expr_types;
+    page.member_fields = typed.member_fields;
     page.call_targets = typed.call_targets;
     page.membership_domains = typed.membership_domains;
     page.fact_indices = typed.fact_indices;
@@ -324,6 +318,7 @@ public machine load_page(
     typed.static_types = page.static_types;
     typed.type_ref_types = page.type_ref_types;
     typed.expr_types = page.expr_types;
+    typed.member_fields = page.member_fields;
     typed.call_targets = page.call_targets;
     typed.membership_domains = page.membership_domains;
     typed.fact_indices = page.fact_indices;

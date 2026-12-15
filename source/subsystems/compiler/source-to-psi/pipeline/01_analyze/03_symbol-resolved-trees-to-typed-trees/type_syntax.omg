@@ -4777,6 +4777,90 @@ machine type_predicate_facts(
     }
 }
 
+// declarations/items/measure.rs keeps the subject and result references.
+// Their symbols are private to this declaration. Body names can refer to
+// other signatures, including later declarations in the same module.
+public machine type_measure_signature(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    declaration: |decl|::MeasureDefinition,
+    owner: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let generation: u32 = tables.text.sources[0].generation;
+    let first: u64 = declaration.name.start.arena_index as u64;
+    let end: u64 = first + (declaration.name.count as u64);
+    transition {
+        !|tside|::is_ok(typed) -> {},
+        first == 0 || declaration.name.count == 0 || generation == 0 || declaration.name.start.generation != generation || end < 2 || end - 2 >= (tables.expressions.path_count as u64) || end - 2 >= tables.expressions.path_members.length ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let leaf: |rel|::SyntaxSpan = tables.expressions.path_members[end - 2].source_span.span;
+            match {
+                owner > resolved.symbol_count || lookup_symbol_kind(resolved, owner) != |rside|::KIND_MEASURE ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, leaf.start, leaf.end, 0, 0),
+                declaration.lexicographic -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, leaf.start, leaf.end, 0, 0),
+                declaration.parameter.generation != generation || declaration.return_type.generation != generation || declaration.return_type.arena_index == 0 ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, leaf.start, leaf.end, 0, 0),
+                _ -> {
+                    let subject: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: declaration.parameter, count: 1u32 };
+                    lower_state_parameters(tables, resolved, parameters, subject, owner, ParameterDestination::Symbols, typed);
+                    let result: u32 = lower_type_reference(tables, resolved, declaration.return_type, typed);
+                    set_sym_type(typed, owner, result);
+                }
+            }
+        }
+    }
+}
+
+public machine type_measure_body(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    declaration: |decl|::MeasureDefinition,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let at: u64 = declaration.body.start.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    let count: u64 = parameters.used as u64;
+    transition {
+        !|tside|::is_ok(typed) -> {},
+        count > parameters.items.length || declaration.body.count != 1 || declaration.body.start.generation != generation || at == 0 || at - 1 >= (tables.expressions.handle_count as u64) || at - 1 >= tables.expressions.expression_handles.length ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let term: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+            // read/clauses/rankings.rs checks the scalar result against the
+            // declared return type when the ranking is applied to a subject.
+            match term.generation == generation && term.arena_index != 0 && (term.arena_index as u64) <= tables.expressions.count {
+                true -> {
+                    mutable stack: ExprWorkStack;
+                    type_declaration_expression(source, tables, resolved, @parameters.items[..count], term, @mutable stack, typed);
+                },
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+            }
+        }
+    }
+}
+
+machine type_declaration_expression(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    term: |rel|::PageHandle,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    mutable local_ctx: LocalTypeContext;
+    init_local_type_context(@mutable local_ctx);
+    mutable expr_index_ctx: LoweredExprIndexContext;
+    init_lowered_expr_index_context(@mutable expr_index_ctx);
+    push_expr_work(stack, WORK_EXPR_EXPAND, term, 0u32, 0u32, typed);
+    drain_expr_worklist(source, tables, resolved, parameters, stack, @mutable local_ctx, @mutable expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
+}
+
 // A predicate can refer to a constant declared later in the same unit.
 public machine type_const_signature(
     tables: @|trees|::SyntaxTreeTables,
@@ -4805,26 +4889,10 @@ public machine type_const_declaration(
             let declared_ty: u32 = type_const_signature(tables, resolved, declaration, const_sym, typed);
             match |tside|::is_ok(typed) && declaration.initializer.arena_index != 0u32 {
                 true -> {
-                    mutable stack: ExprWorkStack;
-                    stack.len = 0u64;
-                    mutable local_ctx: LocalTypeContext;
-                    init_local_type_context(@mutable local_ctx);
-                    mutable expr_index_ctx: LoweredExprIndexContext;
-                    init_lowered_expr_index_context(@mutable expr_index_ctx);
-                    push_expr_work(@mutable stack, WORK_CHECK_RETURN, declaration.initializer, declared_ty, 0u32, typed);
-                    push_expr_work(@mutable stack, WORK_EXPR_EXPAND, declaration.initializer, 0u32, 0u32, typed);
                     let empty: [|machines|::StateParameterNode; 0] = [];
-                    drain_expr_worklist(
-                        source,
-                        tables,
-                        resolved,
-                        @empty[..],
-                        @mutable stack,
-                        @mutable local_ctx,
-                        @mutable expr_index_ctx,
-                        typed,
-                        EXPR_WORKLIST_FUEL
-                    );
+                    mutable stack: ExprWorkStack;
+                    push_expr_work(@mutable stack, WORK_CHECK_RETURN, declaration.initializer, declared_ty, 0u32, typed);
+                    type_declaration_expression(source, tables, resolved, @empty[..], declaration.initializer, @mutable stack, typed);
                     match |tside|::is_ok(typed) {
                         true -> {
                             let init_ty: u32 = get_expr_type(typed, declaration.initializer);
