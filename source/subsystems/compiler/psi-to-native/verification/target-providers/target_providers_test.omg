@@ -1816,3 +1816,151 @@ machine test_folded_constants_schemas_and_admission(
     );
     require_true(admit_nt.status == |tp|::TP_ERR_NO_TARGET);
 }
+
+machine test_target_providers_fail_closed_guards(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+{
+    let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
+    let empty_insts: [|sel|::RequiredProviderInstance; 0] = [];
+    let empty_reqs: [u64; 0] = [];
+    let rows: [|si|::PlanRowSpec; 1] = [make_child_row()];
+    let unparam_cands: [|sel|::ProviderCandidateConformance; 1] = [make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, 0u64, 0u64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ)];
+
+    // 1. Undeclared requirement (no receiver declares ID_PARENT_READ) must NOT collide with
+    //    unparameterized application_id 0u64 and match unparam_cands.
+    let unrelated_receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_CHILD, trait_name_id: ID_CHILD, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 0u64 }];
+    let plan_ok: |si|::ProviderPlanSpec = make_child_plan(TGT_MACOS_ARM64, ID_FIRST_MAP, false, |si|::digest_zero());
+    let plan_undeclared: [|si|::ProviderPlanSpec; 1] = [|si|::ProviderPlanSpec { name_id: plan_ok.name_id, target_id: plan_ok.target_id, provider_type_id: plan_ok.provider_type_id, has_provider_declaration: plan_ok.has_provider_declaration, provider_declaration_id: plan_ok.provider_declaration_id, has_provider_type_package: plan_ok.has_provider_type_package, provider_type_package_key: plan_ok.provider_type_package_key, has_application_identity: plan_ok.has_application_identity, application_identity: plan_ok.application_identity, has_origin_package: plan_ok.has_origin_package, origin_package_key: plan_ok.origin_package_key, plan_digest: plan_ok.plan_digest, report_fingerprint: plan_ok.report_fingerprint, plan_identity_preimage: plan_ok.plan_identity_preimage, schema_trait_name_id: plan_ok.schema_trait_name_id, has_schema_trait_package: plan_ok.has_schema_trait_package, schema_trait_package_key: plan_ok.schema_trait_package_key, schema_slot_digest: plan_ok.schema_slot_digest, schema_surface_digest: plan_ok.schema_surface_digest, receivers_start: 0u64, receivers_len: 1u64, methods_start: 0u64, methods_len: 0u64, rows_start: 0u64, rows_len: 1u64 }];
+    mutable roster_count: u64 = 99u64;
+    let st_undeclared: u8 = |sel|::checked_candidate_roster(
+        @plan_undeclared[..],
+        @rows[..],
+        @unrelated_receivers[..],
+        @empty_reqs[..],
+        @unparam_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_a[..],
+        @mutable roster_count
+    );
+    require_true(st_undeclared == |sel|::SEL_ERR_NO_CANDIDATE && roster_count == 0u64);
+
+    // 2. OOB plan.rows_start/rows_len fails closed with SEL_ERR_CAPACITY instead of skipping as SEL_OK,
+    //    and leaves out_count == 0 even if an earlier plan succeeded.
+    let valid_receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_PARENT, trait_name_id: ID_PARENT, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 1u64 }];
+    let valid_reqs: [u64; 1] = [ID_PARENT_READ];
+    let plan_oob_rows: |si|::ProviderPlanSpec = |si|::ProviderPlanSpec {
+        name_id: plan_ok.name_id,
+        target_id: plan_ok.target_id,
+        provider_type_id: plan_ok.provider_type_id,
+        has_provider_declaration: plan_ok.has_provider_declaration,
+        provider_declaration_id: plan_ok.provider_declaration_id,
+        has_provider_type_package: plan_ok.has_provider_type_package,
+        provider_type_package_key: plan_ok.provider_type_package_key,
+        has_application_identity: plan_ok.has_application_identity,
+        application_identity: plan_ok.application_identity,
+        has_origin_package: plan_ok.has_origin_package,
+        origin_package_key: plan_ok.origin_package_key,
+        plan_digest: plan_ok.plan_digest,
+        report_fingerprint: plan_ok.report_fingerprint,
+        plan_identity_preimage: plan_ok.plan_identity_preimage,
+        schema_trait_name_id: plan_ok.schema_trait_name_id,
+        has_schema_trait_package: plan_ok.has_schema_trait_package,
+        schema_trait_package_key: plan_ok.schema_trait_package_key,
+        schema_slot_digest: plan_ok.schema_slot_digest,
+        schema_surface_digest: plan_ok.schema_surface_digest,
+        receivers_start: 0u64,
+        receivers_len: 1u64,
+        methods_start: 0u64,
+        methods_len: 0u64,
+        rows_start: 5u64,
+        rows_len: 1u64
+    };
+    let plans_mixed: [|si|::ProviderPlanSpec; 2] = [plan_undeclared[0u64], plan_oob_rows];
+    let st_oob: u8 = |sel|::checked_candidate_roster(
+        @plans_mixed[..],
+        @rows[..],
+        @valid_receivers[..],
+        @valid_reqs[..],
+        @unparam_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_a[..],
+        @mutable roster_count
+    );
+    require_true(st_oob == |sel|::SEL_ERR_CAPACITY && roster_count == 0u64);
+
+    // 3. OOB plan.receivers_start/receivers_len fails closed with SEL_ERR_CAPACITY.
+    let plan_oob_recv: [|si|::ProviderPlanSpec; 1] = [|si|::ProviderPlanSpec { name_id: plan_ok.name_id, target_id: plan_ok.target_id, provider_type_id: plan_ok.provider_type_id, has_provider_declaration: plan_ok.has_provider_declaration, provider_declaration_id: plan_ok.provider_declaration_id, has_provider_type_package: plan_ok.has_provider_type_package, provider_type_package_key: plan_ok.provider_type_package_key, has_application_identity: plan_ok.has_application_identity, application_identity: plan_ok.application_identity, has_origin_package: plan_ok.has_origin_package, origin_package_key: plan_ok.origin_package_key, plan_digest: plan_ok.plan_digest, report_fingerprint: plan_ok.report_fingerprint, plan_identity_preimage: plan_ok.plan_identity_preimage, schema_trait_name_id: plan_ok.schema_trait_name_id, has_schema_trait_package: plan_ok.has_schema_trait_package, schema_trait_package_key: plan_ok.schema_trait_package_key, schema_slot_digest: plan_ok.schema_slot_digest, schema_surface_digest: plan_ok.schema_surface_digest, receivers_start: 9u64, receivers_len: 1u64, methods_start: 0u64, methods_len: 0u64, rows_start: 0u64, rows_len: 1u64 }];
+    let st_oob_recv: u8 = |sel|::checked_candidate_roster(
+        @plan_oob_recv[..],
+        @rows[..],
+        @valid_receivers[..],
+        @valid_reqs[..],
+        @unparam_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.roster_a[..],
+        @mutable roster_count
+    );
+    require_true(st_oob_recv == |sel|::SEL_ERR_CAPACITY && roster_count == 0u64);
+
+    // 4. admit_checked_roster rejects duplicate boundary_id in supplied installations.
+    let empty_plans: [|si|::ProviderPlanSpec; 0] = [];
+    let empty_rows: [|si|::PlanRowSpec; 0] = [];
+    let empty_methods: [|si|::ServiceMethodSpec; 0] = [];
+    let empty_inv: [|si|::ServiceSynchronousInvocation; 0] = [];
+    let empty_machines: [|comp|::MachineCallNode; 0] = [];
+    let empty_b: [|comp|::BoundaryDeclSpec; 0] = [];
+    let empty_s: [|comp|::ServiceDeclSpec; 0] = [];
+    let empty_schemas: [|comp|::ServiceSchemaEntry; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_folded: [|comp|::FoldedConstantDependencySpec; 0] = [];
+    let dup_supplied: [|sel|::ProviderInstallationSelection; 2] = [
+        |sel|::ProviderInstallationSelection {
+            boundary_id: 1u64,
+            candidate_machine_id: 1u64,
+            provider_identity: ID_FIRST,
+            provider_declaration_id: ID_FIRST_MAP
+        },
+        |sel|::ProviderInstallationSelection {
+            boundary_id: 1u64,
+            candidate_machine_id: 1u64,
+            provider_identity: ID_FIRST,
+            provider_declaration_id: ID_FIRST_MAP
+        }
+    ];
+    let admit_dup: |tp|::TargetProviderAdmitResult = |tp|::admit_checked_roster(
+        TGT_MACOS_ARM64,
+        @empty_plans[..],
+        @empty_rows[..],
+        @valid_receivers[..],
+        @valid_reqs[..],
+        @empty_methods[..],
+        @empty_inv[..],
+        @unparam_cands[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @empty_machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @empty_schemas[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        0u64,
+        @empty_folded[..],
+        @dup_supplied[..],
+        2u64,
+        @mutable bufs.tp_scratch.comp_scratch,
+        @mutable bufs.tp_scratch.folded_preimages[..]
+    );
+    require_true(admit_dup.status == |tp|::TP_ERR_CATALOG_ADMISSION);
+}

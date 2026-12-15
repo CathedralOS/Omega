@@ -122,8 +122,7 @@ machine shift_supplied_right(
             arr[pos] = arr[pos - 1u64];
             shift_supplied_right(arr, pos - 1u64, target)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -228,6 +227,26 @@ machine installation_in_candidates_loop(
     }
 }
 
+machine supplied_has_duplicate_boundary_before(
+    supplied: @[|sel|::ProviderInstallationSelection],
+    limit: u64,
+    boundary_id: u64,
+    idx: u64
+) -> bool
+    requires limit <= supplied.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> false,
+        true -> {
+            transition supplied[idx].boundary_id == boundary_id {
+                true -> true,
+                _ -> supplied_has_duplicate_boundary_before(supplied, limit, boundary_id, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine check_catalog_installations_loop(
     supplied: @[|sel|::ProviderInstallationSelection],
     len: u64,
@@ -239,10 +258,16 @@ machine check_catalog_installations_loop(
 {
     transition i < len {
         true -> {
-            let found: bool = installation_in_candidates_loop(supplied[i], candidates, 0u64);
-            transition !found {
+            let dup: bool = supplied_has_duplicate_boundary_before(supplied, i, supplied[i].boundary_id, 0u64);
+            transition dup {
                 true -> false,
-                _ -> check_catalog_installations_loop(supplied, len, i + 1u64, candidates)
+                _ -> {
+                    let found: bool = installation_in_candidates_loop(supplied[i], candidates, 0u64);
+                    transition !found {
+                        true -> false,
+                        _ -> check_catalog_installations_loop(supplied, len, i + 1u64, candidates)
+                    }
+                }
             }
         },
         _ -> true
