@@ -2558,11 +2558,14 @@ machine record_destination(
     expected: u32
 ) -> u32 {
     let declared: u32 = |type_declarations|::get_sym_type(typed, symbol);
-    let owner: u64 = symbol as u64;
+    // A variant owns its payload fields, while the enclosing data type
+    // owns the generic parameters that specialize them.
+    let owner: u64 = |tside|::type_data_a(@typed.pool, expected) as u64;
     let arity: u32 = |tside|::type_data_c(@typed.pool, expected);
     transition {
+        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_INSTANCE -> declared,
         owner == 0 || owner > |rside|::MAX_SYMBOLS || resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA -> declared,
-        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_data_a(@typed.pool, expected) != symbol -> declared,
+        owner != (symbol as u64) && !|tside|::case_matches_subject(typed, symbol, expected) -> declared,
         arity == 0 || arity != resolved.type_parameters[owner - 1].count || !resolved.generic_binders[owner - 1].plain_types -> declared,
         _ -> expected
     }

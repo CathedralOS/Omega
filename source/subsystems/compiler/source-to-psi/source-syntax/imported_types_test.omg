@@ -351,6 +351,47 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
     );
 }
 
+public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read(x: u64) -> |src|::Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        101,
+        ConstructorResult::Payload
+    );
+    constructor_fixture(
+        "use a.omg as src; data FieldInfo<'g> { name: @'g [u8]; } machine read<'g>(x: FieldInfo<'g>) -> |src|::Optional<FieldInfo<'g>> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        164,
+        ConstructorResult::Payload
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<T>(x: T) -> |src|::Optional<T> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        100,
+        ConstructorResult::Payload
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read(x: bool) -> |src|::Optional<bool> { let y: |src|::Optional<bool> = |src|::Optional::Some { value: x }; y }public data Optional<T> { case Some(value: T); case None; }",
+        137,
+        ConstructorResult::Payload
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read(x: bool) -> |src|::Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        102,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; data Optional<T> { case Some(value: T); case None; } machine read(x: u64) -> Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        147,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read(x: bool) -> |src|::Optional<u64> { |src|::Optional::<bool>::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
+        110,
+        ConstructorResult::Mismatch
+    );
+}
+
 public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments()
     satisfies ImportedTypesTests::run
     crashes? Trap
@@ -565,6 +606,7 @@ data ConstructorResult [copy] {
     case Arrays;
     case Records;
     case CaseValue(argument: u32);
+    case Payload;
     case Mismatch;
     case Arity;
 }
@@ -653,6 +695,16 @@ machine constructor_fixture(
                     check(first.expr_syms[0] == shape && first.expr_syms[1] == ready);
                     check(|types|::type_data_a(@typed.pool, output[0].expr_types[0]) == shape);
                     check(|types|::type_data_a(@typed.pool, output[0].expr_types[1]) == mode);
+                },
+                ConstructorResult::Payload -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    // The value precedes the variant literal in the expression table.
+                    let instance: u32 = output[0].expr_types[1];
+                    check(|types|::case_matches_subject(@typed, first.expr_syms[1], instance));
+                    check(|types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
+                    check(|types|::type_data_a(@typed.pool, instance) == bindings[0].root_syms[0] && |types|::type_data_c(@typed.pool, instance) == 1);
+                    let index: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
+                    check(index < typed.pool.args.length && typed.pool.args[index] == output[0].expr_types[0]);
                 },
                 ConstructorResult::CaseValue { argument } -> {
                     check(result in |type_batch|::ModuleResult::Complete);
