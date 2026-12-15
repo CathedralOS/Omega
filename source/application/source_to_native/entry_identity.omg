@@ -9,7 +9,10 @@ use entry_methods.omg as methods;
 use entry_surface.omg as service;
 use {compiler_source_to_psi}/source-syntax/entry_storage.omg as parent;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_source_to_psi}/source-syntax/entry_realization.omg as realized;
+use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
+use {compiler_source_to_psi}/source-syntax/entry_calling.omg as calling;
+use {syntax_trees_text}/identifiers.omg as ids;
 use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {psi_application_identity}/encoding.omg;
@@ -30,11 +33,17 @@ public data Names {
     calling: |policy|::Receiver;
     methods: |methods|::Entries;
     service: |service|::Surface;
+    realization: |realized|::Realization;
+    policy_machine: Text;
+    policy_entry: Text;
 }
 
 public machine clear(
     names: @mutable Names
 ) {
+    names.realization = |realized|::Realization { .. };
+    names.policy_machine.length = 0;
+    names.policy_entry.length = 0;
     names.service.length = 0;
     names.methods.count = 0;
     names.source_id = 0;
@@ -52,9 +61,8 @@ public machine retain(
     file: |driver|::EntryContractSourceFile,
     path: @[u8],
     generation: u32,
-    roots: @|parser|::ParsedRootItems,
+    workspace: @mutable |frontend|::Workspace,
     imported: @|parser|::ParsedRootItems,
-    table: @|symbols|::ResolvedSyntaxSideTable,
     surface: @|projection|::LocalSurface,
     core: @[u8],
     storage: @|parent|::Page,
@@ -79,13 +87,23 @@ public machine retain(
                     file.source_id,
                     generation,
                     path,
-                    roots,
+                    @workspace.page.roots,
                     imported,
                     binding,
                     @mutable names.calling
                 ) {
                 true -> {
-                    |methods|::collect(@input[start..start + size], path, generation, roots, table, surface, core, storage, @mutable names.methods);
+                    |methods|::collect(
+                        @input[start..start + size],
+                        path,
+                        generation,
+                        @workspace.page.roots,
+                        @workspace.symbols,
+                        surface,
+                        core,
+                        storage,
+                        @mutable names.methods
+                    );
                     let size_application: u64 = names.application.length;
                     match size_application <= names.application.bytes.length {
                         true -> {
@@ -99,9 +117,24 @@ public machine retain(
                         },
                         false -> {}
                     };
-                    names.source_id = file.source_id;
-                    names.generation = generation;
-                    true
+                    names.realization = |realized|::lower(@input[start..start + size], file.source_id, generation, binding, workspace);
+                    transition names.realization.generation == generation && bind_realization(
+                            path,
+                            @input[start..start + size],
+                            @owner.digest,
+                            @workspace.page.roots.tables.type_references.generated_names,
+                            names
+                        ) {
+                        true -> {
+                            names.source_id = file.source_id;
+                            names.generation = generation;
+                            true
+                        },
+                        false -> {
+                            clear(names);
+                            false
+                        }
+                    }
                 },
                 false -> {
                     clear(names);
@@ -179,14 +212,51 @@ machine encode(
             |encoding|::append(@mutable names.declaration.bytes[..], @mutable symbol, "toolchain-contract::");
             |encoding|::append(@mutable names.declaration.bytes[..], @mutable symbol, path);
             names.declaration.length = symbol.length;
-            mutable exact: |encoding|::Writer = |encoding|::start();
-            |encoding|::append(@mutable names.exact.bytes[..], @mutable exact, "nominal(");
-            |encoding|::byte_atom(@mutable names.exact.bytes[..], @mutable exact, "toolchain-source-owner", @owner[..]);
-            |encoding|::append(@mutable names.exact.bytes[..], @mutable exact, ",");
-            |encoding|::atom(@mutable names.exact.bytes[..], @mutable exact, "path", path);
-            |encoding|::append(@mutable names.exact.bytes[..], @mutable exact, ")");
-            names.exact.length = exact.length;
-            application.ok && symbol.ok && exact.ok
+            application.ok && symbol.ok && exact_name(path, owner, @mutable names.exact)
+        }
+    }
+}
+
+machine exact_name(
+    path: @[u8],
+    owner: @[u8; 32],
+    out: @mutable Text
+) -> bool {
+    mutable exact: |encoding|::Writer = |encoding|::start();
+    |encoding|::append(@mutable out.bytes[..], @mutable exact, "nominal(");
+    |encoding|::byte_atom(@mutable out.bytes[..], @mutable exact, "toolchain-source-owner", @owner[..]);
+    |encoding|::append(@mutable out.bytes[..], @mutable exact, ",");
+    |encoding|::atom(@mutable out.bytes[..], @mutable exact, "path", path);
+    |encoding|::append(@mutable out.bytes[..], @mutable exact, ")");
+    out.length = exact.length;
+    exact.ok
+}
+
+// The realization's source-owned machine name is Alias::plan. Its
+// entry state keeps the authored final component, giving Alias::plan::plan.
+machine bind_realization(
+    path: @[u8],
+    source: @[u8],
+    owner: @[u8; 32],
+    arena: @|ids|::IdentifierTextArena,
+    names: @mutable Names
+) -> bool {
+    let name: |ids|::Identifier = names.realization.name;
+    let start: u64 = name.owned_start;
+    let len: u64 = name.owned_len;
+    let prefix: u64 = |policy|::module_end(path, path.length);
+    let entry: @[u8] = |calling|::text(source, names.realization.entry);
+    transition {
+        prefix == 0 || prefix >= path.length || entry.length == 0 || name.kind != |ids|::IDENT_KIND_OWNED -> false,
+        arena.owned_len > arena.owned_bytes.length || start > arena.owned_len || len > arena.owned_len - start || len == 0 -> false,
+        _ -> {
+            mutable qualified: |policy|::Text;
+            |policy|::start(@mutable qualified, @path[..prefix]);
+            |policy|::append(@mutable qualified, @arena.owned_bytes[start..start + len]);
+            let valid: bool = qualified.writer.ok && exact_name(|policy|::text(@qualified), owner, @mutable names.policy_machine);
+            |policy|::append(@mutable qualified, "::");
+            |policy|::append(@mutable qualified, entry);
+            valid && qualified.writer.ok && exact_name(|policy|::text(@qualified), owner, @mutable names.policy_entry)
         }
     }
 }
