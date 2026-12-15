@@ -1345,3 +1345,67 @@ public machine test_ranking_does_not_end_machine_typing()
     check(|envelope|::parse_resolve_and_type_text(contract, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
 }
+
+public trait StoredApplicationTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_unread_payload_types_follow_each_stored_application()
+    satisfies StoredApplicationTests::run
+    crashes? Trap
+{
+    // The array elements are the only uses. Their sum declaration and
+    // its type arguments are on the following page.
+    let bytes: @[u8] = "data Policies { arm: [CpuFeatureSetting<Arm>; 2]; x86: [CpuFeatureSetting<X86>; 3]; }data CpuFeatureSetting<Extension> { case Unset; case Set(feature: Extension, policy: Policy); } data Policy { case Runtime; case Disabled; } data Arm { case First; } data X86 { case Second; }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 85), file(1, 85, 191)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..85],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+
+    let policies: u32 = bindings[0].root_syms[0];
+    let arm_field: u32 = |side|::find_child_by_decl_and_kind(@symbols, policies, 0, |side|::KIND_FIELD);
+    let x86_field: u32 = |side|::find_child_by_decl_and_kind(@symbols, policies, 1, |side|::KIND_FIELD);
+    let arm: u32 = |types|::type_data_a(@typed.pool, declared(@typed, arm_field));
+    let x86: u32 = |types|::type_data_a(@typed.pool, declared(@typed, x86_field));
+    let setting: u32 = bindings[1].root_syms[0];
+    let selected: u32 = |side|::find_child_by_decl_and_kind(@symbols, setting, 1, |side|::KIND_VARIANT);
+    let feature: u32 = |side|::find_child_by_decl_and_kind(@symbols, selected, 0, |side|::KIND_FIELD);
+    let policy: u32 = |side|::find_child_by_decl_and_kind(@symbols, selected, 1, |side|::KIND_FIELD);
+    check(arm != x86 && arm != 0 && x86 != 0);
+    check(|types|::applied_field_type(@typed, arm, feature) == declared(@typed, bindings[1].root_syms[2]));
+    check(|types|::applied_field_type(@typed, x86, feature) == declared(@typed, bindings[1].root_syms[3]));
+    check(|types|::applied_field_type(@typed, arm, policy) == declared(@typed, bindings[1].root_syms[1]));
+    check(|types|::applied_field_type(@typed, x86, policy) == declared(@typed, bindings[1].root_syms[1]));
+    check(|types|::applied_field_type(@typed, arm, x86_field) == |types|::TYPE_NONE);
+    typed.field_application_count = 0;
+    check(|types|::applied_field_type(@typed, arm, feature) == |types|::TYPE_NONE);
+
+    machine declared(
+        typed: @|types|::TypedSyntaxSideTable,
+        symbol: u32
+    ) -> u32
+        crashes? Trap
+    {
+        check(symbol > 0 && (symbol as u64) <= typed.sym_types.length);
+        let result: u32 = typed.sym_types[(symbol - 1) as u64];
+        check(result != |types|::TYPE_NONE);
+        result
+    }
+}
