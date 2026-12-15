@@ -1016,6 +1016,10 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     check("machine main() { let x: u16 = 170; let y: u16 = (x & 60) ^ 3; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u8 = 170; let y: u8 = ~x | 1; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let ok: bool = !false; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u64 = 18446744073709551615u64 <<% 1u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u64 = 8u64 >>% 65; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u64 = 1u64; let y: u64 = x <<% 64u8; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u8 = 1u8 <<% 8u8; }", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
     let overflow: @[u8] = "machine main() { let n: u8 = 255u8 + 1u8; } machine other() -> u64 { 1u64 }";
     require_ok(|envelope|::parse_through_check_text(overflow, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
 
