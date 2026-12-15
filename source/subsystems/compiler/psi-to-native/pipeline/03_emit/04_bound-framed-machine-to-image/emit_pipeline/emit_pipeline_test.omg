@@ -481,3 +481,123 @@ public machine test_emit_alu_immediates_shifts_matbool_and_div_x86_64_and_aarch6
     );
     require_ok(!bad_alu.admitted && bad_alu.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 }
+
+machine seed_two_function_call_program(
+    arch: u8,
+    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+) {
+    out_prog.admitted = true;
+    out_prog.refusal_code = |bound_ir|::ALLOC_OK;
+    out_prog.refusal_site = 0u64;
+    out_prog.target_arch = arch;
+    out_prog.abi = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> 1u8,
+        false -> 4u8
+    };
+    out_prog.entry_machine_id = 1u64;
+    out_prog.function_count = 2u64;
+    out_prog.block_count = 2u64;
+    out_prog.instruction_count = 3u64;
+    // Function 0 (entry, machine_id = 1): calls helper (machine_id = 2), adds 1, returns.
+    out_prog.functions[0] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 16u64,
+        has_calls: true,
+        ..
+    };
+    // Function 1 (helper, machine_id = 2): returns 41.
+    out_prog.functions[1] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 2u64,
+        entry_block_id: 2u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        has_calls: false,
+        ..
+    };
+    out_prog.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64
+    };
+    out_prog.blocks[1] = |bound_ir|::BoundBlockEntry {
+        block_id: 2u64,
+        instructions_start: 2u64,
+        instructions_len: 1u64
+    };
+    out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        destination_preg: 0u8,
+        call_target_id: 2u64,
+        ..
+    };
+    out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 1u64,
+        ..
+    };
+    out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 0u8,
+        immediate_value: 41u64,
+        ..
+    };
+    out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    out_prog.terminators[1] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+}
+
+public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. Linux x86-64 ELF64: entry calls helper via CALL rel32 with 16-byte stack frame prologue/epilogue.
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
+    require_ok(bufs.workspace.call_patch_count == 1u64);
+    require_ok(bufs.workspace.function_offsets[1] > bufs.workspace.function_offsets[0]);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. macOS ARM64 signed Mach-O: entry saves LR, calls helper via BL imm26, restores LR and returns.
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_img.admitted && arm_img.status == |emitter|::EMIT_OK);
+    require_ok(bufs.workspace.call_patch_count == 1u64);
+    require_ok(bufs.workspace.function_offsets[1] > bufs.workspace.function_offsets[0]);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
+
+    // 3. Negative twin: direct call to nonexistent machine_id = 99 fails closed.
+    bufs.bound.instructions[0].call_target_id = 99u64;
+    let bad_call: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_call.admitted && bad_call.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
+}
