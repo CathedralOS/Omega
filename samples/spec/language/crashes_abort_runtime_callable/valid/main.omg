@@ -1,0 +1,53 @@
+// Expected exit: 0
+// Fact: A runtime callable type declaring crashes? Abort admits a machine with an Abort crash route.
+machine halt(
+) -> u32
+    crashes Abort
+{
+    crash Abort;
+}
+
+data GuardedStep = machine(ready: bool) -> u32 reaches none crashes? Abort;
+
+machine checked_step(
+    ready: bool
+) -> u32
+    crashes? Abort
+{
+    transition ready {
+        true -> pass(),
+        false -> halt()
+    }
+    machine pass(
+    ) -> u32 {
+        42
+    }
+}
+
+machine invoke_step(
+    step: GuardedStep,
+    ready: bool
+) -> u32
+    crashes? Abort
+{
+    step(ready)
+}
+
+machine main()
+    crashes? Abort
+    crashes? Trap
+{
+    let step: GuardedStep = checked_step;
+    let answer: u32 = invoke_step(step, true);
+    transition answer == 42 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

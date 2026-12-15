@@ -1,0 +1,56 @@
+// Expected rejection: a non-boundary trait requirement omitting crashes? Abort must refuse a conformance that declares crashes? Abort.
+machine halt(
+) -> u32
+    crashes Abort
+{
+    crash Abort;
+}
+
+trait GuardCheck {
+    machine verify(
+        ready: bool
+    ) -> u32;
+}
+
+AbortingCheck satisfies GuardCheck {
+    machine verify(
+        ready: bool
+    ) -> u32
+        crashes? Abort
+    {
+        transition ready {
+            true -> pass(),
+            false -> halt()
+        }
+        machine pass(
+        ) -> u32 {
+            42
+        }
+    }
+}
+
+machine run_check<const Check: GuardCheck>(
+    ready: bool
+) -> u32
+    crashes? Abort
+{
+    Check::verify(ready)
+}
+
+machine main()
+    crashes? Abort
+    crashes? Trap
+{
+    let answer: u32 = run_check::<AbortingCheck>(true);
+    transition answer == 42 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
