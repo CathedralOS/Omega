@@ -653,6 +653,46 @@ fn result_case_join_combines_only_paths_supported_by_both_inputs() {
 }
 
 #[test]
+fn nested_return_cases_require_evidence_on_every_active_path() {
+    let root = StructuralTypeId::new(1).unwrap();
+    let selected = StructuralCaseId::new(1).unwrap();
+    let absent = StructuralCaseId::new(2).unwrap();
+    let field =
+        DescriptorPathSegment::Field(semantic_vocabulary::StructuralFieldId::new(8).unwrap());
+    let payload = vec![DescriptorPathSegment::Case(selected), field.clone()];
+    let borrowed = [
+        DescriptorPathSegment::Case(selected),
+        field,
+        DescriptorPathSegment::Case(selected),
+    ];
+    let result = |active, nested: Option<StructuralCaseId>| {
+        let mut facts = vec![(Vec::new(), CaseSet::singleton(active))];
+        if let Some(case) = nested {
+            facts.push((payload.clone(), CaseSet::singleton(case)));
+        }
+        ResultCases {
+            root_type: Some(root),
+            facts,
+            zeroed: Vec::new(),
+        }
+    };
+    let idle = result(selected, Some(absent));
+    let refused = result(absent, None);
+    let unknown = result(selected, None);
+    let live = result(selected, Some(selected));
+    for (mut joined, other) in [(idle.clone(), &refused), (refused.clone(), &idle)] {
+        joined.join(std::iter::empty(), other);
+        assert!(joined.excludes_payload(std::iter::empty(), root, &borrowed));
+        let mut possible = joined.clone();
+        possible.join(std::iter::empty(), &live);
+        assert!(!possible.excludes_payload(std::iter::empty(), root, &borrowed));
+        joined.join(std::iter::empty(), &unknown);
+        assert!(joined.get_fact(&payload).is_none());
+        assert!(!joined.excludes_payload(std::iter::empty(), root, &borrowed));
+    }
+}
+
+#[test]
 fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
     let types = array_case_types();
     let array_type = types[1].id;

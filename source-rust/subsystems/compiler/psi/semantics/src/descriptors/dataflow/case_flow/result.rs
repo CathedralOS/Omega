@@ -99,13 +99,30 @@ impl ResultCases {
         None
     }
 
+    // No explicit tag on this exit. If a containing case excludes the
+    // payload, only the other exit can supply its tag. Otherwise we need
+    // evidence here too, such as an unwritten zeroed subtree.
+    fn join_implicit<'a>(
+        &self,
+        types: impl crate::StructuralDeclarations<'a>,
+        root_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+        known: &CaseSet,
+    ) -> Option<CaseSet> {
+        if self.excludes_payload(types.clone(), root_type, path) {
+            return Some(known.clone());
+        }
+        self.zeroed_case(types, path)
+            .map(|implied| implied.union(known))
+    }
+
     pub(crate) fn join<'a>(&mut self, types: impl crate::StructuralDeclarations<'a>, other: &Self) {
-        if self.root_type.is_none() || self.root_type != other.root_type {
+        let Some(root_type) = self.root_type.filter(|_| self.root_type == other.root_type) else {
             self.root_type = None;
             self.facts.clear();
             self.zeroed.clear();
             return;
-        }
+        };
         if self.facts.is_empty() && self.zeroed.is_empty() {
             return;
         }
@@ -114,8 +131,22 @@ impl ResultCases {
             self.zeroed.clear();
             return;
         }
-        // Capture preserves path order. Compact the left side in place while
-        // advancing the right cursor at most once per explicit fact.
+        // Resolve right-only facts before unioning the left parent tags.
+        // After that union a parent can no longer exclude the right path.
+        let mut additions = Vec::new();
+        let mut left = self.facts.iter().peekable();
+        for (path, active) in &other.facts {
+            while left.peek().is_some_and(|(candidate, _)| candidate < path) {
+                left.next();
+            }
+            if left.next_if(|(candidate, _)| candidate == path).is_none()
+                && let Some(joined) = self.join_implicit(types.clone(), root_type, path, active)
+            {
+                additions.push((path.clone(), joined));
+            }
+        }
+
+        // Capture preserves path order. Compact the left side in place.
         let mut right = other.facts.iter().peekable();
         self.facts.retain_mut(|(path, active)| {
             while right.peek().is_some_and(|(candidate, _)| candidate < path) {
@@ -124,27 +155,19 @@ impl ResultCases {
             if let Some((_, cases)) = right.next_if(|(candidate, _)| candidate == path) {
                 *active = active.union(cases);
                 true
-            } else if let Some(implied) = other.zeroed_case(types.clone(), path) {
-                *active = active.union(&implied);
+            } else if let Some(joined) = other.join_implicit(types.clone(), root_type, path, active)
+            {
+                *active = joined;
                 true
             } else {
                 false
             }
         });
 
-        // Every explicit match survived compaction. Only a zeroed subtree
-        // can supply a left case for a path present solely on the right.
-        if !self.zeroed.is_empty() {
-            for (path, right_cases) in &other.facts {
-                if let Err(index) = self
-                    .facts
-                    .binary_search_by(|(existing, _)| existing.cmp(path))
-                    && let Some(implied) = self.zeroed_case(types.clone(), path)
-                {
-                    self.facts
-                        .insert(index, (path.clone(), implied.union(right_cases)));
-                }
-            }
+        if !additions.is_empty() {
+            self.facts.extend(additions);
+            self.facts
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
         }
         let mut joined_zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)> = Vec::new();
         if !self.zeroed.is_empty() && !other.zeroed.is_empty() {
