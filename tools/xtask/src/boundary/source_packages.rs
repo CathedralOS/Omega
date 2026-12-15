@@ -290,8 +290,9 @@ impl Packages<'_> {
             // The native driver consumes saved Psi artifacts alongside its canonical backend packages.
             Some(
                 "source/subsystems/compiler/psi-to-native"
-                | "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native"
-                | "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline",
+                | "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline"
+                | "source/subsystems/compiler/psi-to-native/driver/full_native_pipeline"
+                | "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native",
             ) => matches!(
                 dependency,
                 "source/subsystems/compiler/psi/artifact/codec"
