@@ -98,6 +98,32 @@ public machine primitive_is_array_op(
         || primitive == COLL_WRITE_ARRAY
 }
 
+public data RangeBase [copy] {
+    case Descriptor;
+    case Reborrow;
+    case Unavailable;
+}
+
+// Shared range syntax (arrays.rs::borrowed_array_range) can use an
+// expression's descriptor without borrowing its home. Shape equality
+// includes access, element identity and qualification. Explicit core calls
+// still check their first borrow before reaching this decision.
+public machine range_base(
+    shape_matches_result: bool,
+    mutable_access: bool,
+    copyable: bool,
+    has_storage_loan: bool,
+    readable_slice: bool
+) -> RangeBase {
+    match {
+        shape_matches_result && !mutable_access -> RangeBase::Descriptor,
+        !has_storage_loan -> RangeBase::Unavailable,
+        shape_matches_result && copyable -> RangeBase::Descriptor,
+        readable_slice -> RangeBase::Reborrow,
+        _ -> RangeBase::Unavailable
+    }
+}
+
 public machine lower_collection_primitive(
     input: CollectionPrimitiveInput
 ) -> CollectionPrimitiveResult {
@@ -189,16 +215,22 @@ machine lower_collection_primitive_body(
                             match !input.range_endpoints_plain_u64 {
                                 true -> err_reject,
                                 false -> {
-                                    let base_matches: bool = input.backing_shape_matches_result && (!is_mut || input.backing_is_copyable);
-                                    match !base_matches && !input.backing_is_readable_slice {
+                                    let base: RangeBase = range_base(
+                                        input.backing_shape_matches_result,
+                                        is_mut,
+                                        input.backing_is_copyable,
+                                        input.arg0_formed_borrow,
+                                        input.backing_is_readable_slice
+                                    );
+                                    match base == RangeBase::Unavailable {
                                         true -> err_foreign,
                                         false ->
                                             CollectionPrimitiveResult {
                                                 status: PRIM_OK,
                                                 emit_kind: EMIT_COLLECTION_SUBSLICE,
                                                 is_mutable_access: is_mut,
-                                                reborrowed_subslice_base: !base_matches,
-                                                merged_element_regions: !base_matches && input.result_is_element_view
+                                                reborrowed_subslice_base: base == RangeBase::Reborrow,
+                                                merged_element_regions: base == RangeBase::Reborrow && input.result_is_element_view
                                             }
                                     }
                                 }

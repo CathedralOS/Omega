@@ -457,6 +457,16 @@ impl Program<'_> {
             written_access,
             !byte_view && !exclusive_element_view,
         )?;
+        // A shared typed descriptor already carries the backing loan. As in
+        // indexed(), slice that value directly, even when it has no local
+        // storage root. The element and its qualification were checked above.
+        if typed_element.is_some()
+            && requested == StructuralAccess::SharedBorrow
+            && self.observes_only(machine, base.result)?
+        {
+            let value = self.collection_window(machine, slots, base, range, source)?;
+            return present(self, value).map(Some);
+        }
         let mut regions = self.formed_loan_regions(machine, slots, &base)?;
         if typed_element.is_some() {
             // Reborrowing replaces the outer borrow, keeping only the inner
