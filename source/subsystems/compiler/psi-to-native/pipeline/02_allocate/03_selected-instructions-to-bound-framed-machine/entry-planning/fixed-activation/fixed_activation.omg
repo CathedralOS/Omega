@@ -398,13 +398,13 @@ data CollectSwitchesResult [copy] {
 }
 
 machine zero_seen_callee_masks(
-    seen_callees_by_caller: @mutable [u64; 64],
+    seen_callees_by_caller: @mutable [u64],
     caller_index: u64
 )
-    requires caller_index <= 64u64
-    terminates by 64u64 - caller_index
+    requires caller_index <= seen_callees_by_caller.length
+    terminates by seen_callees_by_caller.length - caller_index
 {
-    match caller_index < 64u64 {
+    match caller_index < seen_callees_by_caller.length {
         false -> {},
         true -> {
             seen_callees_by_caller[caller_index] = 0u64;
@@ -446,7 +446,7 @@ machine collect_split_switches_step(
     max_exec: u64,
     exec_align: u64,
     written: u64,
-    seen_callees_by_caller: @mutable [u64; 64],
+    seen_callees_by_caller: @mutable [u64],
     out_sites: @mutable [SplitSwitchSiteRow]
 ) -> CollectSwitchesResult
     requires end <= demands.length
@@ -481,7 +481,7 @@ machine collect_split_switches_step(
                         out_sites
                     ),
                 false -> {
-                    let already_seen: bool = match row.caller < 64u64 && row.callee < 64u64 {
+                    let already_seen: bool = match row.caller < seen_callees_by_caller.length && row.callee < 64u64 {
                         true -> (seen_callees_by_caller[row.caller] & machine_bit(row.callee)) != 0u64,
                         false -> site_already_recorded_step(out_sites, 0u64, written, row.caller, row.callee)
                     };
@@ -551,7 +551,7 @@ machine collect_split_switches_step(
                                                                         exec_align: exec_align
                                                                     },
                                                                 true -> {
-                                                                    match row.caller < 64u64 && row.callee < 64u64 {
+                                                                    match row.caller < seen_callees_by_caller.length && row.callee < 64u64 {
                                                                         true -> {
                                                                             seen_callees_by_caller[row.caller] = seen_callees_by_caller[row.caller] | machine_bit(row.callee);
                                                                         },
@@ -721,7 +721,7 @@ public machine measure_activation_storage(
                                                                         true -> {
                                                                             let ret_align: u64 = max_u64(retained_body_alignment, call_stack_alignment);
                                                                             mutable seen_callees_by_caller: [u64; 64];
-                                                                            zero_seen_callee_masks(@mutable seen_callees_by_caller, 0u64);
+                                                                            zero_seen_callee_masks(@mutable seen_callees_by_caller[..], 0u64);
                                                                             let collected: CollectSwitchesResult = collect_split_switches_step(
                                                                                 arch,
                                                                                 shadow_bytes,
@@ -732,7 +732,7 @@ public machine measure_activation_storage(
                                                                                 0u64,
                                                                                 call_stack_alignment,
                                                                                 0u64,
-                                                                                @mutable seen_callees_by_caller,
+                                                                                @mutable seen_callees_by_caller[..],
                                                                                 out_sites
                                                                             );
                                                                             match collected.status == FIX_STATUS_OK {

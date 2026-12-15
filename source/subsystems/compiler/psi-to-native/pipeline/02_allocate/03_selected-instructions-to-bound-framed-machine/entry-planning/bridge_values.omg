@@ -216,26 +216,26 @@ public machine validate_memory_access(
     }
 }
 
-public machine validate_contiguous_pieces(
+public machine validate_contiguous_pieces_with_scratch(
     pieces: @[ValuePiece],
-    expected_byte_size: u32
+    expected_byte_size: u32,
+    sorted: @mutable [ValuePiece]
 ) -> u8 {
-    match pieces.length > MAX_VALUE_PIECES {
+    match pieces.length > sorted.length {
         true -> BRIDGE_ERR_UNSUPPORTED,
         _ -> {
-            mutable sorted: [ValuePiece; 32];
-            insert_all(@mutable sorted, pieces, 0u64);
-            check_cover(@sorted, 0u64, pieces.length, 0u32, expected_byte_size)
+            insert_all(sorted, pieces, 0u64);
+            check_cover(sorted, 0u64, pieces.length, 0u32, expected_byte_size)
         }
     }
 
     machine find_slot(
-        sorted: @[ValuePiece; 32],
+        sorted: @[ValuePiece],
         i: u64,
         n: u64,
         voff: u32
     ) -> u64
-        requires n <= MAX_VALUE_PIECES && i <= n
+        requires n <= sorted.length && i <= n
         ensures result <= n
         terminates by n - i
     {
@@ -250,11 +250,11 @@ public machine validate_contiguous_pieces(
     }
 
     machine shift_right(
-        sorted: @mutable [ValuePiece; 32],
+        sorted: @mutable [ValuePiece],
         slot: u64,
         pos: u64
     )
-        requires slot <= pos && pos < MAX_VALUE_PIECES
+        requires slot <= pos && pos < sorted.length
         terminates by pos - slot
     {
         transition pos > slot {
@@ -267,11 +267,11 @@ public machine validate_contiguous_pieces(
     }
 
     machine insert_all(
-        sorted: @mutable [ValuePiece; 32],
+        sorted: @mutable [ValuePiece],
         pieces: @[ValuePiece],
         i: u64
     )
-        requires pieces.length <= MAX_VALUE_PIECES && i <= pieces.length
+        requires pieces.length <= sorted.length && i <= pieces.length
         terminates by pieces.length - i
     {
         transition i < pieces.length {
@@ -287,13 +287,13 @@ public machine validate_contiguous_pieces(
     }
 
     machine check_cover(
-        sorted: @[ValuePiece; 32],
+        sorted: @[ValuePiece],
         i: u64,
         n: u64,
         end: u32,
         expected: u32
     ) -> u8
-        requires n <= MAX_VALUE_PIECES && i <= n
+        requires n <= sorted.length && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -317,6 +317,14 @@ public machine validate_contiguous_pieces(
                 }
         }
     }
+}
+
+public machine validate_contiguous_pieces(
+    pieces: @[ValuePiece],
+    expected_byte_size: u32
+) -> u8 {
+    mutable sorted: [ValuePiece; 32];
+    validate_contiguous_pieces_with_scratch(pieces, expected_byte_size, @mutable sorted[..])
 }
 
 public machine pack_returning_job_homes(

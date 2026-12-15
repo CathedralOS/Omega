@@ -36,6 +36,30 @@ machine require_ok(
     }
 }
 
+machine init_rev_pieces_loop(
+    out: @mutable [|bv|::ValuePiece],
+    i: u64
+)
+    requires out.length <= 1024u64 && i <= out.length
+    terminates by out.length - i
+{
+    match i < out.length {
+        false -> {},
+        true -> {
+            let rev: u64 = (out.length - 1u64) - i;
+            let off: u32 = (rev * 4u64) as u32;
+            out[i] = |bv|::ValuePiece {
+                loc_kind: |bv|::LOC_STACK,
+                reg_id: 0u16,
+                stack_offset: off,
+                value_byte_offset: off,
+                byte_size: 4u8
+            };
+            init_rev_pieces_loop(out, i + 1u64)
+        }
+    }
+}
+
 public machine test_bridge_values_and_returning_job_homes(
     bufs: @mutable EntryTestBufs
 )
@@ -83,6 +107,14 @@ public machine test_bridge_values_and_returning_job_homes(
     ];
     require_ok(|bv|::validate_contiguous_pieces(@ok_pieces[..], 12u32) == |bv|::BRIDGE_OK);
     require_ok(|bv|::validate_contiguous_pieces(@ok_pieces[..], 16u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
+
+    // Scratch-backed `validate_contiguous_pieces_with_scratch` lifts the 32-piece cap and fails closed on short scratch.
+    mutable many_pieces: [|bv|::ValuePiece; 36];
+    init_rev_pieces_loop(@mutable many_pieces[..], 0u64);
+    mutable many_sorted: [|bv|::ValuePiece; 36];
+    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@many_pieces[..], 144u32, @mutable many_sorted[..]) == |bv|::BRIDGE_OK);
+    mutable short_sorted: [|bv|::ValuePiece; 35];
+    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@many_pieces[..], 144u32, @mutable short_sorted[..]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
 
     // ReturningJobHomes packing: header 8B + 4B int arg @8 + 8B float res @16 = 24B, align 8.
     let arg_s: |bv|::ValueShape = |bv|::ValueShape {
