@@ -86,7 +86,7 @@ const ARM64_OPC_UDIV_X: u32 = 2596276224u32; // 0x9AC0_0800
 const ARM64_OPC_SDIV_X: u32 = 2596277248u32; // 0x9AC0_0C00
 const ARM64_OPC_MSUB_X: u32 = 2600501248u32; // 0x9B00_8000
 
-const MAX_BRANCH_PATCHES: u64 = 32u64;
+const MAX_BRANCH_PATCHES: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS;
 const MAX_CALL_PATCHES: u64 = 16u64;
 const PATCH_X86_REL32: u8 = 1u8;
 const PATCH_ARM64_B26: u8 = 2u8;
@@ -122,12 +122,12 @@ public data EmitPipelineWorkspace {
     instruction_scratch: [u8; 64];
     sha_state: |sha256|::Sha256;
     signature_scratch: [u8; 1024];
-    block_ids: [u64; 16];
-    block_offsets: [u64; 16];
-    patch_text_offsets: [u64; 32];
-    patch_target_blocks: [u64; 32];
-    patch_kinds: [u8; 32];
-    patch_cond_codes: [u8; 32];
+    block_ids: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    block_offsets: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    patch_text_offsets: [u64; MAX_BRANCH_PATCHES];
+    patch_target_blocks: [u64; MAX_BRANCH_PATCHES];
+    patch_kinds: [u8; MAX_BRANCH_PATCHES];
+    patch_cond_codes: [u8; MAX_BRANCH_PATCHES];
     patch_count: u64;
     function_ids: [u64; 8];
     function_offsets: [u64; 8];
