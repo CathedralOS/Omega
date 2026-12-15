@@ -44,6 +44,14 @@ public machine test_build_receiver_needs_the_installed_declaration()
     verify("machine build(b: @mutable Other) {}", true, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
 }
 
+public machine test_build_receiver_distinguishes_the_loan_from_plan_storage()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    verify("machine build<'a>(b: @'a mutable BuildPlan) {}", true, |admission|::RECEIVER_OK);
+    verify("machine build<'a>(b: @mutable BuildPlan<'a>) {}", true, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
+}
+
 public machine test_build_receiver_needs_one_executable_mutable_borrow()
     satisfies BuildReceiverTests::run
     crashes? Trap

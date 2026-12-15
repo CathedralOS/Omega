@@ -114,8 +114,9 @@ machine admit_machine(
     }
 }
 
-// Stage 03 resolves aliases before the receiver check. A genuine alias
-// retains the installed declaration's symbol. A same-shaped record does not.
+// Stage 03 resolves aliases before the receiver check. An explicit
+// application such as BuildPlan<'a> shares the declaration's symbol but
+// binds its storage at the entry instead of leaving it to the host.
 machine validate_parameter(
     entry: |receiver|::SourceMachineEntry,
     pool: @|typed|::TypePool,
@@ -124,8 +125,7 @@ machine validate_parameter(
 ) -> |receiver|::SourceReceiverOutcome {
     let mutable_borrow: bool = |typed|::type_kind(pool, ty) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, ty) == |typed|::REF_ACCESS_MUTABLE;
     let referee: u32 = |typed|::type_data_a(pool, ty);
-    let kind: u8 = |typed|::type_kind(pool, referee);
-    let named: bool = kind == |typed|::TY_KIND_DATA || kind == |typed|::TY_KIND_GENERIC_INSTANCE;
+    let named: bool = |typed|::type_kind(pool, referee) == |typed|::TY_KIND_DATA;
     let symbol: u32 = |typed|::type_data_a(pool, referee);
     let refs: [|receiver|::TypeRefEntry; 2] = [
         |receiver|::TypeRefEntry {
