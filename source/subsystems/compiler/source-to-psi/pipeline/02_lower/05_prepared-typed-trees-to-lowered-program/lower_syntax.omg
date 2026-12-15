@@ -2391,9 +2391,15 @@ machine lower_single_machine(
             _ -> {
                 let symbol: u32 = specs.type_args[start];
                 let id: u64 = symbol as u64;
-                transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && resolved.type_parameters[id - 1].count == 0
-                        && (resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA)
-                        && get_sym_type(typed, symbol) != |tside|::TYPE_NONE {
+                let structure: u32 = specs.structured_types[start];
+                let valid: bool = match structure != |tside|::TYPE_NONE {
+                    true -> symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
+                    false ->
+                        id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && resolved.type_parameters[id - 1].count == 0
+                            && (resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA)
+                            && get_sym_type(typed, symbol) != |tside|::TYPE_NONE
+                };
+                transition valid {
                     true -> closed_arguments(resolved, typed, specs, start + 1, count - 1),
                     false -> false
                 }

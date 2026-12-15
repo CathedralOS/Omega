@@ -133,12 +133,22 @@ public machine compute_specialization_key_hash(
     template_symbol: u32,
     type_arguments: @[u32]
 ) -> u64 {
+    application_hash(template_symbol, type_arguments, @type_arguments[..0])
+}
+
+// Hash each structured argument by its canonical type. An equal numeric ID
+// from the symbol table cannot alias it because lookup compares both columns.
+machine application_hash(
+    template_symbol: u32,
+    type_arguments: @[u32],
+    structures: @[u32]
+) -> u64 {
     mutable operands: [|spec_idx|::StaticOperandIdentity; MAX_SPEC_TYPE_ARGS];
     let argument_limit: u64 = match type_arguments.length <= MAX_SPEC_TYPE_ARGS {
         true -> type_arguments.length,
         false -> MAX_SPEC_TYPE_ARGS
     };
-    fill_type_operands(type_arguments, argument_limit, 0u64, @mutable operands);
+    fill_type_operands(type_arguments, structures, argument_limit, 0u64, @mutable operands);
     let empty_trait_slots: [u32; 0] = [];
     let empty_payload_bytes: [u8; 0] = [];
     let key_descriptor: |spec_idx|::ApplicationKeyDescriptor = |spec_idx|::ApplicationKeyDescriptor {
@@ -154,6 +164,7 @@ public machine compute_specialization_key_hash(
 
     machine fill_type_operands(
         type_arguments: @[u32],
+        structures: @[u32],
         argument_limit: u64,
         argument_index: u64,
         operands: @mutable [|spec_idx|::StaticOperandIdentity; MAX_SPEC_TYPE_ARGS]
@@ -166,14 +177,17 @@ public machine compute_specialization_key_hash(
             true -> {
                 operands[argument_index] = |spec_idx|::StaticOperandIdentity {
                     kind: |spec_idx|::IDENTITY_KIND_TYPE,
-                    primary_arena: type_arguments[argument_index],
+                    primary_arena: match type_arguments[argument_index] == 0 && argument_index < structures.length {
+                        true -> structures[argument_index],
+                        false -> type_arguments[argument_index]
+                    },
                     primary_generation: 1u32,
                     secondary_arena: 0u32,
                     secondary_generation: 0u32,
                     payload_offset: 0u64,
                     payload_length: 0u64
                 };
-                fill_type_operands(type_arguments, argument_limit, argument_index + 1u64, operands)
+                fill_type_operands(type_arguments, structures, argument_limit, argument_index + 1u64, operands)
             }
         }
     }
@@ -1520,12 +1534,15 @@ machine concrete_type_symbol(
     }
 }
 
-// Extracts concrete type-argument symbols from a call's static machine argument span.
+// Use the resolved symbol for plain arguments and the complete Stage 03 type
+// for structured arguments. An applied data name alone loses its children.
 machine extract_call_static_type_args(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     static_span: |rel|::PageHandleSpan,
     type_args_out: @mutable [u32; MAX_SPEC_TYPE_ARGS],
+    structures: @mutable [u32; MAX_SPEC_TYPE_ARGS],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
     ensures result <= MAX_SPEC_TYPE_ARGS
@@ -1547,7 +1564,7 @@ machine extract_call_static_type_args(
                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
                             0u64
                         },
-                        true -> extract_loop(tables, resolved, base_slot, 0u64, argument_count, type_args_out, prepared)
+                        true -> extract_loop(tables, resolved, typed, base_slot, 0u64, argument_count, type_args_out, structures, prepared)
                     }
                 }
             }
@@ -1557,10 +1574,12 @@ machine extract_call_static_type_args(
     machine extract_loop(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         base_slot: u64,
         offset: u64,
         argument_count: u64,
         type_args_out: @mutable [u32; MAX_SPEC_TYPE_ARGS],
+        structures: @mutable [u32; MAX_SPEC_TYPE_ARGS],
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> u64
         requires offset <= argument_count
@@ -1598,14 +1617,24 @@ machine extract_call_static_type_args(
                         },
                     _ -> |rside|::SYMBOL_NONE
                 };
-                match resolved_arg_sym == |rside|::SYMBOL_NONE {
+                let index: u64 = base_slot + offset;
+                let structured: u32 = match index < typed.static_types.length && (static_arg in |exprs|::StaticMachineArgument::TypeReference
+                        || static_arg in |exprs|::StaticMachineArgument::Name) {
+                    true -> |tside|::structured_argument(resolved, @typed.pool, typed.static_types[index]),
+                    false -> |tside|::TYPE_NONE
+                };
+                match resolved_arg_sym == |rside|::SYMBOL_NONE && structured == |tside|::TYPE_NONE {
                     true -> {
                         |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, 0u64, 0u64, 0u32);
                         offset
                     },
                     false -> {
-                        type_args_out[offset] = resolved_arg_sym;
-                        extract_loop(tables, resolved, base_slot, offset + 1u64, argument_count, type_args_out, prepared)
+                        type_args_out[offset] = match structured == |tside|::TYPE_NONE {
+                            true -> resolved_arg_sym,
+                            false -> |rside|::SYMBOL_NONE
+                        };
+                        structures[offset] = structured;
+                        extract_loop(tables, resolved, typed, base_slot, offset + 1u64, argument_count, type_args_out, structures, prepared)
                     }
                 }
             }
@@ -1732,27 +1761,41 @@ machine prepare_call_expression(
                                 inferred == 0 && defer_open_call(tables, resolved, caller, target_sym, expr_slot, call_value.machine_arguments, prepared) -> {},
                                 _ -> {
                                     mutable static_type_args: [u32; MAX_SPEC_TYPE_ARGS];
+                                    mutable structures: [u32; MAX_SPEC_TYPE_ARGS] = zero_value::<[u32; MAX_SPEC_TYPE_ARGS]>();
                                     let extracted_count: u64 = match inferred == 0 {
                                         true ->
-                                            extract_call_static_type_args(tables, resolved, call_value.machine_arguments, @mutable static_type_args, prepared),
+                                            extract_call_static_type_args(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                call_value.machine_arguments,
+                                                @mutable static_type_args,
+                                                @mutable structures,
+                                                prepared
+                                            ),
                                         false -> extract_inferred_arguments(resolved, typed, inferred, @mutable static_type_args, prepared)
                                     };
                                     match |pside|::is_ok(prepared) && extracted_count == (expected_generic_count as u64) && target_sym > 0u32 {
                                         false -> {},
                                         true -> {
-                                            let key_hash: u64 = compute_specialization_key_hash(target_sym, @static_type_args[0u64..extracted_count]);
+                                            let key_hash: u64 = application_hash(
+                                                target_sym,
+                                                @static_type_args[..extracted_count],
+                                                @structures[..extracted_count]
+                                            );
                                             let target_slot: u64 = (target_sym - 1u32) as u64;
                                             let target_decl_idx: u32 = match target_slot < (resolved.symbol_count as u64) && target_slot < |rside|::MAX_SYMBOLS {
                                                 true -> resolved.symbol_decl_index[target_slot],
                                                 false -> 0u32
                                             };
-                                            let spec_id: u32 = |pside|::register_parameterized_spec(
+                                            let spec_id: u32 = |pside|::register_application(
                                                 prepared,
                                                 target_sym,
                                                 target_decl_idx,
                                                 false,
                                                 key_hash,
-                                                @static_type_args[0u64..extracted_count]
+                                                @static_type_args[0u64..extracted_count],
+                                                @structures[..extracted_count]
                                             );
                                             match spec_id != |pside|::SPEC_NONE {
                                                 true -> {
@@ -3609,13 +3652,14 @@ machine close_one(
         output >= prepared.closed_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.target),
         _ -> {
             mutable closed: [u32; MAX_SPEC_TYPE_ARGS];
+            mutable structures: [u32; MAX_SPEC_TYPE_ARGS];
             let decl_index: u32 = resolved.symbol_decl_index[target -1];
-            let ok: bool = replace(resolved, prepared, row, cursor, 0, @mutable closed[..count]);
+            let ok: bool = replace(resolved, prepared, row, cursor, 0, @mutable closed[..count], @mutable structures[..count]);
             transition ok {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, row.target),
                 true -> {
-                    let key: u64 = compute_specialization_key_hash(row.target, @closed[..count]);
-                    let spec: u32 = |pside|::register_parameterized_spec(prepared, row.target, decl_index, false, key, @closed[..count]);
+                    let key: u64 = application_hash(row.target, @closed[..count], @structures[..count]);
+                    let spec: u32 = |pside|::register_application(prepared, row.target, decl_index, false, key, @closed[..count], @structures[..count]);
                     match spec != |pside|::SPEC_NONE {
                         true -> {
                             prepared.closed_calls[output] = |pside|::ClosedCall {
@@ -3638,9 +3682,10 @@ machine close_one(
         row: |pside|::OpenCall,
         cursor: u64,
         index: u64,
-        closed: @mutable [u32]
+        closed: @mutable [u32],
+        structures: @mutable [u32]
     ) -> bool
-        requires cursor < |pside|::MAX_SPECS && index <= closed.length && closed.length <= MAX_SPEC_TYPE_ARGS
+        requires structures.length == closed.length && cursor < |pside|::MAX_SPECS && index <= closed.length && closed.length <= MAX_SPEC_TYPE_ARGS
         terminates by closed.length - index
     {
         let at: u64 = (row.first as u64) + index;
@@ -3649,17 +3694,23 @@ machine close_one(
             at >= prepared.open_arguments.length || at >= (prepared.open_argument_count as u64) -> false,
             _ -> {
                 let symbol: u32 = prepared.open_arguments[at];
-                let actual: u32 = close_type(resolved, @prepared.specs, cursor, row.caller, symbol);
-                transition actual == |rside|::SYMBOL_NONE {
+                let actual: ClosedArgument = close_type(resolved, @prepared.specs, cursor, row.caller, symbol);
+                transition actual.symbol == |rside|::SYMBOL_NONE && actual.structure == |tside|::TYPE_NONE {
                     true -> false,
                     false -> {
-                        closed[index] = actual;
-                        replace(resolved, prepared, row, cursor, index + 1, closed)
+                        closed[index] = actual.symbol;
+                        structures[index] = actual.structure;
+                        replace(resolved, prepared, row, cursor, index + 1, closed, structures)
                     }
                 }
             }
         }
     }
+}
+
+data ClosedArgument [copy] {
+    symbol: u32;
+    structure: u32;
 }
 
 machine close_type(
@@ -3668,27 +3719,31 @@ machine close_type(
     cursor: u64,
     caller: u32,
     symbol: u32
-) -> u32
+) -> ClosedArgument
     requires cursor < |pside|::MAX_SPECS
 {
+    let missing: ClosedArgument = ClosedArgument { symbol: 0, structure: 0 };
     let owner: u64 = caller as u64;
     let id: u64 = symbol as u64;
     transition {
-        owner == 0 || owner > |rside|::MAX_SYMBOLS || id == 0 || id > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
-        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM -> concrete_type_symbol(resolved, symbol),
-        resolved.symbol_parent[id - 1] != caller -> |rside|::SYMBOL_NONE,
+        owner == 0 || owner > |rside|::MAX_SYMBOLS || id == 0 || id > |rside|::MAX_SYMBOLS -> missing,
+        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM -> ClosedArgument { symbol: concrete_type_symbol(resolved, symbol), structure: 0 },
+        resolved.symbol_parent[id - 1] != caller -> missing,
         _ -> {
             let formals: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
             let start: u64 = formals.start.arena_index as u64;
             let slot: u64 = (resolved.symbol_decl_index[id - 1] as u64) + 1;
             transition start > 0 && slot >= start && formals.count == specs.arg_count[cursor] {
-                false -> |rside|::SYMBOL_NONE,
+                false -> missing,
                 true -> {
                     let position: u64 = slot - start;
                     let actual: u64 = (specs.arg_start[cursor] as u64) + position;
                     transition position < (formals.count as u64) && actual < specs.type_args.length && actual < (specs.type_args_count as u64) {
-                        true -> concrete_type_symbol(resolved, specs.type_args[actual]),
-                        false -> |rside|::SYMBOL_NONE
+                        true -> ClosedArgument {
+                                symbol: concrete_type_symbol(resolved, specs.type_args[actual]),
+                                structure: specs.structured_types[actual]
+                            },
+                        false -> missing
                     }
                 }
             }

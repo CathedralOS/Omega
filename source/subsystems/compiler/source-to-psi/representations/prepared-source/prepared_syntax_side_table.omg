@@ -83,7 +83,10 @@ public data SpecializationTable {
     is_nested: [bool; MAX_SPECS];
     arg_start: [u32; MAX_SPECS];
     arg_count: [u32; MAX_SPECS];
+    // Simple operands keep declaration symbols. Structured types instead
+    // have a zero symbol and the canonical ID in the batch's type pool.
     type_args: [u32; MAX_SPEC_ARGS];
+    structured_types: [u32; MAX_SPEC_ARGS];
     type_args_count: u32;
 }
 
@@ -302,10 +305,21 @@ public machine register_monomorphic_spec(
     }
 }
 
+machine structure_at(
+    structures: @[u32],
+    index: u64
+) -> u32 {
+    transition index < structures.length {
+        true -> structures[index],
+        false -> 0
+    }
+}
+
 machine spec_type_args_match(
-    stored_args: @[u32; MAX_SPEC_ARGS],
+    stored: @SpecializationTable,
     arg_start: u64,
     query_args: @[u32],
+    structures: @[u32],
     offset: u64
 ) -> bool
     requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
@@ -314,17 +328,18 @@ machine spec_type_args_match(
     transition offset < query_args.length {
         false -> true,
         true ->
-            match stored_args[arg_start + offset] == query_args[offset] {
+            match stored.type_args[arg_start + offset] == query_args[offset] && stored.structured_types[arg_start + offset] == structure_at(structures, offset) {
                 false -> false,
-                true -> spec_type_args_match(stored_args, arg_start, query_args, offset + 1u64)
+                true -> spec_type_args_match(stored, arg_start, query_args, structures, offset + 1u64)
             }
     }
 }
 
 machine copy_spec_type_args(
-    stored_args: @mutable [u32; MAX_SPEC_ARGS],
+    stored: @mutable SpecializationTable,
     arg_start: u64,
     query_args: @[u32],
+    structures: @[u32],
     offset: u64
 )
     requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
@@ -333,8 +348,9 @@ machine copy_spec_type_args(
     transition offset < query_args.length {
         false -> {},
         true -> {
-            stored_args[arg_start + offset] = query_args[offset];
-            copy_spec_type_args(stored_args, arg_start, query_args, offset + 1u64)
+            stored.type_args[arg_start + offset] = query_args[offset];
+            stored.structured_types[arg_start + offset] = structure_at(structures, offset);
+            copy_spec_type_args(stored, arg_start, query_args, structures, offset + 1u64)
         }
     }
 }
@@ -346,9 +362,20 @@ public machine find_parameterized_spec(
     key_hash: u64,
     type_args: @[u32]
 ) -> u32 {
+    find_application(specs, spec_hashes, template_sym, key_hash, type_args, @type_args[..0])
+}
+
+machine find_application(
+    specs: @SpecializationTable,
+    spec_hashes: @[u64; MAX_SPECS],
+    template_sym: u32,
+    key_hash: u64,
+    type_args: @[u32],
+    structures: @[u32]
+) -> u32 {
     let limit: u64 = specs.count as u64;
     transition limit <= MAX_SPECS && template_sym != 0u32 {
-        true -> scan(specs, spec_hashes, template_sym, key_hash, type_args, 0u64, limit),
+        true -> scan(specs, spec_hashes, template_sym, key_hash, type_args, structures, 0u64, limit),
         false -> SPEC_NONE
     }
 
@@ -358,6 +385,7 @@ public machine find_parameterized_spec(
         template_sym: u32,
         key_hash: u64,
         type_args: @[u32],
+        structures: @[u32],
         slot: u64,
         limit: u64
     ) -> u32
@@ -374,14 +402,14 @@ public machine find_parameterized_spec(
                     true -> {
                         let start: u64 = specs.arg_start[slot] as u64;
                         match start <= MAX_SPEC_ARGS && type_args.length <= MAX_SPEC_ARGS - start {
-                            true -> spec_type_args_match(@specs.type_args, start, type_args, 0u64),
+                            true -> spec_type_args_match(specs, start, type_args, structures, 0u64),
                             false -> false
                         }
                     }
                 };
                 match args_match {
                     true -> (slot + 1u64) as u32,
-                    false -> scan(specs, spec_hashes, template_sym, key_hash, type_args, slot + 1u64, limit)
+                    false -> scan(specs, spec_hashes, template_sym, key_hash, type_args, structures, slot + 1u64, limit)
                 }
             }
         }
@@ -396,10 +424,26 @@ public machine register_parameterized_spec(
     key_hash: u64,
     type_args: @[u32]
 ) -> u32 {
-    let existing: u32 = find_parameterized_spec(@prepared.specs, @prepared.spec_hashes, template_sym, key_hash, type_args);
-    transition existing != SPEC_NONE {
-        true -> existing,
-        false -> {
+    register_application(prepared, template_sym, decl_index, is_nested, key_hash, type_args, @type_args[..0])
+}
+
+public machine register_application(
+    prepared: @mutable PreparedSyntaxSideTable,
+    template_sym: u32,
+    decl_index: u32,
+    is_nested: bool,
+    key_hash: u64,
+    type_args: @[u32],
+    structures: @[u32]
+) -> u32 {
+    let existing: u32 = find_application(@prepared.specs, @prepared.spec_hashes, template_sym, key_hash, type_args, structures);
+    transition {
+        structures.length != 0 && structures.length != type_args.length -> {
+            record_refusal(prepared, PREP_REFUSAL_INVALID_HANDLE, 0, 0, template_sym);
+            SPEC_NONE
+        },
+        existing != SPEC_NONE -> existing,
+        _ -> {
             let slot: u64 = prepared.specs.count as u64;
             let arg_base: u64 = prepared.specs.type_args_count as u64;
             transition slot < MAX_SPECS && arg_base <= MAX_SPEC_ARGS && type_args.length <= MAX_SPEC_ARGS - arg_base {
@@ -408,7 +452,7 @@ public machine register_parameterized_spec(
                     SPEC_NONE
                 },
                 true -> {
-                    copy_spec_type_args(@mutable prepared.specs.type_args, arg_base, type_args, 0u64);
+                    copy_spec_type_args(@mutable prepared.specs, arg_base, type_args, structures, 0u64);
                     prepared.specs.template_sym[slot] = template_sym;
                     prepared.specs.decl_index[slot] = decl_index;
                     prepared.specs.is_nested[slot] = is_nested;

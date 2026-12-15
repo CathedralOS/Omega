@@ -166,7 +166,11 @@ machine argument(
                 true -> {
                     let position: u64 = start + (index - (first - 1));
                     transition position < specs.type_args.length {
-                        true -> selected(typed, specs.type_args[position]),
+                        true ->
+                            match specs.type_args[position] == |rside|::SYMBOL_NONE {
+                                true -> specs.structured_types[position],
+                                false -> selected(typed, specs.type_args[position])
+                            },
                         false -> |tside|::TYPE_NONE
                     }
                 },
