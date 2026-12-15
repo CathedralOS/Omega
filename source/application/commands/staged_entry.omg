@@ -94,39 +94,48 @@ machine select_entry(
     terminates?
     requires root_end > 0 && root_end < storage.length
 {
-    let root: @[u8] = @storage[..root_end];
-    transition |bytes|::no_nul(root) {
-        false -> Preparation::Unavailable,
-        true ->
-            match blocks? |fs|::Filesystem::metadata_path(root as + |paths|::Path) {
-                |fs|::MetadataResult::Error { kind as _ } -> Preparation::Unavailable,
-                |fs|::MetadataResult::Ok { meta } ->
-                    match |fs|::metadata_is_dir(@meta) {
-                        false -> Preparation::NotDirectory { root_end: root_end },
-                        true -> {
-                            let last: u8 = storage[root_end - 1];
-                            let start: u64 = match last == 47u8 || (windows && last == 92u8) {
-                                true -> root_end,
-                                false -> {
-                                    storage[root_end] = match windows {
-                                        true -> 92u8,
-                                        false -> 47u8
-                                    };
-                                    root_end + 1
-                                }
+    transition blocks? metadata(@storage[..root_end]) {
+        |fs|::MetadataResult::Error { kind as _ } -> Preparation::Unavailable,
+        |fs|::MetadataResult::Ok { meta } -> {
+            transition |fs|::metadata_is_dir(@meta) {
+                false -> Preparation::NotDirectory { root_end: root_end },
+                true -> {
+                    let last: u8 = storage[root_end - 1];
+                    let start: u64 = match last == 47u8 || (windows && last == 92u8) {
+                        true -> root_end,
+                        false -> {
+                            storage[root_end] = match windows {
+                                true -> 92u8,
+                                false -> 47u8
                             };
-                            let copied: |wire|::WriteResult = |wire|::write_bytes(storage, start, name);
-                            transition copied.ok && copied.next_pos <= storage.length {
-                                true -> blocks? inspect(@storage[..copied.next_pos], root_end, start),
-                                false -> Preparation::Unavailable
-                            }
+                            root_end + 1
                         }
+                    };
+                    let copied: |wire|::WriteResult = |wire|::write_bytes(storage, start, name);
+                    transition copied.ok && copied.next_pos <= storage.length {
+                        true -> blocks? inspect(@storage[..copied.next_pos], root_end, start),
+                        false -> Preparation::Unavailable
                     }
+                }
             }
+        }
     }
 }
 
-// A final symlink is not a source file in the selected inventory.
+// The root is already canonical. Do not follow a final link during selection.
+machine metadata(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)
+    }
+}
+
 machine inspect(
     path: @[u8],
     root_end: u64,
@@ -136,20 +145,16 @@ machine inspect(
     blocks?
     terminates?
 {
-    transition |bytes|::no_nul(path) {
-        false -> Preparation::Unavailable,
-        true ->
-            match blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path) {
-                |fs|::MetadataResult::Error { kind } ->
-                    match kind {
-                        |fs|::ErrorKind::NotFound -> Preparation::Absent { root_end: root_end, name_start: start, end: path.length },
-                        _ -> Preparation::Unavailable
-                    },
-                |fs|::MetadataResult::Ok { meta } ->
-                    match |fs|::metadata_is_file(@meta) {
-                        true -> Preparation::Ready { root_end: root_end, name_start: start, end: path.length },
-                        false -> Preparation::NotFile { end: path.length }
-                    }
+    match blocks? metadata(path) {
+        |fs|::MetadataResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::NotFound -> Preparation::Absent { root_end: root_end, name_start: start, end: path.length },
+                _ -> Preparation::Unavailable
+            },
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_file(@meta) {
+                true -> Preparation::Ready { root_end: root_end, name_start: start, end: path.length },
+                false -> Preparation::NotFile { end: path.length }
             }
     }
 }
