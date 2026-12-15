@@ -81,7 +81,9 @@ ABI rows by signature ID and preserve each request’s application and operand
 range. Verify retention and saved emission, wrong fingerprints, truncated
 bytes and absent targets. Report fixture-backed results separately until
 the installed plan produces the policy. On an interrupted comparison, confirm
-its stale .omega-occupant. Use the exact test group with --timings. If
+the compiler PID has exited before moving its stale .omega-occupant.
+Use the exact test group with --timings. Restore all backend dependencies
+when switching from a diagnostic to the saved emission test. If
 the group is still too broad, keep the changed test body byte-identical
 in a scoped copy, verify that with diff and report the smaller count.
 
