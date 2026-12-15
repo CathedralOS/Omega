@@ -345,6 +345,81 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     require_true(op_count == 2u64 && bufs.operand_buf[0u64] == s_min.node_index && bufs.operand_buf[1u64] == s_neg1.node_index);
 }
 
+public machine test_float_literal_width_is_checked_before_publication(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let wide: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
+        @mutable buffers.scalars_a,
+        |scalars|::IEEE_FMT_BINARY32,
+        0x100000000u64
+    );
+    require_true(wide.status == |scalar_terms|::SCALAR_ERR_LITERAL_OUTSIDE_TYPE);
+    require_true(buffers.scalars_a.node_len == 0u64);
+    let invalid: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_a, 3u8, 0u64);
+    require_true(invalid.status == |scalar_terms|::SCALAR_ERR_INVALID_KIND);
+    require_true(buffers.scalars_a.node_len == 0u64);
+    let unknown: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
+        @mutable buffers.scalars_a,
+        1u64,
+        |scalar_terms|::scalar_type_ieee_float(0u8)
+    );
+    require_true(unknown.status == |scalar_terms|::SCALAR_ERR_INVALID_KIND);
+    require_true(buffers.scalars_a.node_len == 0u64);
+    let narrow: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
+        @mutable buffers.scalars_a,
+        |scalars|::IEEE_FMT_BINARY32,
+        0xffffffffu64
+    );
+    let full: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
+        @mutable buffers.scalars_a,
+        |scalars|::IEEE_FMT_BINARY64,
+        0xffffffffffffffffu64
+    );
+    require_true(narrow.status == |scalar_terms|::SCALAR_OK && full.status == |scalar_terms|::SCALAR_OK);
+    require_true(buffers.scalars_a.node_len == 2u64);
+    require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_OK);
+    buffers.scalars_a.nodes[0u64].float_bits = 0x1ffffffffu64;
+    require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_ERR_LITERAL_OUTSIDE_TYPE);
+    let projected: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(
+        @mutable buffers.scalars_a,
+        |scalars|::IEEE_FMT_BINARY32,
+        narrow.node_index
+    );
+    require_true(projected.status == |scalar_terms|::SCALAR_ERR_LITERAL_OUTSIDE_TYPE);
+    require_true(buffers.scalars_a.node_len == 2u64);
+}
+
+public machine test_normalization_does_not_erase_a_malformed_float_projection(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
+        @mutable buffers.scalars_a,
+        |scalars|::IEEE_FMT_BINARY64,
+        0x8000000000000000u64
+    );
+    require_true(source.status == |scalar_terms|::SCALAR_OK);
+    mutable projection: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
+    projection.kind = |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS;
+    projection.float_format = |scalars|::IEEE_FMT_BINARY32;
+    projection.left_node = source.node_index;
+    buffers.scalars_a.nodes[1u64] = projection;
+    buffers.scalars_a.node_len = 2u64;
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
+    require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_ERR_MISMATCHED_SCALAR_TYPES);
+    buffers.scalars_a.nodes[1u64].float_format = |scalars|::IEEE_FMT_BINARY64;
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 1u64);
+    require_true(buffers.scalars_a.nodes[1u64].kind == |scalar_terms|::SCALAR_KIND_INTEGER);
+    require_true(buffers.scalars_a.nodes[1u64].integer_value.unsigned_val == 0x8000000000000000u64);
+}
+
 public machine test_float_bits_fold_during_value_substitution(
     buffers: @mutable PropositionsTestBufs
 )
