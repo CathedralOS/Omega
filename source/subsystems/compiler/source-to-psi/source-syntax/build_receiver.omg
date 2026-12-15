@@ -1,0 +1,132 @@
+// The checked entry selects a declaration on the authored page. Project its
+// original parameter into Stage 07's source receiver check before publication.
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use source-syntax/resolve_source_batch.omg as resolve;
+use {stage07_build_custody}/receiver.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/types.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+
+public data Admission = |receiver|::SourceReceiverOutcome;
+public const OK: u64 = |receiver|::RECEIVER_OK;
+
+public machine admit(
+    roots: @|parser|::ParsedRootItems,
+    page: @|resolve|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    selected: u32
+) -> Admission {
+    let absent: Admission = Admission { status: |receiver|::RECEIVER_ERR_MISSING_SOURCE_MACHINE, .. };
+    transition {
+        !|symbols|::is_ok(resolved) || selected == 0 || selected > resolved.symbol_count || (selected as u64) > |symbols|::MAX_SYMBOLS -> absent,
+        page.generation == 0 || roots.tables.text.count != 1 || page.generation != roots.tables.text.sources[0].generation -> absent,
+        _ -> {
+            let slot: u64 = (selected - 1) as u64;
+            let index: u64 = resolved.symbol_decl_index[slot] as u64;
+            transition {
+                resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE || index >= roots.count || index >= roots.items.length || index >= page.root_syms.length ->
+                    absent,
+                page.root_syms[index] != selected || resolved.machine_name_spans[slot].source_id != page.source_id -> absent,
+                _ ->
+                    match roots.items[index] {
+                        |parser|::Root::Machine { declaration } -> admit_machine(roots, page, resolved, selected, declaration),
+                        _ -> absent
+                    }
+            }
+        }
+    }
+}
+
+machine admit_machine(
+    roots: @|parser|::ParsedRootItems,
+    page: @|resolve|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    declaration: |machines|::Machine
+) -> Admission
+    requires symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS
+{
+    let slot: u64 = (symbol - 1) as u64;
+    let parent: u32 = resolved.symbol_parent[slot];
+    let valid: bool = parent != 0 && parent == page.module_scope && parent <= resolved.symbol_count && (parent as u64) <= |symbols|::MAX_SYMBOLS;
+    let kind: u64 = match {
+        !valid -> |receiver|::SYMBOL_KIND_OTHER,
+        resolved.symbol_kind[(parent - 1) as u64] == |symbols|::KIND_ROOT -> |receiver|::SYMBOL_KIND_ROOT,
+        resolved.symbol_kind[(parent - 1) as u64] == |symbols|::KIND_MODULE -> |receiver|::SYMBOL_KIND_MODULE,
+        _ -> |receiver|::SYMBOL_KIND_OTHER
+    };
+    mutable entry: |receiver|::SourceMachineEntry = |receiver|::SourceMachineEntry {
+        symbol_id: symbol as u64,
+        parent_valid: valid,
+        parent_kind: kind,
+        has_attached_data: resolved.machine_attached_data[slot] != 0,
+        has_entry_state: !declaration.bodyless,
+        entry_param_count: declaration.parameters.count as u64,
+        ..
+    };
+    // Only the parameter and its direct referee belong to this view.
+    // Keep the source reference intact so an alias cannot stand in for the
+    // installed declaration merely because its lowered layout matches.
+    mutable refs: [|receiver|::TypeRefEntry; 2] = [
+        |receiver|::TypeRefEntry { .. },
+        |receiver|::TypeRefEntry { .. }
+    ];
+    let first: u64 = declaration.parameters.start.arena_index as u64;
+    match entry.entry_param_count == 1 && first > 0 && first <= (roots.parameters.used as u64) && first <= roots.parameters.items.length && declaration.parameters.start.generation == page.generation {
+        true -> {
+            let parameter: |machines|::StateParameterNode = roots.parameters.items[first - 1];
+            entry.param_is_const = parameter.is_const;
+            entry.param_is_erased = parameter.is_erased;
+            let index: u64 = parameter.type_reference.arena_index as u64;
+            let table: @|types|::TypeReferenceTable = @roots.tables.type_references;
+            match parameter.type_reference.generation == page.generation && index > 0 && index <= table.count && index <= table.nodes.length {
+                true ->
+                    match table.nodes[index - 1] {
+                        |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
+                            refs[0] = |receiver|::TypeRefEntry {
+                                kind: |receiver|::TYPE_REF_REFERENCE,
+                                referee_idx: 1,
+                                ref_access: match (access as u32) == |typed|::REF_ACCESS_MUTABLE {
+                                    true -> |receiver|::REF_ACCESS_MUTABLE,
+                                    false -> |receiver|::REF_ACCESS_SHARED
+                                },
+                                ..
+                            };
+                            let id: u64 = referee.arena_index as u64;
+                            match referee.generation == page.generation && id > 0 && id <= table.count && id <= table.nodes.length && id <= page.type_syms.length
+                                    && table.nodes[id - 1] in |types|::TypeReferenceNode::Named {
+                                true -> {
+                                    let target: u32 = page.type_syms[id - 1];
+                                    refs[1] = |receiver|::TypeRefEntry {
+                                        kind: |receiver|::TYPE_REF_NAMED,
+                                        named_symbol: target as u64,
+                                        is_exact_build_plan: target != 0 && target == resolved.build_plan,
+                                        ..
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        _ -> {}
+                    },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    |receiver|::source_receiver(entry, @refs[..])
+}
+
+public machine refusal_message(
+    status: u64
+) -> @[u8] {
+    transition {
+        status == |receiver|::RECEIVER_ERR_NOT_FREE_MACHINE -> "Build entry must be a free machine in the selected Build source",
+        status == |receiver|::RECEIVER_ERR_NO_ENTRY_STATE -> "Build entry has no source entry state",
+        status == |receiver|::RECEIVER_ERR_WRONG_PARAM_COUNT -> "Build activation requires its one original BuildPlan parameter",
+        status == |receiver|::RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW -> "Build entry requires an executable mutable borrow of BuildPlan",
+        status == |receiver|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN -> "Build entry receiver must name the exact toolchain BuildPlan type",
+        _ -> "prepared Build program lost its selected entry"
+    }
+}

@@ -1,0 +1,107 @@
+use source-syntax/source_syntax.omg as syntax;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve;
+use source-syntax/build_receiver.omg as receiver;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {stage07_build_custody}/receiver.omg as admission;
+
+public trait BuildReceiverTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_build_receiver_needs_the_installed_declaration()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine build(b: @mutable BuildPlan) {}";
+    verify(source, true, |admission|::RECEIVER_OK);
+    verify(source, false, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
+    verify("machine build(b: @mutable Other) {}", true, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
+}
+
+public machine test_build_receiver_needs_one_executable_mutable_borrow()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    verify("machine build(b: @BuildPlan) {}", true, |admission|::RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW);
+    verify("machine build() {}", true, |admission|::RECEIVER_ERR_WRONG_PARAM_COUNT);
+    verify("machine build(b: @mutable BuildPlan, extra: u64) {}", true, |admission|::RECEIVER_ERR_WRONG_PARAM_COUNT);
+}
+
+machine verify(
+    source: @[u8],
+    installed: bool,
+    expected: u64
+)
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>public data BuildPlan<'storage> { name: @'storage [u8]; } public data Other {}";
+    mutable parsed: |syntax|::ParsedText;
+    mutable pages: [|batch|::ParsedSource; 1];
+    let entry: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(0),
+        source: |custody|::TextSpan { start: 0, len: source.length },
+        ..
+    };
+    pages[0].file = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(1),
+        source: |custody|::TextSpan { start: 15, len: bytes.length - 15 },
+        path: |custody|::TextSpan { start: 0, len: 15 },
+        origin: match installed {
+            true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            false -> |custody|::SOURCE_ORIGIN_USER
+        },
+        resolution_stratum: |custody|::STRATUM_BASE,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        ..
+    };
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_page(@bytes[15..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+    let selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
+    let imports: [|sources|::SourceImportBinding; 0] = [];
+    mutable first: |resolve|::ResolvedPage;
+    mutable bindings: [|resolve|::ResolvedPage; 1];
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    check(|resolve|::resolve_imported_with_entry(
+        source,
+        entry,
+        @parsed.roots,
+        bytes,
+        @pages[..],
+        selection,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable resolved
+    ) in |resolve|::ModuleResult::Complete);
+    let selected: u32 = first.root_syms[0];
+    let result: |receiver|::Admission = |receiver|::admit(@parsed.roots, @first, @resolved, selected);
+    check(result.status == expected);
+    match expected == |receiver|::OK {
+        true -> {
+            check(result.build_symbol != 0 && result.build_symbol == (bindings[0].root_syms[0] as u64));
+            first.root_syms[0] = 0;
+            check(|receiver|::admit(@parsed.roots, @first, @resolved, selected).status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE);
+        },
+        false -> check(result.build_symbol == 0)
+    };
+}
