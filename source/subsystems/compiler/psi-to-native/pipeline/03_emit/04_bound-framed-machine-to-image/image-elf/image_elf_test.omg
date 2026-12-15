@@ -77,6 +77,10 @@ public machine test_static_elf_sections_and_emission(
     require_ok(s_arm.data_offset % 65536u64 == s_arm.data_address % 65536u64);
 
     // Negative twins: unknown architecture, zero alignment, and non-power-of-two alignment fail closed.
+    require_ok(|se|::elf_page_size(|tp|::ARCH_X86_64) == 4096u64);
+    require_ok(|se|::elf_page_size(|tp|::ARCH_AARCH64) == 65536u64);
+    require_ok(|se|::elf_page_size(|tp|::ARCH_WASM32) == 0u64);
+    require_ok(|se|::elf_page_size(99u8) == 0u64);
     require_ok(!|se|::checked_align_u64(16u64, 0u64).some);
     require_ok(!|se|::checked_align_u64(16u64, 3u64).some);
     require_ok(|se|::checked_align_u64(16u64, 1u64).some);

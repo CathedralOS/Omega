@@ -268,6 +268,13 @@ public machine test_host_provision_admission_and_foreign_call_formals()
     imp_prov.calling_app_recomputed_commitment = other_c;
     require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable imp_prov) == |rp|::PROV_ERR_CALLING_APP_MISMATCH);
 
+    mutable bad_mech_prov: |rp|::HostProvisionInput = exit_prov;
+    bad_mech_prov.boundary_id = 200u64;
+    bad_mech_prov.realization_kind = |rp|::REALIZATION_NORMALIZED_FOREIGN_CALL;
+    bad_mech_prov.mechanism_kind = 99u8;
+    bad_mech_prov.has_calling_app = false;
+    require_true(|rp|::admit_host_provision_entry(@inp, @boundaries[..], @mutable bad_mech_prov) == |rp|::PROV_ERR_NATIVE_EXECUTION_MISMATCH);
+
     // 5. Unique host requirement matching (rejects duplicates).
     let rows_ok: [|rp|::HostRequirementRow; 1] = [|rp|::HostRequirementRow { boundary_id: 200u64, boundary_identity_hash: 11u64, selected_requirement_hash: 22u64, source_contract: app_c, binding_hash: 33u64, has_calling_app: true, has_native_adapter: true }];
     let rows_dup: [|rp|::HostRequirementRow; 2] = [rows_ok[0u64], rows_ok[0u64]];
@@ -484,6 +491,10 @@ public machine test_sorted_component_index_and_external_binding_index()
     require_true(!|rp|::matches_host_requirement_sorted(@sorted_reqs[..], 75u64, 11u64, 22u64, contract, 33u64));
     let dup_reqs: [|rp|::HostRequirementRow; 2] = [sorted_reqs[1u64], sorted_reqs[1u64]];
     require_true(!|rp|::matches_host_requirement_sorted(@dup_reqs[..], 50u64, 11u64, 22u64, contract, 33u64));
+    let unsorted_dup_reqs: [|rp|::HostRequirementRow; 3] = [sorted_reqs[1u64], sorted_reqs[0u64], sorted_reqs[1u64]];
+    require_true(|rp|::lookup_host_requirement_sorted(@unsorted_dup_reqs[..], 50u64).status == |rp|::PROV_ERR_DUPLICATE_BOUNDARY);
+    require_true(!|rp|::matches_host_requirement_sorted(@unsorted_dup_reqs[..], 50u64, 11u64, 22u64, contract, 33u64));
+    require_true(|rp|::matches_host_requirement_sorted(@unsorted_reqs[..], 10u64, 1u64, 2u64, contract, 3u64));
 
     // 3. ExternalBindingIndex sorted vs linear equivalence (wildcard, plan-pinned, collision, duplicates, miss).
     let ext_rows: [|rp|::ExternalBindingTargetRow; 7] = [
@@ -559,4 +570,9 @@ public machine test_sorted_component_index_and_external_binding_index()
     // Missing requirement 999 -> PROV_OK, found == false.
     let e6_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@ext_rows[..], 999u64, 1u64);
     require_true(e6_srt.status == |rp|::PROV_OK && !e6_srt.found);
+
+    // Unsorted external binding rows with non-adjacent collision still fail closed as ambiguous.
+    let unsorted_ext: [|rp|::ExternalBindingTargetRow; 3] = [ext_rows[0u64], ext_rows[6u64], ext_rows[1u64]];
+    let e7_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@unsorted_ext[..], 100u64, 7u64);
+    require_true(e7_srt.status == |rp|::PROV_ERR_AMBIGUOUS_CALLING_APP);
 }
