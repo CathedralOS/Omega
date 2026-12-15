@@ -1062,3 +1062,49 @@ public machine test_comparison_bounds_belong_to_edges_and_merge_at_the_join()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted && !verdict.value_has_bounds[3] && !verdict.value_has_bounds[4]);
 }
+
+public machine test_literal_bytes_belong_to_the_module_and_match_the_destination()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
+    let shared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |tside|::REF_ACCESS_SHARED, 0);
+    let writable: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |tside|::REF_ACCESS_MUTABLE, 0);
+    let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 2 });
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "A") == 1);
+    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "") == 2);
+    let result: u32 = |lpir|::append_bytes(@mutable program, block, array, "BC");
+    require_ok(result == 3 && program.literal_count == 3 && program.insts[2].arg_a == 1 && program.literal_bytes[2] == 67);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, result, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        return_type: array,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.insts[0].type_id = writable;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    program.insts[0].type_id = shared;
+    program.insts[2].arg_b = 1;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    program.insts[2].arg_b = 2;
+    program.insts[2].arg_a = 2;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    program.literal_count = program.literal_bytes.length;
+    require_ok(|lpir|::append_bytes(@mutable program, block, shared, "X") == |lpir|::VALUE_NONE);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY && program.inst_count == 3);
+}

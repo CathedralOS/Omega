@@ -1235,6 +1235,19 @@ machine reference_allows_write(
     |s6_loans|::access_is_exclusive(reference_access(|tside|::type_data_b(@typed.pool, type_id)))
 }
 
+machine valid_literal(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst
+) -> bool {
+    let end: u64 = (inst.arg_a as u64) + (inst.arg_b as u64);
+    inst.imm_u64 == 0 && end <= program.literal_count && program.literal_count <= program.literal_bytes.length && |tside|::accepts_byte_literal(
+        @typed.pool,
+        inst.type_id,
+        inst.arg_b as u64
+    )
+}
+
 machine record_array_bounds(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32,
@@ -1984,6 +1997,14 @@ machine check_instruction(
         },
         op == |lpir|::OP_STRUCT_INIT -> {
             check_arg_list(program, inst.arg_a, inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+        },
+        op == |lpir|::OP_CONST_BYTES -> {
+            match valid_literal(program, typed, inst) {
+                true -> {
+                    workspace.array_bounds[inst_slot] = ArrayBound::Known { value: inst.arg_b as u64 };
+                },
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
+            };
         },
         op == |lpir|::OP_ARRAY_INIT -> {
             check_arg_list(program, inst.arg_a, inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
