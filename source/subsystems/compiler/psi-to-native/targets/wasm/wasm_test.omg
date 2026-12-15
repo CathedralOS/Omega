@@ -1931,4 +1931,19 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
     require_ok(|lss|::scalar_store_opcode(99u8, 32u16, false) == |lss|::WASM_MEM_OP_NONE);
     require_ok(|lss|::sum_tag_load_opcode(3u64, false) == |lss|::WASM_MEM_OP_NONE);
     require_ok(|lss|::sum_tag_store_opcode(16u64) == |lss|::WASM_MEM_OP_NONE);
+
+    // 10. Atomics & memory layout fail-closed checks: non-power-of-two/oversized align,
+    //     wasm32 > u32::MAX flag_addr, and unknown scalar/carrier layout kinds.
+    require_ok(!|am|::emit_trap_if_unaligned(0u32, 3u64, false, @mutable bufs.ops[..], 0u64).ok);
+    require_ok(!|am|::emit_trap_if_unaligned(0u32, 0x100000000u64, false, @mutable bufs.ops[..], 0u64).ok);
+    require_ok(|am|::emit_trap_if_unaligned(0u32, 0x100000000u64, true, @mutable bufs.ops[..], 0u64).ok);
+    let empty_segs: [|am|::PassiveSegmentDescriptor; 0] = [];
+    require_ok(!|am|::build_shared_memory_init_body(0x100000000u64, @empty_segs[..], false, 0u32, @mutable bufs.ops[..], 0u64).ok);
+    require_ok(|am|::build_shared_memory_init_body(0x100000000u64, @empty_segs[..], true, 0u32, @mutable bufs.ops[..], 0u64).ok);
+
+    let cfg32: |mlay|::WasmTargetLayoutConfig = |mlay|::wasm32_layout_config();
+    require_ok(|mlay|::scalar_size_align(cfg32, 99u8, 32u32).byte_size == 0u64);
+    require_ok(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_INT, 0u32).byte_size == 0u64);
+    require_ok(|mlay|::scalar_size_align(cfg32, |mlay|::SCALAR_KIND_INT, 96u32).byte_size == 0u64);
+    require_ok(|mlay|::byte_sequence_size_align(cfg32, 99u8, 16u64).byte_size == 0u64);
 }
