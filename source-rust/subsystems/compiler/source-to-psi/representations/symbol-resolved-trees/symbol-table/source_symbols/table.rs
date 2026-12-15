@@ -70,6 +70,9 @@ pub struct SymbolTable {
     binding_source_index: Arc<BindingSourceIndex>,
     module_path_index: Arc<ModulePathIndex>,
     module_scope_index: Arc<ModuleScopeIndex>,
+    // Derived state only. Extensions may share the root and module indexes
+    // until a root, source spelling or namespace assignment changes.
+    namespace_indexes_current: bool,
 }
 
 impl Default for SymbolTable {
@@ -91,6 +94,7 @@ impl Default for SymbolTable {
                 binding_source_index: Arc::default(),
                 module_path_index: Arc::default(),
                 module_scope_index: Arc::default(),
+                namespace_indexes_current: false,
             })
             .clone()
     }
@@ -234,6 +238,7 @@ impl record_storage::Record for SymbolTable {
                 binding_source_index: empty.binding_source_index,
                 module_path_index: empty.module_path_index,
                 module_scope_index: empty.module_scope_index,
+                namespace_indexes_current: false,
             };
             table.rebuild_all_indexes();
             Ok(table)
@@ -526,6 +531,7 @@ impl SymbolTableBuilder {
             binding_source_index: Arc::default(),
             module_path_index: Arc::default(),
             module_scope_index: Arc::default(),
+            namespace_indexes_current: false,
         };
         table.rebuild_all_indexes();
         table
@@ -679,6 +685,7 @@ impl SymbolTableExtension {
         declarations: impl IntoIterator<Item = (SymbolKind, SymbolNameRef<'name>)>,
     ) -> Vec<SymbolHandle> {
         let root = self.table.root;
+        self.table.namespace_indexes_current = false;
         SymbolTableBuilder::child_handles(
             self.table.append_children_raw(
                 root,
@@ -696,6 +703,7 @@ impl SymbolTableExtension {
         parent: SymbolHandle,
         children: impl IntoIterator<Item = (SymbolKind, SymbolNameRef<'name>)>,
     ) -> HandleSpan<Symbol> {
+        self.table.namespace_indexes_current &= parent != self.table.root;
         self.table.append_children_raw(
             parent,
             children
@@ -721,11 +729,17 @@ impl SymbolTableExtension {
                 )
             })
             .collect::<Vec<_>>();
+        self.table.namespace_indexes_current &= parent != self.table.root;
         self.table.symbols.insert_children(parent, children)
     }
 
     pub fn finish(mut self) -> SymbolTable {
-        self.table.rebuild_all_indexes();
+        if self.table.namespace_indexes_current {
+            // Visibility and loader imports are specific to this activation.
+            self.table.rebuild_binding_source_index();
+        } else {
+            self.table.rebuild_all_indexes();
+        }
         self.table
     }
 }

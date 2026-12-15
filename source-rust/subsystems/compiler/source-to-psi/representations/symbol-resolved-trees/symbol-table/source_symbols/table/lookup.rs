@@ -516,6 +516,7 @@ impl SymbolTable {
     pub(super) fn rebuild_all_indexes(&mut self) {
         self.rebuild_root_names();
         self.rebuild_module_indexes();
+        self.namespace_indexes_current = true;
     }
 
     pub(super) fn record_root_children(&mut self, appended: HandleSpan<Symbol>) {

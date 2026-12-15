@@ -58,6 +58,149 @@ mod module_child_roster_tests {
     }
 
     #[test]
+    fn nested_extension_keeps_root_indexes_but_activation_replaces_imports() {
+        let mut sources = SourceMap::default();
+        let from = sources.add("from.omg".into(), "from".into()).source_id;
+        let to = sources.add("to.omg".into(), "to".into()).source_id;
+        let sources = Arc::new(sources);
+        let mut builder = SymbolTableBuilder::with_sources(Some(Arc::clone(&sources)));
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let parent = builder
+            .insert_children(root, [(SymbolKind::Machine, SymbolNameRef::Static("work"))])
+            .start();
+        let original = builder.finish();
+        let alias = super::SourceScopedTopLevelBinding::file_import(from, to, "old".to_owned());
+        let mut extension = original
+            .clone()
+            .begin_extension(Some(Arc::clone(&sources)), vec![alias]);
+        extension.insert_children(
+            parent,
+            [(SymbolKind::State, SymbolNameRef::Static("first"))],
+        );
+        extension.append_children(
+            parent,
+            [(SymbolKind::State, SymbolNameRef::Static("second"))],
+        );
+        let nested = extension.finish();
+        assert!(Arc::ptr_eq(&original.root_names, &nested.root_names));
+        assert!(Arc::ptr_eq(
+            &original.module_scope_index,
+            &nested.module_scope_index
+        ));
+        assert_eq!(nested.child_handles(parent).unwrap().count(), 2);
+        assert_eq!(
+            nested.source_file_aliases(from).collect::<Vec<_>>(),
+            ["old"]
+        );
+        let activated = nested
+            .begin_source_activation(Arc::clone(&sources), vec![])
+            .unwrap()
+            .finish();
+        assert!(Arc::ptr_eq(
+            &original.module_path_index,
+            &activated.module_path_index
+        ));
+        assert_eq!(activated.source_file_aliases(from).count(), 0);
+        let mut extension = activated.begin_extension(Some(sources), vec![]);
+        let new =
+            extension.insert_top_level([(SymbolKind::Domain, SymbolNameRef::Static("extra"))])[0];
+        let extended = extension.finish();
+        assert!(!Arc::ptr_eq(&original.root_names, &extended.root_names));
+        assert_eq!(extended.root_domain_children().collect::<Vec<_>>(), [new]);
+        assert_eq!(original.root_domain_children().count(), 0);
+    }
+
+    #[test]
+    fn reselecting_a_module_source_rebuilds_its_namespace() {
+        let mut sources = SourceMap::default();
+        let file = sources.add("unit.omg".into(), "unit".into()).source_id;
+        let sources = Arc::new(sources);
+        let mut builder = SymbolTableBuilder::with_sources(Some(Arc::clone(&sources)));
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let child = builder
+            .insert_children(
+                root,
+                [(
+                    SymbolKind::Data,
+                    SymbolNameRef::OwnedSource {
+                        value: "unit",
+                        source_span: reference(0),
+                    },
+                )],
+            )
+            .start();
+        let mut table = builder.finish();
+        table
+            .register_source_module(file, [("space", reference(0))])
+            .unwrap();
+        assert!(table.display_path_eq(child, "space::unit"));
+        let mut hidden = (*sources).clone();
+        hidden.retain_selected_sources(|_| false);
+        let removed = table
+            .begin_source_activation(Arc::new(hidden), vec![])
+            .unwrap()
+            .finish();
+        let restored = removed
+            .begin_source_activation(sources, vec![])
+            .unwrap()
+            .finish();
+        assert!(!restored.source_module(file).is_valid());
+        assert!(restored.display_path_eq(child, "unit"));
+        assert!(!restored.symbol_source_is_selected(child));
+    }
+
+    #[test]
+    fn unfinished_module_batch_and_source_replacement_force_a_refresh() {
+        let mut sources = SourceMap::default();
+        let file = sources.add("item.omg".into(), "Item".into()).source_id;
+        let sources = Arc::new(sources);
+        let mut builder = SymbolTableBuilder::with_sources(Some(Arc::clone(&sources)));
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let child = builder
+            .insert_children(
+                root,
+                [(
+                    SymbolKind::Data,
+                    SymbolNameRef::OwnedSource {
+                        value: "Item",
+                        source_span: reference(0),
+                    },
+                )],
+            )
+            .start();
+        let mut table = builder.finish();
+        assert!(
+            table
+                .register_source_modules([
+                    (file, [("first", reference(0))]),
+                    (file, [("duplicate", reference(0))]),
+                ])
+                .is_err()
+        );
+        let mut table = table
+            .begin_extension(Some(Arc::clone(&sources)), vec![])
+            .finish();
+        assert!(table.display_path_eq(child, "first::Item"));
+        let paths = Arc::clone(&table.module_path_index);
+        table.replace_sources(Arc::clone(&sources));
+        let mut extension = table.begin_extension(Some(Arc::clone(&sources)), vec![]);
+        extension.append_children(child, [(SymbolKind::State, SymbolNameRef::Static("state"))]);
+        let table = extension.finish();
+        assert!(!Arc::ptr_eq(&paths, &table.module_path_index));
+        let mut extension = table.begin_extension(Some(sources), vec![]);
+        let inserted = extension
+            .append_children(root, [(SymbolKind::Domain, SymbolNameRef::Static("D"))])
+            .start();
+        assert_eq!(
+            extension
+                .finish()
+                .root_domain_children()
+                .collect::<Vec<_>>(),
+            [inserted]
+        );
+    }
+
+    #[test]
     fn module_rosters_match_a_full_scan_through_index_clearing_mutations() {
         let mut sources = SourceMap::default();
         for source in 0..4 {
