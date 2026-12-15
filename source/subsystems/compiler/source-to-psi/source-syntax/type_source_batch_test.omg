@@ -90,6 +90,42 @@ public machine test_type_shared_aliases_and_independent_roots()
     check(symbols.type_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
 }
 
+public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    // Expression slot zero is a parameter read on one page and the
+    // reserved result of pick on the other.
+    let bytes: @[u8] = "machine passthrough(builder: bool) -> bool { builder }machine pick() -> u64 ensures result < 69u64 { 68u64 }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 54), file(1, 54, 54)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    let owner: u32 = bindings[1].root_syms[0];
+    check(owner != |side|::SYMBOL_NONE && bindings[1].result_owner[0] == owner && bindings[1].scalar_guarantee_owner[0] == owner);
+    check(bindings[0].result_owner[0] == 0 && bindings[0].scalar_guarantee_owner[0] == 0);
+    check(symbols.result_owner[0] == 0 && symbols.scalar_guarantee_owner[0] == 0);
+    |type_batch|::load_binding(@bindings[1], @mutable symbols);
+    check(|type_batch|::type_with_entry(
+        @bytes[..54],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    check(output[0].expr_types[0] == |types|::TYPE_BOOL && output[1].expr_types[0] == |types|::TYPE_U64);
+    check(symbols.result_owner[0] == owner && symbols.scalar_guarantee_owner[0] == owner);
+}
+
 public machine test_second_page_type_refusal_and_single_file_compatibility()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
