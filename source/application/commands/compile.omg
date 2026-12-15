@@ -483,58 +483,6 @@ machine report_preparation(
                 false -> unavailable()
             };
         },
-        _ -> {
-            mutable message: [u8; 12288];
-            let length: u64 = preparation_message(result, entry, path, @mutable message[..]);
-            match length > 0 && length <= message.length {
-                true -> |diagnostics|::report_error(@message[..length], verbose),
-                false -> unavailable()
-            };
-        }
-    }
-}
-
-machine preparation_message(
-    failure: |staged|::Preparation,
-    entry: @[u8],
-    path: @[u8],
-    output: @mutable [u8]
-) -> u64 {
-    match failure {
-        |staged|::Preparation::Outside { root_end } ->
-            match root_end <= path.length {
-                true -> |diagnostics|::join_message(output, "entry source ", entry, " is outside its selected project root ", @path[..root_end], ""),
-                false -> 0u64
-            },
-        |staged|::Preparation::MissingParent { parent_end } ->
-            match parent_end <= entry.length {
-                true ->
-                    |diagnostics|::join_message(
-                        output,
-                        "cannot open private source resolver storage: ",
-                        @entry[..parent_end],
-                        ": No such file or directory (os error 2)",
-                        "",
-                        ""
-                    ),
-                false -> 0u64
-            },
-        |staged|::Preparation::NotDirectory { root_end } ->
-            match root_end <= path.length {
-                true -> |diagnostics|::join_message(output, "source root `", @path[..root_end], "` is not a directory", "", ""),
-                false -> 0u64
-            },
-        |staged|::Preparation::Absent { root_end, name_start, end } ->
-            match root_end <= name_start && name_start <= end && end <= path.length {
-                true -> |diagnostics|::join_message(output, "", @path[..root_end], ": required source capture entry `", @path[name_start..end], "` is absent"),
-                false -> 0u64
-            },
-        |staged|::Preparation::NotFile { end } ->
-            match end <= path.length {
-                true ->
-                    |diagnostics|::join_message(output, "", @path[..end], ": required compilation source is absent from the caller-selected inventory", "", ""),
-                false -> 0u64
-            },
-        _ -> 0u64
+        _ -> |diagnostics|::report_preparation(result, entry, path, verbose)
     }
 }

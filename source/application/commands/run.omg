@@ -32,6 +32,7 @@ use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
 use commands/inspection_error.omg;
 use commands/staged_entry.omg as staged;
+use commands/source_diagnostics.omg as diagnostics;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
 use commands/build_command.omg as project;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -539,7 +540,8 @@ machine run_source_in_slots(
         target == |targets|::PROFILE_NONE -> 200i32,
         slots.length == 0 -> source_failure("could not initialize source workspace"),
         _ -> {
-            transition blocks? |staged|::prepare(|entries|::staged_entry(path, windows), path, windows, @mutable resolved[..]) {
+            let prepared: |staged|::Preparation = blocks? |staged|::prepare(|entries|::staged_entry(path, windows), path, windows, @mutable resolved[..]);
+            transition prepared {
                 |staged|::Preparation::Ready { root_end, name_start, end } -> {
                     transition {
                         root_end > name_start || name_start >= end || end > resolved.length -> source_failure("invalid source path"),
@@ -561,7 +563,11 @@ machine run_source_in_slots(
                         }
                     }
                 },
-                _ -> source_failure("could not open the project source")
+                _ -> {
+                    |err|::ErrorConsole::write("Psi compile FAILED:");
+                    |diagnostics|::report_preparation(prepared, path, @resolved[..], false);
+                    |run_policy|::compile_failure_exit_status(true, false)
+                }
             }
         }
     }
