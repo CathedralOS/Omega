@@ -244,6 +244,35 @@ data PartitionCounts [copy] {
     fixed_activations: u64;
 }
 
+machine validate_and_count_foreign_fields(
+    fields: @[ForeignFieldRow],
+    index: u64,
+    imp_count: u64,
+    fixed_count: u64
+) -> PartitionCounts
+    requires index <= fields.length && imp_count <= index && fixed_count <= index && fields.length <= 1073741824u64
+    terminates by fields.length - index
+{
+    match index >= fields.length {
+        true -> PartitionCounts {
+                ok: true,
+                import_fields: imp_count,
+                fixed_activations: fixed_count
+            },
+        false -> {
+            let row: ForeignFieldRow = fields[index];
+            match row.state == STATE_IMPORT {
+                true -> validate_and_count_foreign_fields(fields, index + 1u64, imp_count + 1u64, fixed_count),
+                false ->
+                    match row.state == STATE_FIXED_ACTIVATION {
+                        true -> validate_and_count_foreign_fields(fields, index + 1u64, imp_count, fixed_count + 1u64),
+                        false -> PartitionCounts { ok: false, import_fields: 0u64, fixed_activations: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
 machine collect_import_keys_loop(
     fields: @[ForeignFieldRow],
     out_imports: @mutable [NormalizedImportDecl],
@@ -251,7 +280,7 @@ machine collect_import_keys_loop(
     imp_count: u64,
     fixed_count: u64
 ) -> PartitionCounts
-    requires index <= fields.length && imp_count <= out_imports.length && imp_count <= index && fixed_count <= index && fields.length <= 0xffffffffu64
+    requires index <= fields.length && imp_count <= out_imports.length && imp_count <= index && fixed_count <= index && fields.length <= 1073741824u64
     terminates by fields.length - index
 {
     match index >= fields.length {
@@ -274,7 +303,7 @@ machine collect_import_keys_loop(
                 false ->
                     match row.state == STATE_FIXED_ACTIVATION {
                         true -> collect_import_keys_loop(fields, out_imports, index + 1u64, imp_count, fixed_count + 1u64),
-                        false -> collect_import_keys_loop(fields, out_imports, index + 1u64, imp_count, fixed_count)
+                        false -> PartitionCounts { ok: false, import_fields: 0u64, fixed_activations: 0u64 }
                     }
             }
         }
@@ -289,7 +318,7 @@ machine bind_import_fields_loop(
     index: u64,
     written: u64
 ) -> BuildImportsResult
-    requires index <= fields.length && import_count <= imports.length && written <= out_bindings.length && fields.length <= 0xffffffffu64
+    requires index <= fields.length && import_count <= imports.length && written <= out_bindings.length && fields.length <= 1073741824u64
     terminates by fields.length - index
 {
     match index >= fields.length {
@@ -338,13 +367,14 @@ public machine build_normalized_imports_and_bindings(
     out_imports: @mutable [NormalizedImportDecl],
     out_bindings: @mutable [BoundImportField]
 ) -> BuildImportsResult {
-    match function_count <= 0xffffffffu64 && fields.length <= 0xffffffffu64 && out_imports.length <= 0xffffffffu64 {
-        false -> BuildImportsResult {
-                ok: false,
-                import_count: 0u64,
-                field_count: 0u64,
-                fixed_activation_count: 0u64
-            },
+    let fail: BuildImportsResult = BuildImportsResult {
+        ok: false,
+        import_count: 0u64,
+        field_count: 0u64,
+        fixed_activation_count: 0u64
+    };
+    match function_count <= 0xffffffffu64 && fields.length <= 1073741824u64 && out_imports.length <= 1073741824u64 {
+        false -> fail,
         true ->
             match fields.length == 0u64 {
                 true -> BuildImportsResult {
@@ -354,42 +384,49 @@ public machine build_normalized_imports_and_bindings(
                         fixed_activation_count: 0u64
                     },
                 false -> {
-                    let counts: PartitionCounts = collect_import_keys_loop(fields, out_imports, 0u64, 0u64, 0u64);
-                    match counts.ok && counts.import_fields <= out_imports.length {
-                        false -> BuildImportsResult {
-                                ok: false,
-                                import_count: 0u64,
-                                field_count: 0u64,
-                                fixed_activation_count: 0u64
-                            },
+                    let pre: PartitionCounts = validate_and_count_foreign_fields(fields, 0u64, 0u64, 0u64);
+                    match pre.ok && pre.import_fields <= out_imports.length && pre.import_fields <= out_bindings.length {
+                        false -> fail,
                         true ->
-                            match counts.import_fields == 0u64 {
+                            match pre.import_fields == 0u64 {
                                 true -> BuildImportsResult {
                                         ok: true,
                                         import_count: 0u64,
                                         field_count: 0u64,
-                                        fixed_activation_count: counts.fixed_activations
+                                        fixed_activation_count: pre.fixed_activations
                                     },
                                 false -> {
-                                    match counts.import_fields > 1u64 {
-                                        true -> sort_import_keys_heapsort(out_imports, counts.import_fields),
-                                        false -> {}
-                                    };
-                                    let unique: u64 = dedup_and_assign_symbols_loop(out_imports, function_count, counts.import_fields, 0u64, 0u64);
-                                    match unique <= out_imports.length {
-                                        false -> BuildImportsResult {
-                                                ok: false,
-                                                import_count: 0u64,
-                                                field_count: 0u64,
-                                                fixed_activation_count: 0u64
-                                            },
+                                    let counts: PartitionCounts = collect_import_keys_loop(fields, out_imports, 0u64, 0u64, 0u64);
+                                    match counts.ok && counts.import_fields <= out_imports.length {
+                                        false -> fail,
                                         true -> {
-                                            let bound: BuildImportsResult = bind_import_fields_loop(fields, @out_imports[..], unique, out_bindings, 0u64, 0u64);
-                                            BuildImportsResult {
-                                                ok: bound.ok,
-                                                import_count: bound.import_count,
-                                                field_count: bound.field_count,
-                                                fixed_activation_count: counts.fixed_activations
+                                            match counts.import_fields > 1u64 {
+                                                true -> sort_import_keys_heapsort(out_imports, counts.import_fields),
+                                                false -> {}
+                                            };
+                                            let unique: u64 = dedup_and_assign_symbols_loop(out_imports, function_count, counts.import_fields, 0u64, 0u64);
+                                            match unique <= out_imports.length {
+                                                false -> fail,
+                                                true -> {
+                                                    let bound: BuildImportsResult = bind_import_fields_loop(
+                                                        fields,
+                                                        @out_imports[..],
+                                                        unique,
+                                                        out_bindings,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    match bound.ok {
+                                                        false -> fail,
+                                                        true ->
+                                                            BuildImportsResult {
+                                                                ok: true,
+                                                                import_count: bound.import_count,
+                                                                field_count: bound.field_count,
+                                                                fixed_activation_count: counts.fixed_activations
+                                                            }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -542,12 +579,16 @@ public machine encode_import_stub_bytes(
 public machine helper_branch_opcode(
     cond: u64
 ) -> u8 {
-    match cond == BRANCH_COND_UGE {
-        true -> 0x73u8,
+    match cond == BRANCH_COND_NONE {
+        true -> 0xebu8,
         false ->
-            match cond == BRANCH_COND_NE {
-                true -> 0x75u8,
-                false -> 0xebu8
+            match cond == BRANCH_COND_UGE {
+                true -> 0x73u8,
+                false ->
+                    match cond == BRANCH_COND_NE {
+                        true -> 0x75u8,
+                        false -> 0u8
+                    }
             }
     }
 }

@@ -310,4 +310,100 @@ machine test_sorted_disjoint_bit_range_overlap_checks()
     );
     assert_true(ov_prev.overlapped && ov_next.overlapped && ov_exact.overlapped && ov_enclose.overlapped);
     assert_true(ov_enclose.range_count == 4u64);
+
+    // Inverted/empty bit range insertion fails closed without mutating range_count.
+    let inv_res: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+        @mutable ranges[..],
+        r4.range_count,
+        300u64,
+        300u64
+    );
+    assert_true(inv_res.overlapped && inv_res.range_count == 4u64);
+
+    // Unsorted/overlapping existing ranges fail closed.
+    mutable bad_ranges: [|callback_storage_and_signatures|::SortedBitRange; 3] = [
+        |callback_storage_and_signatures|::SortedBitRange { start_bit: 64u64, end_bit: 128u64 },
+        |callback_storage_and_signatures|::SortedBitRange { start_bit: 0u64, end_bit: 32u64 },
+        empty_range
+    ];
+    let unsorted_res: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+        @mutable bad_ranges[..],
+        2u64,
+        200u64,
+        216u64
+    );
+    assert_true(unsorted_res.overlapped && unsorted_res.range_count == 2u64);
+
+    // Full slice fails closed (overlapped: true) instead of silently dropping the range.
+    mutable full_ranges: [|callback_storage_and_signatures|::SortedBitRange; 1] = [|callback_storage_and_signatures|::SortedBitRange { start_bit: 0u64, end_bit: 16u64 }];
+    let full_res: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+        @mutable full_ranges[..],
+        1u64,
+        32u64,
+        48u64
+    );
+    assert_true(full_res.overlapped && full_res.range_count == 1u64);
+
+    // Inverted query and inverted contiguous region do not overlap; unknown region_kind fails closed (overlaps).
+    let contig: |callback_storage_and_signatures|::OccupiedBitRegion = |callback_storage_and_signatures|::OccupiedBitRegion {
+        region_kind: |callback_storage_and_signatures|::OCCUPIED_CONTIGUOUS,
+        start_bit: 0u64,
+        end_or_element_bits: 64u64,
+        element_count: 0u64,
+        stride_bits: 0u64
+    };
+    assert_true(!|callback_storage_and_signatures|::occupied_bit_region_overlaps(contig, 32u64, 16u64));
+    let unknown_kind: |callback_storage_and_signatures|::OccupiedBitRegion = |callback_storage_and_signatures|::OccupiedBitRegion {
+        region_kind: 99u64,
+        start_bit: 0u64,
+        end_or_element_bits: 0u64,
+        element_count: 0u64,
+        stride_bits: 0u64
+    };
+    assert_true(|callback_storage_and_signatures|::occupied_bit_region_overlaps(unknown_kind, 0u64, 8u64));
+
+    // Zero-count repeated field past record_size_bytes is rejected.
+    let oob_empty_field: |callback_storage_and_signatures|::RepeatedFieldSpec = |callback_storage_and_signatures|::RepeatedFieldSpec {
+        byte_offset: 65u64,
+        element_size_bytes: 4u64,
+        element_count: 0u64,
+        element_stride_bytes: 4u64
+    };
+    assert_true(|callback_storage_and_signatures|::validate_repeated_field_bounds(oob_empty_field, 64u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_FIELD_EXCEEDS_RECORD);
+
+    // Inverted/empty callback slot and unknown occupied region kind are rejected by validate_callback_storage_slots.
+    let empty_region: |callback_storage_and_signatures|::OccupiedBitRegion = empty_occupied_region();
+    let bad_occ: [|callback_storage_and_signatures|::OccupiedBitRegion; 8] = [
+        unknown_kind,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region
+    ];
+    let empty_slot: |callback_storage_and_signatures|::CallbackSlotSpec = empty_callback_slot();
+    let empty_slots: [|callback_storage_and_signatures|::CallbackSlotSpec; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|callback_storage_and_signatures|::validate_callback_storage_slots(bad_occ, 1u64, empty_slots, 0u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_SLOT_OVERLAPS_FIELD);
+    let ok_occ: [|callback_storage_and_signatures|::OccupiedBitRegion; 8] = [
+        contig,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region,
+        empty_region
+    ];
+    assert_true(|callback_storage_and_signatures|::validate_callback_storage_slots(ok_occ, 1u64, empty_slots, 1u64) == |callback_storage_and_signatures|::CALLBACK_LAYOUT_FIELD_EXCEEDS_RECORD);
 }
