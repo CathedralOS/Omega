@@ -68,14 +68,13 @@ machine require_true(
     }
 }
 
-public machine physical_and_cli_slots(
+public machine physical_slot_and_storage_parent(
     storage: @mutable Storage
 )
     satisfies EntryCandidateTests::run
     crashes? Trap
 {
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
-    let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64);
     mutable surface: |projection|::LocalSurface;
     require_true(|installed|::project_installed_entry(
         primary,
@@ -151,7 +150,19 @@ public machine physical_and_cli_slots(
     storage.sources.files[2].source_id = 40;
     refused(storage, @mutable surface, primary);
     storage.sources.files[2] = last;
+}
 
+// Project the second slot in a fresh test budget. Select both roots on
+// this workspace to keep the generation and root-index checks together.
+public machine cli_slot_and_selected_roots(
+    storage: @mutable Storage
+)
+    satisfies EntryCandidateTests::run
+    crashes? Trap
+{
+    let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
+    let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_X64);
+    mutable surface: |projection|::LocalSurface;
     let first: u64 = selected(storage, primary, 7);
     let second: u64 = selected(storage, alternate, 8);
     require_true(first == 7 && second == 8);
@@ -831,6 +842,32 @@ machine check_plan(
         }
     };
     require_true(named(table, |typed|::type_data_a(@typed.pool, argument) as u64, scope, "BoundarySignature"));
+    // The forwarding call and the imported record use different syntax
+    // pages. Both must retain their types after returning to the provider.
+    let rejection: u32 = |symbols|::find_child_by_name_and_kind(
+        table,
+        scope,
+        |symbols|::lookup_name_id(@table.names, "CallingPolicyRejection"),
+        |symbols|::KIND_DATA
+    );
+    let field: u64 = |symbols|::find_child_by_name_and_kind(table, rejection, |symbols|::lookup_name_id(@table.names, "reason"), |symbols|::KIND_FIELD) as u64;
+    match rejection != 0 && field > 0 && field <= typed.sym_types.length {
+        true -> {
+            let reason: u32 = typed.sym_types[field - 1];
+            require_true(|typed|::type_kind(@typed.pool, reason) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(@typed.pool, reason) == |typed|::REF_ACCESS_SHARED);
+            require_true(|typed|::type_kind(@typed.pool, |typed|::type_data_a(@typed.pool, reason)) == |typed|::TY_KIND_SLICE);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let accepted: u32 = |symbols|::find_child_by_name_and_kind(
+        table,
+        data_id as u32,
+        |symbols|::lookup_name_id(@table.names, "Accepted"),
+        |symbols|::KIND_VARIANT
+    );
+    require_true(|typed|::is_variant(typed, accepted));
     let id: u64 = storage.names.plan.call.arena_index as u64;
     transition id > 0 && id <= typed.expr_types.length {
         true -> require_true(typed.expr_types[id - 1] == result),
