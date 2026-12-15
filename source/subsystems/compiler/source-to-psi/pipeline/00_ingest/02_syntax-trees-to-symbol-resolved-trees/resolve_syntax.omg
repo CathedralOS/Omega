@@ -2022,6 +2022,45 @@ machine resolve_foundation_call(
     }
 }
 
+// product_selections.rs::test_group_facet. Only the unresolved receiver
+// spelling is supplied by the installed Build namespace. Keep the facet
+// expression itself as the value operand of the ordinary product request.
+machine resolve_tests_facet(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    slot: u64,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    requires slot < MAX_EXPR_SYMS
+{
+    let at: u64 = call.receiver.arena_index as u64;
+    let span: |rel|::SyntaxSpan = call.target.source_span.span;
+    transition {
+        !resolved.has_file_selection || resolved.selection_module == SYMBOL_NONE || call.target_is_static || call.arguments.count != 0 -> {},
+        at == 0 || at > tables.expressions.count || at > tables.expressions.nodes.length || span.start >= span.end || span.end > source.length -> {},
+        _ ->
+            match tables.expressions.nodes[at - 1] {
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[span.start..span.end]);
+                    match op.found && |build_ops|::build_op_uses_tests_facet(op.op) {
+                        false -> {},
+                        true -> {
+                            let field: u32 = intern_identifier(source, @tables.expressions.path_text, value.member, resolved);
+                            match |rside|::name_equals(@resolved.names, field, "tests") {
+                                true -> {
+                                    resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op.op };
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                },
+                _ -> {}
+            }
+    }
+}
+
 // A static qualifier is a path, not a runtime argument. Only a bound
 // code namespace can consume it here. Leave other receivers to their
 // own lookup and never fall back to an unrelated free machine.
@@ -2060,7 +2099,7 @@ machine resolve_namespace_call(
                                 member == SYMBOL_NONE && module == resolved.selection_module && span.start < span.end && span.end <= source.length -> {
                                     let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[span.start..span.end]);
                                     match {
-                                        !op.found || !|build_ops|::build_op_has_designated_operands(op.op) ->
+                                        !op.found || |build_ops|::build_op_uses_tests_facet(op.op) || !|build_ops|::build_op_has_designated_operands(op.op) ->
                                             record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
                                         _ -> {
                                             resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op.op };
@@ -3599,8 +3638,10 @@ machine drain_worklist(
                                     _ -> {
                                         let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);
                                         match {
-                                            choice.symbol == SYMBOL_NONE && value.receiver.arena_index != 0 ->
-                                                push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
+                                            choice.symbol == SYMBOL_NONE && value.receiver.arena_index != 0 -> {
+                                                resolve_tests_facet(source, tables, value, slot, resolved);
+                                                push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved);
+                                            },
                                             choice.symbol == SYMBOL_NONE -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
                                             _ -> {
                                                 record_call(resolved, slot, choice);
