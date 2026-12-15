@@ -379,7 +379,55 @@ machine select_single_operation(
                             }
                         },
                         false ->
-                            match op_kind == |abstract_ir|::ADMIT_OP_ADD || op_kind == |abstract_ir|::ADMIT_OP_SUB {
+                            match op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX {
+                                true -> {
+                                    let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
+                                    let right_ok: bool = note_vreg_use(state, operation.right_value_id, block_id, emit_pos);
+                                    match left_ok && right_ok {
+                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                                        true -> {
+                                            let is_signed: bool = scalar_is_signed(operation.result_scalar_type);
+                                            let is_min: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN;
+                                            // Branch/CSEL condition codes: 4=U64_LT, 5=I64_LT, 9=U64_GT, 11=I64_GT.
+                                            let csel_cond: u8 = match {
+                                                is_min && is_signed -> 5u8,
+                                                is_min -> 4u8,
+                                                is_signed -> 11u8,
+                                                _ -> 9u8
+                                            };
+                                            let emitted_cmp: bool = emit_instruction(
+                                                out_selected,
+                                                |selected_ir|::SelectedInstructionEntry {
+                                                    opcode: |selected_ir|::SEL_OP_CMP_RR,
+                                                    register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+                                                    source_left_vreg: operation.left_value_id,
+                                                    source_right_vreg: operation.right_value_id,
+                                                    writes_flags: true,
+                                                    ..
+                                                }
+                                            );
+                                            let emitted_csel: bool = emit_instruction(
+                                                out_selected,
+                                                |selected_ir|::SelectedInstructionEntry {
+                                                    opcode: |selected_ir|::SEL_OP_CSEL,
+                                                    register_class: operation.register_class,
+                                                    destination_vreg: operation.result_value_id,
+                                                    source_left_vreg: operation.left_value_id,
+                                                    source_right_vreg: operation.right_value_id,
+                                                    auxiliary_kind: csel_cond,
+                                                    reads_flags: true,
+                                                    ..
+                                                }
+                                            );
+                                            match emitted_cmp && emitted_csel && note_vreg_defined(state, operation.result_value_id, false, false, 0u64) {
+                                                true -> |selected_ir|::SELECT_OK,
+                                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match op_kind == |abstract_ir|::ADMIT_OP_ADD || op_kind == |abstract_ir|::ADMIT_OP_SUB {
                                 true -> {
                                     let is_sat: bool = operation.overflow_policy == 2u8;
                                     let sat_ty_ok: bool = operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
@@ -1033,6 +1081,7 @@ machine select_single_operation(
                     }
             }
         }
+    }
     }
 
     machine check_call_args_defined(

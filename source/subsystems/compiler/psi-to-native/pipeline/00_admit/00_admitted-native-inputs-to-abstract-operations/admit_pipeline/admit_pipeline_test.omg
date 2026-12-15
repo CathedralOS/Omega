@@ -311,3 +311,27 @@ public machine test_admits_crash_terminator_and_refuses_dirty_fields(
     require_ok(bad == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR && !bufs.abstract_program.admitted);
 }
 
+public machine test_admits_min_max_and_refuses_non_integer_result(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_MIN;
+    bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    let min_ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(min_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_MIN);
+
+    bufs.input_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_MAX;
+    bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    let max_ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(max_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.operations[1u64].operation_kind == |abstract_ir|::ADMIT_OP_MAX);
+
+    // Negative twin: boolean result type must fail closed.
+    bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    let bad: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(bad == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
+}

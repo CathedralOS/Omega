@@ -356,4 +356,62 @@ public machine test_select_crash_terminator(
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_CRASH);
 }
 
-
+public machine test_select_min_max_to_cmp_and_csel(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operation_count = 4u64;
+    bufs.abstract_program.blocks[0u64].row.op_count = 4u64;
+    bufs.abstract_program.blocks[0u64].operations_len = 4u64;
+    bufs.abstract_program.operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MIN,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        right_value_id: 1u64,
+        ..
+    };
+    bufs.abstract_program.operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MIN,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2u64,
+        right_value_id: 1u64,
+        ..
+    };
+    bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MAX,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        right_value_id: 0u64,
+        ..
+    };
+    bufs.abstract_program.operations[3u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MAX,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 4u64,
+        right_value_id: 1u64,
+        ..
+    };
+    let ok: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(ok == |selected_ir|::SELECT_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instruction_count == 8u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL
+        && bufs.selected_program.instructions[1u64].auxiliary_kind == 4u8); // U64_LT
+    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_CSEL
+        && bufs.selected_program.instructions[3u64].auxiliary_kind == 5u8); // I64_LT
+    require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_CSEL
+        && bufs.selected_program.instructions[5u64].auxiliary_kind == 9u8); // U64_GT
+    require_ok(bufs.selected_program.instructions[7u64].opcode == |selected_ir|::SEL_OP_CSEL
+        && bufs.selected_program.instructions[7u64].auxiliary_kind == 11u8); // I64_GT
+}
