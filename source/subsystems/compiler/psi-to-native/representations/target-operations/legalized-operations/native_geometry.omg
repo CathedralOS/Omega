@@ -120,8 +120,32 @@ public machine find_catalog_key(
                         true -> CatalogLookup { found: true, index: 0u64 },
                         _ -> CatalogLookup { found: false, index: 0u64 }
                     },
-                _ -> search(keys, 0u64, len, target, len)
+                _ -> {
+                    transition keys_strictly_sorted(keys, len, 1u64) {
+                        false -> CatalogLookup { found: false, index: 0u64 },
+                        _ -> search(keys, 0u64, len, target, len)
+                    }
+                }
             }
+        }
+    }
+
+    machine keys_strictly_sorted(
+        keys: @[CatalogSliceKey],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= keys.length && i >= 1u64 && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                transition catalog_key_lt(keys[i - 1u64], keys[i]) {
+                    false -> false,
+                    _ -> keys_strictly_sorted(keys, len, i + 1u64)
+                }
+            },
+            _ -> true
         }
     }
 
@@ -155,13 +179,13 @@ public machine find_catalog_key(
 }
 
 // Mirrors `exact_cast_has_native_carriers`: both carriers must be register-sized
-// fixed integers (`1..=64` bits) and `source.can_exact_cast_to(target)`.
+// fixed integers (`1..=64` bits) with valid sign tags.
 public machine exact_cast_has_native_carriers(
     source: |arith|::ClosedIntegerDesc,
     target: |arith|::ClosedIntegerDesc
 ) -> bool {
-    let src_ok: bool = source.carrier == |arith|::CARRIER_FIXED && source.bits >= 1u16 && source.bits <= 64u16;
-    let dst_ok: bool = target.carrier == |arith|::CARRIER_FIXED && target.bits >= 1u16 && target.bits <= 64u16;
+    let src_ok: bool = source.carrier == |arith|::CARRIER_FIXED && source.sign <= |arith|::SIGN_UNSIGNED && source.bits >= 1u16 && source.bits <= 64u16;
+    let dst_ok: bool = target.carrier == |arith|::CARRIER_FIXED && target.sign <= |arith|::SIGN_UNSIGNED && target.bits >= 1u16 && target.bits <= 64u16;
     src_ok && dst_ok
 }
 
@@ -291,12 +315,36 @@ public machine find_structural_producers_range(
 ) -> ProducerRange
     requires len <= rows.length
 {
-    let first: u64 = lower_bound(rows, 0u64, len, place_id, len);
-    transition first > len {
-        true -> ProducerRange { start: 0u64, len: 0u64 },
+    transition len <= 1u64 || rows_nondecreasing(rows, len, 1u64) {
+        false -> ProducerRange { start: 0u64, len: 0u64 },
         _ -> {
-            let count: u64 = count_matching(rows, len, place_id, first, 0u64);
-            ProducerRange { start: first, len: count }
+            let first: u64 = lower_bound(rows, 0u64, len, place_id, len);
+            transition first > len {
+                true -> ProducerRange { start: 0u64, len: 0u64 },
+                _ -> {
+                    let count: u64 = count_matching(rows, len, place_id, first, 0u64);
+                    ProducerRange { start: first, len: count }
+                }
+            }
+        }
+    }
+
+    machine rows_nondecreasing(
+        rows: @[StructuralProducer],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= rows.length && i >= 1u64 && i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            false -> true,
+            _ -> {
+                transition rows[i - 1u64].place_id > rows[i].place_id {
+                    true -> false,
+                    _ -> rows_nondecreasing(rows, len, i + 1u64)
+                }
+            }
         }
     }
 

@@ -326,22 +326,34 @@ public machine is_primitive_array_shape(
 ) -> bool {
     walk(root_id, decls, false, 0u64)
 
-    machine find_decl(
+    machine find_unique_decl(
         decls: @[StructuralDeclNode],
         id: u64,
-        i: u64
+        i: u64,
+        seen: bool,
+        found_idx: u64
     ) -> u64
-        requires i <= decls.length
+        requires i <= decls.length && found_idx <= decls.length
+        ensures result <= decls.length
         terminates by decls.length - i
     {
         transition i < decls.length {
             true -> {
                 transition decls[i].id == id {
-                    true -> i,
-                    _ -> find_decl(decls, id, i + 1u64)
+                    true -> {
+                        transition seen {
+                            true -> decls.length,
+                            _ -> find_unique_decl(decls, id, i + 1u64, true, i)
+                        }
+                    },
+                    _ -> find_unique_decl(decls, id, i + 1u64, seen, found_idx)
                 }
             },
-            _ -> decls.length
+            _ ->
+                match seen {
+                    true -> found_idx,
+                    _ -> decls.length
+                }
         }
     }
 
@@ -356,7 +368,7 @@ public machine is_primitive_array_shape(
     {
         transition steps < decls.length {
             true -> {
-                let idx: u64 = find_decl(decls, cur_id, 0u64);
+                let idx: u64 = find_unique_decl(decls, cur_id, 0u64, false, decls.length);
                 transition idx >= decls.length {
                     true -> false,
                     _ -> {
@@ -368,8 +380,9 @@ public machine is_primitive_array_shape(
                                     true ->
                                         match node.scalar_kind == |ops|::SCALAR_INTEGER {
                                             true ->
-                                                |arith|::is_fixed_integer_word(node.scalar_int) && |ops|::is_atomic_supported_integer_bits(node.scalar_int.bits),
-                                            _ -> true
+                                                |arith|::is_fixed_integer_word(node.scalar_int) && node.scalar_int.sign <= |arith|::SIGN_UNSIGNED
+                                                    && |ops|::is_atomic_supported_integer_bits(node.scalar_int.bits),
+                                            _ -> node.scalar_kind == |ops|::SCALAR_BOOL || node.scalar_kind == |ops|::SCALAR_FLOAT
                                         },
                                     _ -> false
                                 }
