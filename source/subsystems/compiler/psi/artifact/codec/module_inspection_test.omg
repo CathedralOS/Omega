@@ -685,7 +685,7 @@ machine is_record_refusal(
     match res {
         |mi|::ModuleInspection::RecordRefusal { reason } ->
             match reason {
-                |records|::InspectionRecords::InvalidEnvelope -> (expected == REFUSAL_INVALID_ENVELOPE),
+                |records|::InspectionRecords::InvalidEnvelope { .. } -> (expected == REFUSAL_INVALID_ENVELOPE),
                 |records|::InspectionRecords::InvalidSemanticPrefix -> (expected == REFUSAL_INVALID_SEMANTIC_PREFIX),
                 |records|::InspectionRecords::InvalidOptimization -> (expected == REFUSAL_INVALID_OPTIMIZATION),
                 |records|::InspectionRecords::InvalidDeclarations -> (expected == REFUSAL_INVALID_DECLARATIONS),
