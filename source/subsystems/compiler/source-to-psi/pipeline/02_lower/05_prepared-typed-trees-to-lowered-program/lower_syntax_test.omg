@@ -899,13 +899,23 @@ public machine test_lower_terminal_boolean_dispatch()
     require_ok(program.blocks[1].terminator_kind == |lpir|::TERM_RETURN && program.blocks[1].term_val_a == |lpir|::VALUE_NONE);
     require_ok(program.blocks[2].terminator_kind == |lpir|::TERM_CRASH && program.blocks[2].term_val_a == 2);
 
+    // A repeated true row covers the literal true subject only.
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: false };
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: false };
 
+    // A single false arm covers false, but cannot cover true.
     tables.statements.dispatches.items[0].arms.count = 1;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: true };
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
@@ -918,6 +928,23 @@ public machine test_lower_terminal_boolean_dispatch()
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     set_sym_type(@mutable typed, sym, fn_type);
 
+    // An already covered subject permits a trailing true guard. A
+    // guarded row alone still needs complete finite coverage.
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.statements.dispatches.arms[1].guard = |flow|::TransitionGuardNode::When { condition: make_handle(1) };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: true };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    tables.statements.dispatches.arms[1].guard = |flow|::TransitionGuardNode::When { condition: make_handle(0) };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    tables.statements.dispatches.arms[1].guard = |flow|::TransitionGuardNode::Always;
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: false };
     tables.statements.dispatches.arms[0].guard = |flow|::TransitionGuardNode::When { condition: make_handle(0) };
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("main", "", @tables, @resolved, @typed, @prepared, @params, @clauses, declaration, sym, @mutable program);

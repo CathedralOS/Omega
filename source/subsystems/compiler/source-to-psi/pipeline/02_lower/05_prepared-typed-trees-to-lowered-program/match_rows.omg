@@ -379,6 +379,16 @@ machine arm_at(
     }
 }
 
+// exhaustiveness/arms.rs::classify_arm ignores literal true
+// conjuncts. Keep the pattern test and all other guards.
+machine true_guard(
+    tables: @|trees|::SyntaxTreeTables,
+    dispatch: Dispatch,
+    condition: |rel|::PageHandle
+) -> bool {
+    dispatch.terminal && valid(@tables.expressions, condition, dispatch.arms.start.generation) && boolean_pattern(@tables.expressions, condition) == 2
+}
+
 public machine read(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -402,7 +412,13 @@ public machine read(
         },
         _ -> {
             components(tables, resolved, typed, dispatch, arm.patterns, 0, row);
-            match arm.guard.arena_index != 0 && !established(@tables.expressions, resolved, arm.guard, row, row.count) {
+            match arm.guard.arena_index != 0 && !true_guard(tables, dispatch, arm.guard) && !established(
+                    @tables.expressions,
+                    resolved,
+                    arm.guard,
+                    row,
+                    row.count
+                ) {
                 true -> append(row, Selector::Predicate { condition: arm.guard }),
                 false -> {}
             };
@@ -439,7 +455,7 @@ public machine boolean_decision(
         true -> {
             let other: Arm = arm_at(tables, dispatch, 1);
             transition {
-                !other.valid || other.guard.arena_index != 0 -> false,
+                !other.valid || (other.guard.arena_index != 0 && !true_guard(tables, dispatch, other.guard)) -> false,
                 other.patterns.count == 0 -> true,
                 other.patterns.count != 1 -> false,
                 _ -> {
@@ -477,6 +493,27 @@ public machine covered(
     collect(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row, @mutable matrix)
 }
 
+// classify_single_conjunct counts a closed Boolean equality as
+// unconditional when both literals agree, and opaque otherwise.
+// A compound guard still contributes its ordinary finite constraints.
+machine closed_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    dispatch: Dispatch,
+    offset: u32,
+    row: @Row
+) -> u8 {
+    transition dispatch.terminal && dispatch.subjects.count == 1 && row.count == 1 && first_boolean(row) != 0 {
+        false -> 0,
+        true -> {
+            let arm: Arm = arm_at(tables, dispatch, offset);
+            match arm.guard.arena_index == 0 {
+                true -> boolean_pattern(@tables.expressions, subject_at(tables, dispatch, 0)),
+                false -> 0
+            }
+        }
+    }
+}
+
 machine collect(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -492,9 +529,11 @@ machine collect(
         true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64),
         false -> {
             read(tables, resolved, typed, dispatch, remaining - 1, row);
+            let literal: u8 = closed_subject(tables, dispatch, remaining - 1, row);
             transition {
                 row.refusal != 0 -> false,
-                row.finite && !bind(typed, row, row.count, matrix) -> false,
+                literal != 0 && literal == first_boolean(row) -> true,
+                literal == 0 && row.finite && !bind(typed, row, row.count, matrix) -> false,
                 _ -> collect(tables, resolved, typed, dispatch, remaining - 1, row, matrix)
             }
         }
