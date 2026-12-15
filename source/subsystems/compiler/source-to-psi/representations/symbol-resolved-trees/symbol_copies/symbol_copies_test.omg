@@ -58,9 +58,9 @@ machine insert_handle_batch_loop(
             let arena_index: u32 = remaining - 1u32;
             let key: |sc|::HandleKey = |sc|::HandleKey { arena_index: arena_index, generation: generation };
             let copied: u32 = base_value + arena_index;
-            require_true(|sc|::small_handle_map_insert_if_absent(handle_map, overflow_slots, key, copied));
+            require_true(|sc|::small_handle_map_insert_if_absent(handle_map, overflow_slots, key, copied) == |sc|::HANDLE_MAP_ADDED);
             // Duplicate insert must preserve first value.
-            require_true(!|sc|::small_handle_map_insert_if_absent(handle_map, overflow_slots, key, copied + 500u32));
+            require_true(|sc|::small_handle_map_insert_if_absent(handle_map, overflow_slots, key, copied + 500u32) == |sc|::HANDLE_MAP_DUPLICATE);
             insert_handle_batch_loop(handle_map, overflow_slots, generation, base_value, remaining - 1u32)
         }
     }
@@ -151,10 +151,24 @@ public machine test_small_handle_map_and_origin_ranges()
     insert_handle_batch_loop(@mutable handle_map, @mutable overflow_slots[..], 1u32, 100u32, 16u32);
     require_true(!handle_map.spilled && handle_map.inline_count == 16u64 && handle_map.occupied_count == 16u64);
 
+    // Undersized overflow table (8 slots for 16 inline entries) must fail closed without flipping `spilled`.
+    mutable tiny_slots: [|sc|::HandleMapSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    require_true(|sc|::small_handle_map_insert_if_absent(@mutable handle_map, @mutable tiny_slots[..], k2, 200u32) == |sc|::HANDLE_MAP_FULL);
+    require_true(!handle_map.spilled && handle_map.occupied_count == 16u64);
+
     // 17th entry (same arena_index 3, different generation 2) triggers spill.
-    require_true(|sc|::small_handle_map_insert_if_absent(@mutable handle_map, @mutable overflow_slots[..], k2, 200u32));
+    require_true(|sc|::small_handle_map_insert_if_absent(@mutable handle_map, @mutable overflow_slots[..], k2, 200u32) == |sc|::HANDLE_MAP_ADDED);
     require_true(handle_map.spilled && handle_map.occupied_count == 17u64);
-    require_true(!|sc|::small_handle_map_insert_if_absent(@mutable handle_map, @mutable overflow_slots[..], k2, 999u32));
+    require_true(|sc|::small_handle_map_insert_if_absent(@mutable handle_map, @mutable overflow_slots[..], k2, 999u32) == |sc|::HANDLE_MAP_DUPLICATE);
 
     let hit_k1: |sc|::LookupResult = |sc|::small_handle_map_get(@handle_map, @overflow_slots[..], k1);
     let hit_k2: |sc|::LookupResult = |sc|::small_handle_map_get(@handle_map, @overflow_slots[..], k2);

@@ -346,7 +346,7 @@ machine insert_expected_symbol_range(
         true -> true,
         false -> {
             let handle: |sr|::ExpectedSymbolHandle = |sr|::ExpectedSymbolHandle { arena_index: current_index as u32, generation: 1u32 };
-            match |sr|::expected_symbol_set_insert(symbol_set, open_slots, handle) {
+            match |sr|::expected_symbol_set_insert(symbol_set, open_slots, handle) == |sr|::EXPECTED_SYMBOL_ADDED {
                 false -> false,
                 true -> insert_expected_symbol_range(symbol_set, open_slots, current_index + 1u64, end_index)
             }
@@ -364,35 +364,44 @@ public machine test_expected_symbol_set_inline_and_open_promotion()
     // Insert 16 distinct handles: stays inline with zero open-slot spill.
     assert_true(insert_expected_symbol_range(@mutable symbol_set, @mutable open_slots[..], 1u64, 17u64));
     assert_true(!symbol_set.using_open_slots && symbol_set.inline_count == 16u64);
-    assert_true(!|sr|::expected_symbol_set_insert(
+    assert_true(|sr|::expected_symbol_set_insert(
         @mutable symbol_set,
         @mutable open_slots[..],
         |sr|::ExpectedSymbolHandle { arena_index: 8u32, generation: 1u32 }
-    ));
+    ) == |sr|::EXPECTED_SYMBOL_DUPLICATE);
+
+    // Undersized open_slots (8 slots for 16 inline handles) must fail closed without flipping `using_open_slots`.
+    mutable tiny_slots: [|sr|::ExpectedSymbolSlot; 8];
+    assert_true(|sr|::expected_symbol_set_insert(
+        @mutable symbol_set,
+        @mutable tiny_slots[..],
+        |sr|::ExpectedSymbolHandle { arena_index: 8u32, generation: 2u32 }
+    ) == |sr|::EXPECTED_SYMBOL_FULL);
+    assert_true(!symbol_set.using_open_slots && symbol_set.inline_count == 16u64);
 
     // Same arena_index with a different generation is distinct and triggers promotion to open_slots.
     assert_true(|sr|::expected_symbol_set_insert(
         @mutable symbol_set,
         @mutable open_slots[..],
         |sr|::ExpectedSymbolHandle { arena_index: 8u32, generation: 2u32 }
-    ));
+    ) == |sr|::EXPECTED_SYMBOL_ADDED);
     assert_true(symbol_set.using_open_slots);
 
     // Additional handles past promotion insert cleanly and reject both pre-spill and post-spill duplicates.
     assert_true(insert_expected_symbol_range(@mutable symbol_set, @mutable open_slots[..], 17u64, 33u64));
-    assert_true(!|sr|::expected_symbol_set_insert(
+    assert_true(|sr|::expected_symbol_set_insert(
         @mutable symbol_set,
         @mutable open_slots[..],
         |sr|::ExpectedSymbolHandle { arena_index: 1u32, generation: 1u32 }
-    ));
-    assert_true(!|sr|::expected_symbol_set_insert(
+    ) == |sr|::EXPECTED_SYMBOL_DUPLICATE);
+    assert_true(|sr|::expected_symbol_set_insert(
         @mutable symbol_set,
         @mutable open_slots[..],
         |sr|::ExpectedSymbolHandle { arena_index: 8u32, generation: 2u32 }
-    ));
-    assert_true(!|sr|::expected_symbol_set_insert(
+    ) == |sr|::EXPECTED_SYMBOL_DUPLICATE);
+    assert_true(|sr|::expected_symbol_set_insert(
         @mutable symbol_set,
         @mutable open_slots[..],
         |sr|::ExpectedSymbolHandle { arena_index: 32u32, generation: 1u32 }
-    ));
+    ) == |sr|::EXPECTED_SYMBOL_DUPLICATE);
 }

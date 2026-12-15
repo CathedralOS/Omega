@@ -398,19 +398,23 @@ machine clear_expected_symbol_slots_loop(
     }
 }
 
+public const EXPECTED_SYMBOL_DUPLICATE: u8 = 0u8;
+public const EXPECTED_SYMBOL_ADDED: u8 = 1u8;
+public const EXPECTED_SYMBOL_FULL: u8 = 2u8;
+
 machine probe_expected_symbol_slot_loop(
     open_slots: @mutable [ExpectedSymbolSlot],
     candidate: ExpectedSymbolHandle,
     start_slot: u64,
     probe_step: u64
-) -> bool
+) -> u8
     requires open_slots.length > 0u64
     requires start_slot < open_slots.length
     requires probe_step <= open_slots.length
     terminates by open_slots.length - probe_step
 {
     match probe_step == open_slots.length {
-        true -> false,
+        true -> EXPECTED_SYMBOL_FULL,
         false -> {
             let slot_count: u64 = open_slots.length;
             let remaining_to_end: u64 = slot_count - start_slot;
@@ -422,11 +426,11 @@ machine probe_expected_symbol_slot_loop(
             match !existing.occupied {
                 true -> {
                     open_slots[slot_position] = ExpectedSymbolSlot { occupied: true, handle: candidate };
-                    true
+                    EXPECTED_SYMBOL_ADDED
                 },
                 false ->
                     match expected_symbol_handle_equal(existing.handle, candidate) {
-                        true -> false,
+                        true -> EXPECTED_SYMBOL_DUPLICATE,
                         false -> probe_expected_symbol_slot_loop(open_slots, candidate, start_slot, probe_step + 1u64)
                     }
             }
@@ -439,19 +443,22 @@ machine spill_inline_handles_loop(
     count: u64,
     open_slots: @mutable [ExpectedSymbolSlot],
     entry_index: u64
-)
+) -> bool
     requires count <= EXPECTED_SYMBOL_INLINE_LIMIT
     requires open_slots.length > 0u64
     requires entry_index <= count
     terminates by count - entry_index
 {
     match entry_index < count {
-        false -> {},
+        false -> true,
         true -> {
             let entry_handle: ExpectedSymbolHandle = inline_handles[entry_index];
             let start_slot: u64 = hash_expected_symbol_handle(entry_handle) % open_slots.length;
-            _ = probe_expected_symbol_slot_loop(open_slots, entry_handle, start_slot, 0u64);
-            spill_inline_handles_loop(inline_handles, count, open_slots, entry_index + 1u64)
+            let status: u8 = probe_expected_symbol_slot_loop(open_slots, entry_handle, start_slot, 0u64);
+            match status == EXPECTED_SYMBOL_FULL {
+                true -> false,
+                false -> spill_inline_handles_loop(inline_handles, count, open_slots, entry_index + 1u64)
+            }
         }
     }
 }
@@ -460,31 +467,36 @@ public machine expected_symbol_set_insert(
     symbol_set: @mutable ExpectedSymbolSet,
     open_slots: @mutable [ExpectedSymbolSlot],
     candidate: ExpectedSymbolHandle
-) -> bool {
+) -> u8 {
     match !symbol_set.using_open_slots {
         true -> {
             let count: u64 = symbol_set.inline_count;
             match count <= EXPECTED_SYMBOL_INLINE_LIMIT {
-                false -> false,
+                false -> EXPECTED_SYMBOL_FULL,
                 true ->
                     match inline_handles_contains_loop(@symbol_set.inline_handles, count, candidate, 0u64) {
-                        true -> false,
+                        true -> EXPECTED_SYMBOL_DUPLICATE,
                         false ->
                             match count < EXPECTED_SYMBOL_INLINE_LIMIT {
                                 true -> {
                                     symbol_set.inline_handles[count] = candidate;
                                     symbol_set.inline_count = count + 1u64;
-                                    true
+                                    EXPECTED_SYMBOL_ADDED
                                 },
                                 false ->
                                     match open_slots.length == 0u64 {
-                                        true -> false,
+                                        true -> EXPECTED_SYMBOL_FULL,
                                         false -> {
                                             clear_expected_symbol_slots_loop(open_slots, 0u64);
-                                            spill_inline_handles_loop(@symbol_set.inline_handles, count, open_slots, 0u64);
-                                            symbol_set.using_open_slots = true;
-                                            let start_slot: u64 = hash_expected_symbol_handle(candidate) % open_slots.length;
-                                            probe_expected_symbol_slot_loop(open_slots, candidate, start_slot, 0u64)
+                                            let spilled_ok: bool = spill_inline_handles_loop(@symbol_set.inline_handles, count, open_slots, 0u64);
+                                            match spilled_ok {
+                                                false -> EXPECTED_SYMBOL_FULL,
+                                                true -> {
+                                                    symbol_set.using_open_slots = true;
+                                                    let start_slot: u64 = hash_expected_symbol_handle(candidate) % open_slots.length;
+                                                    probe_expected_symbol_slot_loop(open_slots, candidate, start_slot, 0u64)
+                                                }
+                                            }
                                         }
                                     }
                             }
@@ -493,7 +505,7 @@ public machine expected_symbol_set_insert(
         },
         false ->
             match open_slots.length == 0u64 {
-                true -> false,
+                true -> EXPECTED_SYMBOL_FULL,
                 false -> {
                     let start_slot: u64 = hash_expected_symbol_handle(candidate) % open_slots.length;
                     probe_expected_symbol_slot_loop(open_slots, candidate, start_slot, 0u64)

@@ -249,28 +249,32 @@ public machine small_handle_map_get(
     }
 }
 
+public const HANDLE_MAP_DUPLICATE: u8 = 0u8;
+public const HANDLE_MAP_ADDED: u8 = 1u8;
+public const HANDLE_MAP_FULL: u8 = 2u8;
+
 machine insert_open_handle_slot_loop(
     slots: @mutable [HandleMapSlot],
     key: HandleKey,
     copied: u32,
     slot_index: u64,
     remaining_probes: u64
-) -> bool
+) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
     terminates by remaining_probes
 {
     match remaining_probes == 0u64 {
-        true -> false,
+        true -> HANDLE_MAP_FULL,
         false -> {
             let current: HandleMapSlot = slots[slot_index];
             match current.occupied {
                 false -> {
                     slots[slot_index] = HandleMapSlot { occupied: true, key: key, copied: copied };
-                    true
+                    HANDLE_MAP_ADDED
                 },
                 true ->
                     match handle_key_equal(current.key, key) {
-                        true -> false,
+                        true -> HANDLE_MAP_DUPLICATE,
                         false -> {
                             let next_slot: u64 = match slot_index + 1u64 < slots.length {
                                 true -> slot_index + 1u64,
@@ -288,7 +292,7 @@ machine insert_open_handle_slot_if_absent(
     slots: @mutable [HandleMapSlot],
     key: HandleKey,
     copied: u32
-) -> bool
+) -> u8
     requires slots.length > 0u64
 {
     let slot_count: u64 = slots.length;
@@ -301,20 +305,19 @@ machine spill_inline_handles_loop(
     count: u64,
     slots: @mutable [HandleMapSlot],
     entry_index: u64
-)
+) -> bool
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
     terminates by count - entry_index
 {
     match entry_index < count {
-        false -> {},
+        false -> true,
         true -> {
             let entry: HandleMapEntry = entries[entry_index];
-            let ignored: bool = insert_open_handle_slot_if_absent(slots, entry.key, entry.copied);
-            match ignored {
-                true -> {},
-                false -> {}
-            };
-            spill_inline_handles_loop(entries, count, slots, entry_index + 1u64)
+            let status: u8 = insert_open_handle_slot_if_absent(slots, entry.key, entry.copied);
+            match status == HANDLE_MAP_FULL {
+                true -> false,
+                false -> spill_inline_handles_loop(entries, count, slots, entry_index + 1u64)
+            }
         }
     }
 }
@@ -324,7 +327,7 @@ public machine small_handle_map_insert_if_absent(
     overflow_slots: @mutable [HandleMapSlot],
     key: HandleKey,
     copied: u32
-) -> bool
+) -> u8
     requires overflow_slots.length > 0u64
 {
     match handle_map.spilled {
@@ -335,38 +338,43 @@ public machine small_handle_map_insert_if_absent(
             };
             let existing: LookupResult = find_inline_handle_loop(@handle_map.inline_entries[..], current_inline, key, 0u64);
             match existing.found {
-                true -> false,
+                true -> HANDLE_MAP_DUPLICATE,
                 false ->
                     match current_inline < INLINE_HANDLE_MAP_LIMIT {
                         true -> {
                             handle_map.inline_entries[current_inline] = HandleMapEntry { key: key, copied: copied };
                             handle_map.inline_count = current_inline + 1u64;
                             handle_map.occupied_count = handle_map.inline_count;
-                            true
+                            HANDLE_MAP_ADDED
                         },
                         false -> {
-                            spill_inline_handles_loop(@handle_map.inline_entries[..], current_inline, overflow_slots, 0u64);
-                            handle_map.spilled = true;
-                            let inserted: bool = insert_open_handle_slot_if_absent(overflow_slots, key, copied);
-                            match inserted {
+                            let spilled_ok: bool = spill_inline_handles_loop(@handle_map.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            match spilled_ok {
+                                false -> HANDLE_MAP_FULL,
                                 true -> {
-                                    match handle_map.occupied_count < 18446744073709551615u64 {
+                                    handle_map.spilled = true;
+                                    let status: u8 = insert_open_handle_slot_if_absent(overflow_slots, key, copied);
+                                    match status == HANDLE_MAP_ADDED {
                                         true -> {
-                                            handle_map.occupied_count = handle_map.occupied_count + 1u64;
+                                            match handle_map.occupied_count < 18446744073709551615u64 {
+                                                true -> {
+                                                    handle_map.occupied_count = handle_map.occupied_count + 1u64;
+                                                },
+                                                false -> {}
+                                            };
                                         },
                                         false -> {}
                                     };
-                                },
-                                false -> {}
-                            };
-                            inserted
+                                    status
+                                }
+                            }
                         }
                     }
             }
         },
         true -> {
-            let inserted: bool = insert_open_handle_slot_if_absent(overflow_slots, key, copied);
-            match inserted {
+            let status: u8 = insert_open_handle_slot_if_absent(overflow_slots, key, copied);
+            match status == HANDLE_MAP_ADDED {
                 true -> {
                     match handle_map.occupied_count < 18446744073709551615u64 {
                         true -> {
@@ -377,7 +385,7 @@ public machine small_handle_map_insert_if_absent(
                 },
                 false -> {}
             };
-            inserted
+            status
         }
     }
 }
