@@ -9,6 +9,7 @@ use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 
 // The 25 installed Build pages and compiler declarations share one pool.
 // The function roster adds 126 names (2,336 bytes) before source indexing.
@@ -17,6 +18,7 @@ public const MAX_NAME_BYTES: u64 = 24576u64;
 public const MAX_NAMES: u64 = 1792u64;
 public const MAX_SYMBOLS: u64 = 4096u64;
 public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
+public const MAX_LOCAL_SYMS: u64 = |flow|::STATEMENT_CAPACITY;
 public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
 public const MAX_WALK_DEPTH: u64 = 64u64;
 
@@ -202,6 +204,9 @@ public data ResolvedSyntaxSideTable {
     data_lifetime_count: [u32; MAX_SYMBOLS];
     static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_syms: [u32; MAX_TYPE_SYMS];
+    // Local declarations belong to the active statement page. Their
+    // symbols live in the shared module, like the uses in expr_syms.
+    local_syms: [u32; MAX_LOCAL_SYMS];
     expr_syms: [u32; MAX_EXPR_SYMS];
     // Overload visibility and designated operands follow this page.
     call_routes: [CallRoute; MAX_EXPR_SYMS];
@@ -666,36 +671,13 @@ public machine find_child_by_decl_and_kind(
     }
 }
 
-public machine find_symbol_by_decl_and_kind(
+public machine local_symbol(
     resolved: @ResolvedSyntaxSideTable,
-    decl_index: u32,
-    kind: u8
+    statement: u64
 ) -> u32 {
-    let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= MAX_SYMBOLS {
-        true -> scan(resolved, decl_index, kind, 0u64, limit),
+    transition statement < resolved.local_syms.length {
+        true -> resolved.local_syms[statement],
         false -> SYMBOL_NONE
-    }
-
-    machine scan(
-        resolved: @ResolvedSyntaxSideTable,
-        decl_index: u32,
-        kind: u8,
-        slot: u64,
-        limit: u64
-    ) -> u32
-        requires slot <= limit && limit <= MAX_SYMBOLS
-        terminates by limit - slot
-    {
-        transition slot < limit {
-            true -> {
-                transition resolved.symbol_decl_index[slot] == decl_index && resolved.symbol_kind[slot] == kind {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan(resolved, decl_index, kind, slot + 1u64, limit)
-                }
-            },
-            false -> SYMBOL_NONE
-        }
     }
 }
 
@@ -725,6 +707,18 @@ public machine insert_symbol_raw(
             resolved.module_is_foundation[slot] = false;
             resolved.module_in_build_scope[slot] = false;
             resolved.symbol_decl_index[slot] = decl_index;
+            match kind == KIND_LOCAL {
+                true -> {
+                    let statement: u64 = decl_index as u64;
+                    match statement < resolved.local_syms.length {
+                        true -> {
+                            resolved.local_syms[statement] = (slot + 1u64) as u32;
+                        },
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0)
+                    };
+                },
+                false -> {}
+            };
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
             resolved.machine_overloads[slot] = MachineOverload { .. };
@@ -808,6 +802,7 @@ public machine init_side_table(
     };
     clear_syms(@mutable resolved.static_syms[..], 0u64);
     clear_syms(@mutable resolved.type_syms[..], 0u64);
+    clear_syms(@mutable resolved.local_syms[..], 0u64);
     clear_syms(@mutable resolved.expr_syms[..], 0u64);
     mutable routes: [CallRoute; MAX_EXPR_SYMS];
     resolved.call_routes = routes;

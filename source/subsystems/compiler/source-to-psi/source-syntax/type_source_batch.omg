@@ -276,6 +276,7 @@ public machine current_binding(
         module_scope: resolved.active_module,
         static_syms: resolved.static_syms,
         type_syms: resolved.type_syms,
+        local_syms: resolved.local_syms,
         expr_syms: resolved.expr_syms,
         call_routes: resolved.call_routes,
         fact_syms: resolved.fact_syms,
@@ -290,6 +291,7 @@ public machine load_binding(
     resolved.active_module = binding.module_scope;
     resolved.static_syms = binding.static_syms;
     resolved.type_syms = binding.type_syms;
+    resolved.local_syms = binding.local_syms;
     resolved.expr_syms = binding.expr_syms;
     resolved.call_routes = binding.call_routes;
     resolved.fact_syms = binding.fact_syms;

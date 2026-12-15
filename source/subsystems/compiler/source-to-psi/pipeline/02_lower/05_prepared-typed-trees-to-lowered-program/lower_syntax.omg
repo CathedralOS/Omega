@@ -1809,7 +1809,7 @@ machine drain_lower_worklist(
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
                                                 |flow|::StatementNode::LocalData { value } -> {
-                                                    let local_sym: u32 = |rside|::find_symbol_by_decl_and_kind(resolved, stmt_slot as u32, |rside|::KIND_LOCAL);
+                                                    let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
                                                     let local_ty: u32 = get_sym_type(typed, local_sym);
                                                     let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
                                                     match value.initial_value.arena_index != 0u32 {

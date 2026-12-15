@@ -3009,11 +3009,7 @@ machine drain_expr_worklist(
                                                                         0u32
                                                                     ),
                                                                 false -> {
-                                                                    let local_sym: u32 = |rside|::find_symbol_by_decl_and_kind(
-                                                                        resolved,
-                                                                        stmt_slot as u32,
-                                                                        |rside|::KIND_LOCAL
-                                                                    );
+                                                                    let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
                                                                     |type_declarations|::set_sym_type(typed, local_sym, ann_ty);
                                                                     record_local_binding(local_ctx, local_sym, ann_ty, typed);
                                                                 }
@@ -3084,7 +3080,7 @@ machine drain_expr_worklist(
                                 },
                                 false -> init_ty
                             };
-                            let local_sym: u32 = |rside|::find_symbol_by_decl_and_kind(resolved, work.index, |rside|::KIND_LOCAL);
+                            let local_sym: u32 = |rside|::local_symbol(resolved, work.index as u64);
                             |type_declarations|::set_sym_type(typed, local_sym, final_ty);
                             record_local_binding(local_ctx, local_sym, final_ty, typed);
                         },
