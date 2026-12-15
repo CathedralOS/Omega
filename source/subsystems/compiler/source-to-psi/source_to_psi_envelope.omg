@@ -1340,8 +1340,8 @@ machine supported_expressions(
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_equality(typed, expression))
                         || (typed.expr_types[index] == |tside|::TYPE_U64 && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT
-                        || expression.policy == |numeric|::ARITH_WRAPPING) && (expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
-                        || expression.operator in |values|::BinaryOperator::Multiply))),
+                        || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING) && (expression.operator in |values|::BinaryOperator::Add
+                        || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply))),
                 |values|::ExpressionNode::Block { value } -> crash_arm(@roots.tables.statements, value),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
@@ -1357,8 +1357,8 @@ machine supported_expressions(
     }
 }
 
-// Canonical scalar publication emits wrapping operations. An exact operation
-// has the same result only if Stage 06 established its result bounds.
+// Stage 05 uses suffix 1 for wrapping and 2 for saturation. Exact arithmetic
+// can use the wrapping operation only when Stage 06 proved the bounds.
 machine publishable_arithmetic(
     workspace: @Stage06Workspace,
     slot: u64
@@ -1373,7 +1373,7 @@ machine publishable_arithmetic(
             let inst: |lpir|::LoweredInst = workspace.lowered.insts[slot];
             let arithmetic: bool = inst.op == |lpir|::OP_ADD || inst.op == |lpir|::OP_SUB || inst.op == |lpir|::OP_MUL;
             transition {
-                arithmetic && inst.imm_u64 != 1 && (inst.imm_u64 != 0 || slot >= workspace.verdict.value_has_bounds.length || !workspace.verdict.value_has_bounds[slot]) ->
+                arithmetic && inst.imm_u64 != 1 && inst.imm_u64 != 2 && (inst.imm_u64 != 0 || slot >= workspace.verdict.value_has_bounds.length || !workspace.verdict.value_has_bounds[slot]) ->
                     false,
                 _ -> publishable_arithmetic(workspace, slot + 1)
             }

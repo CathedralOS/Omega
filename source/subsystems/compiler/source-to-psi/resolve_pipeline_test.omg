@@ -880,6 +880,9 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     check("machine calc(x: u64) -> u64 { x +% 2 } machine main() {}", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine calc(x: u64) -> u64 { x + 2 } machine main() {}", false, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let n: u64 = 18446744073709551615u64 +% 1u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine calc(x: u64) -> u64 { x +| 2 } machine main() {}", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let n: u64 = 0u64 -| 1u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let n: u64 = 18446744073709551615u64 *| 2u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     let overflow: @[u8] = "machine main() { let n: u8 = 255u8 + 1u8; } machine other() -> u64 { 1u64 }";
     require_ok(|envelope|::parse_through_check_text(overflow, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
 
