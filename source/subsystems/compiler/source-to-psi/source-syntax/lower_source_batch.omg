@@ -105,7 +105,7 @@ public data ModuleResult [copy] {
     case PreparationFailed;
     case Capacity;
     case InvalidPage(source_id: u64);
-    case Refused(source_id: u64, start: u64);
+    case Refused(source_id: u64, refusal: |lpir|::LowerRefusal);
 }
 
 machine visit(
@@ -136,7 +136,7 @@ machine visit(
             emit(source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
-                false -> ModuleResult::Refused { source_id: id, start: program.refusal.span_start }
+                false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
             }
         }
     }
