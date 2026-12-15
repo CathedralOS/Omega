@@ -390,6 +390,7 @@ machine bodies(
                 _ -> {
                     let body: |scalar|::ScalarBodyResult = checked_body(
                         bytes,
+                        native_admission,
                         machine_row.decl,
                         machine_row.decl.machine_start,
                         @graph.sites[first..first + count],
@@ -443,6 +444,7 @@ machine bodies(
 
 machine checked_body(
     bytes: @[u8],
+    native_admission: bool,
     decl: |scope|::ScalarDeclarationLayout,
     start: u64,
     sites: @[|scalar|::DirectCallSite],
@@ -455,7 +457,7 @@ machine checked_body(
     heads: @mutable [u64]
 ) -> |scalar|::ScalarBodyResult {
     mutable types: [u32; 1024];
-    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_for_linking(
+    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_for_target(
         bytes,
         start,
         decl.machine,
@@ -468,7 +470,8 @@ machine checked_body(
         arguments,
         first_argument,
         blocks,
-        heads
+        heads,
+        native_admission
     );
     let result: u64 = decl.result_type as u64;
     body.ok = body.ok && valid_termination(@body, decl) && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
