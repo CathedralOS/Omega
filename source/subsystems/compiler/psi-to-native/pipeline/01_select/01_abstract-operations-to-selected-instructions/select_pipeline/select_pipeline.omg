@@ -1237,7 +1237,7 @@ machine select_block_terminator(
                                             out_selected.instruction_count = block_start + fused.new_len;
                                             out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                                 terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
-                                                condition_vreg: term.value_id,
+                                                condition_vreg: 0u64,
                                                 branch_condition_kind: fused.new_term_kind,
                                                 taken_target_block: fused.taken_target,
                                                 fallthrough_target_block: fused.fallthrough_target,
