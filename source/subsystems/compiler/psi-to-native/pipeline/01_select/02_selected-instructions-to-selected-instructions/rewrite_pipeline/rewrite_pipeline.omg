@@ -60,6 +60,32 @@ machine saturating_inc_u64(
     }
 }
 
+machine power_of_two_shift(
+    value: u64
+) -> u8 {
+    transition value == 0u64 || (value & (value - 1u64)) != 0u64 {
+        true -> 255u8,
+        false -> scan_bit(value, 0u8)
+    }
+
+    machine scan_bit(
+        remaining: u64,
+        bit_index: u8
+    ) -> u8
+        requires bit_index <= 64u8
+        terminates by 64u8 - bit_index
+    {
+        transition bit_index < 64u8 {
+            false -> 255u8,
+            true ->
+                match remaining == 1u64 {
+                    true -> bit_index,
+                    false -> scan_bit(remaining >> 1u64, bit_index + 1u8)
+                }
+        }
+    }
+}
+
 machine opcode_writes_destination(
     opcode: u8
 ) -> bool {
@@ -195,6 +221,8 @@ machine rewrite_block_instructions_loop(
                                     match decomp.kind == 1u8 {
                                         true -> {
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
+                                            program.instructions[cursor].source_left_vreg = 0u64;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
                                             program.instructions[cursor].immediate_value = 0u64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
@@ -203,6 +231,7 @@ machine rewrite_block_instructions_loop(
                                                 true -> {
                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
                                                     program.instructions[cursor].source_left_vreg = var_vreg;
+                                                    program.instructions[cursor].source_right_vreg = 0u64;
                                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                                 },
                                                 false ->
@@ -210,6 +239,7 @@ machine rewrite_block_instructions_loop(
                                                         true -> {
                                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHL_RI;
                                                             program.instructions[cursor].source_left_vreg = var_vreg;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
                                                             program.instructions[cursor].immediate_value = decomp.b as u64;
                                                             program.instructions[cursor].shift_amount = decomp.b;
                                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
@@ -219,6 +249,7 @@ machine rewrite_block_instructions_loop(
                                                                 true -> {
                                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MUL_ADD_SHIFTED;
                                                                     program.instructions[cursor].source_left_vreg = var_vreg;
+                                                                    program.instructions[cursor].source_right_vreg = 0u64;
                                                                     program.instructions[cursor].auxiliary_kind = decomp.a;
                                                                     program.instructions[cursor].shift_amount = decomp.b;
                                                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
@@ -269,24 +300,29 @@ machine rewrite_block_instructions_loop(
                                             match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U8 {
                                                 true -> {
                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U8;
+                                                    program.instructions[cursor].source_right_vreg = 0u64;
                                                     program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                 },
                                                 false ->
                                                     match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U16 {
                                                         true -> {
                                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U16;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
                                                             program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                         },
                                                         false ->
                                                             match decision.target_op == |scalar_imm|::BIT_OP_ZERO_EXTEND_U32 {
                                                                 true -> {
                                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U32;
+                                                                    program.instructions[cursor].source_right_vreg = 0u64;
                                                                     program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                                 },
                                                                 false ->
                                                                     match decision.target_op == |scalar_imm|::BIT_OP_MAT_I64 {
                                                                         true -> {
                                                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
+                                                                            program.instructions[cursor].source_left_vreg = 0u64;
+                                                                            program.instructions[cursor].source_right_vreg = 0u64;
                                                                             program.instructions[cursor].immediate_value = decision.constant_result;
                                                                             program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                                         },
@@ -294,6 +330,7 @@ machine rewrite_block_instructions_loop(
                                                                             match decision.target_op == |scalar_imm|::BIT_OP_AND_IMM {
                                                                                 true -> {
                                                                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_AND_RI;
+                                                                                    program.instructions[cursor].source_right_vreg = 0u64;
                                                                                     program.instructions[cursor].immediate_value = mask_val;
                                                                                     program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                                                 },
@@ -308,6 +345,135 @@ machine rewrite_block_instructions_loop(
                                     };
                                 },
                                 false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    // 2b. Strength-reduce unsigned power-of-2 division and remainder (`auxiliary_kind == 0u8`).
+                    match (inst.opcode == |selected_ir|::SEL_OP_DIV_RR || inst.opcode == |selected_ir|::SEL_OP_REM_RR) && inst.auxiliary_kind == 0u8
+                            && inst.source_right_vreg < MAX_REWRITE_VREGS {
+                        true ->
+                            match constants.known[inst.source_right_vreg] {
+                                true -> {
+                                    let divisor_val: u64 = constants.values[inst.source_right_vreg];
+                                    let pow_shift: u8 = power_of_two_shift(divisor_val);
+                                    match divisor_val > 0u64 && pow_shift < 64u8 {
+                                        true -> {
+                                            match inst.opcode == |selected_ir|::SEL_OP_DIV_RR {
+                                                true ->
+                                                    match pow_shift == 0u8 {
+                                                        true -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                        },
+                                                        false -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHR_U_RI;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                                            program.instructions[cursor].shift_amount = pow_shift;
+                                                            program.instructions[cursor].immediate_value = pow_shift as u64;
+                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                        }
+                                                    },
+                                                false ->
+                                                    match {
+                                                        pow_shift == 0u8 -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
+                                                            program.instructions[cursor].source_left_vreg = 0u64;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                                            program.instructions[cursor].immediate_value = 0u64;
+                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                        },
+                                                        pow_shift == 8u8 -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U8;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                        },
+                                                        pow_shift == 16u8 -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U16;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                        },
+                                                        pow_shift == 32u8 -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ZEXT_U32;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                        },
+                                                        _ -> {
+                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_AND_RI;
+                                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                                            program.instructions[cursor].immediate_value = divisor_val - 1u64;
+                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                        }
+                                                    }
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            },
+                        false -> {}
+                    };
+                    // 2c. Fold variable shifts with known constant shift count `< 64`.
+                    match (inst.opcode == |selected_ir|::SEL_OP_SHL_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RR)
+                            && inst.source_right_vreg < MAX_REWRITE_VREGS {
+                        true ->
+                            match constants.known[inst.source_right_vreg] {
+                                true -> {
+                                    let shift_count: u64 = constants.values[inst.source_right_vreg];
+                                    match shift_count < 64u64 {
+                                        true -> {
+                                            match shift_count == 0u64 {
+                                                true -> {
+                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
+                                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                                },
+                                                false -> {
+                                                    let shift_imm_opc: u8 = match inst.opcode {
+                                                        |selected_ir|::SEL_OP_SHL_RR -> |selected_ir|::SEL_OP_SHL_RI,
+                                                        |selected_ir|::SEL_OP_SHR_U_RR -> |selected_ir|::SEL_OP_SHR_U_RI,
+                                                        _ -> |selected_ir|::SEL_OP_SHR_S_RI
+                                                    };
+                                                    program.instructions[cursor].opcode = shift_imm_opc;
+                                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                                    program.instructions[cursor].shift_amount = shift_count as u8;
+                                                    program.instructions[cursor].immediate_value = shift_count;
+                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                                }
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            },
+                        false -> {}
+                    };
+                    // 2d. Fold algebraic zero identities (`x + 0`, `x - 0`, `x | 0`, `x ^ 0`).
+                    match inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_OR_RR
+                            || inst.opcode == |selected_ir|::SEL_OP_XOR_RR {
+                        true -> {
+                            let rhs_is_zero: bool = inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_right_vreg] && constants.values[inst.source_right_vreg] == 0u64;
+                            let lhs_is_zero: bool = inst.opcode != |selected_ir|::SEL_OP_SUB_RR && inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg]
+                                && constants.values[inst.source_left_vreg] == 0u64;
+                            match rhs_is_zero {
+                                true -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                false ->
+                                    match lhs_is_zero {
+                                        true -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
+                                            program.instructions[cursor].source_left_vreg = inst.source_right_vreg;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        false -> {}
+                                    }
                             };
                         },
                         false -> {}

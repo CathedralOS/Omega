@@ -176,3 +176,108 @@ public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
     require_ok(bad_cond == |selected_ir|::REWRITE_REFUSAL_INVALID_CONDITION);
     require_ok(!bufs.selected_program.admitted);
 }
+
+public machine test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_zero_identities(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 9u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 9u64;
+    // v1 = 8, v2 = 256, v3 = 4, v4 = 0
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        immediate_value: 8u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: 256u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        immediate_value: 4u64,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        immediate_value: 0u64,
+        ..
+    };
+    // inst[4]: unsigned DIV_RR(v0, 8) -> SHR_U_RI(v0, 3)
+    bufs.selected_program.instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_DIV_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        auxiliary_kind: 0u8,
+        ..
+    };
+    // inst[5]: unsigned REM_RR(v5, 256) -> ZEXT_U8(v5)
+    bufs.selected_program.instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_REM_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6u64,
+        source_left_vreg: 5u64,
+        source_right_vreg: 2u64,
+        auxiliary_kind: 0u8,
+        ..
+    };
+    // inst[6]: signed DIV_RR(v6, 8) (auxiliary_kind = 1) must NOT be strength-reduced.
+    bufs.selected_program.instructions[6u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_DIV_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 7u64,
+        source_left_vreg: 6u64,
+        source_right_vreg: 1u64,
+        auxiliary_kind: 1u8,
+        ..
+    };
+    // inst[7]: SHL_RR(v7, 4) -> SHL_RI(v7, 4)
+    bufs.selected_program.instructions[7u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 8u64,
+        source_left_vreg: 7u64,
+        source_right_vreg: 3u64,
+        ..
+    };
+    // inst[8]: ADD_RR(v8, 0) -> COPY_I64(v8)
+    bufs.selected_program.instructions[8u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 9u64,
+        source_left_vreg: 8u64,
+        source_right_vreg: 4u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 9u64,
+        ..
+    };
+
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instructions[4u64].opcode == |selected_ir|::SEL_OP_SHR_U_RI);
+    require_ok(bufs.selected_program.instructions[4u64].shift_amount == 3u8 && bufs.selected_program.instructions[4u64].source_right_vreg == 0u64);
+    require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
+    require_ok(bufs.selected_program.instructions[5u64].source_right_vreg == 0u64);
+    require_ok(bufs.selected_program.instructions[6u64].opcode == |selected_ir|::SEL_OP_DIV_RR);
+    require_ok(bufs.selected_program.instructions[7u64].opcode == |selected_ir|::SEL_OP_SHL_RI);
+    require_ok(bufs.selected_program.instructions[7u64].shift_amount == 4u8 && bufs.selected_program.instructions[7u64].source_right_vreg == 0u64);
+    require_ok(bufs.selected_program.instructions[8u64].opcode == |selected_ir|::SEL_OP_COPY_I64);
+    require_ok(bufs.selected_program.instructions[8u64].source_right_vreg == 0u64);
+}
