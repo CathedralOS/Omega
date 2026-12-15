@@ -237,107 +237,128 @@ public machine bind_static_operand_chain(
         terminates by remaining_hops
     {
         let current_slot: u64 = current_index as u64;
-        transition current_index == STATIC_SELECTION_ABSENT || current_slot >= operand_table.length {
+        transition current_index == STATIC_SELECTION_ABSENT {
             true ->
                 StaticArgumentBindResult {
                     status: STATIC_BIND_OK,
                     failing_node_index: STATIC_SELECTION_ABSENT,
                     resolved_source_backed_count: clamp_u64_to_u32(resolved_count)
                 },
-            false -> {
-                let word_index: u64 = current_slot >> 6u64;
-                let bit_mask: u64 = 1u64 << (current_slot & 63u64);
-                let is_cycle: bool = match word_index >= active.length {
-                    true -> false,
-                    false -> (active[word_index] & bit_mask) != 0u64
-                };
-                transition is_cycle || remaining_hops == 0u64 {
+            false ->
+                match current_slot >= operand_table.length {
                     true -> StaticArgumentBindResult {
-                            status: STATIC_BIND_CYCLIC_GRAPH,
+                            status: STATIC_BIND_MEMBER_ERROR,
                             failing_node_index: current_index,
                             resolved_source_backed_count: 0u32
                         },
                     false -> {
-                        let next_hops: u64 = remaining_hops - 1u64;
-                        match word_index < active.length {
-                            true -> {
-                                active[word_index] = active[word_index] | bit_mask;
-                            },
-                            false -> {}
-                        };
-                        let node: StaticOperandNode = operand_table[current_slot];
-                        transition node.has_type_or_const_or_projection {
+                        let word_index: u64 = current_slot >> 6u64;
+                        let bit_mask: u64 = 1u64 << (current_slot & 63u64);
+                        match word_index >= active.length {
                             true ->
                                 StaticArgumentBindResult {
-                                    status: STATIC_BIND_OK,
-                                    failing_node_index: STATIC_SELECTION_ABSENT,
-                                    resolved_source_backed_count: clamp_u64_to_u32(resolved_count)
+                                    status: STATIC_BIND_CAPACITY_EXCEEDED,
+                                    failing_node_index: current_index,
+                                    resolved_source_backed_count: 0u32
                                 },
                             false -> {
-                                transition node.existing_symbol != STATIC_SELECTION_ABSENT || node.owner_conformance_symbol == STATIC_SELECTION_ABSENT {
-                                    true -> walk_chain(member_catalog, operand_table, node.applied_member_node, active, resolved_out, resolved_count, next_hops),
+                                let is_cycle: bool = (active[word_index] & bit_mask) != 0u64;
+                                match is_cycle || remaining_hops == 0u64 {
+                                    true ->
+                                        StaticArgumentBindResult {
+                                            status: STATIC_BIND_CYCLIC_GRAPH,
+                                            failing_node_index: current_index,
+                                            resolved_source_backed_count: 0u32
+                                        },
                                     false -> {
-                                        let lookup: ConformanceMemberLookupResult = lookup_conformance_member(
-                                            member_catalog,
-                                            node.owner_conformance_symbol,
-                                            node.member_name_hash
-                                        );
-                                        transition lookup.status != MEMBER_LOOKUP_UNIQUE_COMPLETE {
+                                        let next_hops: u64 = remaining_hops - 1u64;
+                                        active[word_index] = active[word_index] | bit_mask;
+                                        let node: StaticOperandNode = operand_table[current_slot];
+                                        transition node.has_type_or_const_or_projection {
                                             true ->
                                                 StaticArgumentBindResult {
-                                                    status: STATIC_BIND_MEMBER_ERROR,
-                                                    failing_node_index: current_index,
-                                                    resolved_source_backed_count: 0u32
+                                                    status: STATIC_BIND_OK,
+                                                    failing_node_index: STATIC_SELECTION_ABSENT,
+                                                    resolved_source_backed_count: clamp_u64_to_u32(resolved_count)
                                                 },
                                             false -> {
-                                                transition !lookup.is_visible_from_use {
+                                                transition node.existing_symbol != STATIC_SELECTION_ABSENT || node.owner_conformance_symbol == STATIC_SELECTION_ABSENT {
                                                     true ->
-                                                        StaticArgumentBindResult {
-                                                            status: STATIC_BIND_NOT_VISIBLE,
-                                                            failing_node_index: current_index,
-                                                            resolved_source_backed_count: 0u32
-                                                        },
+                                                        walk_chain(
+                                                            member_catalog,
+                                                            operand_table,
+                                                            node.applied_member_node,
+                                                            active,
+                                                            resolved_out,
+                                                            resolved_count,
+                                                            next_hops
+                                                        ),
                                                     false -> {
-                                                        operand_table[current_slot] = StaticOperandNode {
-                                                            existing_symbol: lookup.realization_entry_symbol,
-                                                            has_type_or_const_or_projection: node.has_type_or_const_or_projection,
-                                                            owner_conformance_symbol: node.owner_conformance_symbol,
-                                                            member_name_hash: node.member_name_hash,
-                                                            is_source_backed: node.is_source_backed,
-                                                            applied_member_node: node.applied_member_node
-                                                        };
-                                                        match node.is_source_backed {
-                                                            false ->
-                                                                walk_chain(
-                                                                    member_catalog,
-                                                                    operand_table,
-                                                                    node.applied_member_node,
-                                                                    active,
-                                                                    resolved_out,
-                                                                    resolved_count,
-                                                                    next_hops
-                                                                ),
+                                                        let lookup: ConformanceMemberLookupResult = lookup_conformance_member(
+                                                            member_catalog,
+                                                            node.owner_conformance_symbol,
+                                                            node.member_name_hash
+                                                        );
+                                                        transition lookup.status != MEMBER_LOOKUP_UNIQUE_COMPLETE {
                                                             true ->
-                                                                match resolved_count < resolved_out.length {
-                                                                    false ->
+                                                                StaticArgumentBindResult {
+                                                                    status: STATIC_BIND_MEMBER_ERROR,
+                                                                    failing_node_index: current_index,
+                                                                    resolved_source_backed_count: 0u32
+                                                                },
+                                                            false -> {
+                                                                transition !lookup.is_visible_from_use {
+                                                                    true ->
                                                                         StaticArgumentBindResult {
-                                                                            status: STATIC_BIND_CAPACITY_EXCEEDED,
+                                                                            status: STATIC_BIND_NOT_VISIBLE,
                                                                             failing_node_index: current_index,
                                                                             resolved_source_backed_count: 0u32
                                                                         },
-                                                                    true -> {
-                                                                        resolved_out[resolved_count] = lookup.realization_entry_symbol;
-                                                                        walk_chain(
-                                                                            member_catalog,
-                                                                            operand_table,
-                                                                            node.applied_member_node,
-                                                                            active,
-                                                                            resolved_out,
-                                                                            resolved_count + 1u64,
-                                                                            next_hops
-                                                                        )
+                                                                    false -> {
+                                                                        operand_table[current_slot] = StaticOperandNode {
+                                                                            existing_symbol: lookup.realization_entry_symbol,
+                                                                            has_type_or_const_or_projection: node.has_type_or_const_or_projection,
+                                                                            owner_conformance_symbol: node.owner_conformance_symbol,
+                                                                            member_name_hash: node.member_name_hash,
+                                                                            is_source_backed: node.is_source_backed,
+                                                                            applied_member_node: node.applied_member_node
+                                                                        };
+                                                                        match node.is_source_backed {
+                                                                            false ->
+                                                                                walk_chain(
+                                                                                    member_catalog,
+                                                                                    operand_table,
+                                                                                    node.applied_member_node,
+                                                                                    active,
+                                                                                    resolved_out,
+                                                                                    resolved_count,
+                                                                                    next_hops
+                                                                                ),
+                                                                            true ->
+                                                                                match resolved_count < resolved_out.length {
+                                                                                    false ->
+                                                                                        StaticArgumentBindResult {
+                                                                                            status: STATIC_BIND_CAPACITY_EXCEEDED,
+                                                                                            failing_node_index: current_index,
+                                                                                            resolved_source_backed_count: 0u32
+                                                                                        },
+                                                                                    true -> {
+                                                                                        resolved_out[resolved_count] = lookup.realization_entry_symbol;
+                                                                                        walk_chain(
+                                                                                            member_catalog,
+                                                                                            operand_table,
+                                                                                            node.applied_member_node,
+                                                                                            active,
+                                                                                            resolved_out,
+                                                                                            resolved_count + 1u64,
+                                                                                            next_hops
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                        }
                                                                     }
                                                                 }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -349,7 +370,6 @@ public machine bind_static_operand_chain(
                         }
                     }
                 }
-            }
         }
     }
 }

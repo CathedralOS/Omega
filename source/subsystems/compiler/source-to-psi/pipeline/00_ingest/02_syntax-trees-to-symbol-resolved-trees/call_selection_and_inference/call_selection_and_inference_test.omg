@@ -22,6 +22,20 @@ machine assert_equal_u32(
     }
 }
 
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 // 1. Call declaration-source resolution across evidence methods, trait states, and implicit machine entries.
 public machine test_call_declaration_source_resolution()
     satisfies Stage02CallSelectionAndInferenceTests::run
@@ -225,11 +239,77 @@ public machine test_retarget_machine_calls_with_sparse_visited_bitset()
     );
     assert_equal_u32(summary.visited_expression_count, 2u32);
     assert_equal_u32(summary.retargeted_site_count, 3u32);
+    assert_equal_bool(summary.overflow, false);
     assert_equal_u32(expressions[0u64].target_symbol, 200u32);
     assert_equal_u32(expressions[1u64].target_symbol, 100u32);
     assert_equal_u32(statements[0u64].target_symbol, 200u32);
     assert_equal_u32(transitions[0u64].symbol, 200u32);
     assert_equal_u32(transitions[0u64].head_symbol, 200u32);
+
+    // Fail-closed: empty visited bitmap, empty touched log, empty stack, and OOB declaration index.
+    mutable empty_visited: [u64; 0] = [];
+    let ovf_vis: |call_identity_and_retarget|::RetargetWalkSummary = |call_identity_and_retarget|::retarget_machine_calls(
+        @declaration_expressions[..],
+        0u64,
+        0u64,
+        @mutable statements[..],
+        @mutable transitions[..],
+        @mutable expressions[..],
+        @argument_expressions[..],
+        @rules[..],
+        @mutable empty_visited[..],
+        @mutable touched_words[..],
+        @mutable expression_stack[..]
+    );
+    assert_equal_bool(ovf_vis.overflow, true);
+
+    mutable empty_touched: [u32; 0] = [];
+    let ovf_touched: |call_identity_and_retarget|::RetargetWalkSummary = |call_identity_and_retarget|::retarget_machine_calls(
+        @declaration_expressions[..],
+        0u64,
+        0u64,
+        @mutable statements[..],
+        @mutable transitions[..],
+        @mutable expressions[..],
+        @argument_expressions[..],
+        @rules[..],
+        @mutable visited_words[..],
+        @mutable empty_touched[..],
+        @mutable expression_stack[..]
+    );
+    assert_equal_bool(ovf_touched.overflow, true);
+
+    mutable empty_stack: [u32; 0] = [];
+    let ovf_stack: |call_identity_and_retarget|::RetargetWalkSummary = |call_identity_and_retarget|::retarget_machine_calls(
+        @declaration_expressions[..],
+        0u64,
+        0u64,
+        @mutable statements[..],
+        @mutable transitions[..],
+        @mutable expressions[..],
+        @argument_expressions[..],
+        @rules[..],
+        @mutable visited_words[..],
+        @mutable touched_words[..],
+        @mutable empty_stack[..]
+    );
+    assert_equal_bool(ovf_stack.overflow, true);
+
+    let oob_decls: [u32; 1] = [99u32];
+    let ovf_oob: |call_identity_and_retarget|::RetargetWalkSummary = |call_identity_and_retarget|::retarget_machine_calls(
+        @oob_decls[..],
+        0u64,
+        0u64,
+        @mutable statements[..],
+        @mutable transitions[..],
+        @mutable expressions[..],
+        @argument_expressions[..],
+        @rules[..],
+        @mutable visited_words[..],
+        @mutable touched_words[..],
+        @mutable expression_stack[..]
+    );
+    assert_equal_bool(ovf_oob.overflow, true);
 }
 
 // 3. Binary-searched conformance member catalog binding, visibility refusal, and cycle refusal.
@@ -323,6 +403,26 @@ public machine test_static_member_catalog_binding_and_cycle_refusal()
         200u64
     );
     assert_equal_u32(ambiguous.status, |static_arguments_and_inference|::MEMBER_LOOKUP_AMBIGUOUS);
+
+    // Fail-closed: OOB operand index and undersized active bitmap must not return STATIC_BIND_OK.
+    let oob_bind: |static_arguments_and_inference|::StaticArgumentBindResult = |static_arguments_and_inference|::bind_static_operand_chain(
+        @catalog[..],
+        @mutable operands[..],
+        99u32,
+        @mutable active_bitmap[..],
+        @mutable resolved_entries[..]
+    );
+    assert_equal_u32(oob_bind.status, |static_arguments_and_inference|::STATIC_BIND_MEMBER_ERROR);
+
+    mutable empty_active: [u64; 0] = [];
+    let cap_bind: |static_arguments_and_inference|::StaticArgumentBindResult = |static_arguments_and_inference|::bind_static_operand_chain(
+        @catalog[..],
+        @mutable operands[..],
+        0u32,
+        @mutable empty_active[..],
+        @mutable resolved_entries[..]
+    );
+    assert_equal_u32(cap_bind.status, |static_arguments_and_inference|::STATIC_BIND_CAPACITY_EXCEEDED);
 }
 
 // 4. Multi-hop callable parameter inference, conflict detection, and cycle refusal.
