@@ -363,7 +363,8 @@ public machine test_def_split_rewrite_and_settlement_shift()
         @mutable edges[..],
         @mutable settlements[..]
     );
-    assert_true(summary.rewritten_operands == 2u64 && summary.rewritten_edges == 1u64 && summary.copy_insert_index == 2u64 && summary.shifted_settlements == 1u64);
+    assert_true(summary.status == |ad|::SPLIT_OK && summary.rewritten_operands == 2u64 && summary.rewritten_edges == 1u64 && summary.copy_insert_index == 2u64
+        && summary.shifted_settlements == 1u64);
     assert_true(operands[0u64].vreg == 4u64 && operands[1u64].vreg == 15u64 && operands[2u64].vreg == 15u64);
     assert_true(edges[0u64].argument_vreg == 15u64);
     assert_true(settlements[0u64].instruction_index == 1u64 && settlements[1u64].instruction_index == 3u64 && settlements[2u64].instruction_index == 2u64);
@@ -484,4 +485,190 @@ public machine test_before_fixed_use_split_and_tied_rejection()
         22u64
     );
     assert_true(tied_res.status == |ad|::ERR_UNSUPPORTED_USE);
+}
+
+// Test 5: Admission and rewriters fail closed on fresh-ID overflow, aliasing vregs, failed admissions, and overflowing settlements without mutating state.
+public machine test_fail_closed_identity_overflow_and_invalid_admission_guards()
+    satisfies Stage03RuntimeSplitTests::run
+    crashes? Trap
+{
+    let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
+        available: true,
+        valid_use_def_pair: true,
+        use_class: 1u64,
+        def_class: 1u64,
+        clean_operands: true,
+        clean_effects: true
+    };
+    let victim: |ad|::VictimSpec = |ad|::VictimSpec {
+        vreg: 4u64,
+        origin_is_instr_result: true,
+        source_value: 10u64,
+        scalar_kind: |ad|::SCALAR_INT,
+        int_bits: 64u64,
+        int_is_address: false,
+        reg_class: 1u64,
+        has_entry_fixed_view: false,
+        valid_def_site: true,
+        has_fixed_def: true
+    };
+    let ops: [|ad|::SplitOperandRow; 2] = [
+        |ad|::SplitOperandRow {
+            block_idx: 0u64,
+            instr_idx: 1u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_DEF,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        },
+        |ad|::SplitOperandRow {
+            block_idx: 0u64,
+            instr_idx: 2u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        }
+    ];
+    let no_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 0u64, argument_vreg: 99u64, parameter_vreg: 98u64, semantic_value: 0u64, semantic_scalar_kind: 0u64 }];
+    let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
+    let dom: [bool; 1] = [true];
+    mutable use_blocks: [u64; 2] = [0u64, 0u64];
+
+    // Admission rejects aliasing next_vreg_id == victim.vreg and saturated IDs.
+    let alias_ad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        victim,
+        copy_i64,
+        copy_i64,
+        @ops[..],
+        @no_edges[..],
+        @no_refs[..],
+        1u64,
+        @dom[..],
+        8u64,
+        20u64,
+        4u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(alias_ad.status == |ad|::ERR_UNSUPPORTED_VALUE);
+
+    let ovf_instr_ad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        victim,
+        copy_i64,
+        copy_i64,
+        @ops[..],
+        @no_edges[..],
+        @no_refs[..],
+        1u64,
+        @dom[..],
+        8u64,
+        |ad|::U64_MAX,
+        15u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(ovf_instr_ad.status == |ad|::ERR_IDENTITY_OVERFLOW);
+
+    // apply_def_split_rewrite rejects failed admission, truncated use_blocks, and overflowing settlement without mutating inputs.
+    mutable mut_ops: [|ad|::SplitOperandRow; 2] = ops;
+    mutable mut_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 0u64, argument_vreg: 4u64, parameter_vreg: 9u64, semantic_value: 10u64, semantic_scalar_kind: |ad|::SCALAR_INT }];
+    mutable max_settlements: [|rw|::SettlementRow; 1] = [|rw|::SettlementRow { block_idx: 0u64, instruction_index: |ad|::U64_MAX }];
+    let ub_one: [u64; 1] = [0u64];
+
+    let failed_rw: |rw|::RewriteSummary = |rw|::apply_def_split_rewrite(
+        alias_ad,
+        4u64,
+        @ub_one[..],
+        @mutable mut_ops[..],
+        @mutable mut_edges[..],
+        @mutable max_settlements[..]
+    );
+    assert_true(failed_rw.status == |ad|::ERR_UNSUPPORTED_VALUE && mut_ops[1u64].vreg == 4u64 && mut_edges[0u64].argument_vreg == 4u64);
+
+    let ok_ad: |ad|::SplitAdmissionResult = |ad|::SplitAdmissionResult {
+        status: |ad|::SPLIT_OK,
+        copy_kind: |ad|::COPY_I64,
+        def_block_idx: 0u64,
+        def_instr_idx: 1u64,
+        use_count: 2u64,
+        use_blocks_len: 2u64,
+        fresh_instr_id: 20u64,
+        fresh_vreg_id: 15u64
+    };
+    let trunc_rw: |rw|::RewriteSummary = |rw|::apply_def_split_rewrite(
+        ok_ad,
+        4u64,
+        @ub_one[..],
+        @mutable mut_ops[..],
+        @mutable mut_edges[..],
+        @mutable max_settlements[..]
+    );
+    assert_true(trunc_rw.status == |ad|::ERR_UNSUPPORTED_VALUE && mut_ops[1u64].vreg == 4u64);
+
+    let ok_ad_len1: |ad|::SplitAdmissionResult = |ad|::SplitAdmissionResult {
+        status: |ad|::SPLIT_OK,
+        copy_kind: |ad|::COPY_I64,
+        def_block_idx: 0u64,
+        def_instr_idx: 1u64,
+        use_count: 2u64,
+        use_blocks_len: 1u64,
+        fresh_instr_id: 20u64,
+        fresh_vreg_id: 15u64
+    };
+    let ovf_rw: |rw|::RewriteSummary = |rw|::apply_def_split_rewrite(
+        ok_ad_len1,
+        4u64,
+        @ub_one[..],
+        @mutable mut_ops[..],
+        @mutable mut_edges[..],
+        @mutable max_settlements[..]
+    );
+    assert_true(ovf_rw.status == |ad|::ERR_IDENTITY_OVERFLOW && mut_ops[1u64].vreg == 4u64 && mut_edges[0u64].argument_vreg == 4u64 && max_settlements[0u64].instruction_index == |ad|::U64_MAX);
+
+    // split_before_fixed_use refuses aliasing vreg, saturated fresh ID, and overflowing settlement without mutating operands.
+    let block_ok: [bool; 1] = [true];
+    let bu_alias: |rw|::BeforeUseResult = |rw|::split_before_fixed_use(
+        victim,
+        copy_i64,
+        copy_i64,
+        @block_ok[..],
+        @mutable mut_ops[..],
+        @mutable max_settlements[..],
+        20u64,
+        4u64
+    );
+    assert_true(bu_alias.status == |ad|::ERR_UNSUPPORTED_VALUE && mut_ops[1u64].vreg == 4u64);
+
+    let bu_ovf_id: |rw|::BeforeUseResult = |rw|::split_before_fixed_use(
+        victim,
+        copy_i64,
+        copy_i64,
+        @block_ok[..],
+        @mutable mut_ops[..],
+        @mutable max_settlements[..],
+        |ad|::U64_MAX,
+        15u64
+    );
+    assert_true(bu_ovf_id.status == |ad|::ERR_IDENTITY_OVERFLOW && mut_ops[1u64].vreg == 4u64);
+
+    let bu_ovf_settle: |rw|::BeforeUseResult = |rw|::split_before_fixed_use(
+        victim,
+        copy_i64,
+        copy_i64,
+        @block_ok[..],
+        @mutable mut_ops[..],
+        @mutable max_settlements[..],
+        20u64,
+        15u64
+    );
+    assert_true(bu_ovf_settle.status == |ad|::ERR_IDENTITY_OVERFLOW && mut_ops[1u64].vreg == 4u64 && max_settlements[0u64].instruction_index == |ad|::U64_MAX);
 }

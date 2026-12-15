@@ -11,6 +11,7 @@ public data SettlementRow [copy] {
 }
 
 public data RewriteSummary [copy] {
+    status: u64;
     rewritten_operands: u64;
     rewritten_edges: u64;
     copy_insert_index: u64;
@@ -26,6 +27,18 @@ public data BeforeUseResult [copy] {
     fresh_instr_id: u64;
     fresh_vreg_id: u64;
     shifted_settlements: u64;
+}
+
+machine rewrite_err(
+    status: u64
+) -> RewriteSummary {
+    RewriteSummary {
+        status: status,
+        rewritten_operands: 0u64,
+        rewritten_edges: 0u64,
+        copy_insert_index: 0u64,
+        shifted_settlements: 0u64
+    }
 }
 
 machine in_use_blocks_step(
@@ -134,6 +147,33 @@ machine rewrite_split_edges_step(
     }
 }
 
+// Preflight: verifies no settlement that would be shifted has `instruction_index == U64_MAX`.
+machine settlements_can_shift_step(
+    settlements: @[SettlementRow],
+    idx: u64,
+    block_idx: u64,
+    anchor: u64,
+    strict: bool
+) -> bool
+    requires idx <= settlements.length
+    terminates by settlements.length - idx
+{
+    match idx < settlements.length {
+        false -> true,
+        true -> {
+            let s: SettlementRow = settlements[idx];
+            let should_shift: bool = s.block_idx == block_idx && match strict {
+                true -> s.instruction_index > anchor,
+                false -> s.instruction_index >= anchor
+            };
+            match should_shift && s.instruction_index == |ad|::U64_MAX {
+                true -> false,
+                false -> settlements_can_shift_step(settlements, idx + 1u64, block_idx, anchor, strict)
+            }
+        }
+    }
+}
+
 // Shifts settlements in `block_idx` either strictly after (`strict == true`,
 // for post-def copy insertion at `def + 1`) or at-or-after (`strict == false`,
 // for before-use copy insertion at `insertion`).
@@ -180,24 +220,52 @@ public machine apply_def_split_rewrite(
     edges: @mutable [|ad|::EdgeBindingRow],
     settlements: @mutable [SettlementRow]
 ) -> RewriteSummary {
-    let rw_ops: u64 = rewrite_split_operands_step(
-        operands,
-        0u64,
-        victim_vreg,
-        admitted.fresh_vreg_id,
-        admitted.def_block_idx,
-        admitted.def_instr_idx,
-        use_blocks,
-        admitted.use_blocks_len,
-        0u64
-    );
-    let rw_edges: u64 = rewrite_split_edges_step(edges, 0u64, victim_vreg, admitted.fresh_vreg_id, use_blocks, admitted.use_blocks_len, 0u64);
-    let shifted: u64 = shift_settlements_step(settlements, 0u64, admitted.def_block_idx, admitted.def_instr_idx, true, 0u64);
-    RewriteSummary {
-        rewritten_operands: rw_ops,
-        rewritten_edges: rw_edges,
-        copy_insert_index: |ad|::sat_add_u64(admitted.def_instr_idx, 1u64),
-        shifted_settlements: shifted
+    match admitted.status != |ad|::SPLIT_OK {
+        true -> rewrite_err(admitted.status),
+        false ->
+            match admitted.use_blocks_len > use_blocks.length || admitted.fresh_vreg_id == victim_vreg {
+                true -> rewrite_err(|ad|::ERR_UNSUPPORTED_VALUE),
+                false ->
+                    match admitted.def_instr_idx == |ad|::U64_MAX || !settlements_can_shift_step(
+                            settlements,
+                            0u64,
+                            admitted.def_block_idx,
+                            admitted.def_instr_idx,
+                            true
+                        ) {
+                        true -> rewrite_err(|ad|::ERR_IDENTITY_OVERFLOW),
+                        false -> {
+                            let rw_ops: u64 = rewrite_split_operands_step(
+                                operands,
+                                0u64,
+                                victim_vreg,
+                                admitted.fresh_vreg_id,
+                                admitted.def_block_idx,
+                                admitted.def_instr_idx,
+                                use_blocks,
+                                admitted.use_blocks_len,
+                                0u64
+                            );
+                            let rw_edges: u64 = rewrite_split_edges_step(
+                                edges,
+                                0u64,
+                                victim_vreg,
+                                admitted.fresh_vreg_id,
+                                use_blocks,
+                                admitted.use_blocks_len,
+                                0u64
+                            );
+                            let shifted: u64 = shift_settlements_step(settlements, 0u64, admitted.def_block_idx, admitted.def_instr_idx, true, 0u64);
+                            RewriteSummary {
+                                status: |ad|::SPLIT_OK,
+                                rewritten_operands: rw_ops,
+                                rewritten_edges: rw_edges,
+                                copy_insert_index: admitted.def_instr_idx + 1u64,
+                                shifted_settlements: shifted
+                            }
+                        }
+                    }
+            }
     }
 }
 
@@ -287,45 +355,59 @@ public machine split_before_fixed_use(
         true -> |ad|::COPY_FLOAT64,
         false -> |ad|::COPY_I64
     };
-    match !supported || !victim.valid_def_site {
+    match !supported || !victim.valid_def_site || next_vreg_id == victim.vreg {
         true -> before_use_err(|ad|::ERR_UNSUPPORTED_VALUE),
-        false -> {
-            let op_idx: u64 = find_fixed_use_step(operands, block_is_source_or_op, victim.vreg, victim.reg_class, 0u64);
-            match op_idx < operands.length {
-                false -> before_use_err(|ad|::ERR_UNSUPPORTED_USE),
-                true -> {
-                    let chosen: |ad|::SplitOperandRow = operands[op_idx];
-                    match chosen.access != |ad|::ACCESS_USE || any_operand_tied_to_step(operands, chosen.block_idx, chosen.instr_idx, chosen.operand_slot, 0u64) {
-                        true -> before_use_err(|ad|::ERR_UNSUPPORTED_USE),
-                        false -> {
-                            operands[op_idx] = |ad|::SplitOperandRow {
-                                block_idx: chosen.block_idx,
-                                instr_idx: chosen.instr_idx,
-                                is_terminator: chosen.is_terminator,
-                                operand_slot: chosen.operand_slot,
-                                vreg: next_vreg_id,
-                                access: chosen.access,
-                                has_fixed_view: chosen.has_fixed_view,
-                                has_tied_to: chosen.has_tied_to,
-                                tied_to_slot: chosen.tied_to_slot,
-                                early_clobber: chosen.early_clobber,
-                                reg_class: chosen.reg_class
-                            };
-                            let shifted: u64 = shift_settlements_step(settlements, 0u64, chosen.block_idx, chosen.instr_idx, false, 0u64);
-                            BeforeUseResult {
-                                status: |ad|::SPLIT_OK,
-                                block_idx: chosen.block_idx,
-                                instruction_idx: chosen.instr_idx,
-                                operand_slot: chosen.operand_slot,
-                                copy_kind: copy_kind,
-                                fresh_instr_id: next_instr_id,
-                                fresh_vreg_id: next_vreg_id,
-                                shifted_settlements: shifted
+        false ->
+            match next_instr_id == |ad|::U64_MAX || next_vreg_id == |ad|::U64_MAX {
+                true -> before_use_err(|ad|::ERR_IDENTITY_OVERFLOW),
+                false -> {
+                    let op_idx: u64 = find_fixed_use_step(operands, block_is_source_or_op, victim.vreg, victim.reg_class, 0u64);
+                    match op_idx < operands.length {
+                        false -> before_use_err(|ad|::ERR_UNSUPPORTED_USE),
+                        true -> {
+                            let chosen: |ad|::SplitOperandRow = operands[op_idx];
+                            match chosen.access != |ad|::ACCESS_USE || any_operand_tied_to_step(
+                                    operands,
+                                    chosen.block_idx,
+                                    chosen.instr_idx,
+                                    chosen.operand_slot,
+                                    0u64
+                                ) {
+                                true -> before_use_err(|ad|::ERR_UNSUPPORTED_USE),
+                                false ->
+                                    match !settlements_can_shift_step(settlements, 0u64, chosen.block_idx, chosen.instr_idx, false) {
+                                        true -> before_use_err(|ad|::ERR_IDENTITY_OVERFLOW),
+                                        false -> {
+                                            operands[op_idx] = |ad|::SplitOperandRow {
+                                                block_idx: chosen.block_idx,
+                                                instr_idx: chosen.instr_idx,
+                                                is_terminator: chosen.is_terminator,
+                                                operand_slot: chosen.operand_slot,
+                                                vreg: next_vreg_id,
+                                                access: chosen.access,
+                                                has_fixed_view: chosen.has_fixed_view,
+                                                has_tied_to: chosen.has_tied_to,
+                                                tied_to_slot: chosen.tied_to_slot,
+                                                early_clobber: chosen.early_clobber,
+                                                reg_class: chosen.reg_class
+                                            };
+                                            let shifted: u64 = shift_settlements_step(settlements, 0u64, chosen.block_idx, chosen.instr_idx, false, 0u64);
+                                            BeforeUseResult {
+                                                status: |ad|::SPLIT_OK,
+                                                block_idx: chosen.block_idx,
+                                                instruction_idx: chosen.instr_idx,
+                                                operand_slot: chosen.operand_slot,
+                                                copy_kind: copy_kind,
+                                                fresh_instr_id: next_instr_id,
+                                                fresh_vreg_id: next_vreg_id,
+                                                shifted_settlements: shifted
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
