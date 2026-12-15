@@ -112,6 +112,11 @@ impl Proving<'_> {
         }
         match &script.split {
             None => {
+                if let Some(proof) =
+                    self.cited_arrow(&context, &frame, &evidence, &script.citations)
+                {
+                    return Ok(proof);
+                }
                 let proved = {
                     let mut budget = Budget::new(SEARCH_COMPUTING);
                     let mut env = crate::equality::EqualitySearchEnv {

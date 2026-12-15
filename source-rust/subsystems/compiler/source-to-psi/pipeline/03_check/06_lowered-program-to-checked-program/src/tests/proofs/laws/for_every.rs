@@ -196,3 +196,77 @@ ensures doubles_fixed(m)
     };
     assert_eq!(law.machine, "concludes_every");
 }
+
+#[test]
+fn a_cited_statement_proves_a_product_only_under_fresh_inputs() {
+    let source = format!("{NUMBERS}
+let adding_zero(m: N): |proof|::Type<0> =
+    (left: N) -> (right: N) -> |proof|::Identity::<N>(plus(N::Z, plus(left, right)), plus(left, right));
+machine at_pair(m: N, left: N, right: N)
+ensures |proof|::Identity::<N>(plus(N::Z, plus(left, right)), plus(left, right))
+{{}}
+machine every_pair(m: N, first: N, second: N)
+ensures adding_zero(m)
+{{
+    at_pair(m, first, second);
+}}
+");
+    assert_eq!(judged_laws(&judged(&source)), ["at_pair", "every_pair"]);
+    // Both the instance and the caller have the same restriction. It
+    // cannot be discharged at the new, arbitrary second input.
+    let restricted = source
+        .replace(
+            "plus(N::Z, plus(left, right)), plus(left, right)",
+            "plus(right, left), left",
+        )
+        .replace(
+            "ensures |proof|",
+            "requires |proof|::Identity::<N>(right, N::Z)\nensures |proof|",
+        )
+        .replace(
+            "ensures adding_zero",
+            "requires |proof|::Identity::<N>(second, N::Z)\nensures adding_zero",
+        );
+    let verdicts = judged(&restricted);
+    let [law] = unproved(&verdicts)[..] else {
+        panic!("expected the restricted theorem to fail")
+    };
+    assert_eq!(law.machine, "every_pair");
+}
+
+#[test]
+fn a_call_can_require_a_squashed_product_from_a_cited_induction() {
+    let source = format!(
+        "{NUMBERS}
+let right_unit(base: N): |proof|::Type<0> =
+    (index: N) -> |proof|::Identity::<N>(plus(index, N::Z), index);
+machine identity_right(index: N)
+terminates by index
+ensures |proof|::Identity::<N>(plus(index, N::Z), index)
+{{
+    transition index {{
+        N::Z -> done(),
+        N::S {{ p }} -> identity_right(p)
+    }}
+    machine done() {{}}
+}}
+machine need_all(base: N) -> N
+requires |proof|::Squash::<right_unit(base)>
+{{
+    transition {{ _ -> (base) }}
+}}
+machine construct(base: N, arbitrary: N) -> N {{
+    identity_right(arbitrary);
+    transition {{ _ -> (need_all(base)) }}
+}}
+"
+    );
+    assert!(judged_laws(&judged(&source)).contains(&"construct".to_owned()));
+    let missing = source.replace("identity_right(arbitrary);", "");
+    let verdicts = judged(&missing);
+    assert!(
+        unproved(&verdicts)
+            .iter()
+            .any(|law| law.machine == "construct")
+    );
+}
