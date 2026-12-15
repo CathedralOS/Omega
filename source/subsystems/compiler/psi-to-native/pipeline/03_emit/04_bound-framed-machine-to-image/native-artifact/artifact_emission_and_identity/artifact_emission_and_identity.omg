@@ -152,6 +152,29 @@ machine all_counts_one_loop(
     }
 }
 
+machine u64_arr_strictly_sorted(
+    arr: @[u64; 16],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= MAX_ITEMS
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> u64_arr_strictly_sorted(arr, count, idx + 1u64),
+                true ->
+                    match arr[idx - 1u64] < arr[idx] {
+                        true -> u64_arr_strictly_sorted(arr, count, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
 public machine validate_boundary_application_coverage(
     demands_empty: bool,
     has_coverage: bool,
@@ -184,41 +207,45 @@ public machine validate_boundary_application_coverage(
                                 _ ->
                                     match ref_target_count == 0u64 {
                                         true -> ERR_OK,
-                                        _ -> {
-                                            mutable counts: [u8; 16] = [
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                0u8
-                                            ];
-                                            let pass: u8 = count_ops_single_pass_loop(
-                                                sorted_ref_targets,
-                                                ref_target_count,
-                                                module_ops,
-                                                module_op_count,
-                                                @mutable counts
-                                            );
-                                            match pass != ERR_OK {
-                                                true -> pass,
-                                                _ ->
-                                                    match all_counts_one_loop(@counts, ref_target_count) {
-                                                        true -> ERR_OK,
-                                                        _ -> ERR_OP_REJOIN_NON_UNIQUE
+                                        _ ->
+                                            match !u64_arr_strictly_sorted(sorted_ref_targets, ref_target_count, 0u64) {
+                                                true -> ERR_OP_REJOIN_NON_UNIQUE,
+                                                _ -> {
+                                                    mutable counts: [u8; 16] = [
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8,
+                                                        0u8
+                                                    ];
+                                                    let pass: u8 = count_ops_single_pass_loop(
+                                                        sorted_ref_targets,
+                                                        ref_target_count,
+                                                        module_ops,
+                                                        module_op_count,
+                                                        @mutable counts
+                                                    );
+                                                    match pass != ERR_OK {
+                                                        true -> pass,
+                                                        _ ->
+                                                            match all_counts_one_loop(@counts, ref_target_count) {
+                                                                true -> ERR_OK,
+                                                                _ -> ERR_OP_REJOIN_NON_UNIQUE
+                                                            }
                                                     }
+                                                }
                                             }
-                                        }
                                     }
                             }
                     }
@@ -259,6 +286,32 @@ machine closed_row_conflicts_loop(
             match row.closed_id == requirement_id && row.selected_id != selected_id {
                 true -> true,
                 _ -> closed_row_conflicts_loop(closed_rows, idx, requirement_id, selected_id)
+            }
+        }
+    }
+}
+
+machine closed_rows_valid_loop(
+    closed_rows: @[ClosedRequirementRow; 16],
+    closed_count: u64,
+    idx: u64
+) -> bool
+    requires closed_count <= MAX_ITEMS
+    requires idx <= closed_count
+    terminates by closed_count - idx
+{
+    match idx < closed_count {
+        false -> true,
+        true -> {
+            let row: ClosedRequirementRow = closed_rows[idx];
+            match row.closed_id == 0u64 || row.selected_id == 0u64 || row.closed_id == row.selected_id || closed_row_conflicts_loop(
+                    closed_rows,
+                    idx,
+                    row.closed_id,
+                    row.selected_id
+                ) {
+                true -> false,
+                false -> closed_rows_valid_loop(closed_rows, closed_count, idx + 1u64)
             }
         }
     }
@@ -330,7 +383,10 @@ public machine validate_external_requirement_applications(
     requires req_id_count <= MAX_ITEMS
     requires closed_count <= MAX_ITEMS
 {
-    validate_ext_reqs_loop(rows, 0u64, row_count, false, 0u64, plan_report_id, plan_digest, sorted_req_ids, req_id_count, closed_rows, closed_count)
+    match !u64_arr_strictly_sorted(sorted_req_ids, req_id_count, 0u64) || !closed_rows_valid_loop(closed_rows, closed_count, 0u64) {
+        true -> ERR_EXTERNAL_COORD_INVALID,
+        _ -> validate_ext_reqs_loop(rows, 0u64, row_count, false, 0u64, plan_report_id, plan_digest, sorted_req_ids, req_id_count, closed_rows, closed_count)
+    }
 }
 
 // ---------------------------------------------------------------------------

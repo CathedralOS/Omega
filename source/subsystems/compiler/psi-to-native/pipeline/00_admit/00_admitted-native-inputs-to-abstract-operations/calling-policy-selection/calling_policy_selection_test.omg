@@ -139,6 +139,18 @@ machine test_opaque_shape_path_and_movement()
     );
     assert_true(duplicate_path.status_code == |calling_policy_selection|::SHAPE_PATH_MULTIPLE_RECORD_FIELDS);
 
+    // Negative twin: unknown shape_class >= 3 and OOB target_shape_index fail closed with SHAPE_PATH_OUT_OF_RANGE.
+    mutable bad_shapes: [|calling_policy_selection|::BoundaryShapeNode; 8] = shapes;
+    bad_shapes[3u64] = |calling_policy_selection|::BoundaryShapeNode {
+        shape_class: 99u64,
+        element_or_first_field: 0u64,
+        field_count: 2u64
+    };
+    let bad_class: |calling_policy_selection|::ShapePathSummary = |calling_policy_selection|::resolve_shape_path(bad_shapes, 4u64, fields, 2u64, 3u64, 0u64);
+    assert_true(bad_class.status_code == |calling_policy_selection|::SHAPE_PATH_OUT_OF_RANGE);
+    let oob_target: |calling_policy_selection|::ShapePathSummary = |calling_policy_selection|::resolve_shape_path(shapes, 4u64, fields, 2u64, 3u64, 4u64);
+    assert_true(oob_target.status_code == |calling_policy_selection|::SHAPE_PATH_OUT_OF_RANGE);
+
     // Movement resolution maps formal 1 (root shape 3) to native ordinal 2 (skipping private callback lane 1).
     let parameter_roots: [u64; 8] = [1u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let empty_mapping: |calling_policy_selection|::NativeParameterMapping = empty_native_mapping();
@@ -361,7 +373,7 @@ machine test_sorted_calling_abi_index_dedup_and_lookup()
         200u64,
         2u64
     );
-    assert_true(!r1.found_existing && !r2.found_existing && !r3.found_existing && r3.entry_count == 3u64);
+    assert_true(r1.ok && r2.ok && r3.ok && !r1.found_existing && !r2.found_existing && !r3.found_existing && r3.entry_count == 3u64);
     assert_true(entries[0u64].abi_identifier == 100u64 && entries[0u64].row_index == 1u64);
     assert_true(entries[1u64].abi_identifier == 200u64 && entries[1u64].row_index == 2u64);
     assert_true(entries[2u64].abi_identifier == 300u64 && entries[2u64].row_index == 0u64);
@@ -373,7 +385,35 @@ machine test_sorted_calling_abi_index_dedup_and_lookup()
         200u64,
         9u64
     );
-    assert_true(dup.found_existing && dup.existing_row_index == 2u64 && dup.entry_count == 3u64);
+    assert_true(dup.ok && dup.found_existing && dup.existing_row_index == 2u64 && dup.entry_count == 3u64);
     assert_true(|calling_policy_selection|::contains_calling_abi_index(@entries[..], dup.entry_count, 100u64));
     assert_true(!|calling_policy_selection|::contains_calling_abi_index(@entries[..], dup.entry_count, 150u64));
+
+    // Full table refuses new insertion with ok=false without mutating entries.
+    let r4: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
+        @mutable entries[..],
+        dup.entry_count,
+        400u64,
+        3u64
+    );
+    let r5_full: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
+        @mutable entries[..],
+        r4.entry_count,
+        500u64,
+        4u64
+    );
+    assert_true(r4.ok && r4.entry_count == 4u64 && !r5_full.ok && r5_full.entry_count == 4u64);
+
+    // Unsorted table fails closed in both lookup_or_insert and contains.
+    mutable unsorted_entries: [|calling_policy_selection|::SortedAbiIndexEntry; 2] = [
+        |calling_policy_selection|::SortedAbiIndexEntry { abi_identifier: 300u64, row_index: 0u64 },
+        |calling_policy_selection|::SortedAbiIndexEntry { abi_identifier: 100u64, row_index: 1u64 }
+    ];
+    let bad_ins: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
+        @mutable unsorted_entries[..],
+        2u64,
+        200u64,
+        2u64
+    );
+    assert_true(!bad_ins.ok && !|calling_policy_selection|::contains_calling_abi_index(@unsorted_entries[..], 2u64, 300u64));
 }

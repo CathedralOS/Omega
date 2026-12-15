@@ -227,6 +227,34 @@ public machine test_coverage_and_external_requirements()
     mutable unordered_ext: [|aeai|::ExternalRequirementRow; 16] = good_ext;
     unordered_ext[1u64].requirement_id = 10u64;
     require_true(|aeai|::validate_external_requirement_applications(@unordered_ext, 2u64, 7u64, 55u64, @roster, 3u64, @good_closed, 1u64) == |aeai|::ERR_EXTERNAL_COORD_INVALID);
+
+    // Unsorted or duplicate ref_targets fail closed with ERR_OP_REJOIN_NON_UNIQUE.
+    mutable unsorted_targets: [u64; 16] = ref_targets;
+    unsorted_targets[0u64] = 40u64;
+    unsorted_targets[2u64] = 10u64;
+    require_true(|aeai|::validate_boundary_application_coverage(
+        false,
+        true,
+        |aeai|::SCOPE_VALIDATED_OPTIMIZED,
+        true,
+        true,
+        @unsorted_targets,
+        3u64,
+        @good_ops,
+        5u64
+    ) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
+
+    // Unsorted sorted_req_ids roster and invalid/contradictory closed_rows fail closed.
+    mutable unsorted_roster: [u64; 16] = roster;
+    unsorted_roster[0u64] = 30u64;
+    unsorted_roster[2u64] = 10u64;
+    require_true(|aeai|::validate_external_requirement_applications(@good_ext, 2u64, 7u64, 55u64, @unsorted_roster, 3u64, @good_closed, 1u64) == |aeai|::ERR_EXTERNAL_COORD_INVALID);
+    mutable zero_closed: [|aeai|::ClosedRequirementRow; 16] = good_closed;
+    zero_closed[0u64] = |aeai|::ClosedRequirementRow { closed_id: 0u64, selected_id: 100u64 };
+    require_true(|aeai|::validate_external_requirement_applications(@good_ext, 2u64, 7u64, 55u64, @roster, 3u64, @zero_closed, 1u64) == |aeai|::ERR_EXTERNAL_COORD_INVALID);
+    mutable contradict_closed: [|aeai|::ClosedRequirementRow; 16] = good_closed;
+    contradict_closed[1u64] = |aeai|::ClosedRequirementRow { closed_id: 10u64, selected_id: 999u64 };
+    require_true(|aeai|::validate_external_requirement_applications(@good_ext, 0u64, 7u64, 55u64, @roster, 3u64, @contradict_closed, 2u64) == |aeai|::ERR_EXTERNAL_COORD_INVALID);
 }
 
 public machine test_retained_validation_fma_and_identity_tags()
