@@ -507,14 +507,16 @@ machine compile_and_run(
                 plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(plan.status)),
                 plan.stage_selection.has_build_root -> {
                     let inventory: |capture|::Inventory = |capture|::Inventory { .. };
-                    transition blocks? |build_sources|::retain(
+                    transition blocks? |project|::retain_build(
+                            |project|::SourceCommand::Run,
+                            display_path,
                             source,
                             @scratch.frontend_workspace.parsed.roots,
                             prefix,
                             @inventory,
                             @mutable scratch.build_inputs
                         ) {
-                        false -> source_failure("cannot capture the selected Build sources"),
+                        false -> |run_policy|::compile_failure_exit_status(true, false),
                         true -> {
                             let outcome: |project|::BuildInputResult = |project|::prepare_build(
                                 @plan,

@@ -173,12 +173,12 @@ machine page_imports(
     imports: @mutable |authored|::EntryImports,
     i: u64
 ) -> bool
-    requires i <= roots.import_count
-    terminates by roots.import_count - i
+    requires i <= |authored|::IMPORT_CAPACITY
+    terminates by |authored|::IMPORT_CAPACITY - i
 {
     transition {
         i == roots.import_count -> true,
-        i >= roots.imports.length || (roots.used as u64) > roots.members.length -> false,
+        i >= |authored|::IMPORT_CAPACITY || i >= roots.imports.length || (roots.used as u64) > roots.members.length -> false,
         _ -> {
             let first: u64 = roots.imports[i].components.start.arena_index as u64;
             let count: u64 = roots.imports[i].components.count as u64;

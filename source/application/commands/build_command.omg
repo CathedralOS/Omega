@@ -267,29 +267,16 @@ public machine load(
                         false -> {}
                     };
                     match parsed && project.roots.free_build_machine_count > 0 {
-                        true -> {
-                            let retained: |batch|::BatchResult = blocks? |build_sources|::retain(
+                        true ->
+                            blocks? retain_build(
+                                SourceCommand::Build { verbose: verbose },
+                                display_path,
                                 source,
                                 @project.workspace.parsed.roots,
                                 prefix,
                                 inventory,
                                 @mutable project.build_inputs
-                            );
-                            match retained {
-                                |batch|::BatchResult::Complete { .. } -> true,
-                                |batch|::BatchResult::Refused { source_id, error } -> {
-                                    report_build_input_error(
-                                        SourceCommand::Build { verbose: verbose },
-                                        display_path,
-                                        BuildInputResult::ParseFailed { source_id: source_id, error: error },
-                                        @project.build_inputs
-                                    );
-                                    false
-                                },
-                                |batch|::BatchResult::PageCapacity -> failure("omega: Build sources exceed hosted storage"),
-                                _ -> failure("omega: cannot capture the selected Build sources")
-                            }
-                        },
+                            ),
                         false -> parsed
                     }
                 },
@@ -301,6 +288,32 @@ public machine load(
             |input|::release(move buffer);
             ok
         }
+    }
+}
+
+public machine retain_build(
+    command: SourceCommand,
+    display_path: @[u8],
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    inputs: @mutable |build_sources|::Workspace
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition blocks? |build_sources|::retain(source, roots, prefix, inventory, inputs) {
+        |batch|::BatchResult::Complete { .. } -> true,
+        |batch|::BatchResult::Refused { source_id, error } -> {
+            report_build_input_error(command, display_path, BuildInputResult::ParseFailed { source_id: source_id, error: error }, inputs);
+            false
+        },
+        |batch|::BatchResult::PageCapacity -> failure("omega: Build sources exceed hosted storage"),
+        _ -> failure("omega: cannot capture the selected Build sources")
     }
 }
 
