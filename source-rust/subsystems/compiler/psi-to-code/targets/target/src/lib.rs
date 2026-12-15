@@ -44,6 +44,7 @@ mod cpu_feature_policies;
 mod explicit_target_set;
 mod float_realization;
 mod foreign_locator;
+mod machine_model;
 mod simd_features;
 mod target_profile;
 mod target_semantics;
@@ -75,6 +76,7 @@ pub use foreign_locator::{
     ForeignLocatorCandidate, ForeignLocatorIdentityDigest, ForeignLocatorValidationError,
     NormalizedForeignLocator, evaluated_syscall_identity_digest, normalize_foreign_locator,
 };
+pub use machine_model::MachineModel;
 pub use simd_features::{
     TargetBaselineFeatures, check_packed_primitive_for_aarch64,
     check_packed_primitive_for_profile_baseline, check_packed_primitive_for_x86,

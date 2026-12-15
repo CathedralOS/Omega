@@ -1,5 +1,5 @@
 //! Plan every reachable private native body before physical resource planning begins.
-use crate::driver::compile_body::NativeBodyPlanningError;
+use crate::driver::register::compile_body::NativeBodyPlanningError;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
@@ -80,7 +80,7 @@ pub(super) fn plan_callable(
     )
     .map_err(|reason| realization_error("callable runtime companions", reason))?;
     let authority = admitted.providers.callable_authority().clone();
-    let optimized_target = crate::driver::compile_body::plan_native_body(
+    let optimized_target = crate::driver::register::compile_body::plan_native_body(
         admitted.input,
         target_lowering::OptimizedTargetLoweringRequest {
             target: admission.providers.target(),
@@ -163,7 +163,7 @@ pub fn plan_program<'contract>(
     request: &NativeProgramPlanningRequest<'_, 'contract>,
     observation: &crate::driver::observations::NativePipelineObservation,
 ) -> Result<PlannedNativeProgram<'contract>, Vec<Diagnostic>> {
-    let root = crate::driver::compile_body::plan_native_body(
+    let root = crate::driver::register::compile_body::plan_native_body(
         admitted.input,
         target_lowering::OptimizedTargetLoweringRequest {
             target: request.admission.providers.target(),
@@ -402,7 +402,7 @@ fn target_lowering_failed(
 ) -> Vec<Diagnostic> {
     match error {
         target_lowering::LoweringError::TargetOptimizationArchitecture { rule, actual, .. } => {
-            crate::driver::compile_body::unimplemented_optimization(rule, actual)
+            crate::driver::register::compile_body::unimplemented_optimization(rule, actual)
         }
         error => realization_error(context, error),
     }

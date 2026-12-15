@@ -1,8 +1,15 @@
-# Psi to native code
+# Psi to code
 
 The native entry accepts an authorized Psi program, its deployment target and the receiving host's providers and permissions. Source compilation passes its checked publication and target demand in memory. A saved-program request reopens a portable `.psi` file and authorizes it before entering the same driver. [Native entry](psi_to_code.rs) · [Source and saved inputs](driver/inputs/published_application.rs) · [Psi authorization](../psi/artifact/authorization/authorization.rs)
 
 The Rust compiler checks grants for raw-address borrows and mutability upgrades against the source Product and its dependency ceilings. Its saved Psi publication does not carry those grants. When the selected entry or a provider reaches one of these operations, build the original Product with `omega build path/to/build.omg`. A dormant helper permits native emission under the usual saved-program authorization rules.
+
+## Choose a lowering path
+
+Start at the [driver](driver/driver.rs). It admits the program and providers and checks producer authorization before choosing the [machine model](targets/target/src/machine_model.rs). The Psi interpreter takes its runtime provisions before that choice.
+
+- [Register machines](driver/register/mod.rs) select instructions and assign physical registers. The [body driver](driver/register/compile_body.rs) connects the numbered stages to the [image driver](driver/image/image.rs) for x86-64 and AArch64.
+- [Stack machines](driver/stack.rs) lower admitted operations to [WebAssembly](targets/wasm/src/lib.rs). This path structures control flow and places operands on the stack or in locals.
 
 ## Follow a compilation
 
@@ -14,7 +21,7 @@ Stepping enters the selected worker or continues its parked call. A park hands c
 | --- | --- |
 | Admit the exact program, entry and provider demand | [Stage 01](pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/bind_target_program.rs) receives the authorized artifact, [provider installation](representations/admitted-native-inputs/host-providers/src/lib.rs), and [provider demand](representations/admitted-native-inputs/provider-demand/src/lib.rs), verifies the authorization matches the demanded artifact, and binds the [published entry and its calling contracts](pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/published_application/published_application.rs) to the selected target and reachable bodies through one sealed `bind` entry. Both `--check` and execution check the assembly catalog target of every body the image needs. This includes the functions named by dynamic dispatch tables. Each populated table slot stores a relocated function address even if the entry never invokes the slot. Its [provider selection](pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/native_execution/provider_bindings.rs) matches the reachable requirements to providers and checks competing external bindings for both programs and exports. |
 | Prepare the target inputs | [Target preparation](driver/inputs/inputs.rs) checks the retained publication, private entry memory and scalar inputs. Build and the interpreter use the same [scalar input checks](../psi/execution-inputs/scalar-applications/scalar_applications.rs). |
-| Lower one selected body | [Stage 02](pipeline/02_target-bound-program-to-abstract-operations/src/lower_program.rs) lowers checked Psi to abstract operations and admits providers and entry settlements through one sealed `lower` entry. The [body driver](driver/compile_body.rs) coordinates stages 04–15 for the entry and its private callables, from target lowering through object construction. |
+| Lower one selected body | [Stage 02](pipeline/02_target-bound-program-to-abstract-operations/src/lower_program.rs) lowers checked Psi to abstract operations and admits providers and entry settlements through one sealed `lower` entry. The [body driver](driver/register/compile_body.rs) coordinates stages 04–15 for the entry and its private callables, from target lowering through object construction. |
 | Complete the requested product | The [program driver](driver/driver.rs) returns the interpreter’s provisions at runtime admission. An image request [collects the required bodies](driver/image/image.rs) and [stage 15](pipeline/03_emit/04_bound-framed-machine-to-image/) publishes the finished image. [Entry signature and storage contract](representations/program-entry-contracts/program_entry.rs) · [Target arrival ABI](targets/calling-conventions/src/process_entry.rs) |
 | Verify an emitted object | An [explicit stage validator](verification/stage_validators.rs) requests originals from the emission and gives them to [published-object verification](verification/published-objects/). Its checks compare the root and private callable objects against their retained stage inputs before the caller releases the image. |
 
@@ -39,7 +46,7 @@ The image driver plans reachable private callables and emits callback thunks. Ru
 | Code | Owner |
 | --- | --- |
 | Transformation of an issued program form | The numbered stage under [pipeline/](pipeline/). |
-| Coordination of several transformations | The [program driver](driver/driver.rs) coordinates input admission, body compilation and the requested image or runtime product. The [body driver](driver/compile_body.rs) passes the body issued by instruction selection to `optimize_selected_instructions` before register allocation. |
+| Coordination of several transformations | The [program driver](driver/driver.rs) coordinates input admission, body compilation and the requested image or runtime product. The [body driver](driver/register/compile_body.rs) passes the body issued by instruction selection to `optimize_selected_instructions` before register allocation. |
 | Program records exchanged by stages | The corresponding form under [representations/](representations/). |
 | Target descriptions, calling conventions and registers | [targets/](targets/) |
 | Independent checks of provider, installation or emitted object evidence | [verification/](verification/) |

@@ -4,7 +4,7 @@
 
 use super::callback_thunks::{PreparedCallbackBodies, prepare_installed_callbacks};
 use super::selected_physical_pipeline_failed;
-use crate::driver::compile_body::{self, BodyEmissionError};
+use crate::driver::register::compile_body::{self, BodyEmissionError};
 use diagnostics::Diagnostic;
 use native_artifact::{
     CohortFragmentObject, FragmentObjectPublicationRequest, PublishedFragmentObject,

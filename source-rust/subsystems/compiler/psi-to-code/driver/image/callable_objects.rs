@@ -1,7 +1,7 @@
 //! Lower a reachable private callable and retain its original Psi identity and evidence.
 
 use super::plan_callables::CallableTargetProduct;
-use crate::driver::compile_body::{self, BodyEmissionError};
+use crate::driver::register::compile_body::{self, BodyEmissionError};
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
 

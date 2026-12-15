@@ -2,7 +2,7 @@
 // validator (header verification, canonical section ordering with DataCount
 // placement and duplicate non-custom section rejection, section span scanning,
 // and Copy-frame polymorphic operand/control stack checking).
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/validate/validator.rs`
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/validator.rs`
 // 1:1 with zero heap allocation and proved totality.
 
 use atomics_and_memory64.omg as am;

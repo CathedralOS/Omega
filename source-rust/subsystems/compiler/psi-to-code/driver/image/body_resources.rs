@@ -3,7 +3,7 @@
 // cost, matching the independent object readback route.
 
 use super::callback_thunks::PlannedPrivateBody;
-use crate::driver::compile_body::PreparedPhysicalBody;
+use crate::driver::register::compile_body::PreparedPhysicalBody;
 use diagnostics::Diagnostic;
 use image_emission::{
     CallbackStackBody, CallbackStackError, derive_callback_stack, derive_cohort_callback_stack,
