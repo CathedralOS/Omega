@@ -128,7 +128,7 @@ determine exactly how much memory each operation accesses.
 
 Import `{omega}/language/core/collections/interner.omg` and
 `{omega}/language/core/collections/dense.omg`. Use a distinct marker type
-for each ID space. Both collections use fixed inline storage and reach no services.
+for each ID space. The inline collections have fixed capacities and reach no services.
 
 1. Call `initialize` on an `Interner<Tag, Capacity, Bytes>` with a caller-supplied
    `u64` seed. This clears the index in O(Capacity). Reset discards all IDs
@@ -152,6 +152,37 @@ Seeded FNV-1a with linear probing suits trusted inputs. Hashing takes time
 linear in key length. A search can visit every bucket and compare key bytes
 at each occupied slot. Leave spare slots to reduce clustering. The seed
 provides no protection against deliberately chosen collisions.
+
+For untrusted input, call `initialize_with_policy` with
+`Policy::Keyed { k0, k1 }` and two secret, independently random 64-bit words.
+This selects SipHash-2-4. The caller supplies entropy. A public replay key
+does not protect against chosen collisions. Neither policy guarantees
+worst-case constant-time probing or protection against adaptive attacks.
+
+To grow or rotate keys, call `rebuild_into` with the original interner, an
+empty replacement and the desired policy. It checks both storage limits
+before rebuilding in ID order. Switch to the replacement
+on success and retire the original before appending. Growing two copies
+independently can give the same ID different meanings.
+
+To extend a full inline table, use `extend_inline` in
+`{omega}/language/core/collections/growing.omg`. Keep the table as the
+first page. The new page continues its ID sequence without copying rows.
+
+For move-only rows, use `Page<'storage, Tag, Value>` from
+`{omega}/language/core/collections/growing.omg`. Supply a mutable slice of
+`Optional<Value>` slots initialized to `None`. Start with `start` and `count`
+both zero. Use `append_row` on the last page. Once it fills, call `extend` exactly
+once with a fresh slice and keep both pages. The new page starts at the
+next ID. Page storage can come from an arena or local arrays. The caller
+acquires and releases the backing and keeps track of the pages.
+
+For equal nonzero page sizes, divide the ID index by the page size to
+select a page. For variable sizes, find the page whose live range covers
+the index. Within a page, `exchange_at` swaps one slot in constant time
+and returns its previous contents. Pass `None` to take ownership, then
+`Some` to put the row back. Taking a row reserves its ID. Page operations
+reach no services. The fixture exercises affine records without `[copy]`.
 
 The [replay tests](../../tests/fixtures/collections/run/interner/replay.omg)
 stage worker results by source position before assigning IDs. Run them with
