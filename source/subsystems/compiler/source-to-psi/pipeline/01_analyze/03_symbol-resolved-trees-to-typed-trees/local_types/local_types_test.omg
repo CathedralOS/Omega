@@ -261,8 +261,22 @@ public machine test_local_types_open_table_inline_and_spill()
     declare_and_publish_open_loop(@mutable table, @mutable rows[..], @mutable slots[..], 16u32);
     expect_true(!table.spilled && table.row_count == 16u64);
 
-    // 17th binder spills into open-addressed slots while preserving prior entries.
+    // Undersized slot table (8 slots for 17 binders) must fail closed without flipping `spilled` or advancing `row_count`.
     let spill_sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 16u32, generation: 1u32 };
+    mutable tiny_slots: [|lt|::LocalTypeSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    expect_true(|lt|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable tiny_slots[..], spill_sym) == |lt|::LT_ERR_CAPACITY);
+    expect_true(!table.spilled && table.row_count == 16u64);
+
+    // 17th binder spills into open-addressed slots while preserving prior entries.
     expect_true(|lt|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable slots[..], spill_sym) == |lt|::LT_OK);
     expect_true(table.spilled && table.row_count == 17u64);
     expect_true(|lt|::publish_local_type_open(@table, @mutable rows[..], @slots[..], spill_sym, 516u32) == |lt|::LT_OK);

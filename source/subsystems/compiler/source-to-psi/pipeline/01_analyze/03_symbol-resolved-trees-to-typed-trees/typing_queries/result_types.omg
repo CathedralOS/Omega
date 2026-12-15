@@ -239,21 +239,26 @@ machine scan_trait_reqs_for_name(
     }
 }
 
+data EnqueueParentsResult [copy] {
+    count: u64;
+    overflow: bool;
+}
+
 machine enqueue_trait_parents(
     edges: @[TraitReqParentEdge],
     trait_sym: u32,
     cursor: u64,
     visited: @mutable [u32],
     visited_count: u64
-) -> u64
+) -> EnqueueParentsResult
     requires cursor <= edges.length
     requires visited_count <= visited.length
-    ensures result <= visited.length
-    ensures result >= visited_count
+    ensures result.count <= visited.length
+    ensures result.count >= visited_count
     terminates by edges.length - cursor
 {
     transition cursor == edges.length {
-        true -> visited_count,
+        true -> EnqueueParentsResult { count: visited_count, overflow: false },
         false -> {
             let edge: TraitReqParentEdge = edges[cursor];
             let matches: bool = (edge.trait_symbol == trait_sym) && (edge.parent_trait_symbol != RESULT_ABSENT);
@@ -261,13 +266,17 @@ machine enqueue_trait_parents(
                 false -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count),
                 true -> {
                     let seen: bool = u32_in_prefix(@visited[..], visited_count, edge.parent_trait_symbol, 0u64);
-                    let push: bool = !seen && (visited_count < visited.length);
-                    transition push {
-                        true -> {
-                            visited[visited_count] = edge.parent_trait_symbol;
-                            enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count + 1u64)
-                        },
-                        false -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count)
+                    transition seen {
+                        true -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count),
+                        false -> {
+                            transition visited_count < visited.length {
+                                true -> {
+                                    visited[visited_count] = edge.parent_trait_symbol;
+                                    enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count + 1u64)
+                                },
+                                false -> EnqueueParentsResult { count: visited_count, overflow: true }
+                            }
+                        }
                     }
                 }
             }
@@ -314,8 +323,15 @@ machine walk_conformance_traits(
                         return_type: RESULT_ABSENT
                     },
                 false -> {
-                    let next_count: u64 = enqueue_trait_parents(edges, current_trait, 0u64, visited, visited_count);
-                    walk_conformance_traits(requirements, edges, target_name_hash, visited, read_cursor + 1u64, next_count, next_acc)
+                    let enq: EnqueueParentsResult = enqueue_trait_parents(edges, current_trait, 0u64, visited, visited_count);
+                    transition enq.overflow {
+                        true -> UniqueRequirementResult {
+                                found_unique: false,
+                                requirement_symbol: RESULT_ABSENT,
+                                return_type: RESULT_ABSENT
+                            },
+                        false -> walk_conformance_traits(requirements, edges, target_name_hash, visited, read_cursor + 1u64, enq.count, next_acc)
+                    }
                 }
             }
         }
@@ -377,6 +393,11 @@ machine find_param_index(
     }
 }
 
+data PushGenericArgsResult [copy] {
+    depth: u64;
+    overflow: bool;
+}
+
 machine push_generic_args(
     child_args: @[u32],
     formal_start: u64,
@@ -385,28 +406,33 @@ machine push_generic_args(
     cursor: u64,
     stack: @mutable [TypePairWork],
     depth: u64
-) -> u64
+) -> PushGenericArgsResult
     requires formal_start <= child_args.length
     requires concrete_start <= child_args.length
     requires cursor <= count
     requires depth <= stack.length
-    ensures result <= stack.length
+    ensures result.depth <= stack.length
     terminates by count - cursor
 {
-    transition (cursor == count) || (depth == stack.length) {
-        true -> depth,
+    transition cursor == count {
+        true -> PushGenericArgsResult { depth: depth, overflow: false },
         false -> {
-            let f_rem: u64 = child_args.length - formal_start;
-            let c_rem: u64 = child_args.length - concrete_start;
-            let in_bounds: bool = (cursor < f_rem) && (cursor < c_rem);
-            transition in_bounds {
-                false -> depth,
-                true -> {
-                    stack[depth] = TypePairWork {
-                        formal: child_args[formal_start + cursor],
-                        concrete: child_args[concrete_start + cursor]
-                    };
-                    push_generic_args(child_args, formal_start, concrete_start, count, cursor + 1u64, stack, depth + 1u64)
+            transition depth == stack.length {
+                true -> PushGenericArgsResult { depth: depth, overflow: true },
+                false -> {
+                    let f_rem: u64 = child_args.length - formal_start;
+                    let c_rem: u64 = child_args.length - concrete_start;
+                    let in_bounds: bool = (cursor < f_rem) && (cursor < c_rem);
+                    transition in_bounds {
+                        false -> PushGenericArgsResult { depth: depth, overflow: true },
+                        true -> {
+                            stack[depth] = TypePairWork {
+                                formal: child_args[formal_start + cursor],
+                                concrete: child_args[concrete_start + cursor]
+                            };
+                            push_generic_args(child_args, formal_start, concrete_start, count, cursor + 1u64, stack, depth + 1u64)
+                        }
+                    }
                 }
             }
         }
@@ -446,7 +472,7 @@ machine drain_type_arg_inference(
     seen_concrete: @mutable [u32; 64],
     seen_len: u64,
     depth: u64
-)
+) -> bool
     requires param_symbols.length == substitutions.length
     requires stack.length <= 1048576u64
     requires seen_len <= 64u64
@@ -454,94 +480,100 @@ machine drain_type_arg_inference(
     terminates by 1048577u64 * (64u64 - seen_len) + depth
 {
     transition depth == 0u64 {
-        true -> {},
+        true -> true,
         false -> {
             let top: u64 = depth - 1u64;
             let pair: TypePairWork = stack[top];
             let f_idx: u64 = pair.formal as u64;
             let c_idx: u64 = pair.concrete as u64;
             let valid: bool = (f_idx < nodes.length) && (c_idx < nodes.length);
-            transition !valid || pair_already_seen(seen_formal, seen_concrete, seen_len, pair.formal, pair.concrete, 0u64) {
-                true -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, seen_formal, seen_concrete, seen_len, top),
+            transition !valid {
+                true -> false,
                 false -> {
-                    transition seen_len < 64u64 {
-                        false -> {},
-                        true -> {
-                            seen_formal[seen_len] = pair.formal;
-                            seen_concrete[seen_len] = pair.concrete;
-                            let next_seen: u64 = seen_len + 1u64;
-                            let f_node: InferTypeNode = nodes[f_idx];
-                            let c_node: InferTypeNode = nodes[c_idx];
-                            let next_depth: u64 = match f_node.kind == TNODE_NAMED {
+                    transition pair_already_seen(seen_formal, seen_concrete, seen_len, pair.formal, pair.concrete, 0u64) {
+                        true -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, seen_formal, seen_concrete, seen_len, top),
+                        false -> {
+                            transition seen_len < 64u64 {
+                                false -> false,
                                 true -> {
-                                    let slot: u64 = find_param_index(param_symbols, f_node.symbol, 0u64);
-                                    match slot < substitutions.length && substitutions[slot] == RESULT_ABSENT {
+                                    seen_formal[seen_len] = pair.formal;
+                                    seen_concrete[seen_len] = pair.concrete;
+                                    let next_seen: u64 = seen_len + 1u64;
+                                    let f_node: InferTypeNode = nodes[f_idx];
+                                    let c_node: InferTypeNode = nodes[c_idx];
+                                    let push_res: PushGenericArgsResult = match f_node.kind == TNODE_NAMED {
                                         true -> {
-                                            substitutions[slot] = pair.concrete;
-                                            top
-                                        },
-                                        false -> top
-                                    }
-                                },
-                                false ->
-                                    match f_node.kind == TNODE_CONSTRAINED {
-                                        true -> {
-                                            stack[top] = TypePairWork { formal: f_node.inner, concrete: pair.concrete };
-                                            top + 1u64
+                                            let slot: u64 = find_param_index(param_symbols, f_node.symbol, 0u64);
+                                            match slot < substitutions.length && substitutions[slot] == RESULT_ABSENT {
+                                                true -> {
+                                                    substitutions[slot] = pair.concrete;
+                                                    PushGenericArgsResult { depth: top, overflow: false }
+                                                },
+                                                false -> PushGenericArgsResult { depth: top, overflow: false }
+                                            }
                                         },
                                         false ->
-                                            match c_node.kind == TNODE_CONSTRAINED {
+                                            match f_node.kind == TNODE_CONSTRAINED {
                                                 true -> {
-                                                    stack[top] = TypePairWork { formal: pair.formal, concrete: c_node.inner };
-                                                    top + 1u64
+                                                    stack[top] = TypePairWork { formal: f_node.inner, concrete: pair.concrete };
+                                                    PushGenericArgsResult { depth: top + 1u64, overflow: false }
                                                 },
-                                                false -> {
-                                                    let same_unary_wrap: bool = (f_node.kind == c_node.kind) && ((f_node.kind == TNODE_REFERENCE)
-                                                        || (f_node.kind == TNODE_SLICE) || (f_node.kind == TNODE_FIXED_ARRAY));
-                                                    match same_unary_wrap {
+                                                false ->
+                                                    match c_node.kind == TNODE_CONSTRAINED {
                                                         true -> {
-                                                            stack[top] = TypePairWork { formal: f_node.inner, concrete: c_node.inner };
-                                                            top + 1u64
+                                                            stack[top] = TypePairWork { formal: pair.formal, concrete: c_node.inner };
+                                                            PushGenericArgsResult { depth: top + 1u64, overflow: false }
                                                         },
                                                         false -> {
-                                                            let same_generic: bool = (f_node.kind == TNODE_GENERIC) && (c_node.kind == TNODE_GENERIC)
-                                                                && (f_node.symbol == c_node.symbol);
-                                                            match same_generic {
-                                                                false -> top,
+                                                            let same_unary_wrap: bool = (f_node.kind == c_node.kind) && ((f_node.kind == TNODE_REFERENCE)
+                                                                || (f_node.kind == TNODE_SLICE) || (f_node.kind == TNODE_FIXED_ARRAY));
+                                                            match same_unary_wrap {
                                                                 true -> {
-                                                                    let f_start: u64 = f_node.arg_start as u64;
-                                                                    let c_start: u64 = c_node.arg_start as u64;
-                                                                    let min_count: u64 = match f_node.arg_count <= c_node.arg_count {
-                                                                        true -> f_node.arg_count as u64,
-                                                                        false -> c_node.arg_count as u64
-                                                                    };
-                                                                    let starts_ok: bool = (f_start <= child_args.length) && (c_start <= child_args.length);
-                                                                    match starts_ok {
-                                                                        false -> top,
-                                                                        true -> push_generic_args(child_args, f_start, c_start, min_count, 0u64, stack, top)
+                                                                    stack[top] = TypePairWork { formal: f_node.inner, concrete: c_node.inner };
+                                                                    PushGenericArgsResult { depth: top + 1u64, overflow: false }
+                                                                },
+                                                                false -> {
+                                                                    let same_generic: bool = (f_node.kind == TNODE_GENERIC) && (c_node.kind == TNODE_GENERIC)
+                                                                        && (f_node.symbol == c_node.symbol);
+                                                                    match same_generic {
+                                                                        false -> PushGenericArgsResult { depth: top, overflow: false },
+                                                                        true -> {
+                                                                            let f_start: u64 = f_node.arg_start as u64;
+                                                                            let c_start: u64 = c_node.arg_start as u64;
+                                                                            let min_count: u64 = match f_node.arg_count <= c_node.arg_count {
+                                                                                true -> f_node.arg_count as u64,
+                                                                                false -> c_node.arg_count as u64
+                                                                            };
+                                                                            let starts_ok: bool = (f_start <= child_args.length) && (c_start <= child_args.length);
+                                                                            match starts_ok {
+                                                                                false -> PushGenericArgsResult { depth: top, overflow: true },
+                                                                                true ->
+                                                                                    push_generic_args(child_args, f_start, c_start, min_count, 0u64, stack, top)
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
+                                    };
+                                    transition !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (64u64 - next_seen) + push_res.depth < 1048577u64 * (64u64 - seen_len) + depth {
+                                        true ->
+                                            drain_type_arg_inference(
+                                                nodes,
+                                                child_args,
+                                                param_symbols,
+                                                substitutions,
+                                                stack,
+                                                seen_formal,
+                                                seen_concrete,
+                                                next_seen,
+                                                push_res.depth
+                                            ),
+                                        false -> false
                                     }
-                            };
-                            transition next_depth <= stack.length && 1048577u64 * (64u64 - next_seen) + next_depth < 1048577u64 * (64u64 - seen_len) + depth {
-                                true ->
-                                    drain_type_arg_inference(
-                                        nodes,
-                                        child_args,
-                                        param_symbols,
-                                        substitutions,
-                                        stack,
-                                        seen_formal,
-                                        seen_concrete,
-                                        next_seen,
-                                        next_depth
-                                    ),
-                                false -> {}
+                                }
                             }
                         }
                     }
@@ -553,6 +585,7 @@ machine drain_type_arg_inference(
 
 // Mirrors `infer_declared_type_arguments`: first-write-wins binding of type
 // parameter slots across constrained/reference/slice/array/generic wrappers.
+// Returns `false` if traversal fails closed on stack, seen-set, or node-index capacity.
 public machine infer_declared_type_arguments_iterative(
     nodes: @[InferTypeNode],
     child_args: @[u32],
@@ -561,11 +594,11 @@ public machine infer_declared_type_arguments_iterative(
     concrete_root: u32,
     substitutions: @mutable [u32],
     work_stack: @mutable [TypePairWork]
-)
+) -> bool
     requires param_symbols.length == substitutions.length
 {
     transition work_stack.length == 0u64 || work_stack.length > 1048576u64 {
-        true -> {},
+        true -> false,
         false -> {
             mutable seen_formal: [u32; 64];
             mutable seen_concrete: [u32; 64];

@@ -378,21 +378,19 @@ machine spill_local_rows_to_slots_loop(
     row_count: u64,
     slots: @mutable [LocalTypeSlot],
     row_index: u64
-)
+) -> bool
     requires row_count <= rows.length && slots.length > 0u64 && row_index <= row_count
     terminates by row_count - row_index
 {
     match row_index < row_count {
-        false -> {},
+        false -> true,
         true -> {
             let slot_count: u64 = slots.length;
             let start_slot: u64 = local_symbol_hash(rows[row_index].symbol) % slot_count;
-            let ignored: bool = insert_local_slot_open_loop(slots, row_index, start_slot, slot_count);
-            match ignored {
-                true -> {},
-                false -> {}
-            };
-            spill_local_rows_to_slots_loop(rows, row_count, slots, row_index + 1u64)
+            match insert_local_slot_open_loop(slots, row_index, start_slot, slot_count) {
+                false -> false,
+                true -> spill_local_rows_to_slots_loop(rows, row_count, slots, row_index + 1u64)
+            }
         }
     }
 }
@@ -421,22 +419,33 @@ public machine declare_block_local_open(
                         true -> {
                             rows[current_count] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
                             let next_count: u64 = current_count + 1u64;
-                            table.row_count = next_count;
                             match table.spilled {
                                 false ->
                                     match next_count > INLINE_LOCAL_TYPE_LIMIT {
                                         true -> {
-                                            spill_local_rows_to_slots_loop(rows, next_count, slots, 0u64);
-                                            table.spilled = true;
-                                            LT_OK
+                                            let spilled_ok: bool = spill_local_rows_to_slots_loop(rows, next_count, slots, 0u64);
+                                            match spilled_ok {
+                                                true -> {
+                                                    table.row_count = next_count;
+                                                    table.spilled = true;
+                                                    LT_OK
+                                                },
+                                                false -> LT_ERR_CAPACITY
+                                            }
                                         },
-                                        false -> LT_OK
+                                        false -> {
+                                            table.row_count = next_count;
+                                            LT_OK
+                                        }
                                     },
                                 true -> {
                                     let slot_count: u64 = slots.length;
                                     let start_slot: u64 = local_symbol_hash(symbol) % slot_count;
                                     match insert_local_slot_open_loop(slots, current_count, start_slot, slot_count) {
-                                        true -> LT_OK,
+                                        true -> {
+                                            table.row_count = next_count;
+                                            LT_OK
+                                        },
                                         false -> LT_ERR_CAPACITY
                                     }
                                 }

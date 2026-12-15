@@ -65,15 +65,19 @@ public machine test_witness_bindings_record_invalidate_and_merge()
         empty_binding,
         empty_binding
     ];
-    let merged_count: u64 = |pe|::merge_witness_bindings(@left[0u64..4u64], c4, @right[0u64..2u64], 2u64, @mutable merged[0u64..6u64]);
-    assert_true(merged_count == 4u64);
+    let merged_res: |pe|::WitnessMergeResult = |pe|::merge_witness_bindings(@left[0u64..4u64], c4, @right[0u64..2u64], 2u64, @mutable merged[0u64..6u64]);
+    assert_true(!merged_res.overflow && merged_res.count == 4u64);
     assert_true(merged[0u64].symbol.arena_index == 10u32 && merged[0u64].stale);
     assert_true(merged[1u64].symbol.arena_index == 20u32 && merged[1u64].stale);
     assert_true(merged[2u64].symbol.arena_index == 25u32 && !merged[2u64].stale);
     assert_true(merged[3u64].symbol.arena_index == 30u32 && merged[3u64].stale);
 
+    // Undersized output buffer (3 slots for 4 distinct bindings) must report overflow instead of silently dropping bindings.
+    let overflow_res: |pe|::WitnessMergeResult = |pe|::merge_witness_bindings(@left[0u64..4u64], c4, @right[0u64..2u64], 2u64, @mutable merged[0u64..3u64]);
+    assert_true(overflow_res.overflow);
+
     // Invalidating marks every binding stale.
-    |pe|::invalidate_all_witness_bindings(@mutable merged[0u64..6u64], merged_count);
+    |pe|::invalidate_all_witness_bindings(@mutable merged[0u64..6u64], merged_res.count);
     assert_true(merged[2u64].stale);
 }
 
