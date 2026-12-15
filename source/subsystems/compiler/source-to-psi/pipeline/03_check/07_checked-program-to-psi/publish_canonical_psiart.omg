@@ -12,6 +12,7 @@ use {psi_artifact_codec}/canonical_publish.omg;
 use storage_types.omg as storage;
 use {psi_wire_storage_operations}/storage_operations.omg as stores;
 use field_projection.omg as projection;
+use division.omg;
 use {psi_declaration_encoding}/tags.omg as declaration;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
@@ -105,6 +106,8 @@ public data CanonicalPsiPublishWorkspace {
 }
 
 data MachineBlockState [copy] {
+    machine_id: u64;
+    next_obligation_id: u64;
     error_code: u8;
     next_op_id: u64;
     next_value_id: u64;
@@ -116,14 +119,7 @@ data MachineBlockState [copy] {
 machine block_state_error(
     error_code: u8
 ) -> MachineBlockState {
-    MachineBlockState {
-        error_code: error_code,
-        next_op_id: 0u64,
-        next_value_id: 0u64,
-        next_edge_id: 0u64,
-        crash_mask: 0u8,
-        return_value_id: 0u64
-    }
+    MachineBlockState { error_code: error_code, .. }
 }
 
 machine block_state_with_op_and_value(
@@ -131,14 +127,10 @@ machine block_state_with_op_and_value(
     next_op_id: u64,
     next_value_id: u64
 ) -> MachineBlockState {
-    MachineBlockState {
-        error_code: state.error_code,
-        next_op_id: next_op_id,
-        next_value_id: next_value_id,
-        next_edge_id: state.next_edge_id,
-        crash_mask: state.crash_mask,
-        return_value_id: state.return_value_id
-    }
+    mutable next: MachineBlockState = state;
+    next.next_op_id = next_op_id;
+    next.next_value_id = next_value_id;
+    next
 }
 
 machine block_state_after_exit(
@@ -147,14 +139,11 @@ machine block_state_after_exit(
     crash_mask: u8,
     return_value_id: u64
 ) -> MachineBlockState {
-    MachineBlockState {
-        error_code: state.error_code,
-        next_op_id: state.next_op_id,
-        next_value_id: state.next_value_id,
-        next_edge_id: next_edge_id,
-        crash_mask: crash_mask,
-        return_value_id: return_value_id
-    }
+    mutable next: MachineBlockState = state;
+    next.next_edge_id = next_edge_id;
+    next.crash_mask = crash_mask;
+    next.return_value_id = return_value_id;
+    next
 }
 
 machine default_package_key(
@@ -524,19 +513,21 @@ machine trapping_primitive(
     }
 }
 
-// lower/operations.rs::trapping emits TrappingInteger even when Stage 06
-// discharged the Trap obligation from path facts. Retain both operands and
-// the primitive so the operation never becomes a wrapping scalar leaf.
-machine emit_trapping_integer(
+// The same typed operands feed both forms. A trapping primitive carries
+// its site, while a proof-bearing operation names a machine-local obligation.
+machine emit_integer_site(
     primitive: u8,
+    safety: u8,
     typed: @|typed_table|::TypedSyntaxSideTable,
-    instruction: |lowered_ir|::LoweredInst,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     state: MachineBlockState,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS
 {
+    let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
     let target: u64 = workspace.input.op_count;
     let index: u64 = workspace.input.struct_op_count;
     let left: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_a);
@@ -549,13 +540,22 @@ machine emit_trapping_integer(
         target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= |canonical_publish|::CANONICAL_MAX_STRUCT_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
         left == 0 || right == 0 || !is_local_integer(value) || !is_local_integer(rhs) || !|scalar_body|::same_type(value, ty) || (!shift && !|scalar_body|::same_type(value, rhs)) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        safety != 0 && !|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, safety, left, right, value, rhs, |division|::fact(program, verdict, instruction.arg_a), |division|::fact(program, verdict, instruction.arg_b)) ->
+            block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
         _ -> {
             workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
-                op_tag: |structural|::OP_TRAPPING_INTEGER,
+                op_tag: match safety == 0 {
+                    true -> |structural|::OP_TRAPPING_INTEGER,
+                    false -> safety
+                },
                 result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
                 sub_tag: primitive,
                 id_a: left,
                 id_b: right,
+                id_c: match safety == 0 {
+                    true -> 0,
+                    false -> state.next_obligation_id
+                },
                 ..
             };
             workspace.input.struct_op_count = index + 1;
@@ -569,7 +569,18 @@ machine emit_trapping_integer(
             workspace.input.op_count = target + 1;
             workspace.val_remap[slot] = state.next_value_id;
             workspace.val_types[slot] = ty;
-            block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), increment_u64_clamped(state.next_value_id))
+            mutable next: MachineBlockState = block_state_with_op_and_value(
+                state,
+                increment_u64_clamped(state.next_op_id),
+                increment_u64_clamped(state.next_value_id)
+            );
+            match safety != 0 {
+                true -> {
+                    next.next_obligation_id = increment_u64_clamped(state.next_obligation_id);
+                },
+                false -> {}
+            };
+            next
         }
     }
 }
@@ -1203,7 +1214,7 @@ public machine publish_for_entry(
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
                                                 false ->
                                                     match proved_arithmetic(program, verdict, 0) {
-                                                        true -> translate_machines(resolved, typed, program, custody, 0u64, machine_count, workspace),
+                                                        true -> translate_machines(resolved, typed, verdict, program, custody, 0u64, machine_count, workspace),
                                                         false -> CANONICAL_PUB_UNSUPPORTED_OP
                                                     }
                                             };
@@ -1262,6 +1273,7 @@ public machine publish_for_entry(
     machine translate_machines(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         typed: @|typed_table|::TypedSyntaxSideTable,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
         program: @|lowered_ir|::LoweredProgram,
         custody: @CanonicalPublicationCustody,
         machine_slot: u64,
@@ -1333,6 +1345,8 @@ public machine publish_for_entry(
                                                     true -> CANONICAL_PUB_CAPACITY,
                                                     false -> {
                                                         let initial_state: MachineBlockState = MachineBlockState {
+                                                            machine_id: machine_id,
+                                                            next_obligation_id: 1,
                                                             error_code: CANONICAL_PUB_OK,
                                                             next_op_id: 1u64,
                                                             next_value_id: scalars +| 1u64,
@@ -1343,6 +1357,7 @@ public machine publish_for_entry(
                                                         let final_state: MachineBlockState = translate_machine_blocks(
                                                             resolved,
                                                             typed,
+                                                            verdict,
                                                             program,
                                                             block_start,
                                                             0u64,
@@ -1400,7 +1415,16 @@ public machine publish_for_entry(
                                                                     ..
                                                                 };
                                                                 workspace.input.machine_count = machine_id;
-                                                                translate_machines(resolved, typed, program, custody, machine_slot + 1u64, limit, workspace)
+                                                                translate_machines(
+                                                                    resolved,
+                                                                    typed,
+                                                                    verdict,
+                                                                    program,
+                                                                    custody,
+                                                                    machine_slot + 1u64,
+                                                                    limit,
+                                                                    workspace
+                                                                )
                                                             }
                                                         }
                                                     }
@@ -1537,6 +1561,7 @@ public machine publish_for_entry(
     machine translate_machine_blocks(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         typed: @|typed_table|::TypedSyntaxSideTable,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
         program: @|lowered_ir|::LoweredProgram,
         block_start: u64,
         block_offset: u64,
@@ -1564,7 +1589,7 @@ public machine publish_for_entry(
                         let inst_base: u64 = lowered_block.inst_start as u64;
                         let inst_count: u64 = lowered_block.inst_count as u64;
                         let ops_state: MachineBlockState = match inst_base <= |lowered_ir|::MAX_LOWERED_INSTS && inst_count <= |lowered_ir|::MAX_LOWERED_INSTS - inst_base {
-                            true -> emit_block_ops(resolved, typed, program, inst_base, 0u64, inst_count, local_start, local_count, state, workspace),
+                            true -> emit_block_ops(resolved, typed, verdict, program, inst_base, 0u64, inst_count, local_start, local_count, state, workspace),
                             false -> block_state_error(CANONICAL_PUB_CAPACITY)
                         };
                         transition ops_state.error_code != CANONICAL_PUB_OK {
@@ -1611,6 +1636,7 @@ public machine publish_for_entry(
                                                         translate_machine_blocks(
                                                             resolved,
                                                             typed,
+                                                            verdict,
                                                             program,
                                                             block_start,
                                                             block_offset + 1u64,
@@ -1656,6 +1682,7 @@ public machine publish_for_entry(
                                                         translate_machine_blocks(
                                                             resolved,
                                                             typed,
+                                                            verdict,
                                                             program,
                                                             block_start,
                                                             block_offset + 1u64,
@@ -1732,6 +1759,7 @@ public machine publish_for_entry(
                                                                 translate_machine_blocks(
                                                                     resolved,
                                                                     typed,
+                                                                    verdict,
                                                                     program,
                                                                     block_start,
                                                                     block_offset + 1u64,
@@ -1796,6 +1824,7 @@ public machine publish_for_entry(
                                                         translate_machine_blocks(
                                                             resolved,
                                                             typed,
+                                                            verdict,
                                                             program,
                                                             block_start,
                                                             block_offset + 1u64,
@@ -1845,6 +1874,7 @@ public machine publish_for_entry(
                                                 translate_machine_blocks(
                                                     resolved,
                                                     typed,
+                                                    verdict,
                                                     program,
                                                     block_start,
                                                     block_offset + 1u64,
@@ -1872,6 +1902,7 @@ public machine publish_for_entry(
     machine emit_block_ops(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         typed: @|typed_table|::TypedSyntaxSideTable,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
         program: @|lowered_ir|::LoweredProgram,
         inst_base: u64,
         offset: u64,
@@ -1890,6 +1921,7 @@ public machine publish_for_entry(
                 let inst_slot: u64 = inst_base + offset;
                 let instruction: |lowered_ir|::LoweredInst = program.insts[inst_slot];
                 let opcode: u8 = instruction.op;
+                let safety: u8 = |division|::operation(instruction);
                 let trapping: u8 = match instruction.imm_u64 == 3 {
                     true -> trapping_primitive(opcode),
                     false -> 0u8
@@ -1898,7 +1930,8 @@ public machine publish_for_entry(
                     establishes_storage(opcode) || opcode == |lowered_ir|::OP_CONST_BYTES || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(resolved, typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
-                            true -> emit_block_ops(resolved, typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),
+                            true ->
+                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),
                             false -> next
                         }
                     },
@@ -1923,6 +1956,7 @@ public machine publish_for_entry(
                                                 emit_block_ops(
                                                     resolved,
                                                     typed,
+                                                    verdict,
                                                     program,
                                                     inst_base,
                                                     offset + 1u64,
@@ -1965,7 +1999,19 @@ public machine publish_for_entry(
                                     increment_u64_clamped(state.next_op_id),
                                     increment_u64_clamped(state.next_value_id)
                                 );
-                                emit_block_ops(resolved, typed, program, inst_base, offset + 1u64, inst_count, local_start, local_count, next_state, workspace)
+                                emit_block_ops(
+                                    resolved,
+                                    typed,
+                                    verdict,
+                                    program,
+                                    inst_base,
+                                    offset + 1u64,
+                                    inst_count,
+                                    local_start,
+                                    local_count,
+                                    next_state,
+                                    workspace
+                                )
                             }
                         }
                     },
@@ -1993,6 +2039,7 @@ public machine publish_for_entry(
                                         emit_block_ops(
                                             resolved,
                                             typed,
+                                            verdict,
                                             program,
                                             inst_base,
                                             offset + 1u64,
@@ -2028,6 +2075,7 @@ public machine publish_for_entry(
                                                 emit_block_ops(
                                                     resolved,
                                                     typed,
+                                                    verdict,
                                                     program,
                                                     inst_base,
                                                     offset + 1u64,
@@ -2113,6 +2161,7 @@ public machine publish_for_entry(
                                                         emit_block_ops(
                                                             resolved,
                                                             typed,
+                                                            verdict,
                                                             program,
                                                             inst_base,
                                                             offset + 1u64,
@@ -2148,6 +2197,7 @@ public machine publish_for_entry(
                                                 emit_block_ops(
                                                     resolved,
                                                     typed,
+                                                    verdict,
                                                     program,
                                                     inst_base,
                                                     offset + 1u64,
@@ -2193,6 +2243,7 @@ public machine publish_for_entry(
                                                                 emit_block_ops(
                                                                     resolved,
                                                                     typed,
+                                                                    verdict,
                                                                     program,
                                                                     inst_base,
                                                                     offset + 1u64,
@@ -2213,11 +2264,12 @@ public machine publish_for_entry(
                             }
                         }
                     },
-                    trapping != 0 -> {
-                        let next: MachineBlockState = emit_trapping_integer(trapping, typed, instruction, inst_slot, state, workspace);
+                    trapping != 0 || safety != 0 -> {
+                        let next: MachineBlockState = emit_integer_site(trapping, safety, typed, verdict, program, inst_slot, state, workspace);
                         transition next.error_code != CANONICAL_PUB_OK {
                             true -> next,
-                            false -> emit_block_ops(resolved, typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
+                            false ->
+                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
                         }
                     },
                     opcode == |lowered_ir|::OP_NE -> {
@@ -2278,6 +2330,7 @@ public machine publish_for_entry(
                                         emit_block_ops(
                                             resolved,
                                             typed,
+                                            verdict,
                                             program,
                                             inst_base,
                                             offset + 1u64,
@@ -2358,6 +2411,7 @@ public machine publish_for_entry(
                                                         emit_block_ops(
                                                             resolved,
                                                             typed,
+                                                            verdict,
                                                             program,
                                                             inst_base,
                                                             offset + 1u64,
