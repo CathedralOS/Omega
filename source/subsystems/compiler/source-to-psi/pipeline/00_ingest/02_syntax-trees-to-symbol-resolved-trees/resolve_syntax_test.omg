@@ -281,7 +281,9 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
         }
     };
 
-    |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @members[0..1], add_machine, add_sym, @mutable resolved);
+    mutable clauses: |machines|::ClausePage;
+    clauses.realization_count = 0;
+    |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @clauses, @members[0..1], add_machine, add_sym, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved));
     require_ok(resolved.expr_syms[0] != |resolver|::SYMBOL_NONE);
     require_ok(resolved.expr_syms[1] != |resolver|::SYMBOL_NONE);
