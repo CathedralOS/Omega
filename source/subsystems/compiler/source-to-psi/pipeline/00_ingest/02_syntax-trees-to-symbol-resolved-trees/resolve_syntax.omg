@@ -1004,6 +1004,41 @@ public machine index_const_declaration(
     }
 }
 
+// names/symbol_table/{symbol_table,children}.rs seed a named implementation
+// and its own generic children. The alias can also name a type or a machine.
+public machine index_conformance(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |machines|::ConformanceItem,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let alias: |ids|::Identifier = declaration.alias;
+    let module_scope: u32 = resolved.active_module;
+    let name: u32 = intern_identifier(source, @tables.type_references.generated_names, alias, resolved);
+    transition name == 0 || !is_ok(resolved) {
+        true -> SYMBOL_NONE,
+        false -> {
+            let owner: u32 = insert_unique_symbol(
+                resolved,
+                |rside|::KIND_CONFORMANCE,
+                module_scope,
+                name,
+                |rside|::NS_CONFORMANCE,
+                declaration.is_public,
+                decl_index,
+                alias.source_span.span.start,
+                alias.source_span.span.end
+            );
+            match owner != SYMBOL_NONE {
+                true -> index_generic_parameters(source, tables, declaration.generics, owner, resolved),
+                false -> {}
+            };
+            owner
+        }
+    }
+}
+
 public machine index_trait_declaration(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3247,6 +3282,58 @@ public machine resolve_type_alias_types(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     _ = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
+}
+
+// Resolve the trait in the declaring module, its arguments and const
+// annotations in the implementation. Check the selected declaration's
+// arity as in declarations/trait_defaults.rs before publishing the head.
+public machine resolve_conformance_header(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::ConformanceItem,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let at: u64 = declaration.trait_reference.arena_index as u64;
+    let span: |rel|::SyntaxSpan = declaration.alias.source_span.span;
+    transition at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length && at <= MAX_TYPE_SYMS {
+        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+        true -> {
+            mutable args: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
+            let module_scope: u32 = resolved.active_module;
+            let target: u32 = match tables.type_references.nodes[at - 1] {
+                |types|::TypeReferenceNode::Named { name } -> resolve_static_name(source, tables, name, module_scope, NS_TYPE, resolved),
+                |types|::TypeReferenceNode::Generic { base_name, arguments,.. } -> {
+                    args = arguments;
+                    resolve_static_name(source, tables, base_name, module_scope, NS_TYPE, resolved)
+                },
+                _ -> {
+                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start, span.end, owner, 0);
+                    SYMBOL_NONE
+                }
+            };
+            let index: u64 = target as u64;
+            match {
+                !is_ok(resolved) -> {},
+                index == 0 && !resolved.has_file_selection -> {},
+                index == 0 || index > MAX_SYMBOLS || resolved.symbol_kind[index - 1] != |rside|::KIND_TRAIT ->
+                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start, span.end, target, owner),
+                resolved.type_parameters[index - 1].count != args.count ->
+                    record_refusal(resolved, |rside|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH, span.start, span.end, target, owner),
+                _ -> {
+                    resolved.type_syms[at - 1] = target;
+                }
+            };
+            mutable stack: WorkStack;
+            stack.len = 0;
+            enqueue_handle_slice(@tables.type_references.arguments[..], args, WORK_TYPE, owner, @mutable stack, resolved);
+            let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
+            enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
+            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+        }
+    }
 }
 
 public machine resolve_domain_declaration(

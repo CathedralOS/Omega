@@ -50,9 +50,11 @@ public const KIND_PROPOSITION: u8 = 22u8;
 public const KIND_PROPOSITION_MACHINE_PARAMETER: u8 = 23u8;
 
 public const KIND_BUILTIN_FUNCTION: u8 = 24u8;
+public const KIND_CONFORMANCE: u8 = 25u8;
 
 // Lookup namespace masks.
 public const NS_BUILTIN_FUNCTION: u32 = 16u32;
+public const NS_CONFORMANCE: u32 = 32u32;
 public const NS_TYPE: u32 = 1u32;
 public const NS_VALUE: u32 = 2u32;
 public const NS_DOMAIN: u32 = 4u32;
@@ -74,6 +76,7 @@ public const REFUSAL_DUPLICATE_MEMBER: u8 = 11u8;
 public const REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 12u8;
 public const REFUSAL_INVALID_CONSTRUCTOR_APPLICATION: u8 = 13u8;
 public const REFUSAL_DATA_OWNED_MACHINE: u8 = 14u8;
+public const REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH: u8 = 15u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
@@ -328,9 +331,9 @@ public machine kind_in_namespace(
         || kind == KIND_LOCAL || kind == KIND_PATTERN_BINDING || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
     let is_domain: bool = kind == KIND_DOMAIN;
     let is_mathematical: bool = kind == KIND_MATHEMATICAL_DEFINITION || kind == KIND_PROPOSITION;
-    ((namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 && kind == KIND_BUILTIN_FUNCTION) || ((namespace_mask & NS_MATHEMATICAL) != 0u32 && is_mathematical)
-        || ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32
-        && is_domain)
+    ((namespace_mask & NS_CONFORMANCE) != 0u32 && kind == KIND_CONFORMANCE) || ((namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 && kind == KIND_BUILTIN_FUNCTION)
+        || ((namespace_mask & NS_MATHEMATICAL) != 0u32 && is_mathematical) || ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32
+        && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32 && is_domain)
 }
 
 public machine find_direct_child_in_namespace(

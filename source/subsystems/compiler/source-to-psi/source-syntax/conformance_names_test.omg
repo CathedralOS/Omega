@@ -1,0 +1,122 @@
+use source-syntax/source_syntax.omg as syntax;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait ConformanceNamesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+machine selected(
+    bytes: @[u8],
+    split: u64
+)
+    requires split <= bytes.length
+    crashes? Trap
+{
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let entry: @[u8] = @bytes[..split];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            0,
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::Complete -> {
+            let owner: u32 = first.root_syms[2];
+            let target: u32 = bindings[0].root_syms[0];
+            let name: u32 = |side|::lookup_name_id(@symbols.names, "Owner");
+            check(owner != 0 && owner == |side|::find_direct_child_in_namespace(@symbols, first.module_scope, name, |side|::NS_CONFORMANCE));
+            check(first.root_syms[1] != 0 && first.root_syms[1] == |side|::find_direct_child_in_namespace(@symbols, first.module_scope, name, |side|::NS_TYPE));
+            check(first.root_syms[1] != owner && target != 0);
+            match owner > 0 && (owner as u64) <= |side|::MAX_SYMBOLS {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let slot: u64 = (owner - 1) as u64;
+                    check(symbols.symbol_is_public[slot] && symbols.symbol_decl_index[slot] == 2);
+                    check(symbols.type_parameters[slot].count == 2);
+                }
+            };
+            let param: u32 = |side|::find_child_by_name_and_kind(@symbols, owner, |side|::lookup_name_id(@symbols.names, "T"), |side|::KIND_GENERIC_PARAM);
+            let count: u32 = |side|::find_child_by_name_and_kind(@symbols, owner, |side|::lookup_name_id(@symbols.names, "N"), |side|::KIND_GENERIC_PARAM);
+            check(param != 0 && count != 0 && count != param);
+            // The local const annotation, implementation argument and
+            // selected trait occupy the three type rows in this page.
+            check(first.type_syms[0] != 0 && first.type_syms[1] == param && first.type_syms[2] == target);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+machine resolve(
+    bytes: @[u8],
+    expected: u8
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    check(resolved.refusal.kind == expected);
+}
+
+public machine test_selected_conformance_names()
+    satisfies ConformanceNamesTests::run
+    crashes? Trap
+{
+    selected("use a.omg as src; data Owner {} public Owner<T, const N: u64> satisfies |src|::Show<T> {}public trait Show<T> {}", 89);
+    resolve("trait Owner<T> {} Owner<T> satisfies Owner<T> {}", |side|::REFUSAL_NONE);
+    resolve("trait Show<T> {} Owner<T> satisfies Show<T> {} Owner<V> satisfies Show<V> {}", |side|::REFUSAL_DUPLICATE_DECLARATION);
+    resolve("trait Show<T> {} Owner<T> satisfies Show<T> {} machine use_it(t: T) {}", |side|::REFUSAL_UNDECLARED_TYPE);
+    resolve("Owner<T> satisfies Show<T> {}", |side|::REFUSAL_UNDECLARED_TYPE);
+    resolve("data Show<T> {} Owner<T> satisfies Show<T> {}", |side|::REFUSAL_UNDECLARED_TYPE);
+    resolve("trait Show<T> {} Owner<T> satisfies Show {}", |side|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH);
+}

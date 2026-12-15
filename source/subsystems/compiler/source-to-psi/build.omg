@@ -21,6 +21,7 @@ use source-syntax/unary_test.omg;
 use source-syntax/cast_test.omg;
 use source-syntax/membership_test.omg;
 use source-syntax/index_and_array_test.omg;
+use source-syntax/conformance_names_test.omg;
 use source-syntax/trait_signatures_test.omg;
 use source-syntax/compound_assignment_test.omg;
 use source-syntax/locals_test.omg;
@@ -154,6 +155,7 @@ machine build(
     _ = builder.tests.group::<|cast_test|::CastTests::run>();
     _ = builder.tests.group::<|membership_test|::MembershipTests::run>();
     _ = builder.tests.group::<|index_and_array_test|::BracketTests::run>();
+    _ = builder.tests.group::<|conformance_names_test|::ConformanceNamesTests::run>();
     _ = builder.tests.group::<|trait_signatures_test|::TraitTests::run>();
     _ = builder.tests.group::<|compound_assignment_test|::CompoundTests::run>();
     _ = builder.tests.group::<|locals_test|::LocalTests::run>();
