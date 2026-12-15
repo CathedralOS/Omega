@@ -34,11 +34,11 @@ For each new optimization, include its producer evidence, independent check, pos
 A move of zero and a move of one can both cost five bytes. The graph and its cost cannot distinguish a correct move of one from a substitution for zero. With `dag-bytes`, the compiler records the selected input before transforming a function and the outcome of each region. [Replay](byte_replay/correspondence.rs) checks the occurrence before sorting or deduplicating graphs.
 
 - `DAGPASS2` extends the admission roster with register classes, scalar types, origins, defining sites, entry bindings, ordered reads and writes, and successor roles. The reader counts uses across the entire function. It independently identifies incoming literal definitions and checks the instruction, operand and provenance identities of each span against this inventory.
-- `DAGBYTES4` retains the architecture, visit, block, start and width. Its additional field records the scalar class, live implicit units, constant premises, incoming rows, external register numbers in serialized graph order and winning rows. A retained original uses `=`. Per-row prices must sum to the recorded sequence prices. Joined spans remain unsupported. This diagnostic format uses Rust debug spellings and has no cross-version compatibility promise.
+- `DAGBYTES5` retains the architecture, visit, block, start and width. Its additional field records the scalar class, live implicit units, constant premises, incoming rows, external register numbers in serialized graph order and winning rows. A retained original uses `=`. Per-row prices must sum to the recorded sequence prices. Joined spans remain unsupported. This diagnostic format uses Rust debug spellings and has no cross-version compatibility promise.
 - The reader identifies each demanded definition by subtracting internal reads from total uses. It checks output order, external last uses and repeated output multiplicity. An external input can share a home with a result if its last original read occurred at or before that result. A rewrite must finish reading that input before or at the new write. A scratch definition may not overwrite another pre-existing register.
 - Over wrapping 64-bit words, the verifier sorts monomials and adds coefficients modulo 2^64. Equal polynomials suffice for equality on all inputs. It interns opaque operations by full normalized operands and operation parameters. It distinguishes signed and unsigned right shifts. Failure to normalize to identical terms can also mean that an additional range or bit identity is needed. The check uses neither the production matcher nor its extraction decision.
 
-Only the selected scalar subset can earn a correspondence count. A retained isolated select must use the target condition flags, the same predicate and both ordered operands. Single-definition copies may expose a literal from a different region. The register inventory includes any available parameter interval and its source value. An independent interval calculation can explain a dropped extension under that premise. These conditional results remain unsupported in the strict count because replay does not prove the premise itself. Unsupported forms, effects and resource limits remain unproved. Traces without `DAGBYTES4` witness records and their matching census are rejected. The optional strict gate requires every occurrence to have a successful witness. It cannot be enabled retroactively by combining an old graph with rows from a different build.
+Only the selected scalar subset can earn a correspondence count. A retained isolated select must use the target condition flags, the same predicate and both ordered operands. Single-definition copies may expose a literal from a different region. The register inventory includes any available parameter interval and its source value. An independent interval calculation can explain a dropped extension under that premise. These conditional results remain unsupported in the strict count because replay does not prove the premise itself. Unsupported forms, effects and resource limits remain unproved. Traces require version 4 or 5 witnesses and their matching census. The optional strict gate requires every occurrence to have a successful witness. It cannot be enabled retroactively by combining an old graph with rows from a different build.
 
 Every nonempty rewrite must preserve the set of operation, value and obligation references. On checked spans, `checked_exact_facts` reports incoming exact arithmetic facts, retained matches and absent tokens separately. It matches the obligation and 32-byte fact identity with the exact arithmetic operation and both ordered values, expanding immediate forms to a second operand. It reports reversals for multiplication and addition separately because swapping their operands preserves the mathematical result and the overflow predicate. It rejects a substitution or reversal in subtraction.
 
@@ -58,6 +58,24 @@ timeout 360 mbx test -p selected-instructions-to-selected-instructions --feature
 Repeat the replay with `OMEGA_DAG_REQUIRE_IDENTITY=1` to require complete scalar coverage. Record the denominator before interpreting failures. Capture overhead belongs outside production timing.
 
 The trust boundary is the incoming selected function. The inventory records types and provenance for diagnosis. Equality of scalar bit patterns alone cannot validate upstream checked Psi lowering, prove exact arithmetic premises, establish that all legal tiles were offered, independently price their encodings, or validate the register allocator's final homes and spills. Each needs separate evidence.
+
+### Verify proof origins through extraction
+
+Two additions can share a result but have distinct proof obligations. In `DAGBYTES5` the extractor records which original occurrence supplied each emitted exact operation. For a local rewrite, `origins` lists zero-based ordinals among incoming exact operations in emitted exact-operation order. For example, `2,0` consumes the third and first original proofs. The second still needs a disposition. A dash represents an empty list. Kept rows use their original identities. Joined regions remain unsupported.
+
+The verifier binds incoming rows to the function inventory and evaluates both sequences. It checks the indicated operation, accepted fact, obligation and operands before consuming the occurrence. Reusing an ordinal fails even if the facts are identical. Swapping operands is allowed only for addition and multiplication. The Omega bridge accepts the same ordinals through `compare_indexed_exact_facts` on typed fact arrays. It does not read Rust trace text.
+
+The `DAG proof_coverage` report counts exact operations from the original region inventory before judging correspondence. Rejected and unsupported occurrences remain in `unchecked`. The accounting identity is `observed = unchecked + retained + discharged + unresolved_checked`. This denominator covers observed regions only. The stage census must also pass.
+
+The `DAG lineage` report counts all regions by format and checked transports separately. `OMEGA_DAG_REQUIRE_LINEAGE=1` requires a nonempty set of checked transports, complete correspondence and exact accounting, and rejects every legacy region. Version 4 lacks the origins field and uses search only for historical comparisons. Never infer a new roster from an old capture.
+
+Capture one x86-64 region with two identical sums and different obligations, then verify the recorded stage boundaries and proofs.
+
+```sh
+timeout 600 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib duplicate_live_out_exact_adds -- --nocapture < /dev/null > /tmp/omega-origin.log 2>&1
+grep -E '^DAG(PASS2|BYTES5|STAGE1|FUNC1) ' /tmp/omega-origin.log > /tmp/omega-origin.trace
+OMEGA_DAG_REQUIRE_LINEAGE=1 OMEGA_DAG_TRACES=/tmp/omega-origin.trace timeout 360 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
+```
 
 ### Find a replay verdict in the original trace
 
@@ -141,7 +159,7 @@ Emission order may vary across threads.
 * DAGVISITCALL1 and DAGVISITCONTRACT1 use the respective DAGCALL1 and
   DAGCONTRACT1 fields with a visit serial instead of a stage serial.
   The call block is a selected block ID. Recover the block ordinal from
-  the roster before comparing a position in DAGBYTES4 or flow2.
+  the roster before comparing a position in a region or flow2.
   Match the instruction identity within this visit. Check every call and
   contract independently before following an argument.
 * For a visit with bindings, DAGPASS2 includes selected call opcodes,
@@ -239,7 +257,7 @@ The [oracle](byte_oracle.rs) checks for cycles and searches combinations of alte
 | `region` | Was that bound attained by the original or retained sequence? Only those decisions have a witnessed minimum. Others are reported as `placement_unproved`. |
 | `retained` | How many rows of the trace have comparable input and output sequences and how many rewrites grew? Byte totals here include every comparable region, even without a graph. |
 
-Each `DAGBYTES4` record has the form `DAGBYTES4 architecture visit block start width witness outcome input_bytes retained_bytes choices/cutoffs roots classes`. A question mark marks unknown cost. Choices are zero-based positions, a dash means unused and an exclamation mark means the proposed plan used an ineligible alternative. An uncaptured region has the single field `uncaptured` after the two costs. Roots and choices are comma-separated. Classes use a vertical bar, alternatives a semicolon. Each alternative has the form `opcode~latency@bytes,child,...`. The latency annotation uses the standard target table and never drives the byte search.
+Each `DAGBYTES5` record has the form `DAGBYTES5 architecture visit block start width origins witness outcome input_bytes retained_bytes choices/cutoffs roots classes`. A question mark marks unknown cost. Choices are zero-based positions, a dash means unused and an exclamation mark means the proposed plan used an ineligible alternative. An uncaptured region has the single field `uncaptured` after the two costs. Roots and choices are comma-separated. Classes use a vertical bar, alternatives a semicolon. Each alternative has the form `opcode~latency@bytes,child,...`. The latency annotation uses the standard target table and never drives the byte search.
 
 A `latency_tradeoff` proposal has lower summed latency than the reported byte witness. Other more expensive proposals are `selection_gap`. Region records identify retained originals, larger rewrites and remaining rewrite gaps. A lower bound alone cannot establish that an alternative schedule is legal. Missing patterns, lost facts and register-allocation regressions outside this region require separate evidence.
 

@@ -743,6 +743,9 @@ fn compare_production_traces() {
     let mut arm = Corpus::default();
     let mut correspondence = [0usize; 3];
     let mut proof_tokens = [0usize; 4];
+    let mut legacy_regions = 0;
+    let mut indexed_transports = 0;
+    let mut exact_inputs = 0;
     let mut conditional = 0usize;
     let mut transfers = 0usize;
     let mut packed = 0usize;
@@ -811,6 +814,9 @@ fn compare_production_traces() {
             shifts.examined += counts.examined;
             shifts.failed += counts.failed;
         }
+        legacy_regions += coverage.legacy_regions;
+        indexed_transports += coverage.indexed_transports;
+        exact_inputs += coverage.exact_inputs;
         conditional += coverage.conditional;
         transfers += coverage.transfers;
         packed += coverage.packed;
@@ -829,6 +835,17 @@ fn compare_production_traces() {
     let [checked, unsupported, missing] = correspondence;
     let [input, retained, commuted, discharged] = proof_tokens;
     let unresolved = input - retained - discharged;
+    let unchecked = exact_inputs
+        .checked_sub(input)
+        .expect("excess checked proofs");
+    eprintln!(
+        "DAG proof_coverage observed={exact_inputs} checked={input} unchecked={unchecked} retained={retained} discharged={discharged} unresolved_checked={unresolved}"
+    );
+    let regions = checked + unsupported + missing + rejected;
+    eprintln!(
+        "DAG lineage regions={regions} indexed_regions={} legacy_regions={legacy_regions} checked_transports={indexed_transports}",
+        regions - legacy_regions
+    );
     eprintln!("DAG exact_disposition discharged={discharged} unresolved={unresolved}");
     eprintln!(
         "DAG checked_exact_facts input={input} retained={retained} commuted={commuted} absent={}",
@@ -866,7 +883,15 @@ fn compare_production_traces() {
     assert_eq!(changed_origins, 0, "changed final scalar origins");
     let require_exact =
         std::env::var_os("OMEGA_DAG_REQUIRE_EXACT").is_some_and(|value| value == "1");
+    let require_lineage =
+        std::env::var_os("OMEGA_DAG_REQUIRE_LINEAGE").is_some_and(|value| value == "1");
+    if require_lineage {
+        assert_eq!(legacy_regions, 0, "missing producer proof lineage");
+        assert!(indexed_transports > 0, "no checked exact transports");
+    }
+    let require_exact = require_lineage || require_exact;
     if require_exact {
+        assert_eq!(unchecked, 0, "unchecked exact arithmetic occurrences");
         assert_eq!(unresolved, 0, "unresolved exact arithmetic obligations");
     }
     if require_exact || std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {

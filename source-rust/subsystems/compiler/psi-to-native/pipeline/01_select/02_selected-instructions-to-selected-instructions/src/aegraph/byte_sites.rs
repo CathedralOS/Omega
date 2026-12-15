@@ -320,6 +320,33 @@ impl Stage {
     }
 }
 
+// Function-level optimizer tests have no enclosing program plan. Capture
+// both real instruction rosters so their traces exercise the full audit.
+#[cfg(test)]
+pub(super) fn function_snapshot(
+    architecture: Architecture,
+    function: &SelectedFunction,
+    input: Option<usize>,
+) -> usize {
+    let serial = next();
+    let owner = input.unwrap_or(serial);
+    let instructions: usize = function
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    eprintln!("DAGSTAGE1 {serial} {owner} {architecture:?} {instructions} 1");
+    record_function(serial, function);
+    serial
+}
+
+fn record_function(serial: usize, function: &SelectedFunction) -> String {
+    let machine = function.machine.get();
+    let sites = roster(function, |_, _| 'i');
+    eprintln!("DAGFUNC1 {serial} {machine} {sites}");
+    sites
+}
+
 fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
     let serial = next();
     let owner = input.unwrap_or(serial);
@@ -340,10 +367,9 @@ fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
         && input.is_some()
         && std::env::var_os("OMEGA_DAG_FINAL_OPERANDS").is_some_and(|value| value == "1");
     for function in &plan.functions {
-        let machine = function.machine.get();
-        let sites = roster(function, |_, _| 'i');
-        eprintln!("DAGFUNC1 {serial} {machine} {sites}");
+        let sites = record_function(serial, function);
         if final_operands {
+            let machine = function.machine.get();
             let operands = bindings(function, &sites, None, true);
             eprintln!("DAGFINAL1 {serial} {machine} {operands}");
         }

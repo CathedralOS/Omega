@@ -559,6 +559,26 @@ fn equal_addends_do_not_authorize_discarding_a_second_proof() {
             )
         };
         assert_eq!(verify(&pair, separate, 65536), Ok([2, 2, 1, 0]));
+        let indexed = |rows: &str, graph, origins: &[usize]| {
+            super::verify(
+                &format!("0![]!!{original}!{base},{copied},!{rows}"),
+                2,
+                graph,
+                &super::Premises {
+                    literals: vec![(copied, 65536, producer)],
+                    exact_origins: Some(origins.to_vec()),
+                    ..Default::default()
+                },
+                false,
+            )
+        };
+        assert_eq!(indexed(&pair, separate, &[0, 1]), Ok([2, 2, 1, 0]));
+        assert_eq!(indexed(&copied_sum, shared, &[0]), Ok([2, 1, 0, 0]));
+        for invalid in [&[0, 0][..], &[1, 0], &[0, 2], &[0], &[], &[0, 1, 2]] {
+            assert!(indexed(&pair, separate, invalid).is_err());
+        }
+        assert!(indexed(&pair.replace(&second, &first), separate, &[0, 0]).is_err());
+        assert!(indexed(&pair.replace(&second, &first), separate, &[0, 1]).is_err());
         // Both outputs still agree, but the copy has no second accepted fact.
         assert_eq!(verify(&copied_sum, shared, 65536), Ok([2, 1, 0, 0]));
         for changed in [

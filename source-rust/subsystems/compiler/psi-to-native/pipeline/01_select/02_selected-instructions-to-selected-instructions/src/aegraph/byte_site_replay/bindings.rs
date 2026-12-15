@@ -519,6 +519,7 @@ impl Input {
             assert_eq!(row[0].parse::<u32>().unwrap(), site.id, "wrong instruction");
             assert_eq!(row[8], site.operations, "wrong operation");
             assert_eq!(row[1], site.kind, "wrong incoming instruction");
+            premises.exact_inputs += usize::from(site.kind.starts_with("Exact"));
             let mut operands = String::new();
             for &source in &site.reads {
                 let register = &self.registers[source];
