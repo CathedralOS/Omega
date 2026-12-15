@@ -239,6 +239,8 @@ pub(crate) fn lower_plan_functions(
     }
     defined_funcs.extend(worker_step_defs);
     super::rotate::select_rotates(&mut defined_funcs, types, imported_count);
+    super::arithmetic::expose_arithmetic(&mut defined_funcs, types, imported_count);
+    super::reductions::lower_reductions(&mut defined_funcs, types, arena.is_shared);
 
     Ok((defined_funcs, fn_metas, table_entries))
 }
