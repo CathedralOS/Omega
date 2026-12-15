@@ -1755,12 +1755,13 @@ machine walk_foreign_return_chain(
                 true -> {
                     let target: BindingRegister = registers[reg_idx];
                     let valid_target: bool = target.definition_count == 1u32 && target.has_producer && (target.producer_index as u64) == site_index
-                        && target.class_id == 0u16;
+                        && target.class_id == 0u16 && !target.has_literal;
                     match valid_target {
                         false -> foreign_result_err(BIND_STATUS_FOREIGN_AMBIGUOUS_RESULT),
                         true -> {
                             let origin: RegisterOriginMeta = reg_origins[reg_idx];
-                            let valid_origin: bool = origin.origin_kind == ARG_ORIGIN_INSTRUCTION_RESULT && origin.origin_instruction == writer.instruction_id;
+                            let valid_origin: bool = origin.class_id == target.class_id && origin.origin_kind == ARG_ORIGIN_INSTRUCTION_RESULT
+                                && origin.origin_instruction == writer.instruction_id;
                             match valid_origin {
                                 false -> foreign_result_err(BIND_STATUS_FOREIGN_WRONG_WRITER),
                                 true -> {
@@ -1777,7 +1778,7 @@ machine walk_foreign_return_chain(
                                         true -> {
                                             transition site_index > call_index {
                                                 true ->
-                                                    match writer.kind == BIND_SITE_COPY_I64 && writer.read_count == 1u8 {
+                                                    match writer.kind == BIND_SITE_COPY_I64 && writer.read_count == 1u8 && target.has_copy && target.copy_source == writer.read0 {
                                                         false -> foreign_result_err(BIND_STATUS_FOREIGN_UNVERIFIED_OP),
                                                         true ->
                                                             walk_foreign_return_chain(
@@ -1793,11 +1794,15 @@ machine walk_foreign_return_chain(
                                                             )
                                                     },
                                                 false ->
-                                                    ForeignResultCheck {
-                                                        status: BIND_STATUS_OK,
-                                                        has_result: true,
-                                                        value_id: next_value,
-                                                        scalar_type_tag: next_type
+                                                    match target.has_copy {
+                                                        true -> foreign_result_err(BIND_STATUS_FOREIGN_UNVERIFIED_OP),
+                                                        false ->
+                                                            ForeignResultCheck {
+                                                                status: BIND_STATUS_OK,
+                                                                has_result: true,
+                                                                value_id: next_value,
+                                                                scalar_type_tag: next_type
+                                                            }
                                                     }
                                             }
                                         }
