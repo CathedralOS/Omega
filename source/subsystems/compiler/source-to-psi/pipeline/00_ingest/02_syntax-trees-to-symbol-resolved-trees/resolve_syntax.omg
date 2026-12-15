@@ -3538,6 +3538,7 @@ machine drain_worklist(
                 match tables.expressions.nodes[index - 1] {
                     |exprs|::ExpressionNode::Name { members, application,.. } ->
                         members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0,
+                    |exprs|::ExpressionNode::Member { .. } -> true,
                     |exprs|::ExpressionNode::Binary { .. } -> true,
                     |exprs|::ExpressionNode::Integer { .. } -> true,
                     |exprs|::ExpressionNode::Boolean { .. } -> true,

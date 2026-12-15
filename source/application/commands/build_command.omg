@@ -38,10 +38,15 @@ use {system}/stderr.omg as err;
 use {system}/console.omg as out;
 use {system}/virtual_memory.omg as vm;
 
+public data SourceCheck [copy] {
+    case Pending;
+    case Finished(outcome: |frontend|::ParseThroughCheckResult);
+}
+
 public data Project {
     loaded: bool;
     build_inputs: |build_sources|::Workspace;
-    checked: bool;
+    source_check: SourceCheck;
     workspace: |frontend|::Stage06Workspace;
     emission: |executable|::Workspace;
     portable: |executable|::SharedPsi;
@@ -239,7 +244,7 @@ public machine load(
     crashes? Trap
     crashes? Abort
 {
-    project.checked = false;
+    project.source_check = SourceCheck::Pending;
     let loaded: |input|::Result = blocks? |input|::read(manifest_path);
     transition loaded {
         |input|::Result::Failed { kind } -> {
@@ -264,7 +269,9 @@ public machine load(
                     );
                     match parsed && project.roots.free_build_machine_count == 0 && project.roots.free_main_machine_count <= 1 {
                         true -> {
-                            project.checked = |frontend|::check_parsed_text(source, @mutable project.workspace) in |frontend|::ParseThroughCheckResult::Complete;
+                            project.source_check = SourceCheck::Finished {
+                                outcome: |frontend|::check_parsed_text(source, @mutable project.workspace)
+                            };
                         },
                         false -> {}
                     };
@@ -316,6 +323,44 @@ public machine retain_build(
         },
         |batch|::BatchResult::PageCapacity -> failure("omega: Build sources exceed hosted storage"),
         _ -> failure("omega: cannot capture the selected Build sources")
+    }
+}
+
+machine source_check_error(
+    outcome: |frontend|::ParseThroughCheckResult
+) -> @[u8] {
+    match outcome {
+        |frontend|::ParseThroughCheckResult::Complete -> "",
+        |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> "omega: source parsing failed",
+        |frontend|::ParseThroughCheckResult::ResolveRefused { .. } -> "omega: source name resolution failed",
+        |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> "omega: source type checking failed",
+        |frontend|::ParseThroughCheckResult::PrepareRefused { .. } -> "omega: source preparation failed",
+        |frontend|::ParseThroughCheckResult::LowerRefused { .. } -> "omega: source lowering failed",
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
+            match refusal.kind {
+                |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "omega: CHECK_REFUSAL_MISSING_TERMINATOR",
+                |verdict|::CHECK_REFUSAL_INVALID_SSA_USE -> "omega: CHECK_REFUSAL_INVALID_SSA_USE",
+                |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> "omega: CHECK_REFUSAL_UNINITIALIZED_LOCAL",
+                |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE -> "omega: CHECK_REFUSAL_IMMUTABLE_STORE",
+                |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET -> "omega: CHECK_REFUSAL_INVALID_CALL_TARGET",
+                |verdict|::CHECK_REFUSAL_DIV_BY_ZERO -> "omega: CHECK_REFUSAL_DIV_BY_ZERO",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> "omega: CHECK_REFUSAL_ARITHMETIC_OVERFLOW",
+                |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH -> "omega: CHECK_REFUSAL_RETURN_TYPE_MISMATCH",
+                |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET -> "omega: CHECK_REFUSAL_INVALID_BLOCK_TARGET",
+                |verdict|::CHECK_REFUSAL_CAPACITY -> "omega: CHECK_REFUSAL_CAPACITY",
+                |verdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE -> "omega: CHECK_REFUSAL_SHIFT_OUT_OF_RANGE",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "omega: CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS",
+                |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "omega: CHECK_REFUSAL_LOAN_CONFLICT",
+                |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "omega: CHECK_REFUSAL_UNRANKED_CYCLE",
+                |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "omega: CHECK_REFUSAL_INVALID_POLICY",
+                |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "omega: CHECK_REFUSAL_UNCOVERED_CRASH",
+                |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "omega: CHECK_REFUSAL_NORMAL_RETURN",
+                |verdict|::CHECK_REFUSAL_PRECONDITION -> "omega: CHECK_REFUSAL_PRECONDITION cannot prove requires contract",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION -> "omega: CHECK_REFUSAL_POSTCONDITION cannot prove ensures contract",
+                |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "omega: CHECK_REFUSAL_UNPROVED_ARITHMETIC",
+                |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "omega: CHECK_REFUSAL_DOMAIN_RESTORATION",
+                _ -> "omega: unknown source verification refusal"
+            }
     }
 }
 
@@ -759,6 +804,10 @@ public machine plan_target(
     plan_request.compare_tests = request.compare_tests;
     let plan: |planner|::SelectedStage = |planner|::select_stage(project.roots, logical_path, |targets|::profile_target_name(directory.target), plan_request);
     let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
+    let check_error: @[u8] = match project.source_check {
+        SourceCheck::Pending -> "omega: could not check the selected source",
+        SourceCheck::Finished { outcome } -> source_check_error(outcome)
+    };
     transition {
         plan.status != |planner|::PLAN_OK -> {
             |err|::ErrorConsole::write(display_path);
@@ -780,7 +829,7 @@ public machine plan_target(
         request.tests || request.compare_tests -> failure("omega: hosted test builds are unavailable"),
         plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
-        !project.checked -> failure("omega: could not check the selected source"),
+        check_error.length != 0 -> failure(check_error),
         plan_request.check_only -> {
             transition {
                 project.workspace.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),

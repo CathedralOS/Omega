@@ -17,6 +17,7 @@
 //   and canonical `conclude_verdict` returns `VERDICT_ACCEPTED`.
 
 use branch_bounds.omg;
+use result_fields.omg;
 use call_progress.omg;
 use collection_bounds.omg;
 use integer_bounds.omg;
@@ -2819,7 +2820,12 @@ machine check_block(
                 },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
                     let routes: CrashContract = contract_for(workspace, machine_idx);
-                    match workspace.normal_path && !proves_result(program, machine_idx, blk.term_val_a, verdict) {
+                    match workspace.normal_path && (!proves_result(program, machine_idx, blk.term_val_a, verdict) || machine_idx == 0 || !|result_fields|::proves(
+                            program,
+                            typed,
+                            (machine_idx as u64) - 1,
+                            blk
+                        )) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_POSTCONDITION, machine_idx, block_id, 0, 0),
                         false -> {}
                     };
