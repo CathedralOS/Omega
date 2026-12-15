@@ -12,8 +12,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -29,8 +28,7 @@ machine zero_slice(
     terminates by buffer.length - byte_index
 {
     match byte_index < buffer.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buffer[byte_index] = 0u8;
             zero_slice(buffer, byte_index + 1u64)
@@ -152,4 +150,68 @@ public machine test_in_process_eviction_and_write_queue_coalescing()
     require_true(queue.queued_count == 1u64 && queue.queued[0u64].revision_id == 2u64);
     require_true(|store_mod|::has_pending_write_for_key(@queue, |store_mod|::SUBLANE_CORE, 99u64));
     require_true(!|store_mod|::has_pending_write_for_key(@queue, |store_mod|::SUBLANE_BASE, 99u64));
+}
+
+public machine test_declaration_base_eviction_and_in_place_header_sealing()
+    satisfies CompilerDriverCoreStoreTests::run
+    crashes? Trap
+{
+    mutable bases: |store_mod|::RetainedBaseTable;
+    bases.entry_count = 0u64;
+    require_true(|store_mod|::retained_base_table_insert(@mutable bases, 1u64, 10u64, true));
+    require_true(|store_mod|::retained_base_table_insert(@mutable bases, 2u64, 20u64, false));
+    require_true(|store_mod|::retained_base_table_insert(@mutable bases, 3u64, 30u64, true));
+    require_true(|store_mod|::retained_base_table_insert(@mutable bases, 4u64, 40u64, false));
+    // Duplicate key rejected.
+    require_true(!|store_mod|::retained_base_table_insert(@mutable bases, 2u64, 99u64, true));
+
+    // Releasing declaration-only bases evicts keys 1 and 3 while keeping full bases 2 and 4 in order.
+    let retired: u64 = |store_mod|::release_declaration_bases(@mutable bases);
+    require_true(retired == 2u64);
+    require_true(bases.entry_count == 2u64);
+    require_true(bases.entries[0u64].key_id == 2u64 && !bases.entries[0u64].declarations_only);
+    require_true(bases.entries[1u64].key_id == 4u64 && !bases.entries[1u64].declarations_only);
+    // Second release is a no-op.
+    require_true(|store_mod|::release_declaration_bases(@mutable bases) == 0u64);
+
+    // In-place base header sealing preserves payload bytes and writes OMGBAS06 + digest.
+    mutable base_entry: [u8; 44];
+    zero_slice(@mutable base_entry[0u64..44u64], 0u64);
+    base_entry[40u64] = 98u8;
+    base_entry[41u64] = 97u8;
+    base_entry[42u64] = 115u8;
+    base_entry[43u64] = 101u8;
+    mutable digest_a: [u8; 32];
+    zero_slice(@mutable digest_a[0u64..32u64], 0u64);
+    digest_a[0u64] = 171u8;
+    digest_a[31u64] = 205u8;
+    require_true(!|store_mod|::seal_base_entry_header_in_place(@mutable base_entry[0u64..12u64], @digest_a));
+    require_true(|store_mod|::seal_base_entry_header_in_place(@mutable base_entry[0u64..44u64], @digest_a));
+    require_true(|store_mod|::matches_base_magic(base_entry[0u64..44u64]));
+    require_true(base_entry[8u64] == 171u8 && base_entry[39u64] == 205u8);
+    require_true(base_entry[40u64] == 98u8 && base_entry[43u64] == 101u8);
+
+    // In-place core header sealing preserves fast+full payload bytes and validates cleanly.
+    mutable core_entry: [u8; 85];
+    zero_slice(@mutable core_entry[0u64..85u64], 0u64);
+    core_entry[77u64] = 102u8;
+    core_entry[78u64] = 97u8;
+    core_entry[79u64] = 115u8;
+    core_entry[80u64] = 116u8;
+    core_entry[81u64] = 102u8;
+    core_entry[82u64] = 117u8;
+    core_entry[83u64] = 108u8;
+    core_entry[84u64] = 108u8;
+    mutable digest_b: [u8; 32];
+    zero_slice(@mutable digest_b[0u64..32u64], 0u64);
+    digest_b[0u64] = 17u8;
+    digest_b[31u64] = 34u8;
+    // Fast length exceeding available payload fails closed.
+    require_true(!|store_mod|::seal_core_entry_header_in_place(@mutable core_entry[0u64..85u64], |store_mod|::CORE_FLAG_HAS_FULL, 9u32, @digest_a, @digest_b));
+    require_true(|store_mod|::seal_core_entry_header_in_place(@mutable core_entry[0u64..85u64], |store_mod|::CORE_FLAG_HAS_FULL, 4u32, @digest_a, @digest_b));
+    let check: |store_mod|::CoreHeaderValidation = |store_mod|::validate_core_entry_header(core_entry[0u64..85u64], true);
+    require_true(check.status == |store_mod|::CORE_HEADER_ACCEPT_FULL && check.fast_payload_end == 81u64);
+    require_true(core_entry[13u64] == 171u8 && core_entry[44u64] == 205u8);
+    require_true(core_entry[45u64] == 17u8 && core_entry[76u64] == 34u8);
+    require_true(core_entry[77u64] == 102u8 && core_entry[84u64] == 108u8);
 }

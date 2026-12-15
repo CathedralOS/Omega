@@ -99,6 +99,31 @@ public machine decide_loaded_core_transition(
     }
 }
 
+public const BODY_DEMAND_DEFAULT: u64 = 0u64;
+public const BODY_DEMAND_DECLARATION_ENTRY_FILES: u64 = 1u64;
+public const BODY_DEMAND_PRODUCT_DEMAND: u64 = 2u64;
+
+// Mirrors `ResolveAndTypeRequest::prepare` (75ea3a674):
+// retire declaration-only toolchain bases before resolving complete product bodies.
+public machine should_release_declaration_bases(
+    body_demand_kind: u64
+) -> bool
+    reaches none
+{
+    body_demand_kind == BODY_DEMAND_PRODUCT_DEMAND
+}
+
+// Mirrors `retain_prechecked_projection` (75ea3a674):
+// retain a projected base in-process whenever explicitly requested or when no disk backend is active.
+public machine should_retain_prechecked_projection(
+    retain_in_process: bool,
+    has_disk_backend: bool
+) -> bool
+    reaches none
+{
+    retain_in_process || !has_disk_backend
+}
+
 public machine compute_typed_node_delta(
     nodes_before: u64,
     nodes_after: u64
@@ -139,8 +164,7 @@ public machine completed_roots_reset(
         terminates by MAX_ROOT_SLOTS - slot_cursor
     {
         match slot_cursor < MAX_ROOT_SLOTS {
-            false -> {
-            },
+            false -> {},
             true -> {
                 target.by_slot[slot_cursor] = empty_handle;
                 clear_slots(slot_cursor + 1u64, empty_handle, target)
@@ -282,8 +306,7 @@ public machine classify_base_partition(
         terminates by entries.length - entry_index
     {
         match entry_index < entries.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let entry: SourcePartitionEntry = entries[entry_index];
                 match entry.is_root_source && entry.has_package_identity {
@@ -298,12 +321,10 @@ public machine classify_base_partition(
                                 packages[current_count] = entry.package_identity;
                                 $count_ref = current_count + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 collect_root_packages(entries, entry_index + 1u64, packages, count_ref)
             }
@@ -322,8 +343,7 @@ public machine classify_base_partition(
         terminates by entries.length - entry_index
     {
         match entry_index < entries.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let entry: SourcePartitionEntry = entries[entry_index];
                 let is_base: bool = entry.is_toolchain || (entry.has_package_identity && !contains_package(packages, entry.package_identity, 0u64));
@@ -333,8 +353,7 @@ public machine classify_base_partition(
                             true -> {
                                 $base_count_ref = $base_count_ref + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
                     false -> {
@@ -342,8 +361,7 @@ public machine classify_base_partition(
                             true -> {
                                 $user_count_ref = $user_count_ref + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     }
                 };
@@ -362,8 +380,7 @@ public machine expand_file_cohesive_batch(
 {
     completed_roots_reset(output);
     match initial_batch.length == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             seed_initial(initial_batch, 0u64, output);
             append_same_file_pending(initial_batch, all_pending, 0u64, output);
@@ -380,8 +397,7 @@ public machine expand_file_cohesive_batch(
         terminates by entries.length - entry_index
     {
         match entry_index < entries.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 _ = completed_roots_insert(table, entries[entry_index].handle);
                 seed_initial(entries, entry_index + 1u64, table)
@@ -419,16 +435,14 @@ public machine expand_file_cohesive_batch(
         terminates by pending_rows.length - pending_index
     {
         match pending_index < pending_rows.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let row: PendingMachineRow = pending_rows[pending_index];
                 match batch_touches_source(batch_rows, row.source_id, 0u64) {
                     true -> {
                         _ = completed_roots_insert(table, row.handle);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 append_same_file_pending(batch_rows, pending_rows, pending_index + 1u64, table)
             }
