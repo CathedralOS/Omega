@@ -1,5 +1,7 @@
 //! Resolves package dependencies and runs each declaration's Build.
 mod bundled_store;
+mod check_handoffs;
+pub use check_handoffs::OfflineCheckBatch;
 mod dependency_executions;
 mod services;
 mod stages;
@@ -890,7 +892,7 @@ pub fn open_products(
 /// Workspace catalogs are allowed only for check invocations.
 enum OpenPurpose<'a> {
     Product,
-    Check(BuildLogSink<'a>),
+    Check(BuildLogSink<'a>, Option<&'a check_handoffs::Handoffs>),
     Member(
         &'a AcquiredBuildSource,
         &'a Arc<crate::resolution::source::LocalWorkspaceMembers>,
@@ -956,6 +958,10 @@ fn open_products_with(
 ) -> Result<OpenedRoot, Vec<diagnostics::Diagnostic>> {
     let snapshot = root_inputs.snapshot;
     let alongside = !matches!(purpose, OpenPurpose::Product);
+    let batch = match purpose {
+        OpenPurpose::Check(_, Some(batch)) if offline => Some(batch),
+        _ => None,
+    };
     use crate::operations::begin_local_project_preparation;
     use package_compilation::build_execution::BuildSnapshotCapture;
     let mut open_timings = planning_timings(timings);
@@ -1043,7 +1049,7 @@ fn open_products_with(
             keep_live_bundled_builds: false,
             check_log: match purpose {
                 OpenPurpose::Product => None,
-                OpenPurpose::Check(log) | OpenPurpose::Member(_, _, log) => Some(log),
+                OpenPurpose::Check(log, _) | OpenPurpose::Member(_, _, log) => Some(log),
             },
             root_programs: root_inputs.programs,
             root_network: root_inputs.network,
@@ -1060,7 +1066,7 @@ fn open_products_with(
             toolchain_identity_slot: None,
             active_bundled_children: Vec::new(),
         };
-        let entry = if matches!(purpose, OpenPurpose::Check(_))
+        let entry = if matches!(purpose, OpenPurpose::Check(..))
             && root.file_name().is_some_and(|name| name == "main.omg")
         {
             acquired.entry_path()
@@ -1079,7 +1085,7 @@ fn open_products_with(
         let name = match returned.returned().declaration() {
             Some(package_compilation::build_declarations::BuildDeclaration::Workspace(_)) => {
                 match purpose {
-                    OpenPurpose::Check(_) => {
+                    OpenPurpose::Check(..) => {
                         preparation.require_unlocked_anonymous()?;
                         return Ok(OpenedRoot::Catalog(
                             returned.settle_workspace_declaration()?,
@@ -1208,6 +1214,9 @@ fn open_products_with(
                     };
                     // The same Build host can have different accepted bindings per section.
                     let mut dependencies = sources.deployment_products(&root, target);
+                    if accepted.is_none() {
+                        dependencies.check_handoffs = batch.cloned();
+                    }
                     sources
                         .validate_dependencies(&root, target, &mut dependencies)
                         .map_err(|failure| error(failure.into()))?;

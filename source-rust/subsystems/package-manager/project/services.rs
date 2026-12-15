@@ -734,6 +734,7 @@ type CompletedDependencyKey = (
 /// stays tied to the occurrence that produced its handoff.
 #[derive(Default)]
 pub(super) struct DependencyProducts {
+    pub(super) check_handoffs: Option<super::check_handoffs::Handoffs>,
     completed: Vec<CompletedDependency>,
     completed_index: Vec<(CompletedDependencyKey, usize)>,
     independent_target: Option<target::TargetProfile>,
@@ -1141,6 +1142,11 @@ impl HandoffSources<'_> {
             if !child.build.has_live_source() {
                 return Err(HandoffFailure::NeedsLiveBuild(child_index));
             }
+            let reuse = products
+                .check_handoffs
+                .as_ref()
+                .filter(|_| !keep_supplier && purpose.is_product())
+                .and_then(|batch| batch.request(child, &child_inputs, self.profile, deployment));
             let product = if keep_supplier {
                 child.build.open_pending(
                     child_inputs,
@@ -1150,7 +1156,17 @@ impl HandoffSources<'_> {
                 child.build.open_pending_for_handoff(child_inputs)?
             };
             let mut handoff_timings = super::planning_timings(self.timings);
-            let bundle = product.build_handoff_with_timings(deployment, &mut handoff_timings);
+            let bundle = match reuse.as_ref().and_then(|request| request.lookup()) {
+                Some(handoff) => Ok(handoff),
+                None => {
+                    let formed =
+                        product.build_handoff_with_timings(deployment, &mut handoff_timings);
+                    if let (Ok(handoff), Some(request)) = (&formed, reuse) {
+                        request.stage(handoff);
+                    }
+                    formed
+                }
+            };
             products.extend_handoff_timings(&handoff_timings);
             // Track the Product before checking `bundle` so its recheck still
             // completes and reports first on failure.
