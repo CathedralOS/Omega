@@ -242,6 +242,8 @@ public data CompilerState {
     d_start: [u64; 16];
     d_len: [u64; 16];
     d_size: [u64; 16];
+    d_scope: [u64; 16];
+    d_public: [u8; 16];
     d_count: u64;
     cur_data: u64;
     last_dtype: u64;
@@ -1655,11 +1657,16 @@ machine find_const_step(
 public machine add_data(
     st: @mutable CompilerState,
     s: u64,
-    l: u64
+    l: u64,
+    exported: bool
 ) -> u64 {
     let idx: u64 = st.d_count;
-    transition idx < MAX_DATAS {
-        true -> add_data_ok(st, idx, s, l),
+    transition {
+        find_data_loop(st, st.file_scope, s, l, 0) < MAX_DATAS -> {
+            set_err(st, ERR_RESOLUTION);
+            MAX_DATAS
+        },
+        idx < MAX_DATAS -> add_data_ok(st, idx, s, l, exported),
         _ -> add_data_full(st)
     }
 }
@@ -1668,12 +1675,22 @@ machine add_data_ok(
     st: @mutable CompilerState,
     idx: u64,
     s: u64,
-    l: u64
+    l: u64,
+    exported: bool
 ) -> u64
     requires idx < MAX_DATAS
 {
     st.d_start[idx] = s;
     st.d_len[idx] = l;
+    st.d_scope[idx] = st.file_scope;
+    match exported {
+        true -> {
+            st.d_public[idx] = 1;
+        },
+        _ -> {
+            st.d_public[idx] = 0;
+        }
+    };
     st.d_size[idx] = 0;
     st.d_count = idx + 1;
     idx
@@ -1726,16 +1743,39 @@ machine data_size_of_ok(
     st.d_size[idx]
 }
 
+// Record arguments and field offsets must use the same declaration,
+// even when another file declares a record with the same spelling.
 machine find_data(
     st: @CompilerState,
     s: u64,
-    l: u64
+    l: u64,
+    qualified: u64
 ) -> u64 {
-    find_data_loop(st, s, l, 0)
+    transition {
+        qualified == 0 -> find_data_loop(st, st.file_scope, s, l, 0),
+        qualified > 0 && qualified <= MAX_SRC_UNITS -> imported_data(st, qualified - 1, s, l),
+        _ -> MAX_DATAS
+    }
+}
+
+machine imported_data(
+    st: @CompilerState,
+    unit: u64,
+    s: u64,
+    l: u64
+) -> u64
+    requires unit < MAX_SRC_UNITS
+{
+    let found: u64 = find_data_loop(st, TOP_SCOPE + unit + 1, s, l, 0);
+    transition found < MAX_DATAS && (st.u_owner[unit] == st.file_owner || st.d_public[found] == 1) {
+        true -> found,
+        _ -> MAX_DATAS
+    }
 }
 
 machine find_data_loop(
     st: @CompilerState,
+    scope: u64,
     s: u64,
     l: u64,
     i: u64
@@ -1744,13 +1784,14 @@ machine find_data_loop(
     terminates by 2 * (MAX_DATAS - i) + 1
 {
     transition i < st.d_count && i < MAX_DATAS {
-        true -> find_data_step(st, s, l, i),
+        true -> find_data_step(st, scope, s, l, i),
         _ -> MAX_DATAS
     }
 }
 
 machine find_data_step(
     st: @CompilerState,
+    scope: u64,
     s: u64,
     l: u64,
     i: u64
@@ -1758,9 +1799,9 @@ machine find_data_step(
     requires i < MAX_DATAS
     terminates by 2 * (MAX_DATAS - i)
 {
-    transition span_eq(st, st.d_start[i], st.d_len[i], s, l) {
+    transition st.d_scope[i] == scope && span_eq(st, st.d_start[i], st.d_len[i], s, l) {
         true -> i,
-        _ -> find_data_loop(st, s, l, i + 1)
+        _ -> find_data_loop(st, scope, s, l, i + 1)
     }
 }
 
@@ -3316,37 +3357,27 @@ machine parse_named_type(
 machine parse_type_path_name(
     st: @mutable CompilerState
 ) {
+    mutable unit: u64 = 0;
     match st.tok_kind == TK_PIPE {
         true -> {
             next_tok(st);
-            next_tok(st);
+            unit = qualified_unit(st);
+            expect(st, TK_IDENT);
             expect(st, TK_PIPE);
             expect(st, TK_DCOLON);
-            let ns: u64 = st.tok_start;
-            let nl: u64 = st.tok_len;
-            next_tok(st);
-            match st.tok_kind == TK_DCOLON {
-                true -> {
-                    st.last_dtype = MAX_DATAS;
-                    skip_type_path_tail(st);
-                },
-                _ -> {
-                    st.last_dtype = find_data(st, ns, nl);
-                }
-            };
         },
+        _ -> {}
+    };
+    let ns: u64 = st.tok_start;
+    let nl: u64 = st.tok_len;
+    next_tok(st);
+    match st.tok_kind == TK_DCOLON {
+        true -> skip_type_path_tail(st),
         _ -> {
-            let ns: u64 = st.tok_start;
-            let nl: u64 = st.tok_len;
-            next_tok(st);
-            match st.tok_kind == TK_DCOLON {
-                true -> {
-                    st.last_dtype = MAX_DATAS;
-                    skip_type_path_tail(st);
-                },
-                _ -> {
-                    st.last_dtype = find_data(st, ns, nl);
-                }
+            st.last_dtype = find_data(st, ns, nl, unit);
+            match unit > 0 && unit <= MAX_SRC_UNITS && st.last_dtype == MAX_DATAS {
+                true -> set_err(st, ERR_RESOLUTION),
+                _ -> {}
             };
         }
     };

@@ -2616,7 +2616,7 @@ machine compile_decl_item(
                 _ -> {
                     match |acor|::tok_is4(st, 100, 97, 116, 97) {
                         true -> {
-                            parse_data_decl(st);
+                            parse_data_decl(st, exported);
                         },
                         _ -> {
                             match |acor|::tok_is7(st, 109, 97, 99, 104, 105, 110, 101) {
@@ -2901,7 +2901,8 @@ machine add_integer_const(
 }
 
 machine parse_data_decl(
-    st: @mutable |acor|::CompilerState
+    st: @mutable |acor|::CompilerState,
+    exported: bool
 ) {
     |acor|::next_tok(st);
     let s: u64 = st.tok_start;
@@ -2915,7 +2916,7 @@ machine parse_data_decl(
         },
         _ -> {}
     };
-    let di: u64 = |acor|::add_data(st, s, l);
+    let di: u64 = |acor|::add_data(st, s, l, exported);
     st.cur_data = di;
     st.data_size = 0;
     |acor|::expect(st, |acor|::TK_LBRACE);
