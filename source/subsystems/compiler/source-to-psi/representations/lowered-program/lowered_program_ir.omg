@@ -92,6 +92,7 @@ public const LOWER_REFUSAL_INVALID_HANDLE: u8 = 5u8;
 public const LOWER_REFUSAL_IMMUTABLE_WRITE: u8 = 6u8;
 public const LOWER_REFUSAL_INVALID_TRANSITION: u8 = 7u8;
 public const LOWER_REFUSAL_INVALID_POLICY: u8 = 8u8;
+public const LOWER_REFUSAL_MACHINE_SUPPLY: u8 = 9u8;
 
 public data LoweredMachine [copy] {
     sym_id: u32;
