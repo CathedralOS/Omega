@@ -2745,9 +2745,14 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::String { .. } -> shared_slice(|tside|::TYPE_U8, typed),
                         |exprs|::ExpressionNode::Integer { value,.. } -> integer_literal_type(value, typed),
                         |exprs|::ExpressionNode::Float { spelling } ->
-                            match spelling.format == |floats|::FLOAT_FMT_F32 {
-                                true -> |tside|::TYPE_F32,
-                                false -> |tside|::TYPE_F64
+                            match |floats|::landing(@spelling, @tables.text, source) {
+                                |floats|::FloatLanding::F32 -> |tside|::TYPE_F32,
+                                |floats|::FloatLanding::F64 -> |tside|::TYPE_F64,
+                                |floats|::FloatLanding::Anonymous -> |tside|::TYPE_UNTYPED_FLOAT,
+                                |floats|::FloatLanding::Invalid -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0);
+                                    |tside|::TYPE_NONE
+                                }
                             },
                         |exprs|::ExpressionNode::ZeroValue { type_reference } ->
                             |type_declarations|::lower_type_reference(tables, resolved, type_reference, typed),
