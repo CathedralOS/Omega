@@ -847,6 +847,7 @@ public machine test_native_psi_and_wasm_orchestration_contracts()
         0u8
     ];
     let p2_flags: u32 = |oc|::plan_wasmtime_invocation_flags(|pw|::TARGET_PROFILE_WASM32_WASI_P2, false, @shared_wasm[..], true);
+    require_true((p2_flags & |oc|::WASM_FLAG_CAP_MALLOC_ARENAS) != 0u32);
     require_true((p2_flags & |oc|::WASM_FLAG_COMPONENT_MODEL_CLI) != 0u32);
     require_true((p2_flags & |oc|::WASM_FLAG_WASI_ARGV0) != 0u32);
     require_true((p2_flags & |oc|::WASM_FLAG_WASI_PRIVATE_DIR) != 0u32);
@@ -854,8 +855,16 @@ public machine test_native_psi_and_wasm_orchestration_contracts()
     require_true((p2_flags & |oc|::WASM_FLAG_MEMORY64) == 0u32);
 
     let wasm64_flags: u32 = |oc|::plan_wasmtime_invocation_flags(|pw|::TARGET_PROFILE_WASM64_WASI, false, @shared_wasm[0..8], false);
+    require_true((wasm64_flags & |oc|::WASM_FLAG_CAP_MALLOC_ARENAS) != 0u32);
     require_true((wasm64_flags & |oc|::WASM_FLAG_MEMORY64) != 0u32);
     require_true((wasm64_flags & |oc|::WASM_FLAG_WASI_PRIVATE_DIR) == 0u32);
+    // Non-Wasm or unknown target profiles fail closed with 0 flags.
+    require_true(|oc|::plan_wasmtime_invocation_flags(|pw|::TARGET_PROFILE_LINUX_X64, false, @shared_wasm[..], true) == 0u32);
+    require_true(|oc|::plan_wasmtime_invocation_flags(99u8, false, @shared_wasm[..], true) == 0u32);
+
+    // Shared spilled cohort artifact with artifact_ok == false fails closed even when reload_ok is true.
+    let bad_shared_spilled: |oc|::PreparedPsiArtifact = |oc|::prepare_psi_artifact(|oc|::PSI_SOURCE_SHARED_SPILLED, false, true, true, |ra|::ENGINE_OK, 99u64);
+    require_true(|oc|::resolve_psi_artifact_source(true, bad_shared_spilled, false, false, true).engine_status == |ra|::ENGINE_FAILED);
 
     let trap_stderr: [u8; 56] = "user\nError: failed to run `t.wasm`\nCaused by:\nwasm trap:";
     let trap_status: |oc|::WasmObservationStatus = |oc|::reconcile_wasm_observation_status(|ra|::EXIT_OBS_EXITED, 134i32, @trap_stderr[..]);
