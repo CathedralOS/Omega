@@ -2432,7 +2432,7 @@ machine descriptor_matches_with_arrival(
         requested_access
     );
     let referent_ok: bool = !has_declared_access || access_admits_referent(requested_access, declared_access);
-    exact || (typed && shape_kind == VIEW_SHAPE_ELEMENT_VIEW && referent_ok && arrives_with_element)
+    exact || ((typed || requested_access == |view_cells|::ACCESS_SHARED_BORROW) && shape_kind == VIEW_SHAPE_ELEMENT_VIEW && referent_ok && arrives_with_element)
 }
 
 machine array_extent_and_element_match(
@@ -2442,6 +2442,7 @@ machine array_extent_and_element_match(
     current_machine_id: u64,
     backing_element_id: u64,
     backing_element_is_plain_byte: bool,
+    requested_access: u64,
     arrives_with_element: bool,
     has_expected_element: bool,
     expected_element_id: u64
@@ -2450,7 +2451,7 @@ machine array_extent_and_element_match(
         || extent_kind == ARRAY_EXTENT_APPLICATION;
     let matching_element: bool = match has_expected_element {
         true -> backing_element_id == expected_element_id || arrives_with_element,
-        false -> backing_element_is_plain_byte
+        false -> backing_element_is_plain_byte || (requested_access == |view_cells|::ACCESS_SHARED_BORROW && arrives_with_element)
     };
     local_extent && matching_element
 }
@@ -2573,6 +2574,7 @@ machine authenticate_backing_path_step(
                                         current_machine_id,
                                         hop.array_element_id,
                                         hop.array_element_is_plain_byte,
+                                        requested_access,
                                         hop.array_element_arrives_with_element,
                                         has_expected_element,
                                         expected_element_id
@@ -2642,6 +2644,7 @@ machine authenticate_single_origin(
                                 current_machine_id,
                                 origin.window_array_element_id,
                                 origin.window_array_element_is_plain_byte,
+                                requested_access,
                                 origin.window_array_arrives_with_element,
                                 has_expected_element,
                                 expected_element_id

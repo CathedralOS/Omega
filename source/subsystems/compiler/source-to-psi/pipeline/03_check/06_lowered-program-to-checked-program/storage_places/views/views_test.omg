@@ -335,8 +335,7 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
     // Node 3: pure cycle BlockParam (elem 20) -> [3] (never enters target element 10 -> must return false!).
     let nodes: [|aa|::ArrivalPlaceNode; 4] = [
         |aa|::ArrivalPlaceNode {
-            has_element_view_type: true,
-            element_type_id: 20u64,
+            view: |aa|::ArrivalView::Elements { id: 20u64 },
             has_segments: false,
             root_kind: |aa|::PLACE_BLOCK_PARAM,
             incoming_start: 0u64,
@@ -345,8 +344,7 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
             op_source_node: 0u64
         },
         |aa|::ArrivalPlaceNode {
-            has_element_view_type: true,
-            element_type_id: 20u64,
+            view: |aa|::ArrivalView::Elements { id: 20u64 },
             has_segments: false,
             root_kind: |aa|::PLACE_OP_RESULT,
             incoming_start: 0u64,
@@ -355,8 +353,7 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
             op_source_node: 0u64
         },
         |aa|::ArrivalPlaceNode {
-            has_element_view_type: true,
-            element_type_id: 10u64,
+            view: |aa|::ArrivalView::Elements { id: 10u64 },
             has_segments: false,
             root_kind: |aa|::PLACE_OTHER,
             incoming_start: 0u64,
@@ -365,8 +362,7 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
             op_source_node: 0u64
         },
         |aa|::ArrivalPlaceNode {
-            has_element_view_type: true,
-            element_type_id: 20u64,
+            view: |aa|::ArrivalView::Elements { id: 20u64 },
             has_segments: false,
             root_kind: |aa|::PLACE_BLOCK_PARAM,
             incoming_start: 2u64,
@@ -379,11 +375,99 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
     mutable seen: [bool; 8];
     mutable worklist: [u64; 8];
 
-    assert_true(|aa|::view_arrives_with_element(true, 0u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable worklist[..]));
-    // Without nominal calls, immediately returns false.
-    assert_true(!|aa|::view_arrives_with_element(false, 0u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable worklist[..]));
+    assert_true(|aa|::view_arrives_with_element(
+        true,
+        |vc|::ACCESS_SHARED_BORROW,
+        0u64,
+        10u64,
+        @nodes[..],
+        4u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable worklist[..]
+    ));
+    // An ordinary block edge cannot rename an element outside a folded call.
+    assert_true(!|aa|::view_arrives_with_element(
+        false,
+        |vc|::ACCESS_SHARED_BORROW,
+        0u64,
+        10u64,
+        @nodes[..],
+        4u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable worklist[..]
+    ));
     // Pure cycle never enters element 10 -> returns false!
-    assert_true(!|aa|::view_arrives_with_element(true, 3u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable worklist[..]));
+    assert_true(!|aa|::view_arrives_with_element(
+        true,
+        |vc|::ACCESS_SHARED_BORROW,
+        3u64,
+        10u64,
+        @nodes[..],
+        4u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable worklist[..]
+    ));
+
+    // A conversion can change the element without a folded call. A plain
+    // subslice cannot, and a shared conversion cannot grant write access.
+    mutable converted: |aa|::ArrivalPlaceNode = nodes[1u64];
+    converted.op_kind = |aa|::VIEW_OP_WHOLE_REPRESENTATION;
+    converted.op_source_node = 0u64;
+    mutable alias: |aa|::ArrivalPlaceNode = nodes[1u64];
+    alias.op_source_node = 1u64;
+    let typed: [|aa|::ArrivalPlaceNode; 3] = [nodes[2u64], converted, alias];
+    assert_true(|aa|::view_arrives_with_element(
+        false,
+        |vc|::ACCESS_SHARED_BORROW,
+        2u64,
+        10u64,
+        @typed[..],
+        3u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable worklist[..]
+    ));
+    assert_true(!|aa|::view_arrives_with_element(
+        true,
+        |vc|::ACCESS_MUTABLE_BORROW,
+        2u64,
+        10u64,
+        @typed[..],
+        3u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable worklist[..]
+    ));
+    let ordinary: [|aa|::ArrivalPlaceNode; 2] = [nodes[2u64], nodes[1u64]];
+    assert_true(!|aa|::view_arrives_with_element(
+        true,
+        |vc|::ACCESS_SHARED_BORROW,
+        1u64,
+        10u64,
+        @ordinary[..],
+        2u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable worklist[..]
+    ));
+    converted.view = |aa|::ArrivalView::Bytes;
+    alias.view = |aa|::ArrivalView::Bytes;
+    alias.op_kind = |aa|::VIEW_OP_LEAF_COPY;
+    let bytes: [|aa|::ArrivalPlaceNode; 3] = [nodes[2u64], converted, alias];
+    assert_true(|aa|::view_arrives_with_element(
+        false,
+        |vc|::ACCESS_SHARED_BORROW,
+        2u64,
+        10u64,
+        @bytes[..],
+        3u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable worklist[..]
+    ));
 
     // Borrowed arrival & field shape checks.
     assert_true(|aa|::is_borrowed_arrival_param(true, true, |vc|::ACCESS_SHARED_BORROW, false));
@@ -404,8 +488,7 @@ public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_e
     // Node 3: BlockParam with 2 incoming edges [1 (target 10), 99 (out-of-bounds)].
     let nodes: [|aa|::ArrivalPlaceNode; 4] = [
         |aa|::ArrivalPlaceNode {
-            has_element_view_type: true,
-            element_type_id: 20u64,
+            view: |aa|::ArrivalView::Elements { id: 20u64 },
             has_segments: false,
             root_kind: |aa|::PLACE_BLOCK_PARAM,
             incoming_start: 0u64,
@@ -414,8 +497,7 @@ public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_e
             op_source_node: 0u64
         },
         |aa|::ArrivalPlaceNode {
-            has_element_view_type: true,
-            element_type_id: 10u64,
+            view: |aa|::ArrivalView::Elements { id: 10u64 },
             has_segments: false,
             root_kind: |aa|::PLACE_OTHER,
             incoming_start: 0u64,
@@ -424,8 +506,7 @@ public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_e
             op_source_node: 0u64
         },
         |aa|::ArrivalPlaceNode {
-            has_element_view_type: true,
-            element_type_id: 30u64,
+            view: |aa|::ArrivalView::Elements { id: 30u64 },
             has_segments: false,
             root_kind: |aa|::PLACE_OTHER,
             incoming_start: 0u64,
@@ -434,8 +515,7 @@ public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_e
             op_source_node: 0u64
         },
         |aa|::ArrivalPlaceNode {
-            has_element_view_type: true,
-            element_type_id: 20u64,
+            view: |aa|::ArrivalView::Elements { id: 20u64 },
             has_segments: false,
             root_kind: |aa|::PLACE_BLOCK_PARAM,
             incoming_start: 2u64,
@@ -451,8 +531,28 @@ public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_e
 
     // Worklist overflow (1-slot worklist cannot hold both incoming edges [1, 2]) must return false,
     // never silently drop edge 2 and accept because edge 1 matched target element 10.
-    assert_true(!|aa|::view_arrives_with_element(true, 0u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable tiny_wl[..]));
+    assert_true(!|aa|::view_arrives_with_element(
+        true,
+        |vc|::ACCESS_SHARED_BORROW,
+        0u64,
+        10u64,
+        @nodes[..],
+        4u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable tiny_wl[..]
+    ));
 
     // Out-of-bounds incoming edge 99 must return false instead of being skipped.
-    assert_true(!|aa|::view_arrives_with_element(true, 3u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable big_wl[..]));
+    assert_true(!|aa|::view_arrives_with_element(
+        true,
+        |vc|::ACCESS_SHARED_BORROW,
+        3u64,
+        10u64,
+        @nodes[..],
+        4u64,
+        @incoming_edges[..],
+        @mutable seen[..],
+        @mutable big_wl[..]
+    ));
 }

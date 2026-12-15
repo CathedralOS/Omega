@@ -776,6 +776,42 @@ public machine test_readable_writable_subslice_fixed_array_and_backing_authentic
         2u64
     ) == |byte_views_and_predicates|::VIEW_STATUS_OK);
 
+    // A byte window may be backed by a typed parameter only through a
+    // verified shared representation conversion.
+    mutable converted: |byte_views_and_predicates|::BackingOriginEntry = arg_origin;
+    converted.root_is_parameter = true;
+    converted.has_direct_param_shape = true;
+    converted.direct_param_shape_kind = |byte_views_and_predicates|::VIEW_SHAPE_ELEMENT_VIEW;
+    converted.direct_param_element_id = 7u64;
+    converted.direct_param_storage_access_ok = true;
+    converted.direct_param_arrives_with_element = true;
+    let converted_origins: [|byte_views_and_predicates|::BackingOriginEntry; 1] = [converted];
+    let one: [|byte_views_and_predicates|::BackingLocationSummary; 1] = [|byte_views_and_predicates|::BackingLocationSummary { origin_offset: 0u64, origin_count: 1u64 }];
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @converted_origins[..],
+        @shared_path_nodes[0..0],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @converted_origins[..],
+        @shared_path_nodes[0..0],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+
     // Negative twins: escalated access through shared reference field -> VIOLATION;
     // empty-only origin -> UNESTABLISHED; missing locations -> UNSUPPORTED.
     assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(

@@ -1157,7 +1157,7 @@ impl<'a> Storage<'a> {
                     StructuralTypeShape::ElementView {
                         element,
                         access: declared,
-                    } if typed => {
+                    } if typed || access == StructuralAccess::SharedBorrow => {
                         declared.is_none_or(|available| access.admits_referent(available))
                             && self.view_arrives_with_element(source, *element, concerns)?
                     }
@@ -1178,7 +1178,11 @@ impl<'a> Storage<'a> {
                     backing_element == element
                         || self.view_arrives_with_element(source, backing_element, concerns)?
                 }
-                None => is_plain_byte_element(self.declaration(backing_element, concerns)?),
+                None => {
+                    is_plain_byte_element(self.declaration(backing_element, concerns)?)
+                        || (access == StructuralAccess::SharedBorrow
+                            && self.view_arrives_with_element(source, backing_element, concerns)?)
+                }
             };
             Ok(local_extent && matching_element)
         };
