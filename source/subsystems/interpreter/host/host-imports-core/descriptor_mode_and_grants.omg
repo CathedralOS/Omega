@@ -304,8 +304,7 @@ machine shift_grants_right(
     terminates by dst_idx - stop_idx
 {
     transition (dst_idx == stop_idx) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = dst_idx - 1u64;
             entries[dst_idx] = entries[prev];
@@ -324,8 +323,7 @@ machine copy_path_bytes(
     terminates by src.length - idx
 {
     transition (idx == src.length) {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[dst_offset + idx] = src[idx];
             copy_path_bytes(dst, dst_offset, src, idx + 1u64)
@@ -503,13 +501,11 @@ public machine windows_close_handle(
     requires len <= slots.length
 {
     transition (guest < 3i64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let idx: u64 = (guest - 3i64) as u64;
             transition (idx >= len) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     transition (succeeded) {
                         true -> {
@@ -686,13 +682,11 @@ public machine wasi_drop_pollable(
     requires len <= pollables.length
 {
     transition (id == 0u32) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let idx: u64 = (id - 1u32) as u64;
             transition (idx >= len) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     pollables[idx] = WasiPollableSlot { live: false, duration_ns: 0u64 };
                 }

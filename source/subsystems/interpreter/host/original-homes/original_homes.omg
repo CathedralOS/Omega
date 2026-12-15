@@ -134,13 +134,11 @@ public machine close_guest_descriptor(
     requires len <= slots.length
 {
     transition (guest_fd < 3i32) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let idx: u64 = (guest_fd - 3i32) as u64;
             transition (idx >= len) {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     transition (succeeded) {
                         true -> {
@@ -151,8 +149,7 @@ public machine close_guest_descriptor(
                                 true -> {
                                     slots[idx] = GuestDescriptorSlot { state: FD_SLOT_UNCERTAIN, native_fd: -1i32 };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             }
                         }
                     }
@@ -304,8 +301,7 @@ machine shift_homes_right(
     terminates by dst_idx
 {
     transition (dst_idx == stop_idx) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = dst_idx - 1u64;
             homes[dst_idx] = homes[prev];
@@ -539,8 +535,7 @@ machine shift_path_slots_right(
     terminates by dst_idx
 {
     transition (dst_idx == stop_idx) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = dst_idx - 1u64;
             entries[dst_idx] = entries[prev];
@@ -559,8 +554,7 @@ machine copy_u64_path(
     terminates by src.length - idx
 {
     transition (idx == src.length) {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[dst_offset + idx] = src[idx];
             copy_u64_path(dst, dst_offset, src, idx + 1u64)

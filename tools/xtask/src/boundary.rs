@@ -2013,15 +2013,15 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ),
     ("source/subsystems/interpreter", "omega_interpreter"),
     (
-        "source/subsystems/interpreter/byte-sequences",
+        "source/subsystems/interpreter/memory/byte-sequences",
         "interpreter_byte_sequences",
     ),
     (
-        "source/subsystems/interpreter/memory-extents",
+        "source/subsystems/interpreter/memory/extents",
         "interpreter_memory_extents",
     ),
     (
-        "source/subsystems/interpreter/storage-access",
+        "source/subsystems/interpreter/memory/storage-access",
         "interpreter_storage_access",
     ),
     (
@@ -2033,7 +2033,7 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "interpreter_numeric_imports",
     ),
     (
-        "source/subsystems/interpreter/atomics-and-call-args",
+        "source/subsystems/interpreter/instructions/atomics-and-call-args",
         "interpreter_atomics_and_call_args",
     ),
     ("source/subsystems/package-manager", "omega_package_manager"),
@@ -4279,8 +4279,8 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         let facade_dir = dir.join("source/subsystems/interpreter/facade");
-        let funding_dir = dir.join("source/subsystems/interpreter/activation-funding");
-        let vm_dir = dir.join("source/subsystems/interpreter/vm-and-processor");
+        let funding_dir = dir.join("source/subsystems/interpreter/instructions/activation-funding");
+        let vm_dir = dir.join("source/subsystems/interpreter/instructions/vm-and-processor");
         let embed_dir = dir.join("source/subsystems/interpreter/embedding/instance-and-program");
         for directory in [&facade_dir, &funding_dir, &vm_dir, &embed_dir] {
             fs::create_dir_all(directory).unwrap();
