@@ -223,53 +223,60 @@ data EnqueueOutcome [copy] {
     pending_count: u64;
 }
 
-// Mirrors `address_uses.rs::confined_reads`.
-public machine analyze_confined_address_reads(
-    blocks: @[AddressBlockSummary; 16],
+// Mirrors `address_uses.rs::confined_reads`, accepting caller-supplied
+// worklist and visited scratch so callers are not limited to `MAX_ADDR_BLOCKS`.
+// Fails closed (confined = false) if any scratch slice is undersized.
+public machine analyze_confined_address_reads_with_scratch(
+    blocks: @[AddressBlockSummary],
     block_count: u64,
     origin_block: u64,
     origin_point: u64,
     step_budget: u64,
+    pending_blocks: @mutable [u64],
+    pending_starts: @mutable [u64],
+    visited: @mutable [bool],
     out_result: @mutable ConfinedReadsResult
-)
-    requires block_count <= MAX_ADDR_BLOCKS
-{
+) {
     out_result.confined = false;
     out_result.read_count = 0u64;
-    transition origin_block >= block_count || origin_block >= MAX_ADDR_BLOCKS {
+    transition block_count > blocks.length || block_count > visited.length || block_count >= 18446744073709551615u64 {
         true -> {},
         false -> {
-            let origin_inst_count: u64 = blocks[origin_block].instruction_count;
-            transition origin_point >= origin_inst_count || origin_point >= MAX_ADDR_INSTS_PER_BLOCK {
+            let max_pending: u64 = block_count + 1u64;
+            transition pending_blocks.length < max_pending || pending_starts.length < max_pending || origin_block >= block_count {
                 true -> {},
                 false -> {
-                    let origin_inst: AddressInstructionSummary = blocks[origin_block].instructions[origin_point];
-                    transition origin_inst.operand_count != 1u64 {
+                    let origin_inst_count: u64 = blocks[origin_block].instruction_count;
+                    transition origin_point >= origin_inst_count || origin_point >= MAX_ADDR_INSTS_PER_BLOCK {
                         true -> {},
                         false -> {
-                            let pointer: AddressOperandFootprint = origin_inst.operands[0u64];
-                            transition pointer.storage_units_mask == 0u64 || pointer.write_units_mask != pointer.storage_units_mask {
+                            let origin_inst: AddressInstructionSummary = blocks[origin_block].instructions[origin_point];
+                            transition origin_inst.operand_count != 1u64 {
                                 true -> {},
                                 false -> {
-                                    mutable pending_blocks: [u64; 17];
-                                    mutable pending_starts: [u64; 17];
-                                    mutable visited: [bool; 16];
-                                    clear_visited(@mutable visited, 0u64, block_count);
-                                    pending_blocks[0u64] = origin_block;
-                                    pending_starts[0u64] = origin_point + 1u64;
-                                    let ok: bool = walk_worklist(
-                                        blocks,
-                                        block_count,
-                                        pointer,
-                                        @mutable pending_blocks,
-                                        @mutable pending_starts,
-                                        1u64,
-                                        @mutable visited,
-                                        step_budget,
-                                        MAX_ADDR_BLOCKS + 1u64,
-                                        out_result
-                                    );
-                                    out_result.confined = ok;
+                                    let pointer: AddressOperandFootprint = origin_inst.operands[0u64];
+                                    transition pointer.storage_units_mask == 0u64 || pointer.write_units_mask != pointer.storage_units_mask {
+                                        true -> {},
+                                        false -> {
+                                            clear_visited(visited, 0u64, block_count);
+                                            pending_blocks[0u64] = origin_block;
+                                            pending_starts[0u64] = origin_point + 1u64;
+                                            let ok: bool = walk_worklist(
+                                                blocks,
+                                                block_count,
+                                                max_pending,
+                                                pointer,
+                                                pending_blocks,
+                                                pending_starts,
+                                                1u64,
+                                                visited,
+                                                step_budget,
+                                                max_pending,
+                                                out_result
+                                            );
+                                            out_result.confined = ok;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -280,11 +287,11 @@ public machine analyze_confined_address_reads(
     }
 
     machine clear_visited(
-        visited: @mutable [bool; 16],
+        visited: @mutable [bool],
         block_index: u64,
         block_count: u64
     )
-        requires block_index <= block_count && block_count <= MAX_ADDR_BLOCKS
+        requires block_index <= block_count && block_count <= visited.length
         terminates by block_count - block_index
     {
         transition block_index < block_count {
@@ -389,17 +396,19 @@ public machine analyze_confined_address_reads(
     machine enqueue_successors(
         block: @AddressBlockSummary,
         block_count: u64,
+        max_pending: u64,
         pointer: AddressOperandFootprint,
         succ_index: u64,
         succ_count: u64,
-        pending_blocks: @mutable [u64; 17],
-        pending_starts: @mutable [u64; 17],
+        pending_blocks: @mutable [u64],
+        pending_starts: @mutable [u64],
         pending_count: u64,
-        visited: @mutable [bool; 16]
+        visited: @mutable [bool]
     ) -> EnqueueOutcome
-        requires block_count <= MAX_ADDR_BLOCKS && succ_index <= succ_count && succ_count <= MAX_ADDR_SUCCS_PER_BLOCK
-        requires pending_count <= MAX_ADDR_BLOCKS + 1u64
-        ensures result.pending_count <= MAX_ADDR_BLOCKS + 1u64
+        requires block_count <= visited.length && succ_index <= succ_count && succ_count <= MAX_ADDR_SUCCS_PER_BLOCK
+        requires max_pending <= pending_blocks.length && max_pending <= pending_starts.length
+        requires pending_count <= max_pending
+        ensures result.pending_count <= max_pending
         terminates by succ_count - succ_index
     {
         transition succ_index < succ_count {
@@ -418,6 +427,7 @@ public machine analyze_confined_address_reads(
                                         enqueue_successors(
                                             block,
                                             block_count,
+                                            max_pending,
                                             pointer,
                                             succ_index + 1u64,
                                             succ_count,
@@ -427,7 +437,7 @@ public machine analyze_confined_address_reads(
                                             visited
                                         ),
                                     false -> {
-                                        transition pending_count >= MAX_ADDR_BLOCKS + 1u64 {
+                                        transition pending_count >= max_pending {
                                             true -> EnqueueOutcome { ok: false, pending_count: pending_count },
                                             false -> {
                                                 visited[target_block] = true;
@@ -436,6 +446,7 @@ public machine analyze_confined_address_reads(
                                                 enqueue_successors(
                                                     block,
                                                     block_count,
+                                                    max_pending,
                                                     pointer,
                                                     succ_index + 1u64,
                                                     succ_count,
@@ -458,19 +469,21 @@ public machine analyze_confined_address_reads(
 
     // At most 1 initial `(origin, point + 1)` entry + 1 entry per visited block.
     machine walk_worklist(
-        blocks: @[AddressBlockSummary; 16],
+        blocks: @[AddressBlockSummary],
         block_count: u64,
+        max_pending: u64,
         pointer: AddressOperandFootprint,
-        pending_blocks: @mutable [u64; 17],
-        pending_starts: @mutable [u64; 17],
+        pending_blocks: @mutable [u64],
+        pending_starts: @mutable [u64],
         pending_count: u64,
-        visited: @mutable [bool; 16],
+        visited: @mutable [bool],
         budget: u64,
         remaining_pops: u64,
         out_result: @mutable ConfinedReadsResult
     ) -> bool
-        requires block_count <= MAX_ADDR_BLOCKS && pending_count <= MAX_ADDR_BLOCKS + 1u64
-        requires remaining_pops <= MAX_ADDR_BLOCKS + 1u64
+        requires block_count <= blocks.length && block_count <= visited.length
+        requires max_pending <= pending_blocks.length && max_pending <= pending_starts.length
+        requires pending_count <= max_pending && remaining_pops <= max_pending
         terminates by remaining_pops
     {
         transition pending_count == 0u64 {
@@ -506,6 +519,7 @@ public machine analyze_confined_address_reads(
                                                         walk_worklist(
                                                             blocks,
                                                             block_count,
+                                                            max_pending,
                                                             pointer,
                                                             pending_blocks,
                                                             pending_starts,
@@ -526,6 +540,7 @@ public machine analyze_confined_address_reads(
                                                                         let enq: EnqueueOutcome = enqueue_successors(
                                                                             @blocks[current_block],
                                                                             block_count,
+                                                                            max_pending,
                                                                             pointer,
                                                                             0u64,
                                                                             raw_succ_count,
@@ -540,6 +555,7 @@ public machine analyze_confined_address_reads(
                                                                                 walk_worklist(
                                                                                     blocks,
                                                                                     block_count,
+                                                                                    max_pending,
                                                                                     pointer,
                                                                                     pending_blocks,
                                                                                     pending_starts,
@@ -567,4 +583,31 @@ public machine analyze_confined_address_reads(
             }
         }
     }
+}
+
+// Mirrors `address_uses.rs::confined_reads` using local stack scratch for up to `MAX_ADDR_BLOCKS`.
+public machine analyze_confined_address_reads(
+    blocks: @[AddressBlockSummary],
+    block_count: u64,
+    origin_block: u64,
+    origin_point: u64,
+    step_budget: u64,
+    out_result: @mutable ConfinedReadsResult
+)
+    requires block_count <= MAX_ADDR_BLOCKS
+{
+    mutable pending_blocks: [u64; 17];
+    mutable pending_starts: [u64; 17];
+    mutable visited: [bool; 16];
+    analyze_confined_address_reads_with_scratch(
+        blocks,
+        block_count,
+        origin_block,
+        origin_point,
+        step_budget,
+        @mutable pending_blocks[..],
+        @mutable pending_starts[..],
+        @mutable visited[..],
+        out_result
+    );
 }

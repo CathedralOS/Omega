@@ -234,7 +234,7 @@ public machine test_shared_storage_checks_geometry_and_pinned_homes(
     require_true(|ll|::local_lifetime_push_occupied(@mutable bufs.lifetimes[5u64], 11u64, 12u64));
     bufs.lifetimes[5u64].pinned = true;
 
-    |ll|::color_local_storage_overlays(@bufs.slots, @bufs.lifetimes, 6u64, @mutable bufs.coloring);
+    |ll|::color_local_storage_overlays(@bufs.slots[..], @bufs.lifetimes[..], 6u64, @mutable bufs.coloring);
     require_true(bufs.coloring.has_any_sharing);
     require_true(bufs.coloring.has_backing[0u64] && bufs.coloring.backing_slot[0u64] == 3u64);
     require_true(!bufs.coloring.has_backing[1u64]);
@@ -303,7 +303,7 @@ public machine test_confined_address_reads_and_escape_rejection(
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], load_inst));
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], load_inst));
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], kill_inst));
-    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
     require_true(bufs.confined_result.confined && bufs.confined_result.read_count == 2u64);
     require_true(bufs.confined_result.read_points[0u64] == 1u64 && bufs.confined_result.read_points[1u64] == 2u64);
 
@@ -313,12 +313,12 @@ public machine test_confined_address_reads_and_escape_rejection(
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], load_inst));
     require_true(|au|::address_block_add_successor(@mutable bufs.addr_blocks[0u64], 1u64, false, 0u32));
     |au|::address_block_init(@mutable bufs.addr_blocks[1u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
-    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
     require_true(bufs.confined_result.confined && bufs.confined_result.read_count == 1u64);
 
     // 3. Negative twin: successor block reads pointer (start == 0) -> rejected.
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[1u64], load_inst));
-    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
     require_true(!bufs.confined_result.confined);
 
     // 4. Negative twin: edge register transport of pointer virtual register -> rejected.
@@ -326,7 +326,7 @@ public machine test_confined_address_reads_and_escape_rejection(
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_inst));
     require_true(|au|::address_block_add_successor(@mutable bufs.addr_blocks[0u64], 1u64, true, 11u32));
     |au|::address_block_init(@mutable bufs.addr_blocks[1u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
-    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
     require_true(!bufs.confined_result.confined);
 
     // 5. Negative twin: implicit unit use of pointer storage units -> rejected.
@@ -335,8 +335,83 @@ public machine test_confined_address_reads_and_escape_rejection(
     |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_inst));
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], implicit_use_inst));
-    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
     require_true(!bufs.confined_result.confined);
+
+    // 6. Positive/negative twin for caller-supplied scratch beyond MAX_ADDR_BLOCKS (20 blocks).
+    mutable wide_blocks: [|au|::AddressBlockSummary; 20];
+    mutable wide_pending_blocks: [u64; 21];
+    mutable wide_pending_starts: [u64; 21];
+    mutable wide_visited: [bool; 20];
+    init_wide_chain(@mutable wide_blocks[..], @mutable wide_visited[..], 0u64, 20u64);
+    require_true(|au|::address_block_push_instruction(@mutable wide_blocks[0u64], addr_inst));
+    require_true(|au|::address_block_push_instruction(@mutable wide_blocks[0u64], load_inst));
+    |au|::analyze_confined_address_reads_with_scratch(
+        @wide_blocks[..],
+        20u64,
+        0u64,
+        0u64,
+        64u64,
+        @mutable wide_pending_blocks[..],
+        @mutable wide_pending_starts[..],
+        @mutable wide_visited[..],
+        @mutable bufs.confined_result
+    );
+    require_true(bufs.confined_result.confined && bufs.confined_result.read_count == 1u64);
+
+    // Negative twin: undersized pending_blocks or visited scratch fails closed.
+    |au|::analyze_confined_address_reads_with_scratch(
+        @wide_blocks[..],
+        20u64,
+        0u64,
+        0u64,
+        64u64,
+        @mutable wide_pending_blocks[0..20],
+        @mutable wide_pending_starts[..],
+        @mutable wide_visited[..],
+        @mutable bufs.confined_result
+    );
+    require_true(!bufs.confined_result.confined);
+    |au|::analyze_confined_address_reads_with_scratch(
+        @wide_blocks[..],
+        20u64,
+        0u64,
+        0u64,
+        64u64,
+        @mutable wide_pending_blocks[..],
+        @mutable wide_pending_starts[..],
+        @mutable wide_visited[0..19],
+        @mutable bufs.confined_result
+    );
+    require_true(!bufs.confined_result.confined);
+
+    machine init_wide_chain(
+        blocks: @mutable [|au|::AddressBlockSummary],
+        visited: @mutable [bool],
+        idx: u64,
+        count: u64
+    )
+        requires idx <= count && count <= blocks.length && count <= visited.length
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                // Pre-poison visited to prove analyze_confined_address_reads_with_scratch resets it.
+                visited[idx] = true;
+                match idx + 1u64 < count {
+                    true -> {
+                        |au|::address_block_init(@mutable blocks[idx], |au|::TERM_BRANCH_OR_JUMP);
+                        _ = |au|::address_block_add_successor(@mutable blocks[idx], idx + 1u64, false, 0u32);
+                    },
+                    false -> {
+                        |au|::address_block_init(@mutable blocks[idx], |au|::TERM_RETURN_UNIT_OR_SCALAR);
+                    }
+                };
+                init_wide_chain(blocks, visited, idx + 1u64, count)
+            }
+        }
+    }
 }
 
 public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
@@ -518,12 +593,12 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_def));
     require_true(|au|::address_block_add_successor(@mutable bufs.addr_blocks[0u64], 1u64, false, 0u32));
     |au|::address_block_init(@mutable bufs.addr_blocks[1u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
-    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 2u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
     require_true(!bufs.confined_result.confined);
 
     |au|::address_block_init(@mutable bufs.addr_blocks[0u64], |au|::TERM_RETURN_UNIT_OR_SCALAR);
     require_true(|au|::address_block_push_instruction(@mutable bufs.addr_blocks[0u64], addr_def));
     bufs.addr_blocks[0u64].instruction_count = |au|::MAX_ADDR_INSTS_PER_BLOCK + 1u64;
-    |au|::analyze_confined_address_reads(@bufs.addr_blocks, 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
+    |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
     require_true(!bufs.confined_result.confined);
 }
