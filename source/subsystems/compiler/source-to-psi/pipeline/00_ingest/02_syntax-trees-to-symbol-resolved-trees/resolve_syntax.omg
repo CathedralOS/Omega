@@ -1960,13 +1960,18 @@ machine candidate(
             let slot: u64 = (name - 1) as u64;
             let start: u64 = resolved.names.starts[slot] as u64;
             let end: u64 = start + (resolved.names.lengths[slot] as u64);
-            transition {
-                start >= end || end > resolved.names.bytes.length -> Candidate { .. },
-                resolved.names.bytes[start] == 124u8 -> qualified(resolved, source_id, @resolved.names.bytes[start..end], 1),
-                _ -> Candidate {
-                        symbol: |rside|::lexical_candidate(resolved, scope, name, NS_VALUE | NS_TYPE),
-                        ..
+            transition start <= end && end <= resolved.names.bytes.length {
+                false -> Candidate { .. },
+                true -> {
+                    let spelling: @[u8] = @resolved.names.bytes[start..end];
+                    transition spelling.length > 0 && spelling[0] == 124u8 {
+                        true -> qualified(resolved, source_id, spelling, 1),
+                        false -> Candidate {
+                                symbol: |rside|::lexical_candidate(resolved, scope, name, NS_VALUE | NS_TYPE),
+                                ..
+                            }
                     }
+                }
             }
         }
     }
@@ -1981,7 +1986,7 @@ machine candidate(
         terminates by spelling.length - pos
     {
         transition {
-            pos + 3 >= spelling.length -> Candidate { .. },
+            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length || pos + 3 >= spelling.length -> Candidate { .. },
             spelling[pos] != 124u8 -> qualified(resolved, source_id, spelling, pos + 1),
             pos == 1 || spelling[pos + 1] != 58u8 || spelling[pos + 2] != 58u8 -> Candidate { .. },
             _ -> {
