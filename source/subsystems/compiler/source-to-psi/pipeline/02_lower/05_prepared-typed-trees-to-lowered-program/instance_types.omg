@@ -1,0 +1,188 @@
+// applications/copy.rs substitutes a template's parameter occurrences in
+// declaration order. Stage 03 has already interned the resulting signature.
+// Stage 05 may only select rows that are present in that immutable pool.
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+
+public data Substitution {
+    active: bool;
+    limit: u64;
+    ids: [u32; |tside|::MAX_TYPES];
+}
+
+public machine lookup(
+    bindings: @Substitution,
+    declared: u32
+) -> u32 {
+    let index: u64 = declared as u64;
+    transition {
+        !bindings.active -> declared,
+        index == 0 || index > bindings.limit || index > bindings.ids.length -> |tside|::TYPE_NONE,
+        _ -> bindings.ids[index - 1]
+    }
+}
+
+public machine bind(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    specs: @|pside|::SpecializationTable,
+    spec_id: u32,
+    bindings: @mutable Substitution
+) {
+    let id: u64 = spec_id as u64;
+    let count: u64 = typed.pool.count as u64;
+    bindings.active = true;
+    bindings.limit = 0;
+    transition {
+        id == 0 || id >(specs.count as u64) || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES -> {},
+        specs.arg_count[id - 1] == 0 -> {
+            bindings.active = false;
+        },
+        _ -> project(resolved, typed, specs, id - 1, 0, count, bindings)
+    }
+}
+
+// Pool rows refer to previously interned children. A zero image for an
+// unrelated owner stays local to that row. Only a use of it must refuse.
+machine project(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    specs: @|pside|::SpecializationTable,
+    spec: u64,
+    slot: u64,
+    limit: u64,
+    bindings: @mutable Substitution
+)
+    requires slot <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS
+    terminates by limit - slot
+{
+    transition slot < limit {
+        false -> {},
+        true -> {
+            let kind: u8 = typed.pool.kind[slot];
+            let a: u32 = typed.pool.data_a[slot];
+            let original: u32 = (slot + 1) as u32;
+            let image: u32 = match {
+                kind == |tside|::TY_KIND_GENERIC_PARAM -> argument(resolved, typed, specs, spec, a),
+                kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY -> {
+                    let child: u32 = lookup(bindings, a);
+                    match {
+                        child == |tside|::TYPE_NONE -> |tside|::TYPE_NONE,
+                        child == a -> original,
+                        _ -> find(@typed.pool, bindings, slot, child, 0, limit)
+                    }
+                },
+                kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
+                    let owner: u64 = a as u64;
+                    match {
+                        owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) || resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA ->
+                            |tside|::TYPE_NONE,
+                        arguments(@typed.pool, bindings, typed.pool.data_b[slot] as u64, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64) ->
+                            original,
+                        _ -> find(@typed.pool, bindings, slot, a, 0, limit)
+                    }
+                },
+                kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_UNTYPED_INT ->
+                    original,
+                _ -> |tside|::TYPE_NONE
+            };
+            bindings.ids[slot] = image;
+            bindings.limit = slot + 1;
+            project(resolved, typed, specs, spec, slot + 1, limit, bindings)
+        }
+    }
+}
+
+// A reference keeps its access. An array keeps its fixed-length identity.
+// A nominal instance keeps its owner and ordered argument list, independent
+// of the offsets where the two lists happen to be stored.
+machine find(
+    pool: @|tside|::TypePool,
+    bindings: @Substitution,
+    source: u64,
+    selected: u32,
+    slot: u64,
+    limit: u64
+) -> u32
+    requires source < limit && slot <= limit && limit <= |tside|::MAX_TYPES
+    terminates by limit - slot
+{
+    transition slot < limit {
+        false -> |tside|::TYPE_NONE,
+        true -> {
+            let same: bool = pool.kind[source] == pool.kind[slot] && pool.data_a[slot] == selected && pool.data_c[source] == pool.data_c[slot];
+            let matches: bool = match {
+                !same -> false,
+                pool.kind[source] == |tside|::TY_KIND_GENERIC_INSTANCE ->
+                    arguments(pool, bindings, pool.data_b[source] as u64, pool.data_b[slot] as u64, pool.data_c[source] as u64),
+                _ -> pool.data_b[source] == pool.data_b[slot]
+            };
+            transition matches {
+                true -> (slot + 1) as u32,
+                false -> find(pool, bindings, source, selected, slot + 1, limit)
+            }
+        }
+    }
+}
+
+machine arguments(
+    pool: @|tside|::TypePool,
+    bindings: @Substitution,
+    declared: u64,
+    candidate: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        declared >= pool.args.length || candidate >= pool.args.length || declared >= (pool.args_count as u64) || candidate >= (pool.args_count as u64) -> false,
+        pool.args[candidate] == |tside|::TYPE_NONE || lookup(bindings, pool.args[declared]) != pool.args[candidate] -> false,
+        _ -> arguments(pool, bindings, declared + 1, candidate + 1, remaining - 1)
+    }
+}
+
+machine argument(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    specs: @|pside|::SpecializationTable,
+    slot: u64,
+    parameter: u32
+) -> u32
+    requires slot < |pside|::MAX_SPECS
+{
+    let owner: u64 = specs.template_sym[slot] as u64;
+    let id: u64 = parameter as u64;
+    transition {
+        owner == 0 || owner > |rside|::MAX_SYMBOLS || id == 0 || id > |rside|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
+        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM || resolved.symbol_parent[id - 1] != specs.template_sym[slot] -> |tside|::TYPE_NONE,
+        _ -> {
+            let first: u64 = resolved.type_parameters[owner - 1].start.arena_index as u64;
+            let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
+            let start: u64 = specs.arg_start[slot] as u64;
+            let count: u64 = specs.arg_count[slot] as u64;
+            transition first > 0 && index >= first - 1 && index - (first - 1) < count && start <= |pside|::MAX_SPEC_ARGS && count <= |pside|::MAX_SPEC_ARGS - start {
+                true -> {
+                    let position: u64 = start + (index - (first - 1));
+                    transition position < specs.type_args.length {
+                        true -> selected(typed, specs.type_args[position]),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine selected(
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= typed.sym_types.length {
+        true -> typed.sym_types[id - 1],
+        false -> |tside|::TYPE_NONE
+    }
+}
