@@ -51,6 +51,7 @@ When the checker and the final instruction disagree, find the first differing pa
 | A bound reaches the optimizer but has no effect | Follow the call result, canonical copy and graph class separately. Check the actual operand of the first use. A full-word copy preserves all bits. An extension establishes a new value. Try 255, 256 and a bound only on the extension result. Compare the optimized callers and execute both. | `baseline_graph_uses_selected_ranges_only_when_the_word_fits`, `tier4_native_fact_transport_returned_range` |
 | A caller proves a bound but the helper receives a full word | Enumerate checked sites independently. Match each selected call or tail call by caller, operation, target, argument slot, scalar type, source value and ABI register. Read the actual normalized word. Join inputs only for a closed entry. Test a missing or repeated site, a missing range and a third path passing 256. Assert the parameter range before comparing optimized work. | `private_ranges_require_every_distinct_site_and_argument`, `tier4_native_fact_transport_private_range` |
 | A helper has the right bound but loses it on a later call | Read the entry, the word used by the call and the next entry separately. A copy can still have the original full range. Match the immutable value, type and parameter position within the caller, then check the callee ABI separately. Reverse two arguments. Add a second caller with a larger value. Test a chain in reverse order and a cycle with no independent bound. | `tier4_native_fact_transport_forwarded_range`, `forwarding_waits_for_every_input_in_reverse_order`, `circular_or_missing_proofs_cannot_bound_a_word` |
+| The argument is bounded only on the path to a call | Compare the register’s definition range with its range in the block containing the actual call or tail call. Verify the selected block still has the checked predecessors. Widen the guard by one, then pass the word on the opposite arm. Neither control can borrow the original true arm’s proof. | `tier4_native_fact_transport_guarded_argument`, `block_refinements_include_valid_guarded_branch_and_exclude_duplicated_or_altered_blocks` |
 | One target still emits the work | Inspect the selected instruction before graph construction. A shift may already be part of another operand. Compare known zeros and ones for fused and separate forms, including an overlapping bit and both directions of right shift. Verify both binaries. | `fused_shifted_operands_keep_the_same_known_bits` |
 
 Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fact_transport/) for end-to-end cases and [the object verifier](../../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/) for focused mutations. To replay a case, substitute its test-name fragment in the relevant command.
@@ -68,6 +69,7 @@ timeout 1200 mbx test --locked -p target-operations-to-selected-instructions --l
 timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_private_range -- --nocapture </dev/null
 timeout 1200 mbx test --locked -p target-operations-to-selected-instructions --lib caller_ranges::forwarding </dev/null
 timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_forwarded_range -- --nocapture </dev/null
+timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_guarded_argument -- --nocapture </dev/null
 ```
 
 If a larger debug probe overflows a libtest worker, check that the CLI and an isolated run with `RUST_MIN_STACK=8388608` agree. For a confirmed stack-size issue use the scoped worker pattern in the checksum test. Rerun the suite without the override.
@@ -85,6 +87,17 @@ Make the smallest general fix at the owner. Demonstrate that a regression fails 
 When the distinguishing cases fit in a small domain, sweep it with an independent formula. Keep that test entry separate from the one used for size or timing.
 
 For timings alternate baseline-first and candidate-first in pairs. Separate timing runs from concurrent rebuilds and test suites. Label any overlap and report noisy runs as inconclusive. Place both compilers in the same directory. Keep host, affinity, inputs and caller layout comparable. If an unchanged stage moves, repeat after isolating the workload and record both results. Report sample counts, medians, order effects, and selection/optimization cost separately. For a tiny probe without a timed loop, report only static results and measured compilation costs. Never extrapolate a synthetic result to applications.
+
+### Check the input cache for each timing pair
+
+A fresh output directory can still reuse a prechecked typing base. Compare `Product (source)` rows for `prechecked core / missed lookup`, `prechecked base / restore` and `prechecked core / store` in both TSV logs. Also check `Build` separately. A mismatch can dominate elapsed time before the native change runs. Preserve that result as inconclusive. For a cold comparison, run each sample with a new private artifact directory and verify equal cache events. The cache byte limit controls eviction and still permits writes.
+
+```sh
+sample=$(mktemp -d)
+mkdir -m 700 "$sample/store"
+OMEGA_ARTIFACT_STORE_BASE="$sample/store" timeout 240 "$compiler" build --target linux_x86_64 --timings-tsv --build-dir "$sample/image" "$manifest" </dev/null >"$sample/build.log" 2>&1
+grep -E 'prechecked (core|base)|Native 0[56]:' "$sample/build.log"
+```
 
 ## Improve the next iteration
 

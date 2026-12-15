@@ -307,6 +307,11 @@ fn tier4_native_fact_transport_forwarded_range() {
     check_private_ranges("forwarded_range");
 }
 
+#[test]
+fn tier4_native_fact_transport_guarded_argument() {
+    check_private_ranges("guarded_argument");
+}
+
 fn check_private_ranges(name: &'static str) {
     // Like the packet checksum, this multi-machine program needs the
     // compiler worker's stack while building debug representations.

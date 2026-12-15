@@ -12,8 +12,8 @@ use operation_evidence::value_ranges::ValueRange;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    SelectedCallContract, SelectedInstruction, SelectedProgramContracts, VirtualRegister,
-    VirtualRegisterOrigin,
+    SelectedBlockId, SelectedCallContract, SelectedInstruction, SelectedProgramContracts,
+    VirtualRegister, VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::{CallableInvocationSite, InvocationSite, MachineId, OperationId};
 use std::sync::Arc;
@@ -24,6 +24,7 @@ use terminal_psi::execution::callable_reach::{
 
 struct DirectCall<'a> {
     caller: &'a SelectedFunctionBundle,
+    block: SelectedBlockId,
     instruction: &'a SelectedInstruction,
     arguments: &'a [LegalizedScalarArgument],
     operation: OperationId,
@@ -89,12 +90,14 @@ impl DirectCall<'_> {
         {
             return None;
         }
+        // A guard applies to the word at this call only. The selected table
+        // omits local refinements when block origin or predecessors changed.
         let range = self
             .caller
             .transport
             .selected_value_ranges
             .as_ref()?
-            .register_range(register.id)?;
+            .range_at_block(register.id, self.block)?;
         Some(Argument {
             range,
             parameter: Parameter::of(self.caller.function.machine, register),
@@ -104,6 +107,7 @@ impl DirectCall<'_> {
 
 fn direct_call<'a>(
     caller: &'a SelectedFunctionBundle,
+    block: SelectedBlockId,
     instruction: &'a SelectedInstruction,
     contract: &'a SelectedCallContract,
     callee: MachineId,
@@ -130,6 +134,7 @@ fn direct_call<'a>(
     }
     Some(DirectCall {
         caller,
+        block,
         instruction,
         operation,
         arguments: &call.arguments,
@@ -194,24 +199,27 @@ pub(super) fn refine(
         records.clear();
         records.extend(caller.function.calls.iter());
         records.sort_unstable_by_key(|row| row.instruction);
-        for instruction in caller.function.instructions_and_terminators() {
-            let Some(callee) = instruction.kind.machine_callee() else {
-                continue;
-            };
-            if contracts.requires_entry_integer_normalization(callee) {
-                continue;
+        for block in &caller.function.blocks {
+            let terminator = terminator_instruction(&block.terminator);
+            for instruction in block.instructions.iter().chain(std::iter::once(terminator)) {
+                let Some(callee) = instruction.kind.machine_callee() else {
+                    continue;
+                };
+                if contracts.requires_entry_integer_normalization(callee) {
+                    continue;
+                }
+                let at = records.partition_point(|row| row.instruction < instruction.id);
+                let call = records
+                    .get(at)
+                    .filter(|row| {
+                        row.instruction == instruction.id
+                            && records
+                                .get(at + 1)
+                                .is_none_or(|next| next.instruction != instruction.id)
+                    })
+                    .and_then(|row| direct_call(caller, block.id, instruction, row, callee, reach));
+                incoming.push((callee, call));
             }
-            let at = records.partition_point(|row| row.instruction < instruction.id);
-            let call = records
-                .get(at)
-                .filter(|row| {
-                    row.instruction == instruction.id
-                        && records
-                            .get(at + 1)
-                            .is_none_or(|next| next.instruction != instruction.id)
-                })
-                .and_then(|row| direct_call(caller, instruction, row, callee, reach));
-            incoming.push((callee, call));
         }
     }
     incoming.sort_unstable_by_key(|(id, call)| (*id, call.as_ref().map(DirectCall::site)));
