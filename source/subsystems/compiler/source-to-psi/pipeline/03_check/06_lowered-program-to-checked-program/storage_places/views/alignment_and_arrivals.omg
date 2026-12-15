@@ -251,37 +251,62 @@ machine push_incoming_edges(
     node_count: u64,
     selected: ArrivalView,
     start: u64,
-    count: u64,
+    remaining: u64,
     allow_rename: bool,
     incoming_edges: @[u64],
-    offset: u64,
     seen: @[bool],
     worklist: @mutable [u64],
     work_len: u64
 ) -> IncomingPushResult
     requires node_count <= nodes.length
     requires node_count <= seen.length
-    requires offset <= count
-    requires start <= incoming_edges.length
-    requires count <= incoming_edges.length - start
     requires work_len <= worklist.length
     ensures result.len <= worklist.length
-    terminates by count - offset
+    terminates by remaining
 {
     let refused: IncomingPushResult = IncomingPushResult { ok: false, len: work_len };
-    transition offset >= count {
-        true -> IncomingPushResult { ok: true, len: work_len },
-        false -> {
-            let next: u64 = incoming_edges[start + offset];
-            transition {
-                next >= node_count -> refused,
-                !matching_views(selected, nodes[next].view, allow_rename) -> refused,
-                seen[next] ->
-                    push_incoming_edges(nodes, node_count, selected, start, count, allow_rename, incoming_edges, offset + 1u64, seen, worklist, work_len),
-                work_len >= worklist.length -> refused,
-                _ -> {
-                    worklist[work_len] = next;
-                    push_incoming_edges(nodes, node_count, selected, start, count, allow_rename, incoming_edges, offset + 1u64, seen, worklist, work_len + 1u64)
+    transition {
+        start > incoming_edges.length || remaining > incoming_edges.length - start -> refused,
+        remaining == 0u64 -> IncomingPushResult { ok: true, len: work_len },
+        start >= incoming_edges.length -> refused,
+        _ -> {
+            let next: u64 = incoming_edges[start];
+            transition next < node_count && next < nodes.length && next < seen.length {
+                false -> refused,
+                true -> {
+                    let incoming: ArrivalPlaceNode = nodes[next];
+                    transition {
+                        !matching_views(selected, incoming.view, allow_rename) -> refused,
+                        seen[next] ->
+                            push_incoming_edges(
+                                nodes,
+                                node_count,
+                                selected,
+                                start + 1u64,
+                                remaining - 1u64,
+                                allow_rename,
+                                incoming_edges,
+                                seen,
+                                worklist,
+                                work_len
+                            ),
+                        work_len >= worklist.length -> refused,
+                        _ -> {
+                            worklist[work_len] = next;
+                            push_incoming_edges(
+                                nodes,
+                                node_count,
+                                selected,
+                                start + 1u64,
+                                remaining - 1u64,
+                                allow_rename,
+                                incoming_edges,
+                                seen,
+                                worklist,
+                                work_len + 1u64
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -337,25 +362,34 @@ machine view_arrival_dfs_step(
                         reached -> view_arrival_dfs_step(nodes, node_count, incoming_edges, query, seen, worklist, top, true, steps_left - 1u64),
                         node.has_segments || node.view in ArrivalView::Other -> false,
                         node.root_kind == PLACE_BLOCK_PARAM -> {
-                            transition node.incoming_start <= incoming_edges.length && node.incoming_count <= incoming_edges.length - node.incoming_start {
+                            let pushed: IncomingPushResult = push_incoming_edges(
+                                nodes,
+                                node_count,
+                                node.view,
+                                node.incoming_start,
+                                node.incoming_count,
+                                query.has_nominal_calls,
+                                incoming_edges,
+                                seen,
+                                worklist,
+                                top
+                            );
+                            transition pushed.ok {
+                                false -> false,
+                                true -> view_arrival_dfs_step(nodes, node_count, incoming_edges, query, seen, worklist, pushed.len, entered, steps_left - 1u64)
+                            }
+                        },
+                        node.root_kind != PLACE_OP_RESULT -> false,
+                        _ -> {
+                            let operand: u64 = node.op_source_node;
+                            transition operand < node_count && operand < nodes.length {
                                 false -> false,
                                 true -> {
-                                    let pushed: IncomingPushResult = push_incoming_edges(
-                                        nodes,
-                                        node_count,
-                                        node.view,
-                                        node.incoming_start,
-                                        node.incoming_count,
-                                        query.has_nominal_calls,
-                                        incoming_edges,
-                                        0u64,
-                                        seen,
-                                        worklist,
-                                        top
-                                    );
-                                    transition pushed.ok {
+                                    let source: ArrivalPlaceNode = nodes[operand];
+                                    transition follows_view_source(node, source, query.requested_access) {
                                         false -> false,
-                                        true ->
+                                        true -> {
+                                            worklist[top] = operand;
                                             view_arrival_dfs_step(
                                                 nodes,
                                                 node_count,
@@ -363,19 +397,14 @@ machine view_arrival_dfs_step(
                                                 query,
                                                 seen,
                                                 worklist,
-                                                pushed.len,
+                                                work_len,
                                                 entered,
                                                 steps_left - 1u64
                                             )
+                                        }
                                     }
                                 }
                             }
-                        },
-                        node.root_kind != PLACE_OP_RESULT || node.op_source_node >= node_count -> false,
-                        !follows_view_source(node, nodes[node.op_source_node], query.requested_access) -> false,
-                        _ -> {
-                            worklist[top] = node.op_source_node;
-                            view_arrival_dfs_step(nodes, node_count, incoming_edges, query, seen, worklist, work_len, entered, steps_left - 1u64)
                         }
                     }
                 }
