@@ -119,6 +119,8 @@ public machine test_package_requirements_remapping()
     assert_true(!|pro|::fields_are_identical(@pub_f[..], 2u64, @sup_f[..], 2u64));
     assert_true(|pro|::remap_self_field_id(1u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 2u64) == 120u64);
     assert_true(|pro|::remap_self_field_id(2u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 2u64) == 20u64);
+    // Mismatched table lengths must fail closed with 0u64.
+    assert_true(|pro|::remap_self_field_id(1u64, 20u64, @pub_f[..], 2u64, @sup_f[..], 1u64) == 0u64);
 
     // Multiset match in reversed order after self-field remapping
     mutable pub_c: [|pro|::FieldClause; 2];
@@ -164,6 +166,27 @@ public machine test_owned_origin_chain_and_cycle()
     assert_true(rehit_first.ok && rehit_first.entry_index == 0u64);
     assert_true(rehit_last.ok && rehit_last.entry_index == 11u64);
     assert_true(interner.len == 12u64);
+
+    // Corrupted open-addressed table with an out-of-range slot index fails closed without mutation.
+    mutable bad_index_interner: |pro|::LenderInterner = interner;
+    bad_index_interner.slots[0u64] = 15u64;
+    let bad_index_res: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(
+        @mutable bad_index_interner,
+        |pro|::LenderKey { machine_id: 99u64, field_id: 990u64, input_id: 1u64 }
+    );
+    assert_true(!bad_index_res.ok && bad_index_interner.len == 12u64);
+
+    // Corrupted open-addressed table with zero empty slots fails closed without mutating entries/len.
+    mutable full_slots_interner: |pro|::LenderInterner;
+    full_slots_interner.entries[0u64] = |pro|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 };
+    full_slots_interner.len = 1u64;
+    full_slots_interner.using_open_slots = true;
+    // Default-initialized slots are all 0u64 (valid index < 1u64, no empty slot).
+    let full_res: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(
+        @mutable full_slots_interner,
+        |pro|::LenderKey { machine_id: 2u64, field_id: 20u64, input_id: 2u64 }
+    );
+    assert_true(!full_res.ok && full_slots_interner.len == 1u64 && full_slots_interner.entries[1u64].machine_id == 0u64);
 
     machine intern_sequence(
         interner: @mutable |pro|::LenderInterner,
