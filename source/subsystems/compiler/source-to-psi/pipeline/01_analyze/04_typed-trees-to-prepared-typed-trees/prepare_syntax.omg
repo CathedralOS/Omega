@@ -2880,6 +2880,64 @@ public machine prepare_domain_application(
     }
 }
 
+// Domain predicates are runtime expressions. Prepare each written expression
+// after machine registration, even when the domain has no membership sites.
+public machine prepare_domain_predicates(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    facts: |rel|::PageHandleSpan,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition {
+        facts.count == 0 || !|pside|::is_ok(prepared) -> {},
+        facts.start.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let first: u64 = (facts.start.arena_index - 1) as u64;
+            let count: u64 = facts.count as u64;
+            transition first <= typed.fact_values.length && count <= typed.fact_values.length - first {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> {
+                    mutable stack: PrepWorkStack;
+                    stack.length = 0;
+                    prepare_facts(tables, resolved, typed, first, first + count, 0, @mutable stack, prepared);
+                }
+            }
+        }
+    }
+
+    machine prepare_facts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64,
+        previous: u32,
+        stack: @mutable PrepWorkStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires slot <= limit && limit <= typed.fact_values.length
+        terminates by limit - slot
+    {
+        transition slot < limit && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                let value: |rel|::PageHandle = typed.fact_values[slot];
+                // Consecutive facts in 'call(self) in A & B' share a single call site.
+                match {
+                    value.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                    value.arena_index != previous -> {
+                        push_work(stack, WORK_EXPR_EXPAND, value, false, prepared);
+                        drain_prep_worklist(tables, resolved, typed, stack, prepared, WORKLIST_FUEL);
+                    },
+                    _ -> {}
+                };
+                prepare_facts(tables, resolved, typed, slot + 1, limit, value.arena_index, stack, prepared)
+            }
+        }
+    }
+}
+
 // Binds call specializations and folds constant subexpressions in a machine and its nested machines.
 public machine prepare_machine_body(
     tables: @|trees|::SyntaxTreeTables,
