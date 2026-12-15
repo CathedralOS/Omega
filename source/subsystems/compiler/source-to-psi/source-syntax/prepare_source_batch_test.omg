@@ -1,0 +1,122 @@
+use source-syntax/type_source_batch.omg as type_batch;
+use source-syntax/prepare_source_batch.omg as prepare;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait PrepareSourceBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_prepare_calls_across_pages()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "const A: u64 = 3u64; machine f() -> u64 { g() }const B: u64 = 7u64; machine g() -> u64 { h() } machine h() -> u64 { 9u64 }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 47), file(1, 47, 75)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..47],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    output[1].generation = 5;
+    check(|prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..]
+    ) in |prepare|::ModuleResult::InvalidPage);
+    check(symbols.expr_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
+    output[1].generation = 6;
+    check(|prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..]
+    ) in |prepare|::ModuleResult::Complete);
+    check(facts[0].generation == 5 && facts[1].generation == 6 && facts[0].source_id == 0 && facts[1].source_id == 1);
+    check(facts[0].expr_const[0].u64_val == 3 && facts[1].expr_const[0].u64_val == 7);
+    let g: u32 = |prep|::find_monomorphic_spec(@prepared.specs, bindings[1].root_syms[1]);
+    let h: u32 = |prep|::find_monomorphic_spec(@prepared.specs, bindings[1].root_syms[2]);
+    check(g != 0 && h != 0 && g != h);
+    check(calls(@facts[0], g, 0) && calls(@facts[1], h, 0));
+    check(!calls(@facts[0], h, 0) && !calls(@facts[1], g, 0));
+    check(symbols.expr_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
+    check(prepared.expr_const[0].kind == |prep|::CONST_NONE);
+
+    machine calls(
+        page: @|prepare|::PreparedPage,
+        spec: u32,
+        index: u64
+    ) -> bool
+        requires index <= |prep|::MAX_PREPARED_EXPRS
+        terminates by |prep|::MAX_PREPARED_EXPRS - index
+    {
+        transition index < |prep|::MAX_PREPARED_EXPRS {
+            false -> false,
+            true ->
+                match page.call_spec_ids[index] == spec {
+                    true -> true,
+                    false -> calls(page, spec, index + 1)
+                }
+        }
+    }
+}

@@ -183,12 +183,11 @@ machine type_bodies(
 
 // A root index is local to the file. Only the original single-file
 // caller can recover a symbol by (kind, declaration index) alone.
-machine root_symbol(
+public machine lookup_root(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     root_syms: @[u32],
     index: u64,
-    kind: u8,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    kind: u8
 ) -> u32
     requires index < |parser|::ROOT_ITEM_CAPACITY
 {
@@ -202,20 +201,31 @@ machine root_symbol(
                     transition slot < |rside|::MAX_SYMBOLS && resolved.symbol_parent[slot] == resolved.active_module && resolved.symbol_kind[slot] == kind
                             && (resolved.symbol_decl_index[slot] as u64) == index {
                         true -> sym,
-                        false -> invalid(typed)
+                        false -> |rside|::SYMBOL_NONE
                     }
                 },
-                false -> invalid(typed)
+                false -> |rside|::SYMBOL_NONE
             }
         },
-        _ -> invalid(typed)
+        _ -> |rside|::SYMBOL_NONE
     }
-    machine invalid(
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    ) -> u32 {
-        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
-        |rside|::SYMBOL_NONE
-    }
+}
+
+machine root_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    index: u64,
+    kind: u8,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires index < |parser|::ROOT_ITEM_CAPACITY
+{
+    let sym: u32 = lookup_root(resolved, root_syms, index, kind);
+    match sym == |rside|::SYMBOL_NONE && root_syms.length != 0 {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        false -> {}
+    };
+    sym
 }
 
 // The type pool and symbol-indexed information belong to the module.
@@ -249,7 +259,50 @@ data Pass [copy] {
     case Bodies;
 }
 
-machine load_page(
+// Only the active page varies. Declaration identities, signatures and the
+// type pool stay in their original module throughout later passes.
+public machine current_binding(
+    resolved: @|rside|::ResolvedSyntaxSideTable
+) -> |resolve_batch|::ResolvedPage {
+    |resolve_batch|::ResolvedPage {
+        module_scope: resolved.active_module,
+        static_syms: resolved.static_syms,
+        type_syms: resolved.type_syms,
+        expr_syms: resolved.expr_syms,
+        public_calls: resolved.public_calls,
+        fact_syms: resolved.fact_syms,
+        ..
+    }
+}
+
+public machine load_binding(
+    binding: @|resolve_batch|::ResolvedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    resolved.active_module = binding.module_scope;
+    resolved.static_syms = binding.static_syms;
+    resolved.type_syms = binding.type_syms;
+    resolved.expr_syms = binding.expr_syms;
+    resolved.public_calls = binding.public_calls;
+    resolved.fact_syms = binding.fact_syms;
+}
+
+public machine save_page(
+    typed: @|tside|::TypedSyntaxSideTable,
+    page: @mutable TypedPage
+) {
+    page.static_types = typed.static_types;
+    page.type_ref_types = typed.type_ref_types;
+    page.expr_types = typed.expr_types;
+    page.call_targets = typed.call_targets;
+    page.membership_domains = typed.membership_domains;
+    page.fact_values = typed.fact_values;
+    page.fact_targets = typed.fact_targets;
+    page.expr_meaning_kinds = typed.expr_meaning_kinds;
+    page.expr_result_routes = typed.expr_result_routes;
+}
+
+public machine load_page(
     page: @TypedPage,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
@@ -285,12 +338,7 @@ machine visit(
             ModuleResult::Complete
         },
         _ -> {
-            resolved.active_module = binding.module_scope;
-            resolved.static_syms = binding.static_syms;
-            resolved.type_syms = binding.type_syms;
-            resolved.expr_syms = binding.expr_syms;
-            resolved.public_calls = binding.public_calls;
-            resolved.fact_syms = binding.fact_syms;
+            load_binding(binding, resolved);
             match phase {
                 Pass::Aliases -> {
                     page.module_scope = binding.module_scope;
@@ -309,15 +357,7 @@ machine visit(
                     type_bodies(source, roots, resolved, @binding.root_syms[..], 0, count, typed);
                 }
             };
-            page.static_types = typed.static_types;
-            page.type_ref_types = typed.type_ref_types;
-            page.expr_types = typed.expr_types;
-            page.call_targets = typed.call_targets;
-            page.membership_domains = typed.membership_domains;
-            page.fact_values = typed.fact_values;
-            page.fact_targets = typed.fact_targets;
-            page.expr_meaning_kinds = typed.expr_meaning_kinds;
-            page.expr_result_routes = typed.expr_result_routes;
+            save_page(typed, page);
             transition |stage03_type|::is_ok(typed) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: typed.refusal }
@@ -345,20 +385,10 @@ public machine type_with_entry(
         additional.length != bindings.length || output.length <= additional.length -> ModuleResult::Capacity,
         _ -> {
             |stage03_type|::init_typed_side_table(resolved, typed);
-            let saved_scope: u32 = resolved.active_module;
-            let saved_static: [u32; |values|::STATIC_ARGUMENT_CAPACITY] = resolved.static_syms;
-            let saved_types: [u32; |rside|::MAX_TYPE_SYMS] = resolved.type_syms;
-            let saved_exprs: [u32; |rside|::MAX_EXPR_SYMS] = resolved.expr_syms;
-            let saved_public: [bool; |rside|::MAX_EXPR_SYMS] = resolved.public_calls;
-            let saved_facts: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY] = resolved.fact_syms;
+            let saved: |resolve_batch|::ResolvedPage = current_binding(resolved);
             let phases: [Pass; 3] = [Pass::Aliases, Pass::Signatures, Pass::Bodies];
             let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases, 0);
-            resolved.active_module = saved_scope;
-            resolved.static_syms = saved_static;
-            resolved.type_syms = saved_types;
-            resolved.expr_syms = saved_exprs;
-            resolved.public_calls = saved_public;
-            resolved.fact_syms = saved_facts;
+            load_binding(@saved, resolved);
             let empty: TypedPage = TypedPage { .. };
             load_page(@empty, typed);
             result
