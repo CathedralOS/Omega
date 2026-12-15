@@ -11242,7 +11242,41 @@ machine OmegaScalarCompiler::prove_place_bound(
             (self.entry_order_path(state_index, slot, 0, root, 8, -1, 0) == 1) &&
             (self.prove_place_bound(source, state_index, before, slot, 0, -1, slot_type, minimum, -1, guard, truth) == 1) {
             true -> return 1
+            _ -> slice_floor_slice_check(slot, end, slot_type)
+        }
+    }
+    machine slice_floor_slice_check(slot: i32, end: i32, slot_type: i32) {
+        transition (slot != root) && (omega_slice_element(slot_type) > 0) &&
+            (self.preserve_entry_place(state_index, before, slot, 8) == 1) &&
+            (self.entry_order_path(state_index, slot, 8, root, 8, -1, 0) == 1) {
+            true -> slice_floor_slice_direct(slot, end)
             _ -> slice_floor_param(slot + 1, end)
+        }
+    }
+    machine slice_floor_slice_direct(slot: i32, end: i32) {
+        transition ((guard >= 0) && (self.guard_bound(slot, 8, minimum, -1, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::Interval(slot, 8, minimum, -1)) == 1) ||
+            ((minimum == 1) && (self.entry_order_path(state_index, -1, 0, slot, 8, -1, 1) == 1)) {
+            true -> return 1
+            _ -> slice_floor_slice_entry(slot, end, 0)
+        }
+    }
+    machine slice_floor_slice_entry(slot: i32, end: i32, bidx: i32) {
+        transition bidx < self.bound_count[state_index] {
+            true -> slice_floor_slice_bound(slot, end, bidx, self.entry_bounds[self.bound_first[state_index] + bidx])
+            _ -> slice_floor_param(slot + 1, end)
+        }
+    }
+    machine slice_floor_slice_bound(slot: i32, end: i32, bidx: i32, brow: OmegaEntryBound) {
+        transition brow.kind {
+            OmegaEntryBoundKind::Interval -> slice_floor_slice_interval(slot, end, bidx, brow)
+            _ -> slice_floor_slice_entry(slot, end, bidx + 1)
+        }
+    }
+    machine slice_floor_slice_interval(slot: i32, end: i32, bidx: i32, brow: OmegaEntryBound) {
+        transition (brow.root == slot) && (brow.offset == 8) && (brow.field < 0) && (brow.minimum >= minimum) {
+            true -> return 1
+            _ -> slice_floor_slice_entry(slot, end, bidx + 1)
         }
     }
     machine slice_floor_local(stmt_off: i32, base: i32) {

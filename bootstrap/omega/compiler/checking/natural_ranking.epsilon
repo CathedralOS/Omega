@@ -1482,24 +1482,34 @@ machine OmegaScalarCompiler::base_rank_change(
         }
     }
     machine difference(row: OmegaBinaryExpressionSyntax, current: i32) {
+        let outer_strict: i32 = self.operand_floor_at_read(source, caller, before, row.right, 1, guard, truth);
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
-            (self.operand_floor_at_read(source, caller, before, row.right, 1, guard, truth) == 1) {
+            (outer_strict == 1) {
             true -> return OmegaRankChange::Strict
-            _ -> chained_difference(self.immutable_value_source(row.left), current)
+            _ -> chained_difference(self.immutable_value_source(row.left), current, outer_strict)
         }
     }
     // Subtracting any non-negative unsigned value from an operand that is
-    // already strictly below `current` preserves strict descent.
-    machine chained_difference(left_src: i32, current: i32) {
+    // already strictly below `current` preserves strict descent; conversely,
+    // subtracting at least 1 from an unsigned subtraction `(current - b)`
+    // (`b >= 0`) strictly descends below `current`.
+    machine chained_difference(left_src: i32, current: i32, outer_strict: i32) {
         transition self.value_kinds[left_src] {
-            OmegaCheckedValueKind::ExactSubtraction -> chained_sub(self.parser.binary_expressions[self.value_payloads[left_src]], current)
+            OmegaCheckedValueKind::ExactSubtraction -> chained_sub(self.parser.binary_expressions[self.value_payloads[left_src]], current, outer_strict)
+            OmegaCheckedValueKind::ExactWordArithmetic -> chained_word_sub(self.parser.binary_expressions[self.parser.expressions[left_src].payload0], current, outer_strict)
             OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[left_src].payload0], current)
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine chained_sub(row: OmegaBinaryExpressionSyntax, current: i32) {
+    machine chained_word_sub(row: OmegaBinaryExpressionSyntax, current: i32, outer_strict: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> chained_sub(row, current, outer_strict)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine chained_sub(row: OmegaBinaryExpressionSyntax, current: i32, outer_strict: i32) {
         transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
-            (self.operand_floor_at_read(source, caller, before, row.right, 1, guard, truth) == 1) {
+            ((outer_strict == 1) || (self.operand_floor_at_read(source, caller, before, row.right, 1, guard, truth) == 1)) {
             true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }

@@ -501,17 +501,17 @@ machine OmegaScalarCompiler::slice_term_proves_order(@mutable self, source: @[u8
     machine compare(value: i32, index: i32, term: i32, is_strict: i32) {
         transition ((((strict == 0) || (is_strict == 1)) &&
             (self.match_equation_term(state, term, OmegaEquationValue::Checked(value), OmegaEquationBindings::Current) == 1)) ||
-            (self.offset_index_fits(state, before, value, term, is_strict, strict) == 1)) {
+            (self.offset_index_fits(source, state, before, value, term, is_strict, strict) == 1)) {
             true -> return 1
             _ -> next(value, index + 1)
         }
     }
 }
 
-// An extent on base + limit admits base + offset when the latter stays within
-// the upper bound (strictly below when strict == 1, at most when strict == 0).
-// Both sides use the original value of the same base.
-machine OmegaScalarCompiler::offset_index_fits(@mutable self, state: i32, before: i32, value: i32,
+// An extent on base + limit admits slot + offset when slot <= base (or slot < base,
+// supplying one extra unit of strict headroom) and the sum stays within the upper
+// bound (strictly below when strict == 1, at most when strict == 0).
+machine OmegaScalarCompiler::offset_index_fits(@mutable self, source: @[u8], state: i32, before: i32, value: i32,
     term: i32, is_strict: i32, strict: i32) -> i32 {
     transition self.equation_terms[term] {
         OmegaEquationTerm::Addition{left, right} -> operands(left, right)
@@ -553,9 +553,42 @@ machine OmegaScalarCompiler::offset_index_fits(@mutable self, state: i32, before
         transition item { OmegaEquationHead::Constant{amount} -> compare(base, slot, limit, amount) _ -> return 0 }
     }
     machine compare(base: i32, slot: i32, limit: i32, amount: i32) {
-        return (base == slot) && ((amount < limit) ||
-            ((amount == limit) && ((strict == 0) || (is_strict == 1))) ||
-            ((strict == 0) && (is_strict == 1) && (limit < 2147483647) && (amount == limit + 1)));
+        transition base == slot {
+            true -> return (amount < limit) ||
+                ((amount == limit) && ((strict == 0) || (is_strict == 1))) ||
+                ((strict == 0) && (is_strict == 1) && (limit < 2147483647) && (amount == limit + 1))
+            _ -> transitive(base, slot, limit, amount)
+        }
+    }
+    machine transitive(base: i32, slot: i32, limit: i32, amount: i32) {
+        transition (slot >= 0) && (slot < 65536) &&
+            (omega_integer_policy_carrier(self.parameter_types[slot]) == 64) &&
+            (omega_integer_policy_carrier(self.parameter_types[base]) == 64) &&
+            (self.preserve_entry_place(state, before, slot, 0) == 1) {
+            true -> transitive_incl(base, slot, limit, amount)
+            _ -> return 0
+        }
+    }
+    machine transitive_incl(base: i32, slot: i32, limit: i32, amount: i32) {
+        transition ((amount < limit) ||
+                ((amount == limit) && ((strict == 0) || (is_strict == 1))) ||
+                ((strict == 0) && (is_strict == 1) && (limit < 2147483647) && (amount == limit + 1))) &&
+            (self.parameter_order(source, state, before, slot, 0, base, 0,
+                self.value_guard.condition, self.value_guard.truth, 0) == 1) {
+            true -> return 1
+            _ -> transitive_strict(base, slot, limit, amount)
+        }
+    }
+    machine transitive_strict(base: i32, slot: i32, limit: i32, amount: i32) {
+        transition (((is_strict == 0) &&
+                ((amount <= limit) || ((strict == 0) && (limit < 2147483647) && (amount == limit + 1)))) ||
+            ((is_strict == 1) && (limit < 2147483646) &&
+                ((amount <= limit + 1) || ((strict == 0) && (amount == limit + 2))))) &&
+            (self.parameter_order(source, state, before, slot, 0, base, 0,
+                self.value_guard.condition, self.value_guard.truth, 1) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
     }
 }
 
