@@ -1356,7 +1356,7 @@ CLI_DEPENDENCIES = {
         'psi_artifact_codec', 'psi_artifact_wire', 'psi_publication_records', 'source_admission', 'source_acquisition_selection',
         'source_analysis', 'system', 'wire', 'compiler_facade', 'omega_arena', 'bounded_process', 'bounded_process_capture_and_syscalls', 'platform_custody', 'omega_worker_host', 'cli_command_policies', 'compile_reporting_and_metrics', 'inspection_and_diagnostics', 'project_build_and_compile_flags', 'run_and_saved_program',
         'build_inputs_build_execution_inputs', 'symbol_table', 'typed_trees_type_system_indices',
-        'prepared_source',
+        'prepared_source', 'lowered_program_names', 'checked_program',
     ),
     'compiler_foundation': ('wire',),
     'application_source_to_native': (
