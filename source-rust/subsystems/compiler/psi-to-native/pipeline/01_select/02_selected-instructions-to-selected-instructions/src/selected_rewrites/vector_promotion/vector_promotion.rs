@@ -1721,6 +1721,10 @@ fn promote_function(
         return Ok(());
     }
 
+    let original_parameters = proved_value_ranges
+        .and_then(crate::aegraph::EntryRanges::selected)
+        .filter(|ranges| !ranges.register_ranges.is_empty())
+        .map(|_| std::sync::Arc::clone(&function.contracts));
     let mut multi_def_vregs_pre = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, |v| {
         multi_def_vregs_pre.contains(&v)
@@ -2886,13 +2890,17 @@ fn promote_function(
             post_addr_mem_remap.insert(load_id, vec![(true, consumer_id)]);
         },
     );
+    let remapped = original_parameters
+        .as_deref()
+        .and_then(|before| proved_value_ranges?.remap_parameters(before, function));
     let strength_reduced =
         crate::aegraph::optimize_function_aegraph(
             function,
             environment,
             keys,
             gpr64_class,
-            proved_value_ranges.and_then(crate::aegraph::EntryRanges::without_selected),
+            proved_value_ranges
+                .and_then(|ranges| ranges.with_remapped_parameters(remapped.as_ref())),
         ) | strength_reduce::strength_reduce_constant_multiplies(
             function,
             environment,
