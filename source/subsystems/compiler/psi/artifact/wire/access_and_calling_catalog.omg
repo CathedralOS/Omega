@@ -270,6 +270,7 @@ public data CallingPolicyRequestRow [copy] {
     display_name_len: u64;
     instances_ok: bool;
     instance_or_refusal_count: u64;
+    instances_start: u64;
 }
 
 public data SectionCatalogResult [copy] {
@@ -4749,6 +4750,7 @@ machine read_calling_policy_request_row(
                                     match list_count.status != |codec|::CODEC_OK {
                                         true -> list_count.status,
                                         false -> {
+                                            let instances_start: u64 = reader.offset;
                                             let list_status: u8 = match instances_ok.value {
                                                 true -> skip_policy_instances(reader, bytes, list_count.value),
                                                 false -> skip_text_entries(reader, bytes, list_count.value)
@@ -4764,6 +4766,7 @@ machine read_calling_policy_request_row(
                                                     row.display_name_len = display_name.len;
                                                     row.instances_ok = instances_ok.value;
                                                     row.instance_or_refusal_count = list_count.value;
+                                                    row.instances_start = instances_start;
                                                     |codec|::CODEC_OK
                                                 }
                                             }
@@ -4779,6 +4782,17 @@ machine read_calling_policy_request_row(
     }
 }
 
+// Keep refusal alternatives legible for inspection. Execution requires
+// successful declaration, callable and signature alternatives together.
+public data PolicyInstance [copy] {
+    application: u32;
+    declaration: u32;
+    callable_kind: u8;
+    callable: u64;
+    signatures_start: u64;
+    signature_count: u64;
+}
+
 machine skip_policy_instances(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -4786,66 +4800,109 @@ machine skip_policy_instances(
 ) -> u8
     terminates by remaining_instances
 {
-    match remaining_instances == 0u64 {
+    transition remaining_instances == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let declaring_app_status: u8 = |wire|::read_u32(reader, bytes).status;
-            match declaring_app_status != |codec|::CODEC_OK {
-                true -> declaring_app_status,
-                false -> {
-                    let policy_decl_ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                    let policy_decl_status: u8 = match {
-                        policy_decl_ok.status != |codec|::CODEC_OK -> policy_decl_ok.status,
-                        policy_decl_ok.value -> |wire|::read_u32(reader, bytes).status,
-                        _ -> |wire|::read_string_span(reader, bytes).status
-                    };
-                    match policy_decl_status != |codec|::CODEC_OK {
-                        true -> policy_decl_status,
-                        false -> {
-                            let policy_ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                            let policy_status: u8 = match {
-                                policy_ok.status != |codec|::CODEC_OK -> policy_ok.status,
-                                policy_ok.value -> skip_target_callable(reader, bytes),
-                                _ -> |wire|::read_string_span(reader, bytes).status
-                            };
-                            match policy_status != |codec|::CODEC_OK {
-                                true -> policy_status,
-                                false -> {
-                                    let signatures_ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                                    let signatures_status: u8 = match {
-                                        signatures_ok.status != |codec|::CODEC_OK -> signatures_ok.status,
-                                        signatures_ok.value -> {
-                                            let signature_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                                            match signature_count.status != |codec|::CODEC_OK {
-                                                true -> signature_count.status,
-                                                false -> skip_non_zero_ids(reader, bytes, signature_count.value)
-                                            }
-                                        },
-                                        _ -> |wire|::read_string_span(reader, bytes).status
-                                    };
-                                    match signatures_status != |codec|::CODEC_OK {
-                                        true -> signatures_status,
-                                        false -> skip_policy_instances(reader, bytes, remaining_instances - 1u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            mutable row: PolicyInstance;
+            let status: u8 = read_policy_instance(reader, bytes, @mutable row);
+            transition status == |codec|::CODEC_OK {
+                true -> skip_policy_instances(reader, bytes, remaining_instances - 1),
+                false -> status
             }
         }
     }
 }
 
-machine skip_target_callable(
+public machine read_policy_instance(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    row: @mutable PolicyInstance
 ) -> u8 {
-    let callable_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        callable_tag.status != |codec|::CODEC_OK -> callable_tag.status,
-        callable_tag.value == CALLABLE_TARGET_MACHINE || callable_tag.value == CALLABLE_TARGET_BOUNDARY -> |wire|::read_id(reader, bytes).status,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    let app: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    row.application = app.value;
+    row.declaration = 0;
+    row.callable_kind = 0;
+    row.callable = 0;
+    row.signatures_start = 0;
+    row.signature_count = 0;
+    transition app.status == |codec|::CODEC_OK {
+        false -> app.status,
+        true -> {
+            let declaration: u8 = read_declaration(reader, bytes, row);
+            transition declaration == |codec|::CODEC_OK {
+                false -> declaration,
+                true -> {
+                    let callable: u8 = read_callable(reader, bytes, row);
+                    transition callable == |codec|::CODEC_OK {
+                        true -> read_signatures(reader, bytes, row),
+                        false -> callable
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_declaration(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        row: @mutable PolicyInstance
+    ) -> u8 {
+        let ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+        transition {
+            ok.status != |codec|::CODEC_OK -> ok.status,
+            !ok.value -> |wire|::read_string_span(reader, bytes).status,
+            _ -> {
+                let id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                row.declaration = id.value;
+                id.status
+            }
+        }
+    }
+
+    machine read_callable(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        row: @mutable PolicyInstance
+    ) -> u8 {
+        let ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+        transition {
+            ok.status != |codec|::CODEC_OK -> ok.status,
+            !ok.value -> |wire|::read_string_span(reader, bytes).status,
+            _ -> {
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                transition {
+                    tag.status != |codec|::CODEC_OK -> tag.status,
+                    tag.value != CALLABLE_TARGET_MACHINE && tag.value != CALLABLE_TARGET_BOUNDARY -> |codec|::CODEC_ERR_INVALID_TAG,
+                    _ -> {
+                        let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                        row.callable_kind = tag.value;
+                        row.callable = id.value;
+                        id.status
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_signatures(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        row: @mutable PolicyInstance
+    ) -> u8 {
+        let ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+        transition {
+            ok.status != |codec|::CODEC_OK -> ok.status,
+            !ok.value -> |wire|::read_string_span(reader, bytes).status,
+            _ -> {
+                let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
+                row.signatures_start = reader.offset;
+                row.signature_count = count.value;
+                transition count.status == |codec|::CODEC_OK {
+                    true -> skip_non_zero_ids(reader, bytes, count.value),
+                    false -> count.status
+                }
+            }
+        }
     }
 }
 

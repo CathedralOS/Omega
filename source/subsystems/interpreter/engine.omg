@@ -5501,12 +5501,7 @@ public machine execute_artifact(
                 trusted_manifest.length == 64u64 && !verify_trusted_manifest(artifact, @summary, trusted_manifest) -> RunEvent::ManifestMismatch,
                 _ -> {
                     let semantic: @[u8] = @artifact[start..start + length];
-                    let entry: u64 = |contracts|::entry_for_target(
-                        semantic,
-                        @tables.program_entry_contracts[..],
-                        summary.counts.program_entry_contract_count,
-                        target
-                    );
+                    let entry: u64 = |contracts|::entry_for_execution(semantic, @summary.counts, tables, target);
                     transition entry == 0u64 {
                         true -> RunEvent::NoTargetEntry,
                         false -> {
