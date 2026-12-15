@@ -368,7 +368,7 @@ machine prepare_selected(
                 true -> {
                     let lowered: |lowering|::ModuleResult = |lowering|::lower_with_entry(
                         @inputs.pool[..length],
-                        @frontend_workspace.parsed.roots,
+                        @frontend_workspace.parsed,
                         @inputs.entry_binding,
                         @inputs.pool[..used],
                         @inputs.additional[..count],

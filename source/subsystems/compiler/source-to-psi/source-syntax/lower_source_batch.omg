@@ -6,6 +6,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {prepared_typed_trees_to_lowered_program}/lower_syntax.omg as stage05;
+use source-syntax/source_syntax.omg as syntax;
 use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/resolve_source_batch.omg as resolve;
 use source-syntax/type_source_batch.omg as typing;
@@ -13,6 +14,7 @@ use source-syntax/prepare_source_batch.omg as prepare;
 
 machine emit(
     source: @[u8],
+    decoded: @[u8],
     roots: @|parser|::ParsedRootItems,
     symbols: @[u32],
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -36,6 +38,7 @@ machine emit(
                         false ->
                             |stage05|::lower_machine(
                                 source,
+                                decoded,
                                 @roots.tables,
                                 resolved,
                                 typed,
@@ -50,14 +53,14 @@ machine emit(
                 },
                 _ -> {}
             };
-            emit(source, roots, symbols, resolved, typed, prepared, program, index + 1)
+            emit(source, decoded, roots, symbols, resolved, typed, prepared, program, index + 1)
         }
     }
 }
 
 public machine lower_prepared_file(
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    parsed: @|syntax|::ParsedText,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
@@ -65,9 +68,10 @@ public machine lower_prepared_file(
 ) {
     |stage05|::init_lowered_program(program);
     let direct: [u32; 0] = [];
-    transition roots.count <= roots.items.length {
+    let used: u64 = parsed.tokens.decoded_byte_len;
+    transition parsed.roots.count <= parsed.roots.items.length && used <= parsed.tokens.decoded_bytes.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        true -> emit(source, roots, @direct[..], resolved, typed, prepared, program, 0)
+        true -> emit(source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0)
     }
 }
 
@@ -81,7 +85,7 @@ public data ModuleResult [copy] {
 
 machine visit(
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    parsed: @|syntax|::ParsedText,
     binding: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
     facts: @|prepare|::PreparedPage,
@@ -93,8 +97,9 @@ machine visit(
     let id: u64 = binding.source_id;
     let generation: u32 = binding.generation;
     let scope: u32 = binding.module_scope;
+    let used: u64 = parsed.tokens.decoded_byte_len;
     transition {
-        roots.count > roots.items.length || roots.tables.text.count != 1 || generation == 0 || roots.tables.text.sources[0].generation != generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
+        used > parsed.tokens.decoded_bytes.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
         types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: id },
@@ -103,7 +108,7 @@ machine visit(
             |typing|::load_binding(binding, resolved);
             |typing|::load_page(types, typed);
             |prepare|::load_page(facts, prepared);
-            emit(source, roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            emit(source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, start: program.refusal.span_start }
@@ -114,7 +119,7 @@ machine visit(
 
 public machine lower_with_entry(
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    parsed: @|syntax|::ParsedText,
     entry: @|resolve|::ResolvedPage,
     bytes: @[u8],
     additional: @[|batch|::ParsedSource],
@@ -136,7 +141,7 @@ public machine lower_with_entry(
             mutable prior_facts: |prepare|::PreparedPage;
             |typing|::save_page(typed, @mutable prior);
             |prepare|::save_page(prepared, @mutable prior_facts);
-            let first: ModuleResult = visit(source, roots, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
+            let first: ModuleResult = visit(source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
             let result: ModuleResult = match first in ModuleResult::Complete {
                 false -> first,
                 true -> walk(bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0)
@@ -191,7 +196,7 @@ public machine lower_with_entry(
                         let next: u64 = index + 1;
                         let result: ModuleResult = visit(
                             @bytes[start..end],
-                            @additional[index].parsed.roots,
+                            @additional[index].parsed,
                             @bindings[index],
                             @pages[next],
                             @facts[next],
