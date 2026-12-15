@@ -1,3 +1,4 @@
+use postfix.omg;
 use parse.omg;
 use outcome_proof_selectors.omg as selectors;
 use match_arms.omg as arms;
@@ -565,4 +566,35 @@ machine test_nested_literals_keep_fields_qualifiers_and_omissions_local()
             crash Trap;
         }
     };
+}
+
+public machine test_plain_and_qualified_member_reads_do_not_need_free_path_slots()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    let source: @[u8] = ".T::x.y";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 7);
+    let dot: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT;
+    check(|tokens|::stream_push_raw(@mutable stream, dot, 0));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 1));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 2));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 4));
+    check(|tokens|::stream_push_raw(@mutable stream, dot, 5));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6));
+    |tokens|::stream_finish(@mutable stream);
+    mutable table: |values|::ExpressionTable;
+    let limit: u32 = table.path_members.length as u32;
+    table.path_count = limit;
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1);
+    let receiver: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 7 };
+    match |postfix|::parse_member_suffix(source, @stream, start, receiver, @mutable table) {
+        |postfix|::MemberResult::Parsed { value, after } -> {
+            check(value.qualifier.start == 1 && value.qualifier.end == 2);
+            check(table.path_count == limit && value.member.source_span.span.start == 4);
+            check(|postfix|::parse_member_suffix(source, @stream, after, receiver, @mutable table) in |postfix|::MemberResult::Parsed);
+        },
+        _ -> check(false)
+    };
+    check(table.path_count == limit);
 }

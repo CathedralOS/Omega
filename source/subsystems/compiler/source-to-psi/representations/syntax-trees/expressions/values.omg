@@ -134,12 +134,11 @@ public data ExpressionQualifier [copy] {
 }
 
 // Array elements and call operands share one file-wide handle list.
-// packed_128_operation_spec alone passes 3,300 arguments across its calls.
-// The operands still fit the node page with room for the enclosing calls.
-public const EXPRESSION_HANDLE_CAPACITY: u64 = 3584u64;
+public const EXPRESSION_HANDLE_CAPACITY: u64 = 4096u64;
 // Names, literals and operators each occupy a node, including those
-// outside argument lists. Their source spans use the same slot.
-public const EXPRESSION_CAPACITY: u64 = 8192u64;
+// outside argument lists. Member qualifier spans leave room for 10,240
+// nodes and their parallel source spans.
+public const EXPRESSION_CAPACITY: u64 = 10240u64;
 // A qualified call can use several path members per expression.
 // The system provider manifest has over 500 static applications in one file.
 const PATH_MEMBER_CAPACITY: u64 = 6144u64;
@@ -154,7 +153,9 @@ public const MATCH_ARM_CAPACITY: u64 = 1024u64;
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];
     patterns: [MatchPattern; MATCH_ARM_CAPACITY];
-    match_fields: [TableMatchField; 128];
+    // All patterns in a file share the published field page, independent
+    // of the fields pending inside one unfinished match.
+    match_fields: [TableMatchField; 256];
     arms: [TableMatchArm; MATCH_ARM_CAPACITY];
     qualifiers: [ExpressionQualifier; |imports|::FILE_QUALIFIER_CAPACITY];
     qualifier_count: u64;
@@ -519,9 +520,11 @@ public data TableMemberExpression [copy] {
     selector: |semantics|::PatternSelector;
     receiver: |rel|::PageHandle;
     access_source_span: |rel|::SyntaxSourceSpan;
-    // Keep |file|::Type as source-backed parts so trivia is excluded.
-    file_qualifier: |identifiers|::Identifier;
-    qualifier: |identifiers|::Identifier;
+    // Both optional names come from the access source. Keep their exact
+    // ranges so |file|::Type needs no joined spelling, even with trivia.
+    // Empty spans mean the corresponding qualifier was absent.
+    file_qualifier: |rel|::SyntaxSpan;
+    qualifier: |rel|::SyntaxSpan;
     member: |identifiers|::Identifier;
 }
 
