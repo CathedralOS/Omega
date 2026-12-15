@@ -306,7 +306,11 @@ impl Program<'_> {
             Some(ValueType::plain(ScalarType::Boolean)),
         )?;
         if condition.result != Some(ValueType::plain(ScalarType::Boolean)) {
-            return Err(foreign(id, "record pattern condition is not bool"));
+            return Err(crate::reject(
+                id,
+                condition.source,
+                "the condition of a record pattern must be a `bool`",
+            ));
         }
         Ok(Some(condition))
     }
