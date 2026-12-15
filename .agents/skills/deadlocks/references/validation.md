@@ -9,6 +9,27 @@ Read both repositories' current instructions before running checks. Use a claime
 - For a source pin change, read the diff first. Classify any new accepted case, prove it or retain the earlier bound. Recomputing digests alone proves nothing about semantics.
 - Use the actual release gate after integration. If a check fails on an unrelated dependency, compare against a clean export of the same parent revision using the same command. Report a baseline failure as a failure.
 
+## Decide what to rerun
+
+| What changed | Cheapest useful check | Evidence to renew before claiming success |
+| --- | --- | --- |
+| Source or import | Classify one accepted input and one near miss. | Recheck the affected source corpus, then check the emitted program and its installation separately. |
+| Decoder or dispatch | Mutate one field at an indexed instruction and compare the work counter and cursor. | Recheck dispatch, the whole package, source pins and the affected proof dependencies. |
+| Host, provider or lock | Diff the requested capabilities and resolved slot maps. | Review new inputs and check both direct and saved installation of the same bytes. |
+| Lean definition | Check its first dependent theorem with warnings fatal and inspect axioms. | Rebuild affected dependents and run the synchronization suite before reporting a theorem. |
+
+For a quick source comparison, set `OMEGA` and `PROOFS` to the absolute checkout paths. Use the pinned Lean toolchain with `LEAN_PATH` pointing to matching compiled imports. If those imports are unavailable, use the source measurement below. In a scratch shell, write the two paths in order.
+
+```bash
+cd "$PROOFS/soundness/synchronization"
+manifest=$(mktemp)
+printf '%s\n' "$OMEGA/samples/spec/language/atomic_boolean_store/main.omg" \
+  "$OMEGA/samples/programs/algorithms/dijkstra_binary_heap/main.omg" >"$manifest"
+timeout 60 lean -DwarningAsError=true --run PsiCompatibilitySources.lean "$manifest" </dev/null
+```
+
+The restricted prelude accepts the atomic store and classifies Dijkstra at its first import. Expect `certified-v6` and `first-import` in that order for this grammar. Replace the second path with the workload under review. Keep the known witness. Investigate a changed witness or missing result before attempting an expensive publication run. The diagnostic tokenizer groups refusals and cannot issue a certificate.
+
 ## Commands for the affected boundary
 
 Run from the Omega worker. These examples assume Bash and an existing matching compiler at `OMEGA_BIN`. Set `PROOFS` to the omega-proofs checkout. Use the repository's current `mbx` build instructions if a rebuild is needed.
@@ -20,7 +41,16 @@ git rev-parse HEAD
 git -C "$PROOFS" rev-parse HEAD
 timeout 60 "$OMEGA_BIN" source parse source/subsystems/interpreter/engine.omg </dev/null
 timeout 60 "$OMEGA_BIN" source parse source/subsystems/interpreter/engine_test.omg </dev/null
-timeout 60 "$OMEGA_BIN" source format --check source/subsystems/interpreter/engine.omg source/subsystems/interpreter/engine_test.omg </dev/null
+timeout 60 "$OMEGA_BIN" source format --check source/subsystems/interpreter/engine.omg source/subsystems/interpreter/engine_test.omg source/subsystems/interpreter/build.omg </dev/null
+```
+
+For self-host dispatch, use the focused group during development. It exercises a changed trailer, a missing active callee and a successful call and return. Check that the plan includes both dispatch tests. Run the unfiltered suite at integration. On older revisions without this tag, use the unfiltered suite.
+
+```bash
+OMEGA_TEST_TIMINGS=1 timeout 1500 "$OMEGA_BIN" run source/subsystems/interpreter/build.omg --tests --tag psisync </dev/null
+```
+
+```bash
 OMEGA_TEST_TIMINGS=1 timeout 4200 "$OMEGA_BIN" run source/subsystems/interpreter/build.omg --tests </dev/null
 ```
 
@@ -39,6 +69,8 @@ A successful run of the source measurement means its inventory matches the expec
 ## Avoid expensive false starts
 
 Read the timing output from the registered tests. A line containing `cohort_fallback` means the compiler is preparing tests individually. Inspect the reported reason before starting another run. A long period without test results can reflect repeated compilation. Check process progress and resource limits. Do not change the test group to obtain a green result.
+
+For example, a failed slice bound in a fixture can force every test to compile separately. Check the exact failed obligation. If the proof cannot connect an assertion to a later slice, put the access inside a branch that establishes its bounds and explicitly fail the invalid branch. Preserve the original mutation, expected refusal and checks for unchanged state.
 
 Match the check to the first broken link.
 
