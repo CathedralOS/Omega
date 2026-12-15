@@ -513,3 +513,25 @@ public machine test_build_selected_application_entry()
     );
     require_ok(!wrong_parameters.ok && wrong_parameters.written == 0);
 }
+
+public machine test_variant_constructors_use_the_selected_case_payload()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let valid: @[u8] = "data Item { case Empty; case Count(n: u64); case Flag(n: bool); } machine empty() -> Item { Item::Empty {} } machine number() -> Item { Item :: Count { n: 7 } } machine flag() -> Item { Item::Flag { n: true } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong_type: @[u8] = "data Item { case Count(n: u64); case Flag(n: bool); } machine bad() -> Item { Item::Flag { n: 7u64 } }";
+    match |envelope|::parse_resolve_and_type_text(wrong_type, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+    let wrong_case: @[u8] = "data Item { case Empty; case Count(n: u64); } machine bad() -> Item { Item::Empty { n: 7 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(wrong_case, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let wrong_name: @[u8] = "data Item { case Count(n: u64); } machine bad() -> Item { Item::Missing { n: 7 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(wrong_name, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+    let missing: @[u8] = "data Item { case Pair(x: u64, y: u64); } machine bad() -> Item { Item::Pair { x: 7 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let duplicate: @[u8] = "data Item { case Pair(x: u64, y: u64); } machine bad() -> Item { Item::Pair { x: 7, x: 8 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(duplicate, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
