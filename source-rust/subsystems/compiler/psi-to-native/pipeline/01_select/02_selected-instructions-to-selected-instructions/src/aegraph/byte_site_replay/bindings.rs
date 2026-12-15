@@ -63,7 +63,10 @@ struct Site {
     kind: String,
 }
 
+// None means the edge has effects beyond a checked scalar jump.
+type EdgeCopies = Option<Vec<(usize, usize)>>;
 pub(super) struct Input {
+    edge_copies: Vec<EdgeCopies>,
     pub(super) serial: usize,
     pub(super) psi_entries: Vec<(u32, String)>,
     remaining: usize,
@@ -298,9 +301,12 @@ impl Input {
             .next()
             .map(|payload| flow::Flow::parse(payload, &blocks, &rows, &registers))
             .unwrap_or_default();
-        if let Some(edges) = parts.next() {
-            flow.check_edges(edges, flat, declarations, &mut registers, &blocks, &rows);
-        }
+        let edge_copies = parts
+            .next()
+            .map(|edges| {
+                flow.check_edges(edges, flat, declarations, &mut registers, &blocks, &rows)
+            })
+            .unwrap_or_default();
         assert!(parts.next().is_none());
         let mut identities = rows.iter().map(|site| site.id).collect::<Vec<_>>();
         identities.sort_unstable();
@@ -309,6 +315,7 @@ impl Input {
             "duplicate instruction identity"
         );
         Self {
+            edge_copies,
             serial,
             psi_entries: Vec::new(),
             remaining,

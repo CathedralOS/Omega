@@ -1,7 +1,9 @@
 //! Compare selected loop bodies when a nested call to a retained leaf
 //! disappears. The caller's tags identify the outer site only. Require
 //! the same ordered branch graph and a bijection on computation operands.
+mod transfers;
 use super::{Input, Site};
+use transfers::Moves;
 
 #[derive(Default)]
 pub(in crate::aegraph::byte_site_replay) struct Audit(Vec<Snapshot>);
@@ -12,12 +14,13 @@ struct Snapshot {
     graph: Graph,
 }
 struct Graph {
+    private: Vec<bool>,
     entry: usize,
     registers: Vec<String>,
     blocks: Vec<Block>,
 }
 // Retain only the boundary moves needed to check scalar result delivery.
-// Interior moves still need a separate loop dataflow comparison.
+// Interior copies are checked separately against the edge assignments.
 #[derive(Default)]
 struct Transfers {
     returned: Option<usize>,
@@ -79,6 +82,7 @@ impl Transfers {
     }
 }
 struct Block {
+    moves: Option<Moves>,
     transfers: Transfers,
     tag: Option<u64>,
     next: [Option<usize>; 2],
@@ -135,11 +139,13 @@ impl Audit {
             .blocks
             .windows(2)
             .zip(edges)
-            .map(|(range, &next)| {
+            .enumerate()
+            .map(|(index, (range, &next))| {
                 let (branch, body) = input.rows[range[0]..range[1]].split_last().unwrap();
                 let owner =
                     tag(branch).filter(|owner| body.iter().all(|row| tag(row) == Some(*owner)));
                 Block {
+                    moves: Moves::read(input, index, body, branch),
                     transfers: Transfers::read(body, branch, input),
                     tag: owner,
                     next,
@@ -175,6 +181,11 @@ impl Audit {
             serial: input.serial,
             machine,
             graph: Graph {
+                private: input
+                    .registers
+                    .iter()
+                    .map(|row| row.definitions == 1 && row.uses == 1 && row.edge_writes == 0)
+                    .collect(),
                 entry: input.flow.entry_block(),
                 registers,
                 blocks,
@@ -242,8 +253,14 @@ impl Audit {
             counts.push(found[0]);
         }
         eprintln!(
-            "DAG nested leaf caller={caller} operation={operation} leaf={leaf} visit_rows={} exact={} published_rows={} visit_returns={} published_returns={}",
-            counts[0].0, counts[0].1, counts[1].0, counts[0].2, counts[1].2
+            "DAG nested leaf caller={caller} operation={operation} leaf={leaf} visit_rows={} exact={} published_rows={} visit_returns={} published_returns={} visit_assignments={} published_assignments={}",
+            counts[0].0,
+            counts[0].1,
+            counts[1].0,
+            counts[0].2,
+            counts[1].2,
+            counts[0].3,
+            counts[1].3
         );
     }
 }
@@ -306,7 +323,7 @@ impl Graph {
         candidate: &Self,
         operation: u64,
         expected: &str,
-    ) -> Vec<(usize, usize, usize)> {
+    ) -> Vec<(usize, usize, usize, usize)> {
         let Some(header) = self.header() else {
             return Vec::new();
         };
@@ -338,7 +355,7 @@ impl Graph {
         start: usize,
         operation: u64,
         expected: &str,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<(usize, usize, usize, usize)> {
         let mut blocks = Mapping::new(self.blocks.len(), candidate.blocks.len());
         let mut registers = Mapping::new(self.registers.len(), candidate.registers.len());
         let mut pending = vec![(header, start)];
@@ -449,7 +466,8 @@ impl Graph {
                 return None;
             }
         }
-        Some((rows, exact, returns))
+        let assignments = self.compare_moves(candidate, &blocks, &registers)?;
+        Some((rows, exact, returns, assignments))
     }
 }
 
@@ -581,6 +599,7 @@ mod tests {
     use super::*;
     fn branch(tag: Option<u64>, next: [Option<usize>; 2], reads: Vec<usize>) -> Block {
         Block {
+            moves: Some(Moves::default()),
             transfers: Transfers::default(),
             tag,
             next,
@@ -661,6 +680,7 @@ mod tests {
 
     fn reference() -> Graph {
         Graph {
+            private: vec![false; 2],
             entry: 0,
             registers: vec!["first".into(), "0~Boolean~second".into()],
             blocks: vec![branch(None, [Some(0), Some(1)], vec![0, 1]), {
@@ -686,6 +706,7 @@ mod tests {
         graph.blocks[1].transfers.delivered = Some(2);
         graph.blocks[1].next = [Some(2), None];
         graph.blocks.push(Block {
+            moves: Some(Moves::default()),
             transfers: Transfers {
                 empty_jump: true,
                 ..Transfers::default()
@@ -703,7 +724,10 @@ mod tests {
     #[test]
     fn loop_matches_only_with_ordered_edges_and_consistent_values() {
         let source = reference();
-        assert_eq!(source.locate(&copy(), 9, "0~Boolean~result"), [(2, 0, 1)]);
+        assert_eq!(
+            source.locate(&copy(), 9, "0~Boolean~result"),
+            [(2, 0, 1, 0)]
+        );
         let mutations: [fn(&mut Graph); 14] = [
             |graph| graph.blocks[1].transfers.delivered = Some(3),
             |graph| graph.blocks[2].transfers.empty_jump = false,

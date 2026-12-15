@@ -315,8 +315,18 @@ immediate copy from that register on resumption. Both caller registers
 must identify the outer call's scalar type, value and node in sealed Psi.
 An edge assignment to the shared result register invalidates the match.
 
-The comparison skips argument setup, interior copies and move-only jumps
-inside the loop. Unused address calculations contribute only their offsets.
+`visit_assignments` and `published_assignments` count matched scalar
+assignments inside the loop. Resolve the retained leaf's edge arguments
+simultaneously after its copies, allowing one intervening move-only jump.
+Read the inlined copies in execution order and compare every destination
+and its original source using the computation register mapping. Require
+each scratch register to have one definition and one use in the transfer.
+Reject extra writes, interleaved moves, copies on conditional branches
+and missing edge evidence. Counts include assignments that preserve a
+register's previous value.
+
+Argument setup before the first branch remains outside the comparison.
+Unused address calculations contribute only their offsets.
 Rows with omitted opcodes supply operand relationships alone. The check
 does not establish full semantic equivalence or later uses of the result.
 The original unmatched call count remains visible.
