@@ -1,0 +1,81 @@
+# Hosted compiler integration inventory
+
+A direct file reaches a native executable. An authored Build stops before
+the CLI has an admitted product entry. Keep these routes separate when
+counting progress. Start with the shared entry selection problem.
+
+## Scope and evidence
+
+Source snapshot `71248b6759e`. Recount with
+`git ls-files 'source/**/build.omg' | wc -l`. The 1,346 roots comprise 14
+application, 11 foundation, 6 library, 5 source, 94 package manager, 44
+interpreter and 1,172 compiler roots (56 Build, 1 facade, 417 source to Psi,
+357 Psi and 341 Psi to native). These are package counts, not test results.
+
+Paths below are relative to [source](../../../source/). C means
+[subsystems/compiler](../../../source/subsystems/compiler/). The states
+apply to the named route only. Tested means observed in the focused batch,
+partial means a live caller with narrower behavior, disconnected means an
+existing implementation lacks this caller, missing means the specified
+handoff has no result here, and unknown needs investigation.
+
+| Route or result | State | Producer, consumer and evidence |
+| --- | --- | --- |
+| Installed direct executable | Tested | application/commands/compile.omg dispatches targets. commands/build.omg passes the image to commands/build_directory.omg for publication. Linux x86-64 ran. |
+| Native image | Tested | application/source_to_native/application_image.omg passes checked bytes to C/psi-to-native/driver/saved_psi_to_native and compares target, entry and fingerprint. Other backend routes remain unknown. |
+| Interpreted direct file | Tested | application/commands/run.omg sends the checked artifact to execute_compilation. Saved Psi uses execute_artifact separately. |
+| Checked Psi | Partial | C/source-to-psi/source_to_psi_envelope.omg supplies check_parsed_text and publish_checked_application to the direct build route. The scalar sample exercises parsing, resolution, typing, preparation, lowering and checking. General multi-file support is unknown. |
+| Default entry | Tested | application/build_manifest_extraction counts free main declarations. C/build/manifest-planner selects default_main_slot for the named file. |
+| Authored run | Partial | commands/run.omg checks the Build file as application source before select_stage_roots. Even a successful check would refuse an explicit Build. |
+| Authored build | Missing | commands/build.omg skips application checking for Build roots. plan_target has only default_main_slot for emission. The extractor records a profile mask without the selected machine. |
+| Activation and evaluation | Disconnected | C/build/project-build/driver/driver.omg exposes execute_project_build_pipeline. It consumes prepared requests including source selection and admission evidence. The CLI supplies no such requests. |
+| Dependency closure | Partial | The planner normalizes locators. Trace C/build/inputs/package_entries_and_bindings and subsystems/package-manager/driver before joining selected sources to the product. |
+| Providers | Disconnected | The project driver exposes admit_and_settle_providers. The hosted cases stop before reaching it. Provider behavior remains unknown. |
+| Registered tests | Partial | commands/build.omg refuses test modes. The driver's plan_project_build_and_tests still needs real groups and an execution consumer. |
+| Full graph and self-hosting | Unknown | application/build.omg requires a full dependency build and then a hosted rebuild. Scoped runs cover neither. |
+
+## Dependency order and acceptance
+
+1. Carry authored root selection into both commands. Validate binding shape,
+   admit and evaluate the Build, resolve the selected slot and exact machine
+   against the product source and feed that checked identity to publication.
+   Use [entry roots](../../../wiki/spec/build/entry_roots.md). Never infer a
+   sibling main or turn an AST observation into admission evidence.
+2. Join selected dependencies and product files. Exercise
+   samples/spec/packages/dependency_alias_reuse/build.omg and its supplier.
+   Compare with Rust before recording an expected result.
+3. Settle bundled providers and their authority. Use process_exit_binding
+   below. Then widen to multi-file library consumers.
+4. Connect registered test groups to each engine. Compare refusals and
+   declared outputs. Run the full sample gate from [the skill](SKILL.md)
+   before claiming parity. Track remaining families by producing stage.
+5. Reproduce full graph memory growth with bounded dependency subsets,
+   comparing peak memory at fixed settings. Establish the cause before
+   another full attempt. Build and exercise the hosted compiler on itself.
+
+## Focused baseline
+
+Linux x86-64, existing Rust debug binary and scoped hosted CLI from
+[the standalone change](https://github.com/CathedralOS/Omega/pull/16895).
+These measurements describe reused binaries, not parity at this snapshot.
+For each input and engine run `timeout 45 "$cli" run --target linux_x86_64 "$input" </dev/null`
+and `timeout 45 "$cli" build --target linux_x86_64 --build-dir "$fresh" "$input" </dev/null`.
+Use a fresh directory per build. Run the reported file with a five second
+timeout and closed stdin. Capture exit status, both streams and outputs.
+
+| Input under samples | Rust run and native | Hosted run | Hosted build and native |
+| --- | --- | --- | --- |
+| programs/basics/standalone/main.omg | 0, empty | 0, empty | 0, native 0, empty |
+| programs/basics/standalone/build.omg | 0, empty | 200, source check | 1 after planning, no image |
+| spec/language/process_exit_binding/build.omg | 35, before plus newline | 200, source check | 1 after planning, no image |
+
+One of three inputs matched on both routes. Four native programs ran
+(three Rust, one hosted). Two distinct stopping points. Six sample builds,
+zero compiler rebuilds. No newly connected boundaries in this baseline.
+
+Update changed rows when evidence changes. Keep one line per batch in the
+PR with revision, host, binary paths, flags, scope, elapsed time, compiler
+and sample build counts, newly passing boundaries per compiler build
+(omit the ratio at zero), distinct failure families, matched inputs over
+Rust passes, native executions, first remaining gap and next action.
+Link the evidence here when changing a state. Keep raw logs out of the tree.

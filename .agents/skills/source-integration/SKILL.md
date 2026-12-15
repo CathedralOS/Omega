@@ -6,9 +6,39 @@ description: Use only when the user explicitly requests source-integration. Conn
 
 # Source integration
 
-Advance one real program at a time toward passing every sample Rust passes.
+Choose one acceptance program and batch its controls and neighbors.
 Keep testing the original command and expected behavior across batches. Follow
 [AGENTS.md](../../../AGENTS.md) for isolation, claims, verification and landing.
+
+## Plan from the result backwards
+
+Read the [integration inventory](integration.md) before choosing a batch.
+Compare its revision with the worker using `git diff --name-only <revision> HEAD -- source source-rust samples`.
+Refresh affected rows by tracing from the executable or interpreter result
+through every consumer to the original input. Include both command routes,
+their shared dependencies and any gaps after the first refusal. A Build
+dependency alone proves neither a live caller nor working behavior.
+
+Choose the earliest unsatisfied prerequisite shared by the most blocked
+cases. Prefer wiring existing producers. List the affected inputs, owner,
+representation, consumers, passing and refusal cases, and expected outputs
+before editing. Keep one acceptance program until its original command
+passes. Run the other cases in the same batch to expose regressions.
+
+Choose the cheapest check that can disprove the change, in this order.
+
+1. Inspect callers and compare signatures with the specification and Rust.
+2. Reduce uncertain contracts to passing and failing controls.
+3. Run the affected package groups and then the nearest subsystem consumer.
+4. Build the hosted CLI once and reuse it across the acceptance matrix.
+5. Run the unfiltered comparison on the designated host for parity claims.
+
+While builds run, trace independent callers or prepare fixtures outside the
+active inputs. Preserve the cache. Consolidate upstream changes before the
+landing pass and check the changed files against transitive inputs including
+manifests, library, compiler, target and flags. Rebuild when uncertain.
+Always rerun affected builds and tests after rebasing as AGENTS.md requires.
+Record any scoped graph separately from a full product build.
 
 ## Find the first broken handoff
 
@@ -136,3 +166,13 @@ For a repeated call-contract refusal, keep the predicate and callee fixed.
 Compare direct parameters, aliases and slices. Slice one operand at a time
 and check which obligation fails. Keep an unguarded twin that must refuse.
 See the [hosted output path investigation](https://github.com/CathedralOS/Omega/pull/16895).
+
+At the first failure record the owning boundary, missing fact and a minimal
+control. At the third occurrence revisit the architecture before retrying.
+Check whether the producer can express the required fact at all. Retain a
+regression test when resolved and update the inventory with the evidence.
+
+For explicit Build refusals compare a direct file, an authored Build selecting
+a renamed machine and a twin missing the third `Build::bind` argument. Check
+the stage that refused each one. A later publication error can conceal an
+accepted malformed binding. A profile mask cannot select a machine.
