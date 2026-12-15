@@ -76,3 +76,49 @@ public machine test_ambiguous_machine_name_and_conflicting_constant()
     |envelope|::resolve_parsed_file(clash, @parsed.roots, @mutable resolved);
     check(resolved.refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION);
 }
+
+public machine test_qualified_overloads_keep_the_full_machine_path()
+    satisfies OverloadTests::run
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    let family: @[u8] = "machine N::convert(v:i8); machine N::convert(v:i16); machine N::convert(v:i32); machine N::convert(v:i64); machine N::convert(v:u8); machine N::convert(v:u16); machine N::convert(v:u32); machine N::convert(v:u64); machine M::convert(v:i8);";
+    check(|syntax|::parse_text(family, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(family, @parsed.roots, @mutable resolved);
+    check(|symbols|::is_ok(@resolved));
+    let name: u32 = |symbols|::lookup_name_id(@resolved.names, "N::convert");
+    let other: u32 = |symbols|::lookup_name_id(@resolved.names, "M::convert");
+    check(name != 0 && other != 0 && name != other);
+    check(group_size(@resolved, name, 0, 0) == 8);
+    check(group_size(@resolved, other, 0, 0) == 0);
+
+    let duplicate: @[u8] = "machine N::convert(x:u8) -> u8 { x } machine N::convert(y:u8) -> bool { true }";
+    check(|syntax|::parse_text(duplicate, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(duplicate, @parsed.roots, @mutable resolved);
+    check(|symbols|::is_ok(@resolved));
+    |envelope|::type_resolved_file(duplicate, @parsed.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
+    machine group_size(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        name: u32,
+        slot: u64,
+        total: u64
+    ) -> u64
+        requires slot <= |symbols|::MAX_SYMBOLS
+        terminates by |symbols|::MAX_SYMBOLS - slot
+    {
+        transition slot < |symbols|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+            false -> total,
+            true -> {
+                let next: u64 = match resolved.symbol_name[slot] == name && resolved.machine_overloads[slot].group != 0 {
+                    true -> total +| 1,
+                    false -> total
+                };
+                group_size(resolved, name, slot + 1, next)
+            }
+        }
+    }
+}

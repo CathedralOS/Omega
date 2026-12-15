@@ -1525,8 +1525,11 @@ machine index_single_machine(
             };
             let ret: u64 = declaration.return_type.arena_index as u64;
             let constrained: bool = ret > 0 && ret <= tables.type_references.nodes.length && tables.type_references.nodes[ret - 1] in |types|::TypeReferenceNode::Constrained;
-            let free: bool = !is_nested && parent_symbol == resolved.active_module && declaration.path.count == 1 && !declaration.spelling.found
-                && declaration.generics.type_parameters.count == 0 && !constrained && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
+            // The key is the complete machine path within this source
+            // and module. A qualified spelling is still a free machine.
+            // Data ownership is checked after all pages have been indexed.
+            let free: bool = !is_nested && parent_symbol == resolved.active_module && !declaration.spelling.found && declaration.generics.type_parameters.count == 0
+                && !constrained && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
             let prior: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, NS_VALUE);
             let peer: bool = match {
                 prior == SYMBOL_NONE || (prior as u64) > MAX_SYMBOLS -> false,
@@ -2208,22 +2211,27 @@ machine direct_call_group(
 ) -> Candidate {
     let index: u64 = call.callee.arena_index as u64;
     transition {
-        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || (call.receiver.arena_index != 0 && !call.target_is_static) || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
             Candidate { .. },
         _ ->
             match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Name { name, members, application } -> {
                     let start: u64 = name.source_span.span.start;
                     let end: u64 = name.source_span.span.end;
-                    match members.count <= 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) && start < end && end <= source.length {
+                    match application.member.arena_index == 0 && !|exprs|::has_application(application) && start < end && end <= source.length {
                         false -> Candidate { .. },
                         true -> {
-                            let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
+                            // A static call retains the full path in the callee. A
+                            // module or trait receiver has already had first choice.
+                            let qualified: bool = members.count > 1;
+                            let id: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, !qualified, resolved);
                             // Lexical lookup walks newest first. Every member
                             // points back to the first declaration of its group.
                             let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
                             let member: u32 = selected.symbol;
                             transition {
+                                qualified && (member == 0 || (member as u64) > MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != KIND_MACHINE) ->
+                                    Candidate { .. },
                                 // Select a proof declaration even when the written
                                 // application is invalid. Stage 03 checks its arguments.
                                 member == SYMBOL_NONE && id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= MAX_SYMBOLS ->
@@ -2236,6 +2244,10 @@ machine direct_call_group(
                                         true -> selected,
                                         false -> Candidate { .. }
                                     },
+                                qualified && !|rside|::overloaded(resolved, member) && index <= MAX_EXPR_SYMS -> {
+                                    resolved.expr_syms[index - 1] = member;
+                                    selected
+                                },
                                 member > 0 && (member as u64) <= MAX_SYMBOLS ->
                                     Candidate {
                                         symbol: resolved.machine_overloads[(member - 1) as u64].group,
@@ -3523,12 +3535,13 @@ machine drain_worklist(
                                     resolve_namespace_call(source, tables, value, slot, resolved) ->
                                         resolve_call_types(tables, value, resolved.expr_syms[slot], handle.generation, scope_symbol, stack, resolved),
                                     resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
-                                    value.receiver.arena_index != 0u32 -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
                                     _ -> {
                                         let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);
-                                        match choice.symbol == SYMBOL_NONE {
-                                            true -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
-                                            false -> {
+                                        match {
+                                            choice.symbol == SYMBOL_NONE && value.receiver.arena_index != 0 ->
+                                                push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
+                                            choice.symbol == SYMBOL_NONE -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
+                                            _ -> {
                                                 record_call(resolved, slot, choice);
                                                 resolve_call_types(tables, value, choice.symbol, handle.generation, scope_symbol, stack, resolved);
                                             }
