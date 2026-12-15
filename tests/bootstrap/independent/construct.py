@@ -2487,7 +2487,7 @@ CLI_DEPENDENCIES = {
         'compiler_foundation', 'compiler_psi', 'wire',),
     'backend_target_x86_64': ('backend_calling_conventions', 'backend_register_model', 'backend_target',
         'compiler_foundation', 'compiler_psi', 'wire',),
-    'backend_wasm': ('backend_wasm_emit_and_component_wrap', 'backend_wasm_lower_function_and_coroutine', 'backend_wasm_id_table_and_imports_exports', 'backend_wasm_lower_ops',),
+    'backend_wasm': ('backend_wasm_emit_and_component_wrap', 'backend_wasm_lower_function_and_coroutine', 'backend_wasm_id_table_and_imports_exports', 'backend_wasm_lower_ops', 'psi_artifact_codec', 'psi_artifact_wire',),
     'backend_wasm_emit_and_component_wrap': (),
     'backend_wasm_lower_function_and_coroutine': (),
     'body_encoding': (),
