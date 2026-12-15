@@ -12,8 +12,7 @@ machine require_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -108,4 +107,18 @@ public machine test_exact_owner_and_schema_region_erasure()
     // Region-only `generic(name(Box),region(...))` erases to `named(name(Box))`!
     let rg: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count("generic(name(Box),region(owner(schema),ordinal(2)))", "named(name(Box))", true, 2u32);
     require_true(rg.matched && rg.count == 1u32);
+
+    // Mismatched carrier with schema regions returns matched=false and count=0 (does not leak region count).
+    let rg_miss: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        "generic(name(Box),region(owner(schema),ordinal(2)))",
+        "named(name(Other))",
+        true,
+        2u32
+    );
+    require_true(!rg_miss.matched && rg_miss.count == 0u32);
+
+    // Exceeding MAX_REGIONS (33 schema regions) fails closed instead of silently dropping the 33rd region/edit.
+    let too_many_regions: @[u8] = "generic(name(Box),region(owner(schema),ordinal(0)),region(owner(schema),ordinal(1)),region(owner(schema),ordinal(2)),region(owner(schema),ordinal(3)),region(owner(schema),ordinal(4)),region(owner(schema),ordinal(5)),region(owner(schema),ordinal(6)),region(owner(schema),ordinal(7)),region(owner(schema),ordinal(8)),region(owner(schema),ordinal(9)),region(owner(schema),ordinal(10)),region(owner(schema),ordinal(11)),region(owner(schema),ordinal(12)),region(owner(schema),ordinal(13)),region(owner(schema),ordinal(14)),region(owner(schema),ordinal(15)),region(owner(schema),ordinal(16)),region(owner(schema),ordinal(17)),region(owner(schema),ordinal(18)),region(owner(schema),ordinal(19)),region(owner(schema),ordinal(20)),region(owner(schema),ordinal(21)),region(owner(schema),ordinal(22)),region(owner(schema),ordinal(23)),region(owner(schema),ordinal(24)),region(owner(schema),ordinal(25)),region(owner(schema),ordinal(26)),region(owner(schema),ordinal(27)),region(owner(schema),ordinal(28)),region(owner(schema),ordinal(29)),region(owner(schema),ordinal(30)),region(owner(schema),ordinal(31)),region(owner(schema),ordinal(32)))";
+    let r_overflow: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(too_many_regions, "named(name(Box))", false, 0u32);
+    require_true(!r_overflow.matched && r_overflow.count == 0u32);
 }

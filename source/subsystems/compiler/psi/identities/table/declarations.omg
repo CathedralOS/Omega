@@ -92,17 +92,6 @@ machine param_types_same_step(
     }
 }
 
-machine clamp4(
-    n: u64
-) -> u64
-    ensures result <= 4u64
-{
-    transition n <= 4u64 {
-        true -> n,
-        false -> 4u64
-    }
-}
-
 machine spec_same_identity_as(
     a: CheckedMachineSpecialization,
     a_tbl: @|tbl|::IdentityTable,
@@ -130,12 +119,12 @@ public machine checked_declaration_same_identity_as(
     b: CheckedMachineDeclaration,
     b_tbl: @|tbl|::IdentityTable
 ) -> bool {
-    // Cheap O(1) checks first before string table lookups.
+    // Cheap O(1) checks first before string table lookups; reject out-of-capacity parameter counts.
+    let plen: u64 = a.parameter_types_len;
     transition a.published_may_suspend != b.published_may_suspend || a.published_may_block != b.published_may_block || a.contract != b.contract
-            || a.parameter_types_len != b.parameter_types_len || a.has_specialization != b.has_specialization {
+            || plen != b.parameter_types_len || plen > 4u64 || a.has_specialization != b.has_specialization {
         true -> false,
         false -> {
-            let plen: u64 = clamp4(a.parameter_types_len);
             let base_ok: bool = nominal_same_identity_as(a.machine, a_tbl, b.machine, b_tbl) && nominal_same_identity_as(a.state, a_tbl, b.state, b_tbl)
                 && |tbl|::table_texts_equal(a_tbl, a.semantic_declaration, b_tbl, b.semantic_declaration, false) && param_types_same_step(
                 a.parameter_types,
