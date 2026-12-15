@@ -2869,30 +2869,46 @@ machine encode_x86_64_instruction(
                         4u8 -> 150u8, // SETBE
                         _ -> 149u8 // SETNE
                     };
-                    let rex_set: u8 = 64u8 | (
-                        match dst >= 8u8 {
-                            true -> 1u8,
-                            false -> 0u8
-                        }
-                    );
-                    let rex_zx: u8 = 72u8 | (
-                        match dst >= 8u8 {
-                            true -> 5u8,
-                            false -> 0u8
-                        }
-                    );
                     let dlow: u8 = dst & 7u8;
-                    let seq: [u8; 8] = [
-                        rex_set,
-                        15u8,
-                        setcc_opc,
-                        192u8 | dlow,
-                        rex_zx,
-                        15u8,
-                        182u8,
-                        192u8 | (dlow << 3u8) | dlow
-                    ];
-                    let next_len: u64 = append_text_slice(@seq[..], 8u64, cursor.text_len, @mutable workspace.text_bytes);
+                    let next_len: u64 = match dst < 4u8 {
+                        true -> {
+                            // Low byte regs (AL/CL/DL/BL) need no REX for SETcc or 32-bit MOVZX (6 bytes instead of 8).
+                            let seq6: [u8; 6] = [
+                                15u8,
+                                setcc_opc,
+                                192u8 | dlow,
+                                15u8,
+                                182u8,
+                                192u8 | (dlow << 3u8) | dlow
+                            ];
+                            append_text_slice(@seq6[..], 6u64, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        false -> {
+                            let rex_set: u8 = 64u8 | (
+                                match dst >= 8u8 {
+                                    true -> 1u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let rex_zx: u8 = 64u8 | (
+                                match dst >= 8u8 {
+                                    true -> 5u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let seq8: [u8; 8] = [
+                                rex_set,
+                                15u8,
+                                setcc_opc,
+                                192u8 | dlow,
+                                rex_zx,
+                                15u8,
+                                182u8,
+                                192u8 | (dlow << 3u8) | dlow
+                            ];
+                            append_text_slice(@seq8[..], 8u64, cursor.text_len, @mutable workspace.text_bytes)
+                        }
+                    };
                     match next_len > MAX_TEXT_BYTES {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_CODE_ENCODING,
@@ -3042,18 +3058,39 @@ machine encode_x86_64_instruction(
                             let pre: [u8; 2] = [rex_rb | 8u8, 139u8];
                             append_text_slice(@pre[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
                         },
-                        4u8 -> {
-                            let pre: [u8; 2] = [rex_rb, 139u8];
-                            append_text_slice(@pre[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
-                        },
-                        2u8 -> {
-                            let pre: [u8; 3] = [rex_rb, 15u8, 183u8];
-                            append_text_slice(@pre[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
-                        },
-                        1u8 -> {
-                            let pre: [u8; 3] = [rex_rb, 15u8, 182u8];
-                            append_text_slice(@pre[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
-                        },
+                        4u8 ->
+                            match rex_rb == 64u8 {
+                                true -> {
+                                    let pre1: [u8; 1] = [139u8];
+                                    append_text_slice(@pre1[..], 1u64, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let pre: [u8; 2] = [rex_rb, 139u8];
+                                    append_text_slice(@pre[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
+                                }
+                            },
+                        2u8 ->
+                            match rex_rb == 64u8 {
+                                true -> {
+                                    let pre2: [u8; 2] = [15u8, 183u8];
+                                    append_text_slice(@pre2[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let pre: [u8; 3] = [rex_rb, 15u8, 183u8];
+                                    append_text_slice(@pre[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
+                                }
+                            },
+                        1u8 ->
+                            match rex_rb == 64u8 {
+                                true -> {
+                                    let pre2: [u8; 2] = [15u8, 182u8];
+                                    append_text_slice(@pre2[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let pre: [u8; 3] = [rex_rb, 15u8, 182u8];
+                                    append_text_slice(@pre[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
+                                }
+                            },
                         _ -> MAX_TEXT_BYTES + 1u64
                     };
                     let next_len: u64 = match after_opc > MAX_TEXT_BYTES {
@@ -3106,18 +3143,39 @@ machine encode_x86_64_instruction(
                             let pre: [u8; 2] = [rex_rb | 8u8, 137u8];
                             append_text_slice(@pre[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
                         },
-                        4u8 -> {
-                            let pre: [u8; 2] = [rex_rb, 137u8];
-                            append_text_slice(@pre[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
-                        },
-                        2u8 -> {
-                            let pre: [u8; 3] = [102u8, rex_rb, 137u8];
-                            append_text_slice(@pre[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
-                        },
-                        1u8 -> {
-                            let pre: [u8; 2] = [rex_rb, 136u8];
-                            append_text_slice(@pre[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
-                        },
+                        4u8 ->
+                            match rex_rb == 64u8 {
+                                true -> {
+                                    let pre1: [u8; 1] = [137u8];
+                                    append_text_slice(@pre1[..], 1u64, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let pre: [u8; 2] = [rex_rb, 137u8];
+                                    append_text_slice(@pre[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
+                                }
+                            },
+                        2u8 ->
+                            match rex_rb == 64u8 {
+                                true -> {
+                                    let pre2: [u8; 2] = [102u8, 137u8];
+                                    append_text_slice(@pre2[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let pre: [u8; 3] = [102u8, rex_rb, 137u8];
+                                    append_text_slice(@pre[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
+                                }
+                            },
+                        1u8 ->
+                            match rhs < 4u8 && lhs < 8u8 {
+                                true -> {
+                                    let pre1: [u8; 1] = [136u8];
+                                    append_text_slice(@pre1[..], 1u64, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let pre: [u8; 2] = [rex_rb, 136u8];
+                                    append_text_slice(@pre[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
+                                }
+                            },
                         _ -> MAX_TEXT_BYTES + 1u64
                     };
                     let next_len: u64 = match after_opc > MAX_TEXT_BYTES {
