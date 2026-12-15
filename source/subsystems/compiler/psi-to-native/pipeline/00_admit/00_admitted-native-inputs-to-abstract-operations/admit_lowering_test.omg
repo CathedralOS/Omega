@@ -517,3 +517,105 @@ public machine test_stage00_admit_envelope()
     );
     require_ok(bad_scope.status == |al|::STAGE00_ERR_SCOPE_TARGET);
 }
+
+public machine test_admit_lowering_fail_closed()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    // loop_fusion: unknown access_kind or index_kind must fail closed in both legality checkers.
+    let loop_summary: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
+        iv_type_tag: 0u8,
+        iv_bits: 64u16,
+        bound_value: 16u64,
+        starts_at_zero: true,
+        unit_stride_plus_one: true,
+        strict_less_than: true,
+        empty_cleanups: true,
+        all_ops_allowed: true
+    };
+    let ok_access: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 1u64, index_kind: |lf|::INDEX_IV, access_kind: |lf|::ACCESS_READ }];
+    let bad_acc_kind: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 1u64, index_kind: |lf|::INDEX_OTHER, access_kind: 99u8 }];
+    let bad_idx_kind: [|lf|::LoopMemoryAccess; 1] = [|lf|::LoopMemoryAccess { root_place: 1u64, index_kind: 99u8, access_kind: |lf|::ACCESS_READ }];
+    require_ok(|lf|::check_loop_fusion_legality(loop_summary, loop_summary, @ok_access[..], @ok_access[..]) == |lf|::FUSE_OK);
+    require_ok(|lf|::check_loop_fusion_legality(loop_summary, loop_summary, @bad_acc_kind[..], @ok_access[..]) == |lf|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    require_ok(|lf|::check_loop_fusion_legality(loop_summary, loop_summary, @ok_access[..], @bad_idx_kind[..]) == |lf|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+
+    let zero_row: |lf|::FlatMapRow = |lf|::FlatMapRow { key: 0u64, value: 0u64 };
+    mutable scratch: [|lf|::FlatMapRow; 4] = [zero_row, zero_row, zero_row, zero_row];
+    require_ok(|lf|::check_cross_loop_dependence_flat_map(@ok_access[..], @ok_access[..], @mutable scratch[..]) == |lf|::FUSE_OK);
+    require_ok(|lf|::check_cross_loop_dependence_flat_map(@bad_acc_kind[..], @ok_access[..], @mutable scratch[..]) == |lf|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+    require_ok(|lf|::check_cross_loop_dependence_flat_map(@ok_access[..], @bad_idx_kind[..], @mutable scratch[..]) == |lf|::FUSE_ERR_CROSS_LOOP_DEPENDENCE);
+
+    // loop_fusion: unknown op_kind in b1_ops or b2_ops must invalidate plan_body2_ssa_forwarding.
+    mutable b1_ops: [|lf|::BodyOpForwardingRow; 16];
+    mutable b2_ops: [|lf|::BodyOpForwardingRow; 16];
+    b1_ops[0u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_WRITE_IV,
+        defined_value: 0u64,
+        root_place: 1u64,
+        scalar_type_tag: 1u64,
+        written_value: 10u64,
+        has_scalar_write_value: true,
+        uses_iv2_next: false
+    };
+    b2_ops[0u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_READ_IV,
+        defined_value: 20u64,
+        root_place: 1u64,
+        scalar_type_tag: 1u64,
+        written_value: 0u64,
+        has_scalar_write_value: false,
+        uses_iv2_next: false
+    };
+    require_ok(|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 1u64, 99u64).valid);
+    b1_ops[0u64].op_kind = 99u8;
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 1u64, 99u64).valid);
+    b1_ops[0u64].op_kind = |lf|::BODY_OP_WRITE_IV;
+    b2_ops[0u64].op_kind = 99u8;
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 1u64, 99u64).valid);
+
+    // component_suppliers: unknown AssumptionRow.kind must fail closed with CS_ERR_INVALID_ASSUMPTION_KIND.
+    let ok_assumptions: [|cs|::AssumptionRow; 2] = [
+        |cs|::AssumptionRow {
+            kind: |cs|::ASSUMPTION_BOOTSTRAP,
+            entry_machine: 1u32,
+            installation_op: 2u32
+        },
+        |cs|::AssumptionRow {
+            kind: |cs|::ASSUMPTION_DELIVERY,
+            entry_machine: 1u32,
+            installation_op: 2u32
+        }
+    ];
+    let bad_assumptions: [|cs|::AssumptionRow; 1] = [|cs|::AssumptionRow { kind: 99u8, entry_machine: 1u32, installation_op: 2u32 }];
+    mutable boot_scratch: [|cs|::AssumptionKey; 4];
+    mutable deliv_scratch: [|cs|::AssumptionKey; 4];
+    require_ok(|cs|::validate_unique_assumptions(@ok_assumptions[..], @mutable boot_scratch[..], @mutable deliv_scratch[..]) == |cs|::CS_OK);
+    require_ok(|cs|::validate_unique_assumptions(@bad_assumptions[..], @mutable boot_scratch[..], @mutable deliv_scratch[..]) == |cs|::CS_ERR_INVALID_ASSUMPTION_KIND);
+
+    // assembly_adjacency: unknown exit_kind or term_kind must fail closed rather than passthrough.
+    let empty_bindings: [|adj|::ValueBinding; 0] = [];
+    mutable in_a: [|adj|::ValueBinding; 2];
+    mutable in_b: [|adj|::ValueBinding; 2];
+    let bad_exit_block: [|adj|::AdjacencyBlockRow; 1] = [|adj|::AdjacencyBlockRow { block_id: 7u64, exit_kind: 99u8, exit_target: 0u64, has_terminator: true, term_kind: |adj|::TERM_RETURN, term_target_or_value: 5u64, all_interior_integer_consts: true, structural_binding_count: 0u32, cleanup_action_count: 0u32, bindings_start: 0u64, bindings_len: 0u64 }];
+    let bad_exit_res: |adj|::AdjacencyResult = |adj|::validate_and_collapse_adjacency(
+        7u64,
+        0u32,
+        @bad_exit_block[..],
+        @empty_bindings[..],
+        @mutable in_a[..],
+        @mutable in_b[..]
+    );
+    require_ok(bad_exit_res.status == |adj|::ADJ_ERR_INVALID_CHAIN && bad_exit_res.failing_block == 7u64);
+
+    let bad_term_block: [|adj|::AdjacencyBlockRow; 1] = [|adj|::AdjacencyBlockRow { block_id: 8u64, exit_kind: |adj|::EXIT_NONE, exit_target: 0u64, has_terminator: true, term_kind: 99u8, term_target_or_value: 5u64, all_interior_integer_consts: true, structural_binding_count: 0u32, cleanup_action_count: 0u32, bindings_start: 0u64, bindings_len: 0u64 }];
+    let bad_term_res: |adj|::AdjacencyResult = |adj|::validate_and_collapse_adjacency(
+        8u64,
+        0u32,
+        @bad_term_block[..],
+        @empty_bindings[..],
+        @mutable in_a[..],
+        @mutable in_b[..]
+    );
+    require_ok(bad_term_res.status == |adj|::ADJ_ERR_INVALID_CHAIN && bad_term_res.failing_block == 8u64);
+}
