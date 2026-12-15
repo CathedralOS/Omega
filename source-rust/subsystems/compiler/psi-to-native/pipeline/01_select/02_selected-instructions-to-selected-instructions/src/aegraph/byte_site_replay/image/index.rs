@@ -50,6 +50,7 @@ pub(in crate::aegraph::byte_site_replay) enum Calculation {
     Mask {
         bits: u8,
         offset: u64,
+        end: u64,
         scalars: u8,
         update: Update,
     },
@@ -159,7 +160,7 @@ impl<'rows> Flow<'rows> {
         position: usize,
         index: Register,
         bits: u8,
-        offset: u64,
+        field: std::ops::Range<u64>,
         scalars: u8,
         update: Update,
     ) {
@@ -220,10 +221,15 @@ impl<'rows> Flow<'rows> {
                 assert_eq!(read.op0_register(), index);
                 assert!(read.memory_base().is_gpr64() && read.memory_index().is_gpr64());
                 assert_eq!(read.memory_index_scale(), 8);
-                assert_eq!(read.memory_displacement64(), offset);
+                assert_eq!(read.memory_displacement64(), field.start);
             }
         }
-        self.masked_address(writer.expect("no reaching index mask") - 1, scalars, update);
+        self.masked_address(
+            writer.expect("no reaching index mask") - 1,
+            scalars,
+            update,
+            field.end,
+        );
     }
 
     pub(super) fn check(&mut self, end: u64, calculation: Calculation) {
@@ -241,9 +247,10 @@ impl<'rows> Flow<'rows> {
             Calculation::Mask {
                 bits,
                 offset,
+                end,
                 scalars,
                 update,
-            } => self.mask(position, index, bits, offset, scalars, update),
+            } => self.mask(position, index, bits, offset..end, scalars, update),
         }
     }
 }
@@ -330,6 +337,7 @@ mod tests {
             Calculation::Mask {
                 bits: 5,
                 offset: 8,
+                end: 32,
                 scalars: 7,
                 update: Update::Decrement,
             },
@@ -351,6 +359,26 @@ mod tests {
     }
 
     #[test]
+    fn byte_masked_array_excludes_overlapping_writes() {
+        verify(
+            &[
+                0x49, 0x89, 0x50, 8, // qword immediately before [16,40)
+                0x41, 0x88, 0x50, 40, // byte immediately after
+                0x49, 0x8b, 0x44, 0xf8, 16, 0x83, 0xe0, 31, 0x48, 0x83, 0xf8, 31, 0x73, 9, 0x48,
+                0x8d, 0x48, 1, 0x49, 0x89, 0x4c, 0xf8, 16, 0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48,
+                0x8b, 4, 0xc1,
+            ],
+            Calculation::Mask {
+                bits: 5,
+                offset: 16,
+                end: 40,
+                scalars: 4,
+                update: Update::Increment,
+            },
+            &[(3, 9), (3, 16), (3, 24), (3, 39), (7, 16), (7, 39)],
+        );
+    }
+    #[test]
     fn byte_masked_update_requires_a_fresh_read_after_store() {
         verify(
             &[
@@ -363,6 +391,7 @@ mod tests {
             Calculation::Mask {
                 bits: 5,
                 offset: 8,
+                end: 32,
                 scalars: 4,
                 update: Update::Increment,
             },
@@ -383,6 +412,7 @@ mod tests {
             Calculation::Mask {
                 bits: 5,
                 offset: 8,
+                end: 32,
                 scalars: 4,
                 update: Update::Increment,
             },

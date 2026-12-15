@@ -138,7 +138,7 @@ fn scalar_layout(ty: ScalarType) -> (u64, u64) {
     (size, size)
 }
 
-// With a field selector, return its offset and alignment. Without
+// With a field selector, return its offset and byte length. Without
 // one, return the full size and alignment including trailing padding.
 fn layout(
     module: &TerminalModule,
@@ -181,7 +181,8 @@ fn layout(
                 };
                 assert_eq!(word.sign(), IntegerSign::Unsigned);
                 assert_eq!(word.bits(), Some(64));
-                return (offset, align);
+                assert!(size > 0, "empty masked input");
+                return (offset, size);
             }
             alignment = alignment.max(align);
             offset = offset.checked_add(size).unwrap();
@@ -212,7 +213,7 @@ impl Mask {
         module: &TerminalModule,
         machine: &TerminalMachine,
         field: TerminalIdentityIndex,
-    ) {
+    ) -> u64 {
         let base = &machine.structural_parameters[0];
         assert_eq!(base.place.get(), self.place);
         assert_eq!(machine.parameters.len(), usize::from(self.scalars));
@@ -229,11 +230,9 @@ impl Mask {
         };
         assert_eq!(index.bits(), Some(64));
         assert_eq!(index.sign(), IntegerSign::Unsigned);
-        assert_eq!(
-            layout(module, base.structural_type, 0, Some(field)).0,
-            self.offset,
-            "wrong masked field offset"
-        );
+        let (offset, size) = layout(module, base.structural_type, 0, Some(field));
+        assert_eq!(offset, self.offset, "wrong masked field offset");
+        offset.checked_add(size).unwrap()
     }
 }
 pub(super) struct Store {
