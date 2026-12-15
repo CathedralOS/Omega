@@ -430,7 +430,12 @@ public machine validate_capture_and_workspace_member_paths(
         true -> insert_outcome.status,
         false ->
             match insert_outcome.new_len <= entries.length {
-                true -> |acq_selection|::validate_no_nested_capture_entries(path_pool, @entries[..], insert_outcome.new_len),
+                true ->
+                    match |acq_selection|::validate_no_nested_capture_entries(path_pool, @entries[..], insert_outcome.new_len) {
+                        |acq_selection|::CaptureOverlap::Disjoint -> |acq_selection|::REQ_OK,
+                        |acq_selection|::CaptureOverlap::Nested { .. } -> |acq_selection|::REQ_ERR_NESTED,
+                        |acq_selection|::CaptureOverlap::Invalid -> |acq_selection|::REQ_ERR_NONCANONICAL
+                    },
                 false -> |acq_selection|::REQ_ERR_CAPACITY
             }
     };
