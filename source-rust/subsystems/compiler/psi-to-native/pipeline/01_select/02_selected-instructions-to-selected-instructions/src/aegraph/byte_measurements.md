@@ -716,13 +716,27 @@ infeasible. The verifier rejects unsupported instructions and prefixes
 outside its fixed frame model (up to 4096 bytes, 256 instructions per
 path and 128 paths per load).
 
+For direct byte differences, bind both widened Psi reads to the
+first descriptor and check the associated lengths. For three scalar
+inputs, check row plus width against the current row on each path.
+For five or eight scalar inputs, follow the entry edge into the loop.
+Represent each index by its distinct unsigned scalar terms and a unit
+increment. Check both decoded addresses against those sums, including
+the descriptor supplied after the scalars in a register or stack slot.
+The loop prefix must reach both loads within 256 instructions of the
+frame allocation. Require the unsigned loop guard to compare the next
+cursor with the limit. An equivalent register copy can supply either
+operand. The report counts each loop difference under both
+`loop_entries` and `pending_loop_invariants` because this establishes
+only the initial addresses. Back-edge values still require an
+inductive check.
+
 A jump immediately after another jump contributes no path if neither
 a direct branch nor a call enters it. The comparison assumes System V
 register preservation and private spill slots across calls. It checks
 explicit stack-relative writes, including partial overlaps. It does
 not establish stack non-aliasing, external entries, all bounds checks,
-the complete Psi control flow or the addresses of unjoined and masked
-source loads.
+the complete Psi control flow or the addresses of masked source loads.
 
 For consecutive byte-array addresses, follow selected copies to a guard
 and two byte loads, or count stack views with matching constant lengths.

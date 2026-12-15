@@ -1,7 +1,7 @@
 //! Follow copies and fixed stack slots backwards through direct edges.
 //! Calls use the System V preserved registers and private spill slots.
 //! This checks explicit stack writes, not stores through escaped pointers.
-use super::{Flow, stack_slot};
+use super::{Flow, Inputs, stack_slot};
 use iced_x86::{Code, FlowControl, InstructionInfoFactory, OpAccess, OpKind, Register};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -140,7 +140,7 @@ impl Flow<'_> {
         &mut self,
         position: usize,
         register: Register,
-        parameter: Option<(u32, u8)>,
+        parameter: Inputs,
     ) -> usize {
         let source = self.origin(position, Location::Register(register));
         let subtract = self.rows[source];
@@ -159,12 +159,14 @@ impl Flow<'_> {
             Location::Slot(stack_slot(subtract, Code::Sub_r64_rm64))
         };
         let first = self.byte_input(source, Location::Register(left));
-        let second = if let Some((fallback, lane)) = parameter {
+        let second = if let Inputs::Joined { fallback, lane } = parameter {
             let (byte, guard, alternate) = self.incoming_byte(source, right, fallback);
             self.addresses(first, byte, guard, alternate, lane);
             byte
         } else {
-            self.byte_input(source, right)
+            let byte = self.byte_input(source, right);
+            self.direct(first, byte, parameter);
+            byte
         };
         assert_ne!(first, second, "aliased difference inputs");
         source
@@ -301,10 +303,11 @@ impl Flow<'_> {
 #[test]
 fn byte_difference_survives_only_preserved_registers_or_intact_slots() {
     let check = |bytes: &[u8], register| {
+        let bytes = &super::direct_prefix(bytes);
         let rows: Vec<_> = iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE)
             .into_iter()
             .collect();
-        Flow::new(&rows).difference(rows.len() - 1, register, None)
+        Flow::new(&rows).difference(rows.len() - 1, register, Inputs::Row { lane: 0 })
     };
     let mut code = vec![
         0x0f, 0xb6, 0x04, 0x32, // movzx eax,[rdx+rsi]
@@ -316,8 +319,8 @@ fn byte_difference_survives_only_preserved_registers_or_intact_slots() {
         0x48, 0x8b, 0x44, 0x24, 8, // restore rax
         0x90,
     ];
-    assert_eq!(check(&code, Register::RBX), 2);
-    assert_eq!(check(&code, Register::RAX), 2);
+    assert_eq!(check(&code, Register::RBX), 13);
+    assert_eq!(check(&code, Register::RAX), 13);
     assert!(std::panic::catch_unwind(|| check(&code, Register::RCX)).is_err());
     code[24] = 15;
     assert!(std::panic::catch_unwind(|| check(&code, Register::RAX)).is_err());
@@ -342,15 +345,16 @@ fn byte_index_jump_stub_needs_an_incoming_edge() {
 #[test]
 fn byte_difference_requires_distinct_loads_after_copies() {
     let check = |code: &[u8]| {
+        let code = &super::direct_prefix(code);
         let rows: Vec<_> = iced_x86::Decoder::new(64, code, iced_x86::DecoderOptions::NONE)
             .into_iter()
             .collect();
-        Flow::new(&rows).difference(rows.len() - 1, Register::RAX, None)
+        Flow::new(&rows).difference(rows.len() - 1, Register::RAX, Inputs::Row { lane: 0 })
     };
     let mut code = [
-        0x0f, 0xb6, 0x0c, 0x32, 0x0f, 0xb6, 0x1c, 0x3a, 0x48, 0x89, 0xc8, 0x48, 0x29, 0xd8, 0x90,
+        0x0f, 0xb6, 0x0c, 0x0a, 0x0f, 0xb6, 0x1c, 0x32, 0x48, 0x89, 0xc8, 0x48, 0x29, 0xd8, 0x90,
     ];
-    assert_eq!(check(&code), 3);
+    assert_eq!(check(&code), 14);
     code[10] = 0xd8;
     assert!(std::panic::catch_unwind(|| check(&code)).is_err());
 }
@@ -362,7 +366,14 @@ fn byte_index_join_requires_two_producers_and_matching_guard() {
             .into_iter()
             .collect();
         let mut flow = Flow::new(&rows);
-        flow.difference(15, Register::RBX, Some((128, 0)))
+        flow.difference(
+            15,
+            Register::RBX,
+            Inputs::Joined {
+                fallback: 128,
+                lane: 0,
+            },
+        )
     };
     let code = [
         0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x83, 0xec,

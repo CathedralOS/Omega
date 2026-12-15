@@ -8,15 +8,30 @@ use iced_x86::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::aegraph::byte_site_replay) enum Inputs {
+    Joined { fallback: u32, lane: u8 },
+    Row { lane: u8 },
+    // Each bit names one scalar formal in a sum without repeated terms.
+    Loop { scalars: u8, terms: u8 },
+}
+
+#[cfg(test)]
+fn direct_prefix(bytes: &[u8]) -> Vec<u8> {
+    let mut code = vec![
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x83, 0xec, 24, 0x48,
+        0x8b, 0x01, // data
+        0x48, 0x8d, 0x0c, 0x3a, // rcx = base + width
+        0x48, 0x89, 0xd6, // rsi = base
+        0x48, 0x89, 0xc2,
+    ]; // rdx = data
+    code.extend_from_slice(bytes);
+    code
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::aegraph::byte_site_replay) enum Calculation {
-    Bias {
-        immediate: i64,
-        parameter: Option<(u32, u8)>,
-    },
-    Mask {
-        bits: u8,
-        offset: u64,
-    },
+    Bias { immediate: i64, parameter: Inputs },
+    Mask { bits: u8, offset: u64 },
 }
 
 pub(super) struct Flow<'rows> {
@@ -62,13 +77,7 @@ impl<'rows> Flow<'rows> {
         preceding
     }
 
-    fn bias(
-        &mut self,
-        position: usize,
-        mut index: Register,
-        expected: i64,
-        parameter: Option<(u32, u8)>,
-    ) {
+    fn bias(&mut self, position: usize, mut index: Register, expected: i64, parameter: Inputs) {
         let mut cursor = position;
         let mut extend = self.prior(cursor);
         if extend.code() == Code::Mov_r64_rm64 {
@@ -210,6 +219,13 @@ mod tests {
 
     fn verify(bytes: &[u8], calculation: Calculation, changes: &[(usize, u8)]) {
         let check = |code: &[u8]| {
+            let prefixed;
+            let code = if matches!(calculation, Calculation::Bias { .. }) {
+                prefixed = direct_prefix(code);
+                &prefixed[..]
+            } else {
+                code
+            };
             let rows: Vec<_> = Decoder::new(64, code, DecoderOptions::NONE)
                 .into_iter()
                 .collect();
@@ -242,9 +258,12 @@ mod tests {
             ],
             Calculation::Bias {
                 immediate: 3,
-                parameter: None,
+                parameter: Inputs::Row { lane: 0 },
             },
             &[
+                (3, 0x0a),
+                (7, 0x32),
+                (7, 0x0b),
                 (5, 0xbe),
                 (9, 1),
                 (10, 0xc0),
