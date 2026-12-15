@@ -56,6 +56,57 @@ public machine test_admits_valid_div_and_discharges_bounds()
     require_ok(verdict.value_has_bounds[2] && verdict.value_min[2] == 5u64 && verdict.value_max[2] == 5u64);
 }
 
+public machine test_full_width_product_as_divisor()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let scale: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 4294967296u64);
+    let factor: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 2);
+    let product: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_MUL, |tside|::TYPE_U64, scale, factor, 0);
+    let quot: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_DIV, |tside|::TYPE_U64, product, product, 0);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, quot, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 10u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: blk,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 0u32
+    };
+    program.machine_count = 1u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    require_ok(verdict.discharged_obligations == 2);
+    require_ok(verdict.value_has_bounds[2] && verdict.value_min[2] == 8589934592u64 && verdict.value_max[2] == 8589934592u64);
+    require_ok(verdict.value_has_bounds[3] && verdict.value_min[3] == 1 && verdict.value_max[3] == 1);
+
+    program.insts[0].imm_u64 = 1;
+    program.insts[1].imm_u64 = 18446744073709551615u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    require_ok(verdict.value_has_bounds[2] && verdict.value_min[2] == 18446744073709551615u64 && verdict.value_max[2] == 18446744073709551615u64);
+
+    program.insts[0].imm_u64 = 2;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    program.insts[0].imm_u64 = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
+}
+
 public machine test_refuses_missing_terminator_ssa_use_immutable_store_and_div_zero()
     satisfies CheckLoweredTests::run
     crashes? Trap

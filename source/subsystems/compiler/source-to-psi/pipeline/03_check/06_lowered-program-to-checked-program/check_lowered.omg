@@ -1335,14 +1335,10 @@ machine check_instruction(
                                             let rhs_min: u64 = verdict.value_min[rhs_slot];
                                             match (lhs_max == 0u64 || rhs_max <= carrier_max / lhs_max) && (lhs_min == 0u64 || rhs_min <= carrier_max / lhs_min) {
                                                 true -> {
-                                                    let prod_min: u64 = match lhs_min <= 4294967295u64 && rhs_min <= 4294967295u64 {
-                                                        true -> lhs_min * rhs_min,
-                                                        false -> 0u64
-                                                    };
-                                                    let prod_max: u64 = match lhs_max <= 4294967295u64 && rhs_max <= 4294967295u64 {
-                                                        true -> lhs_max * rhs_max,
-                                                        false -> carrier_max
-                                                    };
+                                                    // Both products fit by the division guards above. The low
+                                                    // word is therefore the entire mathematical product.
+                                                    let prod_min: u64 = lhs_min *% rhs_min;
+                                                    let prod_max: u64 = lhs_max *% rhs_max;
                                                     match prod_min <= prod_max {
                                                         true -> |cverdict|::set_value_bounds(verdict, inst_id, prod_min, prod_max),
                                                         false -> {}
