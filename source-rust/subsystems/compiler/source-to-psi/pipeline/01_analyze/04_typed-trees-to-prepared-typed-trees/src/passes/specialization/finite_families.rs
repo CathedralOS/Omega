@@ -1596,6 +1596,47 @@ mod tests {
     }
 
     #[test]
+    fn runtime_argument_requires_a_live_const_expression() {
+        use super::*;
+        let mut program = TypedTrees::default();
+        let expression = program
+            .expression_table
+            .insert(ExpressionNode::Boolean(true));
+        let stale_expression =
+            ExpressionHandle::from_parts(expression.arena_index(), expression.generation() + 1);
+        let mut reference_to = |handle| {
+            program
+                .type_reference_table
+                .insert(TypeReferenceNode::ConstExpression(handle))
+        };
+        let absent = reference_to(ExpressionHandle::invalid());
+        let stale = reference_to(stale_expression);
+        let live = reference_to(expression);
+        let source = |type_reference| {
+            runtime_argument_source(
+                &program,
+                &StaticMachineArgument {
+                    type_reference,
+                    ..Default::default()
+                },
+            )
+        };
+        for invalid in [
+            TypeReferenceHandle::invalid(),
+            TypeReferenceHandle::from_parts(live.arena_index() + 1, live.generation()),
+            TypeReferenceHandle::from_parts(live.arena_index(), live.generation() + 1),
+            absent,
+            stale,
+        ] {
+            assert!(source(invalid).is_none());
+        }
+        assert!(matches!(
+            source(live),
+            Some(RuntimeArgumentSource::Expression(handle)) if handle == expression
+        ));
+    }
+
+    #[test]
     fn family_arguments_reuse_storage_across_wide_static_and_runtime_calls() {
         use super::*;
         use crate::source_symbols::SymbolTableBuilder;
