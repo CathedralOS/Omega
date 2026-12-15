@@ -5,6 +5,8 @@ use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Register};
 
 mod consumers;
 mod group;
+mod index;
+pub(super) use index::Calculation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Consumer {
@@ -15,6 +17,7 @@ pub(super) enum Consumer {
 }
 
 pub(super) struct Literal {
+    pub(super) calculation: Option<Calculation>,
     pub(super) consumer: Consumer,
     pub(super) follows: bool,
     pub(super) bytes: Vec<u8>,
@@ -175,6 +178,7 @@ fn addresses(text: &[u8]) -> (Vec<Reference>, Vec<Instruction>) {
 pub(super) fn check(image: &[u8], literals: &[Literal]) {
     let text = text_section(image);
     let (mut references, rows) = addresses(text);
+    let flow = index::Flow::new(&rows);
     let ordered = ordered_runs(text, &rows, literals, &references);
     let total = references.len();
     references.sort_unstable_by_key(|reference| reference.offset);
@@ -203,6 +207,10 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
         let mut alignment = first.alignment;
         for (other, literal) in matches {
             assert_eq!(literal.bytes, first.bytes, "ambiguous literal prefix");
+            assert_eq!(
+                literal.calculation, first.calculation,
+                "mixed literal index calculations"
+            );
             assert_eq!(literal.consumer, first.consumer, "mixed literal consumers");
             covered[other] = true;
             alignment = alignment.max(literal.alignment);
@@ -221,7 +229,12 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
             Consumer::Indexed(_) | Consumer::Descriptor(_) => {
                 let live = group
                     .iter()
-                    .filter(|address| consumers::check(code, address, first))
+                    .filter_map(|address| consumers::check(code, address, first))
+                    .inspect(|&end| {
+                        if let Some(calculation) = first.calculation {
+                            flow.check(end, calculation);
+                        }
+                    })
                     .count();
                 assert_eq!(live, required, "wrong live literal count at {offset}");
                 overwritten += count - live;
@@ -295,12 +308,14 @@ mod tests {
     fn byte_pool_requires_decoded_addresses_and_complete_contents() {
         let literals = [
             Literal {
+                calculation: None,
                 consumer: Consumer::Views { length: 4, uses: 1 },
                 follows: false,
                 bytes: vec![4, 3, 2, 1],
                 alignment: 1,
             },
             Literal {
+                calculation: None,
                 consumer: Consumer::Views { length: 4, uses: 1 },
                 follows: true,
                 bytes: vec![4, 3, 2, 1],
@@ -324,12 +339,14 @@ mod tests {
         ordered[244..248].copy_from_slice(&[8, 7, 6, 5]);
         let sequence = [
             Literal {
+                calculation: None,
                 consumer: Consumer::Views { length: 4, uses: 1 },
                 follows: false,
                 bytes: vec![4, 3, 2, 1],
                 alignment: 1,
             },
             Literal {
+                calculation: None,
                 consumer: Consumer::Views { length: 4, uses: 1 },
                 follows: true,
                 bytes: vec![8, 7, 6, 5],

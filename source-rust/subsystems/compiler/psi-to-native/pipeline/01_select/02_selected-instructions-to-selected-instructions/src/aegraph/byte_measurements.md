@@ -678,6 +678,16 @@ pointer store, adjacent length store and resulting stack address.
 Each live count must match the selections for that payload. Only a
 full overwrite before use earns an extra reference in `overwritten`.
 
+For 32-bit array elements the index must come from a signed extension
+of an addition. Check the bias against the Psi constant and follow
+the result through an optional adjacent stack spill and reload. For
+64-bit elements require a low-bit mask of one to seven bits. Follow
+direct predecessors to a single mask writer and compare its input
+load's offset and scale with the selection. The Psi operation must
+use the recorded constant and source, allowing a checked equivalent
+source through block parameters. These checks stop at the input to
+the addition or the addressing registers of the masked source load.
+
 For consecutive byte-array addresses, follow selected copies to a guard
 and two byte loads, or count stack views with matching constant lengths.
 From the end of the decoded address run, follow direct branches through

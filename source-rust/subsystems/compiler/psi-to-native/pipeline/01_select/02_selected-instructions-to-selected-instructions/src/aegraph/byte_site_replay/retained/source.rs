@@ -209,7 +209,7 @@ pub(super) fn check_root(machine: &TerminalMachine, root: &super::super::binding
 // replaced only if every incoming edge supplies the same representative.
 // A self transfer preserves the incoming value. Require an independent
 // initializer and reject other cycles.
-pub(super) fn equivalent(
+pub(in crate::aegraph::byte_site_replay) fn equivalent(
     machine: &TerminalMachine,
     original: ValueId,
     selected: ValueId,
