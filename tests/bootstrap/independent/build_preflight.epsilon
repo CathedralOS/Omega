@@ -237,6 +237,40 @@ machine Main::sparse(@mutable self, source: @[u8]) {
     self.build_products(source, 227, source.len, -1);
 }
 
+// A service can share a spelling with records and constants in other
+// files. Its own file must reject either collision at the service name.
+machine Main::service_names(@mutable self, source: @[u8]) {
+    self.compiler.parser.sources.unit_count = 10;
+    self.unit(0, 58, 82);
+    self.unit(1, 82, 127);
+    self.unit(2, 127, 154);
+    self.unit(3, 154, 180);
+    self.unit(4, 180, 211);
+    self.unit(5, 211, 211);
+    self.unit(6, 211, 211);
+    self.unit(7, 211, 211);
+    self.unit(8, 211, 211);
+    self.unit(9, 211, 211);
+    self.compiler.begin_build_preflight();
+    self.compiler.parser.sources.unit_count = 11;
+    // Sparse demand in reverse order. Only b owns the service Mark.
+    self.build_products(source, 211, 241, 0);
+    assert self.compiler.file_declaration_boundary(1, OmegaDeclarationKind::Data, 0) == 1;
+    assert self.compiler.file_declaration_boundary(1, OmegaDeclarationKind::Data, 1) == 2;
+    assert self.compiler.file_declaration_boundary(1, OmegaDeclarationKind::Const, 0) == 1;
+    assert self.compiler.file_declaration_boundary(1, OmegaDeclarationKind::Const, 1) == 2;
+    assert self.compiler.check_service_declarations(source) == 1;
+    // Include d in a dense pass. Then switch back to a single sparse file.
+    self.build_products(source, 241, 281, 0);
+    assert self.compiler.check_service_declarations(source) == 0;
+    assert self.compiler.outcome_coordinate == 169;
+    self.build_products(source, 281, source.len, 0);
+    assert self.compiler.file_declaration_boundary(1, OmegaDeclarationKind::Data, 1) == 0;
+    assert self.compiler.file_declaration_boundary(1, OmegaDeclarationKind::Const, 1) == 0;
+    assert self.compiler.check_service_declarations(source) == 0;
+    assert self.compiler.outcome_coordinate == 195;
+}
+
 machine Main::main(@mutable self) {
     self.compiler.parser.sources.package_count = 1;
     self.compiler.parser.sources.packages[0].name.end = 3;
@@ -287,5 +321,6 @@ machine Main::main(@mutable self) {
     self.bindings("appa.omgb.omgc.omgd.omguse c.omg as x;machine a(){} use a.omg as x;machine b(){} machine c(){} ", 2);
     self.groups("appa.omgbuild.omgpublic trait Checks{machine plain();machine host();machine peer();} public boundary trait Other{} public boundary trait Clock{machine now()->u8 reaches Clock;} public LocalClock satisfies Clock{machine now()->u8 reaches Clock{1}} public TestClock satisfies Clock{machine now()->u8 reaches Clock{2}} use a.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"app\"};Build::select_provider::<|a|::Clock,|a|::LocalClock>(builder,linux_arm64);_ = builder.tests.group::<|a|::Checks::plain>();let host_tests:TestGroup=builder.tests.group::<|a|::Checks::host>();_ = builder.tests.group::<|a|::Checks::peer>();host_tests.inputs.private_filesystem=true;Build::select_provider::<|a|::Clock,|a|::TestClock>(builder,linux_arm64,host_tests);}use a.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"app\"};_ = builder.tests.group::<|a|::Checks::plain>();let host_tests:TestGroup=builder.tests.group::<|a|::Checks::host>();}");
     self.sparse("appa.omgb.omgc.omgd.omge.omgf.omgg.omgh.omgi.omgj.omgk.omgmachine a(){}use a.omg;machine b(){}\"\"machine e(){}trait Checks{machine run();}machine j(){}use j.omg;use b.omg;use e.omg;use e.omg;use j.omg;use b.omg;machine build(){}use d.omg;use c.omg;");
+    self.service_names("appa.omgb.omgc.omgd.omge.omgf.omgg.omgh.omgi.omgj.omgk.omgdata Mark{}const A:u8=1;boundary trait Mark{}data Near{}const B:u8=1;data Fill{}const Mark:u8=1;boundary trait D{}data D{}boundary trait E{}const E:u8=1;use c.omg;use b.omg;use a.omg;use a.omg;use b.omg;use c.omg;use d.omg;use e.omg;");
     self.console.exit_process(42);
 }

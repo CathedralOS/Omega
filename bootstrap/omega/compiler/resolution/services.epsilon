@@ -213,7 +213,9 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine previous(index: i32, name: OmegaRelativeSpan, unit: i32, other: i32) {
         transition other < index {
             true -> compare(index, name, unit, other, self.declaration_name(OmegaDeclarationKind::Service, other))
-            _ -> record_name(index, name, unit, 0)
+            _ -> record_name(index, name, unit,
+                self.file_declaration_boundary(unit, OmegaDeclarationKind::Data, 0),
+                self.file_declaration_boundary(unit, OmegaDeclarationKind::Data, 1))
         }
     }
     machine compare(index: i32, name: OmegaRelativeSpan, unit: i32, other: i32, prior: OmegaRelativeSpan) {
@@ -223,30 +225,34 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
             _ -> previous(index, name, unit, other + 1)
         }
     }
-    machine record_name(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32) {
-        transition record < self.parser.data_count {
-            true -> compare_record(index, name, unit, record, self.declaration_name(OmegaDeclarationKind::Data, record))
-            _ -> const_name(index, name, unit, 0)
+    // Service collisions are file-local. A Build keeps the declaration
+    // ranges for each included Product file, even in a sparse demand set.
+    machine record_name(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32, limit: i32) {
+        transition record < limit {
+            true -> compare_record(index, name, unit, record, limit, self.declaration_name(OmegaDeclarationKind::Data, record))
+            _ -> const_name(index, name, unit,
+                self.file_declaration_boundary(unit, OmegaDeclarationKind::Const, 0),
+                self.file_declaration_boundary(unit, OmegaDeclarationKind::Const, 1))
         }
     }
-    machine compare_record(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32, other: OmegaRelativeSpan) {
+    machine compare_record(index: i32, name: OmegaRelativeSpan, unit: i32, record: i32, limit: i32, other: OmegaRelativeSpan) {
         transition (self.parser.sources.equal_name(source, name, other) == 1) &&
             (unit == self.parser.sources.unit_at(other.start)) {
             true -> rejected(name.start)
-            _ -> record_name(index, name, unit, record + 1)
+            _ -> record_name(index, name, unit, record + 1, limit)
         }
     }
-    machine const_name(index: i32, name: OmegaRelativeSpan, unit: i32, item_const: i32) {
-        transition item_const < self.parser.const_count {
-            true -> compare_const(index, name, unit, item_const, self.declaration_name(OmegaDeclarationKind::Const, item_const))
+    machine const_name(index: i32, name: OmegaRelativeSpan, unit: i32, item_const: i32, limit: i32) {
+        transition item_const < limit {
+            true -> compare_const(index, name, unit, item_const, limit, self.declaration_name(OmegaDeclarationKind::Const, item_const))
             _ -> item(index + 1)
         }
     }
-    machine compare_const(index: i32, name: OmegaRelativeSpan, unit: i32, item_const: i32, other: OmegaRelativeSpan) {
+    machine compare_const(index: i32, name: OmegaRelativeSpan, unit: i32, item_const: i32, limit: i32, other: OmegaRelativeSpan) {
         transition (self.parser.sources.equal_name(source, name, other) == 1) &&
             (unit == self.parser.sources.unit_at(other.start)) && (self.package_level_name(OmegaDeclarationKind::Const, item_const) == 1) {
             true -> rejected(name.start)
-            _ -> const_name(index, name, unit, item_const + 1)
+            _ -> const_name(index, name, unit, item_const + 1, limit)
         }
     }
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }

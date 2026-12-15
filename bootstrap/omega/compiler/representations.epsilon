@@ -1626,6 +1626,8 @@ data OmegaBuildFileStart {
     imports: i32;
     machines: i32;
     traits: i32;
+    records: i32;
+    constants: i32;
 }
 
 data OmegaParser {
