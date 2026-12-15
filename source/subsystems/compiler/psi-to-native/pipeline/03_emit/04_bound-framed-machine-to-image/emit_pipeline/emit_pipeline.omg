@@ -73,6 +73,7 @@ const ARM64_OPC_SUB_X_IMM: u32 = 3506438144u32; // 0xD100_0000
 const ARM64_OPC_AND_X_IMM: u32 = 2449473536u32; // 0x9200_0000
 const ARM64_OPC_ORR_X_IMM: u32 = 2986344448u32; // 0xB200_0000
 const ARM64_OPC_EOR_X_IMM: u32 = 3523215360u32; // 0xD200_0000
+const ARM64_OPC_BRK_0: u32 = 3558866944u32; // 0xD420_0000 (BRK #0)
 const ARM64_OPC_LSLV_X: u32 = 2596282368u32; // 0x9AC0_2000
 const ARM64_OPC_LSRV_X: u32 = 2596283392u32; // 0x9AC0_2400
 const ARM64_OPC_ASRV_X: u32 = 2596284416u32; // 0x9AC0_2800
@@ -4809,6 +4810,31 @@ machine encode_terminator(
                         }
                     }
                 }
+            }
+        },
+        kind == |selected_ir|::SEL_TERM_CRASH -> {
+            let final_len: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                true -> {
+                    let ud2: [u8; 2] = [15u8, 11u8]; // 0F 0B (`ud2`)
+                    append_text_slice(@ud2[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
+                },
+                false -> append_u32_le_text(ARM64_OPC_BRK_0, cursor.text_len, @mutable workspace.text_bytes)
+            };
+            match final_len <= MAX_TEXT_BYTES {
+                true ->
+                    EncodeCursor {
+                        status: EMIT_OK,
+                        site: 0u64,
+                        text_len: final_len,
+                        encoded_count: cursor.encoded_count +% 1u64
+                    },
+                false ->
+                    EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    }
             }
         },
         kind != |selected_ir|::SEL_TERM_RETURN_VALUE && kind != |selected_ir|::SEL_TERM_RETURN_UNIT ->

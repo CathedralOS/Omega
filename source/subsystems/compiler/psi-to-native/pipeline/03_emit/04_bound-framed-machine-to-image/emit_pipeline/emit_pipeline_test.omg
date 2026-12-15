@@ -131,6 +131,72 @@ public machine test_emit_x86_64_elf_and_pe_images(
     require_ok(bufs.image_output[128] == 80u8 && bufs.image_output[129] == 69u8 && bufs.image_output[130] == 0u8 && bufs.image_output[131] == 0u8);
 }
 
+public machine test_emit_crash_terminator_ud2_and_brk0(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    seed_crash_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    let x64_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_res.admitted && x64_res.status == |emitter|::EMIT_OK);
+    require_ok(x64_res.text_byte_length == 2u64 && x64_res.encoded_instruction_count == 1u64);
+    require_ok(bufs.workspace.text_bytes[0] == 15u8 && bufs.workspace.text_bytes[1] == 11u8); // 0F 0B (`ud2`)
+
+    seed_crash_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    let arm_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_res.admitted && arm_res.status == |emitter|::EMIT_OK);
+    require_ok(arm_res.text_byte_length == 4u64 && arm_res.encoded_instruction_count == 1u64);
+    require_ok(bufs.workspace.text_bytes[0] == 0u8 && bufs.workspace.text_bytes[1] == 0u8 && bufs.workspace.text_bytes[2] == 32u8 && bufs.workspace.text_bytes[3] == 212u8); // 0xD420_0000 (`brk #0`)
+
+    machine seed_crash_program(
+        arch: u8,
+        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+    ) {
+        out_prog.admitted = true;
+        out_prog.refusal_code = |bound_ir|::ALLOC_OK;
+        out_prog.refusal_site = 0u64;
+        out_prog.target_arch = arch;
+        out_prog.abi = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+            true -> 1u8,
+            false -> 3u8
+        };
+        out_prog.entry_machine_id = 1u64;
+        out_prog.function_count = 1u64;
+        out_prog.block_count = 1u64;
+        out_prog.instruction_count = 0u64;
+        out_prog.functions[0] = |bound_ir|::BoundFunctionEntry {
+            machine_id: 1u64,
+            entry_block_id: 1u64,
+            blocks_start: 0u64,
+            blocks_len: 1u64,
+            frame_size_bytes: 0u64,
+            spill_slot_count: 0u64,
+            has_calls: false,
+            ..
+        };
+        out_prog.blocks[0] = |bound_ir|::BoundBlockEntry {
+            block_id: 1u64,
+            instructions_start: 0u64,
+            instructions_len: 0u64
+        };
+        out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+            terminator_kind: |selected_ir|::SEL_TERM_CRASH,
+            ..
+        };
+    }
+}
+
 public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )

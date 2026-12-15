@@ -762,7 +762,7 @@ machine add_terminator(
         false -> false,
         true ->
             match {
-                kind == |selected_ir|::SEL_TERM_RETURN_UNIT || kind == |selected_ir|::SEL_TERM_RETURN_VALUE -> true,
+                kind == |selected_ir|::SEL_TERM_RETURN_UNIT || kind == |selected_ir|::SEL_TERM_RETURN_VALUE || kind == |selected_ir|::SEL_TERM_CRASH -> true,
                 kind == |selected_ir|::SEL_TERM_JUMP -> add_successor(program, graph, start, count, source, term.taken_target_block),
                 kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH ->
                     add_successor(program, graph, start, count, source, term.taken_target_block) && add_successor(
