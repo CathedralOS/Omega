@@ -50,10 +50,14 @@ public data FamilyParamSpec [copy] {
     carrier_kind: u8;
 }
 
+public data EnclosingParameter [copy] {
+    symbol: u32;
+    is_const_or_value: bool;
+}
+
 public data FamilyCallArg [copy] {
     has_static_value: bool;
     static_value: u64;
-    symbol_valid: bool;
     symbol_id: u32;
     type_ref_valid: bool;
     type_ref_id: u32;
@@ -168,20 +172,20 @@ public machine callable_contract_of(
     peel_callable_loop(type_references, carrier, carrier, 0u64)
 }
 
-machine contains_symbol(
-    symbols: @[u32],
-    target: u32,
+machine is_enclosing_static_parameter(
+    parameters: @[EnclosingParameter],
+    symbol: u32,
     position: u64
 ) -> bool
-    requires position <= symbols.length
-    terminates by symbols.length - position
+    requires position <= parameters.length
+    terminates by parameters.length - position
 {
-    transition position < symbols.length {
+    transition symbol != 0u32 && position < parameters.length {
         false -> false,
         true ->
-            match symbols[position] == target {
+            match parameters[position].symbol == symbol && parameters[position].is_const_or_value {
                 true -> true,
-                false -> contains_symbol(symbols, target, position + 1u64)
+                false -> is_enclosing_static_parameter(parameters, symbol, position + 1u64)
             }
     }
 }
@@ -196,7 +200,7 @@ machine argument_plan(
                 source_kind: ARG_SOURCE_STATIC_LIT,
                 value_or_id: argument.static_value
             },
-        argument.symbol_valid -> RuntimeArgPlan {
+        argument.symbol_id != 0u32 -> RuntimeArgPlan {
                 source_kind: ARG_SOURCE_SYMBOL,
                 value_or_id: argument.symbol_id as u64
             },
@@ -215,12 +219,12 @@ machine argument_plan(
 }
 
 // Preserve the first refusal in argument order. Only unresolved const
-// parameters need a search through the enclosing machine's symbols.
+// parameters need a search through the enclosing machine's declarations.
 machine classify_arguments_loop(
     type_references: @[TypeRefEntry],
     parameters: @[FamilyParamSpec],
     arguments: @[FamilyCallArg],
-    enclosing_parameters: @[u32],
+    enclosing_parameters: @[EnclosingParameter],
     position: u64,
     has_runtime_argument: bool
 ) -> u8
@@ -238,8 +242,7 @@ machine classify_arguments_loop(
             match {
                 argument.has_static_value ->
                     classify_arguments_loop(type_references, parameters, arguments, enclosing_parameters, position + 1u64, has_runtime_argument),
-                parameters[position].is_const && (!argument.symbol_valid || !contains_symbol(enclosing_parameters, argument.symbol_id, 0u64)) ->
-                    DISPATCH_ERR_CONST_RUNTIME,
+                parameters[position].is_const && !is_enclosing_static_parameter(enclosing_parameters, argument.symbol_id, 0u64) -> DISPATCH_ERR_CONST_RUNTIME,
                 argument_plan(type_references, argument).source_kind == 0u8 -> DISPATCH_ERR_INVALID_RUNTIME_ARG,
                 _ -> classify_arguments_loop(type_references, parameters, arguments, enclosing_parameters, position + 1u64, true)
             }
@@ -312,7 +315,7 @@ public machine classify_call_arguments(
     roster_values: @[u64],
     row_count: u64,
     arguments: @[FamilyCallArg],
-    enclosing_parameters: @[u32],
+    enclosing_parameters: @[EnclosingParameter],
     plans: @mutable [RuntimeArgPlan]
 ) -> DispatchClassification
     ensures result.runtime_arg_count <= plans.length

@@ -1,6 +1,6 @@
 // 1:1 port of Stage 04 `passes/specialization/finite_families.rs` lowering &
 // dispatch synthesis:
-// - Phase 4 enclosing static-parameter pool (per-machine deduplicated spans)
+// - Phase 4 borrows each enclosing machine's declared parameters
 // - Static-row vs runtime-dispatch call rewrite planning without eager arg copy
 // - Synthetic dispatch machine parameter layout, symbol-remap pairs, lifetime
 //   parameter deduplication, and single-row vs multi-row match-arm emission
@@ -21,18 +21,6 @@ public const DISPATCH_BODY_MATCH_ARMS: u8 = 2u8;
 
 public const MATCH_ARM_EXACT_VALUES: u8 = 0u8;
 public const MATCH_ARM_WILDCARD_FALLBACK: u8 = 1u8;
-
-public data StaticParamPoolEntry [copy] {
-    offset: u32;
-    len: u32;
-}
-
-public data PoolAppendResult [copy] {
-    entry_index: u32;
-    new_entry_count: u64;
-    new_symbol_count: u64;
-    ok: bool;
-}
 
 public data CallRewritePlan [copy] {
     kind: u8;
@@ -88,57 +76,6 @@ machine copy_u32_slice(
     }
 }
 
-// Appends a non-deferred machine's enclosing `const`/`value` parameter symbols
-// once into a flat pool so every call site in that machine references the entry
-// index instead of cloning `Vec<SymbolHandle>`.
-public machine pool_append_static_params(
-    entries: @mutable [StaticParamPoolEntry],
-    entry_count: u64,
-    symbols: @mutable [u32],
-    symbol_count: u64,
-    machine_static_params: @[u32]
-) -> PoolAppendResult
-    requires entries.length <= 1048576u64
-    requires symbols.length <= 1048576u64
-    requires machine_static_params.length <= 1048576u64
-    requires entry_count <= entries.length
-    requires symbol_count <= symbols.length
-    ensures result.new_entry_count <= entries.length
-    ensures result.new_symbol_count <= symbols.length
-{
-    let param_len: u64 = machine_static_params.length;
-    transition param_len == 0u64 {
-        true -> PoolAppendResult {
-                entry_index: 4294967295u32,
-                new_entry_count: entry_count,
-                new_symbol_count: symbol_count,
-                ok: true
-            },
-        false -> {
-            let entry_avail: bool = entry_count < entries.length;
-            let sym_avail: bool = param_len <= symbols.length - symbol_count;
-            transition entry_avail && sym_avail {
-                false -> PoolAppendResult {
-                        entry_index: 4294967295u32,
-                        new_entry_count: entry_count,
-                        new_symbol_count: symbol_count,
-                        ok: false
-                    },
-                true -> {
-                    copy_u32_slice(machine_static_params, @mutable symbols[symbol_count..], 0u64);
-                    entries[entry_count] = StaticParamPoolEntry { offset: symbol_count as u32, len: param_len as u32 };
-                    PoolAppendResult {
-                        entry_index: entry_count as u32,
-                        new_entry_count: entry_count + 1u64,
-                        new_symbol_count: symbol_count + param_len,
-                        ok: true
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine write_runtime_arguments(
     plans: @[|ff|::RuntimeArgPlan],
     arguments: @mutable [u64],
@@ -183,7 +120,7 @@ public machine plan_call_rewrite(
     field_symbols: @[u32],
     row_contracts: @[u32],
     call_arguments: @[|ff|::FamilyCallArg],
-    enclosing_static_parameters: @[u32],
+    enclosing_parameters: @[|ff|::EnclosingParameter],
     callee: u32,
     ordinary_arguments: @[u32],
     runtime_plans: @mutable [|ff|::RuntimeArgPlan],
@@ -198,7 +135,7 @@ public machine plan_call_rewrite(
         roster,
         row_count,
         call_arguments,
-        enclosing_static_parameters,
+        enclosing_parameters,
         runtime_plans
     );
     match {
