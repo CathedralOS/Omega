@@ -872,10 +872,61 @@ fn cast_entries_preserve_each_sign_and_the_bracketed_run() {
 }
 
 #[test]
+fn cast_labels_borrow_the_complete_consumed_spelling() {
+    use source_text::SourceId;
+    use std::sync::Arc;
+
+    for (source, expected) in [
+        (
+            "machine convert(samples: u8) { samples as [ /* type */ u8; 4] /* carrier */ +Bytes /* units */ +Aligned }",
+            &[
+                "[ /* type */ u8; 4] /* carrier */ ",
+                "+Bytes /* units */ ",
+                "+Aligned ",
+            ][..],
+        ),
+        (
+            "machine view_packet(packet: @u64) { packet as @mutable u8 /* width */ in Marker }",
+            &["u8 /* width */ "][..],
+        ),
+    ] {
+        let source: Arc<str> = Arc::from(source);
+        let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
+        let source_id = SourceId(17);
+        let mut parsed = SyntaxTrees::new(source_id);
+        crate::parse_into(&mut parsed, source_id, &tokens).unwrap();
+        let mut labels = parsed
+            .expressions
+            .iter_expressions()
+            .filter_map(|(_, node)| {
+                let ExpressionNode::Cast(cast) = node else {
+                    return None;
+                };
+                let [label] = parsed
+                    .expressions
+                    .identifier_path_members(cast.target_label)
+                else {
+                    panic!("expected one label per cast");
+                };
+                Some(label)
+            });
+        for spelling in expected {
+            let label = labels.next().unwrap();
+            assert_eq!(label.as_str(&parsed), *spelling);
+            let location = label.source_span();
+            assert_eq!(location.source_id, source_id);
+            let original = &source[location.span.start..location.span.end];
+            assert!(std::ptr::eq(label.as_str(&parsed), original));
+        }
+        assert!(labels.next().is_none());
+    }
+}
+
+#[test]
 fn cast_entry_diagnostics_distinguish_carriers_recasts_and_missing_paths() {
     for (expression, diagnostic) in [
-        ("value as u8 +A =B", "can only add domains"),
-        ("value as @u8 +A", "takes no domain entries"),
+        ("value as u8 +Bytes =Aligned", "can only add domains"),
+        ("value as @u8 +Bytes", "takes no domain entries"),
         ("value as [ /* sign */ - ]", "expects a domain path"),
     ] {
         let error = crate::tests::parse_error(&format!(

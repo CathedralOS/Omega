@@ -112,17 +112,21 @@ fn a_file_path_can_end_in_a_static_member_or_generic_call() {
 #[test]
 fn value_casts_require_explicit_domain_entries() {
     for target in ["u64 in Wrapping", "u64 in Marker", "u64 in Family<true>"] {
-        let source = format!("machine m(x: u64) {{ let y: {target} = x as {target}; }}");
+        let source =
+            format!("machine convert(value: u64) {{ let tagged: {target} = value as {target}; }}");
         let error = crate::tests::parse_error(&source);
+        let span = error.source_span.span;
+        assert_eq!(span.start, source.rfind("in ").unwrap());
+        assert_eq!(&source[span.start..span.end], "in");
         assert!(
             error.message.contains("`as T in D` has been removed"),
             "{error:?}"
         );
     }
     for source in [
-        "machine m(x: u64) { let y: u64 in Marker = x as +Marker; }",
-        "machine m(x: u8) { let y: u64 in Wrapping = x as u64 +Wrapping; }",
-        "machine m(x: @u64) { let y: @u8 in Marker = x as @u8 in Marker; }",
+        "machine convert(value: u64) { let tagged: u64 in Marker = value as +Marker; }",
+        "machine widen(value: u8) { let widened: u64 in Wrapping = value as u64 +Wrapping; }",
+        "machine view_packet(packet: @u64) { let view: @u8 in Marker = packet as @u8 in Marker; }",
     ] {
         crate::tests::parse_source(source);
     }
